@@ -58,9 +58,9 @@ Every scanning panel has a slim bar along its top, with the panel's name on the 
 
 ## Radar
 
-Radar sits in the middle of the panel's arrows and reaches any point in three presses:
+Radar sits in the middle of the panel's arrows and reaches any point in three steps:
 
-1. Dashed lines divide the display into quarters. They highlight in turn with a rounded outline, then the whole display. Press Select to choose one; the pointer moves to its centre.
+1. Dashed lines divide the display into quarters, and you choose one, or the whole display, the way you choose a key on the panel. With **Groups, then items** or **Rows, groups, then items**, the top two quarters, the bottom two, then the whole display highlight in turn with a rounded outline. Press Select on a row, then on a quarter in it; the row's own highlight after its last quarter takes you back to the rows. With **One item at a time**, each quarter and then the whole display highlight in turn. Extra time on the first item, the time inside a row, the direction and the pass limit work as they do on the panel. Once you choose an area, the pointer moves to its centre.
 2. A coloured line sweeps clockwise from a ring at that centre. It has a dark edge so it shows on light and dark windows, and it gets thicker or thinner with the mouse panel's **Highlight thickness**. Press Select to fix the direction.
 3. The line grows out along that direction towards the edge of the area, and the pointer travels with its tip so you can see what it is over. A faint dotted line shows how much further it can go. Press Select to leave the pointer there.
 

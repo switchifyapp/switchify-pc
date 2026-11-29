@@ -1,8 +1,10 @@
 //! Radar pointer targeting for the mouse panel. A quarter of the display, or
-//! all of it, is chosen first. A beam then turns around that area's centre,
-//! and the pointer follows a marker out along it to the area's edge. Pure
-//! geometry; no OS input: it only says where the pointer should go.
+//! all of it, is chosen first, scanned as the panels scan their keys. A beam
+//! then turns around that area's centre, and the pointer follows a marker out
+//! along it to the area's edge. Pure geometry; no OS input: it only says where
+//! the pointer should go.
 use crate::{
+    scan_items::{ItemScanner, Policy},
     scan_preferences::{Direction, Resolved},
     scan_sketch::{Shape, Sketch},
     scanning::{Action, Frame, FrameLabel, HudPresentation, Rect},
@@ -20,6 +22,23 @@ const CELL: f64 = 160.0;
 /// Top left, top right, bottom left, bottom right, then the whole display.
 const AREAS: usize = 5;
 const WHOLE: usize = AREAS - 1;
+
+/// The areas laid out as a panel's keys: the top quarters, the bottom
+/// quarters, then the whole display on a row of its own.
+fn rows() -> Vec<Vec<usize>> {
+    vec![vec![0, 1], vec![2, 3], vec![WHOLE]]
+}
+
+/// The smallest rectangle holding both.
+fn union(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect {
+        x,
+        y,
+        width: (a.x + a.width).max(b.x + b.width) - x,
+        height: (a.y + a.height).max(b.y + b.height) - y,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -74,8 +93,9 @@ pub struct Radar {
     speed: f64,
     screen: Rect,
     units: f64,
-    /// The highlighted area while one is being chosen, then the chosen one.
-    index: usize,
+    /// Scans the areas by the mouse panel's item scanning rules: rows, then
+    /// the areas in a row, or one at a time.
+    areas: ItemScanner<usize>,
     /// The chosen area. The marker stays inside it.
     area: Rect,
     origin: (f64, f64),
@@ -85,10 +105,11 @@ pub struct Radar {
     /// Display units from the origin along the beam.
     distance: f64,
     direction: f64,
-    /// Full automatic passes of the current phase since it began.
+    /// Full automatic passes of the beam's current phase since it began. The
+    /// area scanner counts its own.
     cycles: usize,
     /// Time since the last counted pass, so a short beam is not used up at
-    /// once. While an area is being chosen, time since the highlight moved.
+    /// once.
     pass_ms: u64,
     /// Where the pointer was last sent since an area was chosen.
     placed: Option<(i32, i32)>,
@@ -103,7 +124,7 @@ impl Radar {
             speed: [45.0, 75.0, 120.0, 180.0, 270.0][speed.min(4)],
             screen,
             units,
-            index: 0,
+            areas: ItemScanner::configured_rows(&rows(), Policy::KEYBOARD, options),
             area: screen,
             origin: centre(screen),
             phase: Phase::Area,
@@ -117,11 +138,11 @@ impl Radar {
         radar.choose_area();
         radar
     }
-    /// Highlights the areas in turn again, from the first in the scan direction.
+    /// Scans the areas again, from the first in the scan direction.
     fn choose_area(&mut self) {
         self.phase = Phase::Area;
         self.direction = self.initial_direction();
-        self.index = if self.direction > 0.0 { 0 } else { WHOLE };
+        self.areas.restart();
         self.area = self.screen;
         self.origin = centre(self.screen);
         self.angle = 0.0;
@@ -195,23 +216,48 @@ impl Radar {
         })
     }
     pub fn exhausted(&self) -> bool {
-        self.options.exhausted(self.cycles)
+        if self.phase == Phase::Area {
+            // The area scanner stops itself at the pass limit.
+            self.areas.suspended
+        } else {
+            self.options.exhausted(self.cycles)
+        }
+    }
+    /// The highlighted area, or the highlighted row of areas, while one is
+    /// being chosen.
+    fn highlight(&self) -> Rect {
+        let rows = rows();
+        let (row, columns) = self.areas.highlight(&rows);
+        let row = &rows[row.min(rows.len() - 1)];
+        let columns = columns.unwrap_or(0..row.len());
+        row[columns]
+            .iter()
+            .map(|&index| area(self.screen, index))
+            .reduce(union)
+            .unwrap_or(self.screen)
     }
     /// Select chooses the area, then fixes the angle, then returns the chosen point.
     pub fn handle(&mut self, action: Action) -> Option<(i32, i32)> {
+        if self.phase == Phase::Area {
+            if let Some(index) = self.areas.handle(action) {
+                self.area = area(self.screen, index);
+                self.origin = centre(self.area);
+                self.angle = 0.0;
+                self.distance = 0.0;
+                self.phase = Phase::Angle;
+                self.cycles = 0;
+                self.pass_ms = 0;
+                self.direction = self.initial_direction();
+            }
+            return None;
+        }
         match action {
             Action::Select => {
                 self.cycles = 0;
                 self.pass_ms = 0;
                 self.direction = self.initial_direction();
                 match self.phase {
-                    Phase::Area => {
-                        self.area = area(self.screen, self.index);
-                        self.origin = centre(self.area);
-                        self.angle = 0.0;
-                        self.distance = 0.0;
-                        self.phase = Phase::Angle;
-                    }
+                    Phase::Area => {}
                     Phase::Angle => {
                         self.phase = Phase::Distance;
                         self.distance = if self.direction > 0.0 {
@@ -226,10 +272,7 @@ impl Radar {
             Action::Next | Action::Back => {
                 self.direction = if action == Action::Next { 1.0 } else { -1.0 };
                 match self.phase {
-                    Phase::Area => {
-                        self.pass_ms = 0;
-                        self.step_area();
-                    }
+                    Phase::Area => {}
                     Phase::Angle => {
                         self.turn(self.direction * ANGLE_STEP.to_radians());
                     }
@@ -250,13 +293,10 @@ impl Radar {
         let seconds = ms as f64 / 1000.0;
         let wrapped = match self.phase {
             Phase::Area => {
-                // The highlight moves once each scan interval, as the panel's keys do.
-                if self.pass_ms >= self.options.interval_ms {
-                    self.pass_ms = 0;
-                    if self.step_area() {
-                        self.cycles += 1;
-                    }
-                }
+                // The highlight moves as the panel's keys do, with the same
+                // extra time on the first item and inside a row.
+                self.pass_ms = 0;
+                self.areas.advance(ms, self.options.interval_ms);
                 return;
             }
             Phase::Angle => self.turn(self.direction * self.speed / SWEEP_RADIUS * seconds),
@@ -268,16 +308,6 @@ impl Radar {
         if wrapped && self.pass_ms >= self.options.interval_ms {
             self.cycles += 1;
             self.pass_ms = 0;
-        }
-    }
-    /// Highlights the next area and reports whether it wrapped past either end.
-    fn step_area(&mut self) -> bool {
-        if self.direction > 0.0 {
-            self.index = (self.index + 1) % AREAS;
-            self.index == 0
-        } else {
-            self.index = (self.index + WHOLE) % AREAS;
-            self.index == WHOLE
         }
     }
     /// Turns the beam and reports whether it passed straight up. Leaving
@@ -316,12 +346,12 @@ impl Radar {
         .map(|(from, to)| Shape::Divider { from, to })
     }
     /// Dashed lines split the display into quarters, and the highlighted
-    /// area is filled and outlined with rounded corners.
+    /// area or row is filled and outlined with rounded corners.
     fn area_shapes(&self, width: f64, fills: &mut Vec<Rect>) -> Vec<Shape> {
         let s = self.screen;
         let quarter = area(s, 0);
         let (x, y) = (s.x + quarter.width, s.y + quarter.height);
-        let highlighted = inset(area(s, self.index), width * 1.5);
+        let highlighted = inset(self.highlight(), width * 1.5);
         fills.push(highlighted);
         vec![
             Shape::Divider {
@@ -452,15 +482,40 @@ mod tests {
         Radar::new(Resolved::default(), 2, SCREEN, 1.0)
     }
 
-    /// A radar sweeping from the centre of area `index`.
-    fn chosen(screen: Rect, units: f64, index: usize) -> Radar {
-        let mut r = Radar::new(Resolved::default(), 2, screen, units);
-        for _ in 0..index {
+    /// Steps to area `index` and selects it, a row then an area in it.
+    fn pick(r: &mut Radar, index: usize) {
+        let (row, column) = if index == WHOLE {
+            (2, None)
+        } else {
+            (index / 2, Some(index % 2))
+        };
+        for _ in 0..row {
             r.handle(Action::Next);
         }
         assert_eq!(r.handle(Action::Select), None);
+        if let Some(column) = column {
+            assert_eq!(r.phase, Phase::Area, "a row is entered first");
+            for _ in 0..column {
+                r.handle(Action::Next);
+            }
+            assert_eq!(r.handle(Action::Select), None);
+        }
+    }
+
+    /// A radar sweeping from the centre of area `index`.
+    fn chosen(screen: Rect, units: f64, index: usize) -> Radar {
+        let mut r = Radar::new(Resolved::default(), 2, screen, units);
+        pick(&mut r, index);
         assert_eq!(r.phase, Phase::Angle);
         r
+    }
+
+    fn top() -> Rect {
+        union(area(SCREEN, 0), area(SCREEN, 1))
+    }
+
+    fn bottom() -> Rect {
+        union(area(SCREEN, 2), area(SCREEN, 3))
     }
 
     fn inside(rect: Rect, (x, y): (i32, i32)) -> bool {
@@ -508,33 +563,71 @@ mod tests {
         assert_eq!(area(SCALED, 4), SCALED);
     }
 
+    /// The highlights in turn, one each `ms`.
+    fn order(r: &mut Radar, ms: u64, steps: usize) -> Vec<Rect> {
+        let mut order = vec![r.highlight()];
+        for _ in 0..steps {
+            r.advance(ms - 1);
+            assert_eq!(r.highlight(), *order.last().unwrap(), "one move per step");
+            r.advance(1);
+            order.push(r.highlight());
+        }
+        order
+    }
+
     #[test]
-    fn areas_are_highlighted_in_turn_and_wrap() {
+    fn rows_of_areas_are_scanned_then_the_areas_in_a_row() {
+        let a = |index| area(SCREEN, index);
         let mut r = radar();
         assert_eq!(r.phase, Phase::Area);
-        let mut order = vec![r.index];
-        for _ in 0..5 {
-            r.advance(999);
-            assert_eq!(r.index, *order.last().unwrap(), "one move per interval");
-            r.advance(1);
-            order.push(r.index);
-        }
-        assert_eq!(order, [0, 1, 2, 3, 4, 0]);
-        assert_eq!(r.cycles, 1, "wrapping is a pass");
-        for _ in 0..10 {
+        assert_eq!(order(&mut r, 1000, 3), [top(), bottom(), SCREEN, top()]);
+
+        // A row's areas, then the slot that leaves the row, which wraps.
+        r.handle(Action::Select);
+        assert_eq!(r.phase, Phase::Area);
+        assert_eq!(order(&mut r, 1000, 3), [a(0), a(1), top(), a(0)]);
+        r.advance(1000);
+        r.advance(1000);
+        assert_eq!(r.handle(Action::Select), None, "leaves the row");
+        assert_eq!(r.highlight(), top());
+        r.handle(Action::Next);
+        assert_eq!(r.handle(Action::Select), None);
+        r.handle(Action::Next);
+        assert_eq!(r.handle(Action::Select), None);
+        assert_eq!(r.phase, Phase::Angle);
+        assert_eq!(r.area, a(3));
+
+        // The whole display is chosen from the rows.
+        assert_eq!(chosen(SCREEN, 1.0, WHOLE).area, SCREEN);
+
+        // Unattended passes stop at the pass limit, inside a row too.
+        let mut r = radar();
+        for _ in 0..8 {
             r.advance(1000);
         }
-        assert!(r.exhausted());
+        assert!(!r.exhausted());
+        r.advance(1000);
+        assert!(r.exhausted(), "three passes over the rows");
+        let mut r = radar();
+        r.handle(Action::Select);
+        for _ in 0..9 {
+            r.advance(1000);
+        }
+        assert!(r.exhausted(), "three passes over a row's areas");
 
         // Stepping wraps both ways and is not counted.
         let mut r = radar();
         r.handle(Action::Back);
-        assert_eq!(r.index, 4);
+        assert_eq!(r.highlight(), SCREEN);
         r.handle(Action::Next);
-        assert_eq!(r.index, 0);
-        assert_eq!(r.cycles, 0);
+        assert_eq!(r.highlight(), top());
+        for _ in 0..30 {
+            r.handle(Action::Next);
+        }
+        assert!(!r.exhausted());
 
-        // Reverse direction starts at the whole display and goes backwards.
+        // Reverse direction starts at the whole display and goes backwards,
+        // and a row is entered at its end.
         let mut r = Radar::new(
             Resolved {
                 direction: Direction::Reverse,
@@ -544,9 +637,63 @@ mod tests {
             SCREEN,
             1.0,
         );
-        assert_eq!(r.index, 4);
+        assert_eq!(order(&mut r, 1000, 1), [SCREEN, bottom()]);
+        r.handle(Action::Select);
+        assert_eq!(order(&mut r, 1000, 1), [a(3), a(2)]);
+    }
+
+    #[test]
+    fn one_area_at_a_time_keeps_the_old_order() {
+        let mut r = Radar::new(
+            Resolved {
+                pattern: crate::scan_preferences::Pattern::Linear,
+                ..Default::default()
+            },
+            2,
+            SCREEN,
+            1.0,
+        );
+        let areas: Vec<Rect> = (0..AREAS).chain([0]).map(|i| area(SCREEN, i)).collect();
+        assert_eq!(order(&mut r, 1000, 5), areas);
+        r.handle(Action::Next);
+        r.handle(Action::Select);
+        assert_eq!(r.phase, Phase::Angle);
+        assert_eq!(r.area, area(SCREEN, 1));
+    }
+
+    #[test]
+    fn area_timing_follows_the_first_item_and_inside_a_row_settings() {
+        let mut r = Radar::new(
+            Resolved {
+                first_item_ms: 500,
+                group_rate_percent: 200,
+                ..Default::default()
+            },
+            2,
+            SCREEN,
+            1.0,
+        );
+        assert_eq!(order(&mut r, 1500, 1), [top(), bottom()]);
+        assert_eq!(order(&mut r, 1000, 1), [bottom(), SCREEN], "no extra time");
         r.advance(1000);
-        assert_eq!(r.index, 3);
+        r.handle(Action::Select);
+        let a = |index| area(SCREEN, index);
+        assert_eq!(order(&mut r, 2500, 1), [a(0), a(1)], "first item in a row");
+        assert_eq!(order(&mut r, 2000, 1), [a(1), top()], "twice the rate");
+
+        // Back to choosing an area starts again with the extra time.
+        let mut r = Radar::new(
+            Resolved {
+                first_item_ms: 500,
+                ..Default::default()
+            },
+            2,
+            SCREEN,
+            1.0,
+        );
+        pick(&mut r, 0);
+        assert!(r.back());
+        assert_eq!(order(&mut r, 1500, 1), [top(), bottom()]);
     }
 
     #[test]
@@ -600,7 +747,11 @@ mod tests {
         r.handle(Action::Next);
         assert!(r.back());
         assert_eq!(r.phase, Phase::Area);
-        assert_eq!(r.index, 0, "areas are highlighted from the start again");
+        assert_eq!(
+            r.highlight(),
+            top(),
+            "areas are scanned from the start again"
+        );
         assert_eq!(r.area, SCREEN);
         assert_eq!(r.angle, 0.0);
 
@@ -753,7 +904,16 @@ mod tests {
                 .count()
         };
         assert_eq!(dividers(&frame), 2, "the cross between quarters");
-        // The highlight is filled and outlined just inside its quarter.
+        // The top row is highlighted first, across both its quarters.
+        let [row] = frame.fills[..] else {
+            panic!("one highlighted row")
+        };
+        let top = union(area(SCALED, 0), area(SCALED, 1));
+        assert!(row.x > top.x && row.y > top.y);
+        assert!(row.width > top.width * 0.95 && row.y + row.height < top.y + top.height);
+        // In the row, the highlight is filled and outlined just inside its quarter.
+        r.handle(Action::Select);
+        let frame = r.frame();
         let quarter = area(SCALED, 0);
         let [fill] = frame.fills[..] else {
             panic!("one highlighted area")
@@ -764,7 +924,8 @@ mod tests {
         assert!(shapes(&frame)
             .iter()
             .any(|s| matches!(s, Shape::Outline { rect, .. } if *rect == fill)));
-        for _ in 0..4 {
+        let mut r = Radar::new(Resolved::default(), 2, SCALED, 1.5);
+        for _ in 0..2 {
             r.handle(Action::Next);
         }
         let whole = r.frame().fills[0];
@@ -877,6 +1038,14 @@ mod tests {
         assert_eq!(r.follow(), None);
 
         // The top right quarter, around (-250, 300).
+        r.handle(Action::Back);
+        r.handle(Action::Select);
+        assert_eq!(
+            r.follow(),
+            None,
+            "the pointer stays while choosing in a row"
+        );
+        r.handle(Action::Next);
         r.handle(Action::Select);
         assert_eq!(r.follow(), Some((-250, 300)), "to the chosen centre");
         assert_eq!(r.follow(), None, "only once");
@@ -908,8 +1077,7 @@ mod tests {
         assert!(r.follow().is_some());
         assert!(r.back());
         assert_eq!(r.follow(), None);
-        r.handle(Action::Next);
-        r.handle(Action::Select);
+        pick(&mut r, 1);
         assert_eq!(r.follow(), Some((-250, 300)));
     }
 

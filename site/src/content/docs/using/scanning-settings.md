@@ -20,7 +20,7 @@ The last two are shared by menus, the keyboard and the mouse panel, and only cha
 
 ## Item scanning
 
-How menus and the keyboard are grouped:
+How menus, the keyboard and the mouse panel are grouped. [Radar](/using/mouse-panel/#radar) chooses its area the same way.
 
 - **Groups, then items**: choose a group, then an item in it.
 - **Rows, groups, then items**: long rows of seven or more items are split into two to four groups first.

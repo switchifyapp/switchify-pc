@@ -771,10 +771,11 @@ mod tests {
 
         // Nothing moves while an area is highlighted.
         tick(&mut input, &mut s, 5);
+        run(&mut input, s.action(Action::Select));
         run(&mut input, s.action(Action::Next));
         assert!(input.injector.events.is_empty());
-        // Choosing the top right quarter takes the pointer to its centre,
-        // where it stays while the beam turns.
+        // Choosing the top right quarter in the top row takes the pointer to
+        // its centre, where it stays while the beam turns.
         run(&mut input, s.action(Action::Select));
         assert_eq!(input.injector.events, ["move -320 180"]);
         tick(&mut input, &mut s, 5);
@@ -785,9 +786,9 @@ mod tests {
         tick(&mut input, &mut s, 5);
         assert_eq!(input.injector.events, ["move -320 180"]);
 
-        // The bottom left quarter, around (-960, 540), then due right.
+        // The bottom row's left quarter, around (-960, 540), then due right.
         run(&mut input, s.action(Action::Next));
-        run(&mut input, s.action(Action::Next));
+        run(&mut input, s.action(Action::Select));
         run(&mut input, s.action(Action::Select));
         for _ in 0..18 {
             run(&mut input, s.action(Action::Next));
@@ -822,6 +823,8 @@ mod tests {
         let mut s = radar();
         execute(&mut input, Request::DragStart((-1000, 100)), true).unwrap();
         input.injector.events.clear();
+        // The top row, its left quarter, then straight up.
+        run(&mut input, s.action(Action::Select));
         run(&mut input, s.action(Action::Select));
         run(&mut input, s.action(Action::Select));
         tick(&mut input, &mut s, 2);

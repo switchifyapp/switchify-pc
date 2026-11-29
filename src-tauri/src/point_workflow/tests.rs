@@ -845,8 +845,8 @@ fn radar_moves_at_the_radar_speed_or_else_the_line_speed() {
         workflow.handle(Action::OpenMouse);
         workflow.set_pointer(Some((640.0, 360.0)));
         workflow.mouse_key(Key::Radar);
-        // The whole display, then straight up from its centre.
-        for _ in 0..4 {
+        // The whole display's row, then straight up from its centre.
+        for _ in 0..2 {
             workflow.handle(Action::Next);
         }
         workflow.handle(Action::Select);
@@ -901,19 +901,28 @@ fn radar_sweeps_from_the_chosen_area_and_returns_to_the_mouse_panel() {
     assert_eq!(
         radar_highlight(&frame),
         Rect {
-            width: 640.0,
             height: 360.0,
             ..screen
         },
-        "the top left quarter is highlighted first"
+        "the top row is highlighted first"
     );
     // A pointer moving the panel out of its way does not move the radar.
     workflow.set_pointer(Some((10.0, 10.0)));
 
-    // The bottom right quarter, around (960, 540).
-    for _ in 0..3 {
-        assert_eq!(workflow.handle(Action::Next), None);
-    }
+    // The bottom row, then its right quarter, around (960, 540).
+    assert_eq!(workflow.handle(Action::Next), None);
+    assert_eq!(workflow.handle(Action::Select), None);
+    assert_eq!(
+        radar_highlight(&workflow.frame()),
+        Rect {
+            x: 0.0,
+            y: 360.0,
+            width: 640.0,
+            height: 360.0,
+        },
+        "the row's left quarter is highlighted first"
+    );
+    assert_eq!(workflow.handle(Action::Next), None);
     // The pointer goes to its centre and stays there while the beam turns.
     assert_eq!(
         workflow.handle(Action::Select),
@@ -964,6 +973,11 @@ fn radar_sweeps_from_the_chosen_area_and_returns_to_the_mouse_panel() {
     assert!(!workflow.steps_back(Action::OpenMouse));
     workflow.handle(Action::Next);
     workflow.handle(Action::Select);
+    assert!(
+        !workflow.steps_back(Action::OpenMouse),
+        "a row is still an area"
+    );
+    workflow.handle(Action::Select);
     workflow.handle(Action::Select);
     assert_eq!(
         workflow.frame().label.unwrap().text,
@@ -977,13 +991,13 @@ fn radar_sweeps_from_the_chosen_area_and_returns_to_the_mouse_panel() {
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::MouseRadar));
     let frame = workflow.frame();
     assert_eq!(frame.label.as_ref().unwrap().text, "Radar · Select an area");
-    // On the display the pointer moved to, from the top left quarter again.
+    // On the display the pointer moved to, from the top row again.
     assert_eq!(
         {
             let highlight = radar_highlight(&frame);
-            (highlight.x, highlight.width)
+            (highlight.x, highlight.width, highlight.height)
         },
-        (1280.0, 640.0),
+        (1280.0, 1280.0, 360.0),
         "areas are highlighted from the start"
     );
     assert_eq!(workflow.handle(Action::OpenMouse), None);
@@ -1015,10 +1029,10 @@ fn radar_divides_a_scaled_display_left_of_the_main_one() {
     assert_eq!(
         radar_highlight(&frame),
         Rect {
-            width: 1280.0,
             height: 720.0,
             ..left
-        }
+        },
+        "the top row"
     );
     let cells = frame.sketch.as_ref().unwrap().cells();
     assert!(!cells.is_empty());
@@ -1028,7 +1042,7 @@ fn radar_divides_a_scaled_display_left_of_the_main_one() {
 
     // The bottom left quarter is -2561..-1282 by 419..1139, around (-1921, 779.5).
     workflow.handle(Action::Next);
-    workflow.handle(Action::Next);
+    workflow.handle(Action::Select);
     workflow.handle(Action::Select);
     // Due left, in steps of 20 logical pixels (30 units). The quarter's
     // edge is 640 units away, so the 22nd step wraps back to the centre.
@@ -1063,6 +1077,8 @@ fn stepping_back_from_a_paused_direction_resumes_picking_an_area() {
     s.technique.handle(Action::OpenMouse);
     s.technique.set_pointer(Some((640.0, 360.0)));
     s.technique.mouse_key(Key::Radar);
+    // The top row, then its left quarter.
+    s.action(Action::Select);
     s.action(Action::Select);
     s.action(Action::Pause);
     assert!(s.paused());
@@ -1070,15 +1086,19 @@ fn stepping_back_from_a_paused_direction_resumes_picking_an_area() {
     assert!(!s.paused());
     assert!(s.active());
     let first = radar_highlight(&s.frame());
-    assert_eq!(first.x, 0.0, "the top left quarter is highlighted");
+    assert_eq!(
+        (first.y, first.width),
+        (0.0, 1280.0),
+        "the top row is highlighted"
+    );
     for _ in 0..10 {
         s.tick(100, false);
     }
     let next = radar_highlight(&s.frame());
     assert_eq!(
-        (next.x, next.y),
-        (640.0, 0.0),
-        "the highlight moves on to the top right quarter"
+        (next.y, next.width),
+        (360.0, 1280.0),
+        "the highlight moves on to the bottom row"
     );
 }
 
@@ -1099,6 +1119,8 @@ fn radar_returns_to_the_panel_after_unattended_passes() {
     s.technique.handle(Action::OpenMouse);
     s.technique.set_pointer(Some((640.0, 360.0)));
     s.technique.mouse_key(Key::Radar);
+    // The top row, then its left quarter.
+    s.action(Action::Select);
     s.action(Action::Select);
     // An unattended direction goes back to choosing an area, and that back to the panel.
     let mut phases = vec![];
