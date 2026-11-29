@@ -10,10 +10,10 @@
     "screenshots": "node scripts/capture-screenshots.mjs"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.0",
+    "@astrojs/starlight": "^0.43.2",
     "astro": "^7.4.13"
   },
   "devDependencies": {
-    "puppeteer-core": "^25.17.0"
+    "puppeteer-core": "^25.19.0"
   }
 }
