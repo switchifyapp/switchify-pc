@@ -11,7 +11,8 @@ pub(crate) trait Session {
 }
 
 /// A session given as two closures, for a platform whose repeats and
-/// input do not share state.
+/// input do not share state, such as Windows.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct With<R, I>(pub R, pub I);
 
 impl<R: FnMut(), I: FnMut()> Session for With<R, I> {
