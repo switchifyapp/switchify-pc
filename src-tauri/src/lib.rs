@@ -1869,9 +1869,12 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .show_menu_on_left_click(show_tray_menu_on_left_click())
-        .tooltip("Switchify PC")
-        .icon(icon.image())
-        .icon_as_template(icon.is_template());
+        .tooltip("Switchify PC");
+    let builder = if icon.is_template() {
+        builder.icon_templated(icon.image())
+    } else {
+        builder.icon(icon.image())
+    };
     let builder = builder.on_menu_event(|app, event| match event.id.as_ref() {
         "show" => {
             show_main_window(app, None);
