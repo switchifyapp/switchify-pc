@@ -22,7 +22,7 @@ The frozen C# application is not maintained in this repository. Do not reintrodu
 
 ## Validation
 
-Use Node.js 24 and Rust 1.97.1. Run checks from the repository root:
+Use Node.js 24 and Rust 1.100.1. Run checks from the repository root:
 
 ```bash
 npm run prediction-model

@@ -2,7 +2,7 @@
 name = "switchify-updater-signature-verifier"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.97.1"
+rust-version = "1.100.1"
 publish = false
 
 [dependencies]

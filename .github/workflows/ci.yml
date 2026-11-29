@@ -22,7 +22,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: 1.97.1
+          toolchain: 1.100.1
       - run: npm ci
       - name: Audit npm dependencies
         # Exceptions are documented in docs/dependency-audit.md.
@@ -53,7 +53,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: 1.97.1
+          toolchain: 1.100.1
       - run: npm ci
       - name: Validate release updater configuration
         shell: bash
@@ -164,7 +164,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: needs.changes.outputs.app == 'true'
         with:
-          toolchain: 1.97.1
+          toolchain: 1.100.1
           components: rustfmt, clippy
       - run: npm ci
         if: needs.changes.outputs.app == 'true'

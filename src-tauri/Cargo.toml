@@ -4,7 +4,7 @@ version = "1.18.0"
 description = "Switchify desktop companion for mobile control"
 authors = ["Enabo Apps"]
 edition = "2021"
-rust-version = "1.97.1"
+rust-version = "1.100.1"
 
 [lib]
 name = "switchify_pc_lib"
