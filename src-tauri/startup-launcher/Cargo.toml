@@ -2,7 +2,7 @@
 name = "switchify-pc-startup"
 version = "1.18.0"
 edition = "2021"
-rust-version = "1.97.1"
+rust-version = "1.100.1"
 publish = false
 
 [build-dependencies]

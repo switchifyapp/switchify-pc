@@ -650,7 +650,12 @@ fn present_pixmap_with_text(
         // behind the panel: white text happened to stay white, but dark text
         // on a light panel would vanish over a light window. Text only lands
         // on opaque key faces, so the source alpha is the right alpha.
-        for (pixel, source) in output.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+        for (pixel, source) in output
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(rgba.as_chunks::<4>().0)
+        {
             pixel[3] = source[3];
         }
 
@@ -712,7 +717,12 @@ fn copy_rgba_to_bgra(source: &[u8], target: &mut [u8]) -> Result<(), String> {
     if source.len() != target.len() || !source.len().is_multiple_of(4) {
         return Err("the modifier overlay pixel buffer has an invalid length".into());
     }
-    for (source, target) in source.chunks_exact(4).zip(target.chunks_exact_mut(4)) {
+    for (source, target) in source
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(target.as_chunks_mut::<4>().0)
+    {
         target.copy_from_slice(&[source[2], source[1], source[0], source[3]]);
     }
     Ok(())

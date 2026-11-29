@@ -4,7 +4,7 @@ version = "1.18.0"
 description = "Switchify desktop companion for mobile control"
 authors = ["Enabo Apps"]
 edition = "2021"
-rust-version = "1.97.1"
+rust-version = "1.100.1"
 
 [lib]
 name = "switchify_pc_lib"
@@ -28,7 +28,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-tauri = { version = "2.11.5", features = ["tray-icon", "image-png", "macos-private-api"] }
+tauri = { version = "2.13.0", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-single-instance = "2.4.3"

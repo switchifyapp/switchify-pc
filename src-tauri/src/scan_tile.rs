@@ -464,7 +464,7 @@ mod tests {
             // The outline is a faint border tint, never the solid border.
             assert!(edge.iter().all(|&p| p != palette.border), "{appearance:?}");
             // Every pixel stays opaque so the layered window composites cleanly.
-            assert!(image.data().chunks_exact(4).all(|p| p[3] == 255));
+            assert!(image.data().as_chunks::<4>().0.iter().all(|p| p[3] == 255));
             // A placeholder is never highlighted, whatever the frame says.
             assert_eq!(
                 bitmap(&tile(appearance, true)).unwrap().data(),

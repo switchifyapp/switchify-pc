@@ -224,7 +224,7 @@ pub(crate) fn present_solid(
     let pixel_count = (width.max(1) as usize) * (height.max(1) as usize);
     let mut rgba = vec![0_u8; pixel_count * 4];
     let premultiply = |channel: u8| ((u16::from(channel) * u16::from(alpha)) / 255) as u8;
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.copy_from_slice(&[
             premultiply(color[0]),
             premultiply(color[1]),
@@ -331,7 +331,12 @@ fn copy_premultiplied_rgba_to_bgra(source: &[u8], target: &mut [u8]) -> Result<(
     if source.len() != target.len() || !source.len().is_multiple_of(4) {
         return Err("the overlay pixel buffer has an invalid length".into());
     }
-    for (source, target) in source.chunks_exact(4).zip(target.chunks_exact_mut(4)) {
+    for (source, target) in source
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(target.as_chunks_mut::<4>().0)
+    {
         target.copy_from_slice(&[source[2], source[1], source[0], source[3]]);
     }
     Ok(())

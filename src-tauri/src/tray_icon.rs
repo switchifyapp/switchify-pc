@@ -328,7 +328,11 @@ mod tests {
     #[test]
     fn every_pixel_carries_the_one_colour() {
         let rgba = render(24, [12, 34, 56]);
-        assert!(rgba.chunks_exact(4).all(|pixel| pixel[..3] == [12, 34, 56]));
+        assert!(rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[..3] == [12, 34, 56]));
     }
 
     #[test]
