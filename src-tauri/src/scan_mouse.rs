@@ -48,6 +48,8 @@ pub struct MousePanel {
     pub blocks: bool,
     pub error: bool,
     notice: Option<&'static str>,
+    /// The key chosen last: the one a repeating move or scroll started from.
+    chosen: Option<Key>,
     positioning: bool,
     displays: usize,
     /// The user's tiles, shown on the Movement page: rows above its bottom
@@ -79,6 +81,7 @@ impl MousePanel {
             blocks: false,
             error: false,
             notice: None,
+            chosen: None,
             positioning: false,
             displays,
             extras: PanelExtras::default(),
@@ -177,19 +180,31 @@ impl MousePanel {
     }
     /// A key as the panel draws it.
     fn tile(&self, key: Key) -> PanelKey {
+        self.tile_repeating(key, None)
+    }
+    /// A key as the panel draws it while `repeating` moves or scrolls: that
+    /// key is marked active and says what it is doing.
+    fn tile_repeating(&self, key: Key, repeating: Option<Key>) -> PanelKey {
+        let moving = repeating == Some(key);
+        let text = match key {
+            Key::Move(..) if moving => format!("{}\nMoving", self.label(key)),
+            Key::Scroll(..) if moving => format!("{}\nScrolling", self.label(key)),
+            _ => self.label(key),
+        };
         PanelKey {
-            text: self.label(key),
+            text,
             weight: match key {
                 Key::Extra(row, column) => self.extra_weight(row, column),
                 Key::Column(column, _) => self.column_width(column),
                 _ => 1.0,
             },
             role: self.role(key),
-            active: match key {
-                Key::Drag => self.dragging,
-                Key::Position(dock) => dock == self.dock,
-                _ => false,
-            },
+            active: moving
+                || match key {
+                    Key::Drag => self.dragging,
+                    Key::Position(dock) => dock == self.dock,
+                    _ => false,
+                },
             blank: false,
             hidden: false,
         }
@@ -253,6 +268,7 @@ impl MousePanel {
     }
     pub fn choose(&mut self, key: Key) {
         self.notice = None;
+        self.chosen = Some(key);
         match key {
             Key::More | Key::Movement => {
                 self.more = key == Key::More;
@@ -422,9 +438,9 @@ impl MousePanel {
             _ => TileRole::Utility,
         }
     }
-    /// Draws the panel. A `repeating` action highlights nothing. Only a
-    /// failure is written out: waiting, pausing, going back and a repeating
-    /// move show through the highlight alone.
+    /// Draws the panel. A `repeating` move or scroll hides the scan highlight
+    /// and marks the key it started from. Only a failure is written out:
+    /// waiting, pausing and going back show through the highlight alone.
     pub fn frame(&self, screen: Rect, units: f64, color: ScannerColor, repeating: bool) -> Frame {
         let escaping = self.scan.nav.escaping();
         let highlight_row = self.scan.row_scan() || self.scan.group_scan() || escaping;
@@ -434,6 +450,9 @@ impl MousePanel {
             self.notice.map(str::to_owned)
         };
         let scanning = !repeating && !self.scan.suspended;
+        let repeating = self
+            .chosen
+            .filter(|key| repeating && matches!(key, Key::Move(..) | Key::Scroll(..)));
         Panel {
             key_width: 128.0,
             size: self.scan.options.panel_size,
@@ -443,7 +462,7 @@ impl MousePanel {
                 .map(|row| {
                     let mut keys: Vec<PanelKey> = Vec::new();
                     for &key in row.iter().filter(|key| !matches!(key, Key::Column(..))) {
-                        keys.push(self.tile(key));
+                        keys.push(self.tile_repeating(key, repeating));
                         // Keep → under its diagonal arrow, with Radar between.
                         if key == Key::Move(1, 0) {
                             keys.push(PanelKey::blank());
