@@ -400,17 +400,8 @@ pub fn reject_pairing(
 }
 
 pub fn disconnect_all(app: &AppHandle, shared: &SharedModel) -> Result<(), String> {
-    crate::scanning_runtime::cancel(app);
-    app.state::<DwellController>().cancel(app);
     with_runtime(|runtime| {
-        runtime.stop_all_repeats();
-        let release = if let Some(input) = runtime.input.as_mut() {
-            let release = input.release_all();
-            input.end_control_session();
-            release
-        } else {
-            Ok(())
-        };
+        let release = runtime.end_control_session();
         runtime.subscribers.clear();
         runtime.pairing_centrals.clear();
         runtime.outbound.clear();
@@ -964,16 +955,8 @@ impl MacRuntime {
                 cancelled
             };
             if self.subscribers.is_empty() {
-                self.app.state::<DwellController>().cancel(&self.app);
-                self.stop_all_repeats();
+                let _ = self.end_control_session();
                 self.outbound.clear();
-                if let Some(input) = self.input.as_mut() {
-                    let _ = input.release_all();
-                    input.end_control_session();
-                }
-                crate::scanning_runtime::cancel(&self.app);
-                self.app.state::<CursorOverlay>().end_session();
-                self.app.state::<ModifierOverlay>().end_session();
                 self.set_bluetooth(BluetoothState::Advertising);
             }
             if cancelled > 0 {
@@ -1895,8 +1878,7 @@ impl MacRuntime {
     }
 
     fn reset_gatt(&mut self) {
-        self.app.state::<DwellController>().cancel(&self.app);
-        self.stop_all_repeats();
+        let _ = self.end_control_session();
         self.manager.stop_advertising();
         self.manager.remove_all_services();
         self.service = None;
@@ -1914,13 +1896,18 @@ impl MacRuntime {
             model.engine.reset_transport_session();
             model.state.pending_pairings.clear();
         }
-        if let Some(input) = self.input.as_mut() {
-            let _ = input.release_all();
-            input.end_control_session();
-        }
-        crate::scanning_runtime::cancel(&self.app);
-        self.app.state::<CursorOverlay>().end_session();
-        self.app.state::<ModifierOverlay>().end_session();
+    }
+
+    /// Ends the phone's control session in the shared order, keeping the
+    /// transport. Returns whether held input was released.
+    fn end_control_session(&mut self) -> Result<(), String> {
+        let app = self.app.clone();
+        let mut session = MacSession {
+            runtime: self,
+            release: Ok(()),
+        };
+        crate::control_session::end(&app, &mut session);
+        session.release
     }
 }
 
@@ -2107,13 +2094,27 @@ impl Drop for MacRuntime {
                 unsafe { center.removeObserver(observer) };
             }
         }
-        self.app.state::<DwellController>().cancel(&self.app);
-        if let Some(input) = self.input.as_mut() {
-            let _ = input.release_all();
-            input.end_control_session();
-        }
+        let _ = self.end_control_session();
         self.manager.stop_advertising();
         self.manager.remove_all_services();
+    }
+}
+
+/// The Mac's repeats and input share the runtime, so both steps borrow it.
+struct MacSession<'a> {
+    runtime: &'a mut MacRuntime,
+    release: Result<(), String>,
+}
+
+impl crate::control_session::Session for MacSession<'_> {
+    fn stop_repeats(&mut self) {
+        self.runtime.stop_all_repeats();
+    }
+    fn release_input(&mut self) {
+        if let Some(input) = self.runtime.input.as_mut() {
+            self.release = input.release_all();
+            input.end_control_session();
+        }
     }
 }
 

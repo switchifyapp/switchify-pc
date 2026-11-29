@@ -1126,14 +1126,7 @@ async fn start_gatt(
                 },
             );
             if !connected {
-                subscribe_app
-                    .state::<DwellController>()
-                    .cancel(&subscribe_app);
-                stop_all_repeats(&subscribe_app);
-                release_input_session();
-                crate::scanning_runtime::cancel(&subscribe_app);
-                subscribe_app.state::<CursorOverlay>().end_session();
-                subscribe_app.state::<ModifierOverlay>().end_session();
+                let _ = end_control_session(&subscribe_app);
             }
             emit_state(&subscribe_app, &subscribe_shared);
             Ok(())
@@ -2436,9 +2429,7 @@ fn expire_pairing(app: &AppHandle, shared: &SharedModel, request_id: &str) -> Re
 }
 
 pub fn disconnect_all(app: &AppHandle, shared: &SharedModel) -> Result<(), String> {
-    crate::scanning_runtime::cancel(app);
-    app.state::<DwellController>().cancel(app);
-    stop_all_repeats(app);
+    let release = end_control_session(app);
     let notifications = runtime()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2447,17 +2438,6 @@ pub fn disconnect_all(app: &AppHandle, shared: &SharedModel) -> Result<(), Strin
     if let Some(notifications) = notifications {
         notifications.disconnect();
     }
-    let release = if let Some(runtime) = runtime()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_mut()
-    {
-        let release = runtime.input.release_all();
-        runtime.input.end_control_session();
-        release
-    } else {
-        Ok(())
-    };
     pairing_centrals()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2475,12 +2455,11 @@ pub fn disconnect_all(app: &AppHandle, shared: &SharedModel) -> Result<(), Strin
 }
 
 fn reset_transport(app: &AppHandle, shared: &SharedModel, bluetooth: BluetoothState) {
-    crate::scanning_runtime::cancel(app);
-    app.state::<DwellController>().cancel(app);
-    stop_all_repeats(app);
-    take_runtime();
-    app.state::<CursorOverlay>().end_session();
-    app.state::<ModifierOverlay>().end_session();
+    // Dropping the runtime releases input as it stops the transport.
+    crate::control_session::end(
+        app,
+        &mut crate::control_session::With(|| stop_all_repeats(app), take_runtime),
+    );
     pairing_centrals()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2510,15 +2489,32 @@ pub fn shutdown(app: &AppHandle, shared: &SharedModel) {
     reset_transport(app, shared, BluetoothState::Initializing);
 }
 
-fn release_input_session() {
+fn release_input_session() -> Result<(), String> {
     if let Some(runtime) = runtime()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_mut()
     {
-        let _ = runtime.input.release_all();
+        let release = runtime.input.release_all();
         runtime.input.end_control_session();
+        release
+    } else {
+        Ok(())
     }
+}
+
+/// Ends the phone's control session in the shared order, keeping the
+/// transport. Returns whether held input was released.
+fn end_control_session(app: &AppHandle) -> Result<(), String> {
+    let mut release = Ok(());
+    crate::control_session::end(
+        app,
+        &mut crate::control_session::With(
+            || stop_all_repeats(app),
+            || release = release_input_session(),
+        ),
+    );
+    release
 }
 
 #[cfg(test)]
