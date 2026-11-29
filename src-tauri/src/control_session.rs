@@ -116,14 +116,15 @@ mod tests {
     }
 
     #[test]
-    fn closures_stop_repeats_before_releasing_input() {
+    fn the_first_closure_stops_repeats_and_the_second_releases_input() {
         let calls = std::cell::RefCell::new(Vec::new());
         let mut session = With(
             || calls.borrow_mut().push("repeats"),
             || calls.borrow_mut().push("input"),
         );
-        session.stop_repeats();
         session.release_input();
-        assert_eq!(*calls.borrow(), ["repeats", "input"]);
+        assert_eq!(*calls.borrow(), ["input"]);
+        session.stop_repeats();
+        assert_eq!(*calls.borrow(), ["input", "repeats"]);
     }
 }
