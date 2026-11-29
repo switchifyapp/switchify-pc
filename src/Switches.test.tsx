@@ -775,7 +775,7 @@ it("groups the switch actions under headings with every action listed once", asy
     ["Scanning", ["Select", "Next", "Previous", "Reverse direction", "Pause / resume", "Stop scanning", "Auto select on / off"]],
     ["Mouse", ["Left click at the pointer", "Move in blocks on / off"]],
     ["Open a panel", ["Keyboard", "Point", "Mouse"]],
-    ["Open a menu", ["Home", "More clicks", "Editing", "Apps and windows", "Browser", "Tabs", "Zoom", "Media", "Displays", "Scanning settings"]],
+    ["Open a menu", ["Home", "More clicks", "Editing", "Apps and windows", "Move window", "Browser", "Tabs", "Zoom", "Media", "Displays", "Scanning settings"]],
     ["My panels", expect.arrayContaining(["Greetings"])],
   ]);
   const builtIn = Array.from(press.querySelectorAll("option")).map((o) => o.value).filter((v) => !v.startsWith("{"));

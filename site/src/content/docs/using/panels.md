@@ -57,7 +57,7 @@ Your panels are saved on this computer. If you sign in to your account, they go 
 
 ## Rearrange the built-in menus
 
-Home and the menus it opens, More clicks, and Tabs inside Browser can all be rearranged. Choose a menu's row to open it in the same editor and move, add or remove its tiles, change their labels and colours, or give a tile a different action. The menu keeps its name. As shipped, Home's tiles share the colour of the panel they open (see [Colours](/using/home-menu/#colours)); you can change or clear them like any tile's colour. Choose **Save changes** and the next scan uses your arrangement, colours included, even if you later turn off **Colour the built-in panels**; the row then says **Rearranged**.
+Home and the menus it opens, More clicks, Tabs inside Browser and Move window inside Apps and windows can all be rearranged. Choose a menu's row to open it in the same editor and move, add or remove its tiles, change their labels and colours, or give a tile a different action. The menu keeps its name. As shipped, Home's tiles share the colour of the panel they open (see [Colours](/using/home-menu/#colours)); you can change or clear them like any tile's colour. Choose **Save changes** and the next scan uses your arrangement, colours included, even if you later turn off **Colour the built-in panels**; the row then says **Rearranged**.
 
 Three rules keep a menu usable: it must keep a tile that goes **Back** or closes it; Home must keep a tile that closes it, which ends scanning; and Home must keep **Scanning**, which holds Pause and Open Switchify. The editor says so and keeps Save off until the rule is met.
 

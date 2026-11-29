@@ -36,7 +36,7 @@ The halves and corners fill that part of the screen. **Centre** keeps the window
 
 The window stays clear of the taskbar on Windows and of the menu bar and Dock on a Mac. A maximised window is restored first. The menu stays open after each move, so you can try another place; choose **Close menu** when you are done.
 
-Some windows can't be moved. On a Mac, take a window out of full screen first. On Windows, Switchify PC can't move a window that is running as administrator. When a window can't be moved, a short message appears beside the menu.
+Some windows can't be moved. On a Mac, take a window out of full screen first. On Windows, Switchify PC can't move a window that is running as administrator. A window whose app isn't responding is left alone. When a window can't be moved, or there is only one display, a short message appears beside the menu; press Select and Move window carries on, so you can try another place.
 
 ## Shut down or restart
 

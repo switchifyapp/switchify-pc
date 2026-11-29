@@ -386,6 +386,34 @@ mod tests {
     }
 
     #[test]
+    fn an_apps_and_windows_rearranged_before_power_keeps_its_power_tiles() {
+        // Saved by 1.18, when Shut down and Restart sat in Apps and windows.
+        let saved: CustomPanel = serde_json::from_value(serde_json::json!({
+            "id": "builtin-windows", "version": 3, "name": "Apps and windows", "description": "",
+            "rows": [
+                [{ "label": "Close window", "action": { "type": "command", "command": "closeWindow" }, "span": 1 },
+                 { "label": "Shut down", "action": { "type": "openPanel", "panel": { "menu": "shutDown" } }, "span": 1 },
+                 { "label": "Restart", "action": { "type": "openPanel", "panel": { "menu": "restart" } }, "span": 1 }],
+                [{ "label": "Back", "action": { "type": "back" }, "span": 1 },
+                 { "label": "Close menu", "action": { "type": "close" }, "span": 1 }]
+            ]
+        }))
+        .unwrap();
+        let mut overrides = BTreeMap::new();
+        overrides.insert(key(Kind::Windows), saved.clone());
+        assert_eq!(validate_overrides(&overrides), Ok(()));
+        let windows = document(Kind::Windows, &by_kind(&overrides), true);
+        assert_eq!(windows.rows, saved.rows);
+        for kind in [Kind::ShutDown, Kind::Restart] {
+            assert!(opens(&windows, kind), "{kind:?}");
+        }
+        // Untouched, it opens Move window and Power instead.
+        let shipped = default_document(Kind::Windows);
+        assert!(opens(&shipped, Kind::MoveWindow) && opens(&shipped, Kind::Power));
+        assert!(!opens(&shipped, Kind::ShutDown));
+    }
+
+    #[test]
     fn home_tiles_wear_the_colour_of_the_panel_they_open() {
         let home = default_document(Kind::Home);
         let color = |label: &str| {

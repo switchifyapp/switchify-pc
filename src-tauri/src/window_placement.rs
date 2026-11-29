@@ -121,8 +121,16 @@ pub fn display_of(window: Frame, displays: &[Frame]) -> Option<usize> {
 }
 
 /// Where the window should go, given its frame and every display's work area.
+/// Next display goes left to right, then top to bottom, the order the
+/// Displays menu uses, whatever order the system lists them in.
 pub fn target(placement: Placement, window: Frame, displays: &[Frame]) -> Result<Frame, String> {
-    let current = display_of(window, displays).ok_or("No display was found.")?;
+    let mut displays = displays.to_vec();
+    displays.sort_by(|a, b| {
+        (a.x, a.y, a.width, a.height)
+            .partial_cmp(&(b.x, b.y, b.width, b.height))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let current = display_of(window, &displays).ok_or("No display was found.")?;
     let work = displays[current];
     if placement != Placement::NextDisplay {
         return Ok(snapped(placement, work, window));
@@ -231,6 +239,24 @@ mod platform {
         ) && style & WS_CHILD == 0
     }
 
+    /// Sets the window so its drawn part fills `goal`, growing it by the
+    /// invisible border measured now.
+    fn apply(window: HWND, goal: Frame) -> Result<(), String> {
+        let (outer, visible) = bounds(window)?;
+        let x = goal.x as i32 - (visible.left - outer.left);
+        let y = goal.y as i32 - (visible.top - outer.top);
+        let width = goal.width as i32 + (visible.left - outer.left) + (outer.right - visible.right);
+        let height =
+            goal.height as i32 + (visible.top - outer.top) + (outer.bottom - visible.bottom);
+        let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+        if unsafe { SetWindowPos(window, std::ptr::null_mut(), x, y, width, height, flags) } == 0 {
+            // Windows refuses a window that runs as administrator when
+            // Switchify PC does not.
+            return Err(UNMOVABLE.into());
+        }
+        Ok(())
+    }
+
     pub fn place(placement: Placement) -> Result<(), String> {
         let window = unsafe { GetForegroundWindow() };
         if window.is_null() {
@@ -242,32 +268,37 @@ mod platform {
         if unsafe { IsIconic(window) } != 0 {
             return Err("The window in front is minimised.".into());
         }
+        // Moving a window waits for its app, and this runs on the thread that
+        // scans, so a hung app would stop scanning too.
+        if unsafe { IsHungAppWindow(window) } != 0 {
+            return Err("The window in front isn't responding.".into());
+        }
+        let works = work_areas();
+        // Checked before anything changes, so a refusal leaves the window as it was.
+        let (_, visible) = bounds(window)?;
+        target(placement, frame(visible), &works)?;
         // A maximised window ignores a new size until it is restored.
-        if unsafe { IsZoomed(window) } != 0 {
+        let zoomed = unsafe { IsZoomed(window) } != 0;
+        if zoomed {
             unsafe { ShowWindow(window, SW_RESTORE) };
         }
-        let (outer, visible) = bounds(window)?;
-        let goal = target(placement, frame(visible), &work_areas())?;
-        // Grow the drawn goal by the invisible border so what shows lines up.
-        let x = goal.x as i32 - (visible.left - outer.left);
-        let y = goal.y as i32 - (visible.top - outer.top);
-        let width = goal.width as i32 + (visible.left - outer.left) + (outer.right - visible.right);
-        let height =
-            goal.height as i32 + (visible.top - outer.top) + (outer.bottom - visible.bottom);
-        let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
-        let set =
-            || unsafe { SetWindowPos(window, std::ptr::null_mut(), x, y, width, height, flags) };
-        if set() == 0 {
-            // Windows refuses a window that runs as administrator when
-            // Switchify PC does not.
-            return Err(UNMOVABLE.into());
+        let result = bounds(window)
+            .and_then(|(_, visible)| target(placement, frame(visible), &works))
+            .and_then(|goal| {
+                apply(window, goal)?;
+                // A window that crosses to a display with another scale resizes
+                // itself on arrival, and its invisible border changes with the
+                // scale; setting the frame again, measured afresh, keeps the
+                // one chosen.
+                if placement == Placement::NextDisplay {
+                    apply(window, goal)?;
+                }
+                Ok(())
+            });
+        if result.is_err() && zoomed {
+            unsafe { ShowWindow(window, SW_MAXIMIZE) };
         }
-        // A window that crosses to a display with another scale resizes
-        // itself on arrival; setting the frame again keeps the one chosen.
-        if placement == Placement::NextDisplay {
-            set();
-        }
-        Ok(())
+        result
     }
 }
 
@@ -298,6 +329,7 @@ mod platform {
             attribute: CFStringRef,
             value: CFTypeRef,
         ) -> i32;
+        fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
         fn AXValueCreate(kind: u32, value: *const std::ffi::c_void) -> CFTypeRef;
         fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut std::ffi::c_void) -> u8;
     }
@@ -377,6 +409,9 @@ mod platform {
             return Err("No window is in front.".into());
         }
         let application = unsafe { CFType::wrap_under_create_rule(application) };
+        // This runs on the thread that scans: a hung app gives up after a
+        // second instead of the system's six.
+        unsafe { AXUIElementSetMessagingTimeout(application.as_CFTypeRef(), 1.0) };
         let window = attribute(&application, "AXFocusedWindow")
             .or_else(|| attribute(&application, "AXMainWindow"))
             .ok_or("No window is in front.")?;
@@ -524,6 +559,27 @@ mod tests {
         assert_eq!(
             target(Placement::NextDisplay, back, &displays),
             Ok(frame(1000.0, 500.0, 1000.0, 500.0))
+        );
+    }
+
+    #[test]
+    fn next_display_goes_left_to_right_whatever_order_the_system_lists() {
+        let left = frame(-1000.0, 0.0, 1000.0, 1000.0);
+        let middle = frame(0.0, 0.0, 1000.0, 1000.0);
+        let right = frame(1000.0, 0.0, 1000.0, 1000.0);
+        let listed = [right, left, middle];
+        let on = |display: Frame| frame(display.x + 100.0, 100.0, 400.0, 400.0);
+        assert_eq!(
+            target(Placement::NextDisplay, on(left), &listed),
+            Ok(on(middle))
+        );
+        assert_eq!(
+            target(Placement::NextDisplay, on(middle), &listed),
+            Ok(on(right))
+        );
+        assert_eq!(
+            target(Placement::NextDisplay, on(right), &listed),
+            Ok(on(left))
         );
     }
 
