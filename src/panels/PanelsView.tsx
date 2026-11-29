@@ -49,7 +49,7 @@ function extrasPanel(view: PanelExtrasView): CustomPanel {
  */
 const HOME_MENUS = ["windows", "editing", "browser", "media", "zoom", "displays", "scanning"];
 const POINT_MENUS = ["mouse"];
-const INSIDE: Record<string, string> = { tabs: "browser" };
+const INSIDE: Record<string, string> = { tabs: "browser", moveWindow: "windows" };
 const ALSO: Record<string, string> = { mouse: "also on the mouse panel" };
 
 /** A menu as shipped without the colours Home's tiles wear, as it scans with built-in colours off. */

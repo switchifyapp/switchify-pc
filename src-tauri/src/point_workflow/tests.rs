@@ -1119,20 +1119,52 @@ fn radar_returns_to_the_panel_after_unattended_passes() {
 }
 
 #[test]
-fn power_actions_confirm_on_their_own_page_then_return_to_home_or_mouse() {
+fn a_window_that_cannot_move_keeps_move_window_open_to_try_again() {
     use crate::scan_menu::Command;
-    // From Home: Apps and windows, then Shut down opens its page; Back returns.
     let mut s = home_session();
     s.action(Action::Select);
     assert_eq!(choose_in(&mut s, 1, 0), None);
     assert_eq!(s.technique.menu.kind, Kind::Windows);
-    assert_eq!(choose_in(&mut s, 2, 1), None);
+    assert_eq!(choose_in(&mut s, 2, 0), None);
+    assert_eq!(s.technique.menu.kind, Kind::MoveWindow);
+    assert_eq!(
+        choose_in(&mut s, 0, 0),
+        Some(Request::Command {
+            command: Command::SnapTopLeft,
+            point: (0, 0),
+        })
+    );
+    assert_eq!(s.technique.menu.kind, Kind::MoveWindow);
+    s.technique
+        .execution_failed("There is only one display.".into());
+    assert_eq!(s.technique.menu.kind, Kind::MoveWindow);
+    let label = s.technique.frame().label.expect("the failure is shown");
+    assert!(label.text.starts_with("There is only one display."));
+    // Select dismisses the message and the page scans again, with Apps and
+    // windows still behind Back.
+    assert_eq!(s.action(Action::Select), None);
+    assert!(s.technique.frame().label.is_none());
+    assert_eq!(s.technique.menu.kind, Kind::MoveWindow);
+    assert!(s.active());
+    assert!(!s.technique.parent_menu.is_empty());
+}
+#[test]
+fn power_actions_confirm_on_their_own_page_then_return_to_home_or_mouse() {
+    use crate::scan_menu::Command;
+    // From Home: Apps and windows, then Power, then Shut down opens its
+    // page; Back returns to Power.
+    let mut s = home_session();
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 1, 0), None);
+    assert_eq!(s.technique.menu.kind, Kind::Windows);
+    assert_eq!(choose_in(&mut s, 2, 2), None);
+    assert_eq!(s.technique.menu.kind, Kind::Power);
+    assert_eq!(choose_in(&mut s, 0, 0), None);
     assert_eq!(s.technique.menu.kind, Kind::ShutDown);
     assert_eq!(choose_in(&mut s, 0, 0), None);
-    assert_eq!(s.technique.menu.kind, Kind::Windows);
-    // Back scans Apps and windows from the top again, like any freshly
-    // opened menu, so Restart is reached by the same moves as before.
-    assert_eq!(choose_in(&mut s, 2, 2), None);
+    assert_eq!(s.technique.menu.kind, Kind::Power);
+    // Back scans Power from the top again, like any freshly opened menu.
+    assert_eq!(choose_in(&mut s, 0, 1), None);
     assert_eq!(s.technique.menu.kind, Kind::Restart);
     assert_eq!(
         choose_in(&mut s, 0, 1),
@@ -3844,8 +3876,9 @@ fn closing_every_page_clears_nested_workflow_and_waits_for_a_new_select() {
                 .iter()
                 .filter(|tile| tile.rect.x == first.rect.x)
                 .count();
-            // The power confirmation pages keep Close menu in the third column.
-            let close = if matches!(kind, Kind::ShutDown | Kind::Restart) {
+            // The power confirmation pages and Move window keep Close menu in
+            // the third column.
+            let close = if matches!(kind, Kind::ShutDown | Kind::Restart | Kind::MoveWindow) {
                 2
             } else {
                 1

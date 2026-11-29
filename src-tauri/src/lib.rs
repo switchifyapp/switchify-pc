@@ -71,6 +71,7 @@ mod text_size;
 mod timing;
 mod tray_icon;
 mod updater;
+mod window_placement;
 #[cfg(target_os = "windows")]
 mod windows_installer_launch;
 #[cfg(target_os = "windows")]

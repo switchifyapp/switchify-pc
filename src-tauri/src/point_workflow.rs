@@ -1782,6 +1782,14 @@ impl Technique for Workflow {
             let _ = message;
             return;
         }
+        // Move window stays open after each move, so a window that can't be
+        // moved leaves the user there, Back included, to try another place.
+        if self.menu.kind == Kind::MoveWindow && self.stage == Stage::Menu {
+            self.pending = None;
+            self.menu.suspend();
+            self.error = Some(message);
+            return;
+        }
         // A failure in Home, or in a keyboard opened from it, returns to Home.
         let home = self.home_open() || self.return_to_home || self.leaving_home;
         self.return_to_home = false;

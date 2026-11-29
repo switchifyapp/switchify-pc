@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 22;
+pub const SCHEMA_VERSION: u32 = 23;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -260,7 +260,8 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             18 => upgrade_v18(value)?,
             19 => upgrade_v19(value)?,
             20 => upgrade_v20(value)?,
-            _ => upgrade_v21(value)?,
+            21 => upgrade_v21(value)?,
+            _ => upgrade_v22(value)?,
         };
     }
     let document: Document = serde_json::from_value(value.clone())
@@ -675,6 +676,18 @@ fn upgrade_v21(mut value: Value) -> Result<Value, ParseError> {
         .filter(|preferences| !preferences.contains_key("panelColors"))
         .ok_or_else(|| ParseError::Invalid("it does not match version 21 settings".into()))?
         .insert("panelColors".into(), Value::Bool(true));
+    value["schemaVersion"] = Value::from(22);
+    Ok(value)
+}
+
+/// Version 22 documents have the same shape, but a version 22 install
+/// rejects the Move window and Power menus and the window placing commands
+/// on panels, rearranged menus and switches. The bump makes such an install
+/// report that it must update instead of refusing the synced settings.
+fn upgrade_v22(mut value: Value) -> Result<Value, ParseError> {
+    if value.get("schemaVersion") != Some(&Value::from(22)) {
+        return Err(ParseError::Invalid("version mismatch".into()));
+    }
     value["schemaVersion"] = Value::from(SCHEMA_VERSION);
     Ok(value)
 }

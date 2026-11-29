@@ -258,6 +258,7 @@ pub fn openable_menus() -> &'static [Kind] {
         Kind::Mouse,
         Kind::Editing,
         Kind::Windows,
+        Kind::MoveWindow,
         Kind::Browser,
         Kind::Tabs,
         Kind::Zoom,
@@ -266,6 +267,7 @@ pub fn openable_menus() -> &'static [Kind] {
         Kind::Scanning,
         Kind::ShutDown,
         Kind::Restart,
+        Kind::Power,
     ]
 }
 

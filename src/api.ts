@@ -84,7 +84,7 @@ const browserBuiltinDefaults: BuiltinPanelView[] = [
   ] } },
 ];
 // As shipped, each menu has its own colour and Home's tiles wear the colour of the panel they open.
-const browserMenuColors: Record<string, TileColor> = { mouse: "green", editing: "orange", windows: "purple", browser: "pink", tabs: "pink", media: "red", zoom: "yellow", displays: "yellow", scanning: "grey" };
+const browserMenuColors: Record<string, TileColor> = { mouse: "green", editing: "orange", windows: "purple", moveWindow: "purple", browser: "pink", tabs: "pink", media: "red", zoom: "yellow", displays: "yellow", scanning: "grey" };
 const browserOpeningColor = (action: PanelAction): TileColor | undefined => action.type !== "openPanel" ? undefined
   : action.panel === "keyboard" ? "blue" : action.panel === "mouse" || action.panel === "point" ? "green"
   : typeof action.panel === "object" ? browserMenuColors[action.panel.menu] : undefined;

@@ -9,7 +9,7 @@ Choose the **Panels** tile at the top of the Switchify PC window to see your pan
 
 Below them, **Built-in menus and panels** lists everything else that scans, one row each, under the menu that opens it, so you can see what belongs to what:
 
-- **On Home**: the Home menu, then the mouse panel, the keyboard and the menus Home opens: Apps and windows, Editing, Browser with Tabs under it, Media, Zoom, Displays and Scanning.
+- **On Home**: the Home menu, then the mouse panel, the keyboard and the menus Home opens: Apps and windows with Move window under it, Editing, Browser with Tabs under it, Media, Zoom, Displays and Scanning.
 - **After choosing a point**: **More clicks**, the middle, triple and modified clicks offered on the page that opens after you choose a point. The mouse panel's Speed and more page opens it too, and the row says so.
 
 ![The Panels page: a row of two tiles at the top showing Your panels and Built-in menus, two panels, Greetings and Writing, each drawn as a small picture of its tiles, some of them coloured, with its name underneath, a New panel button, and below them Built-in menus and panels as two lists. On Home lists Home, Mouse panel, Keyboard, Editing, Browser and, indented under it, Tabs, then Displays; After choosing a point lists More clicks, also on the mouse panel. Each menu row says Not changed.](../../../assets/screenshots/panels.png)
@@ -43,7 +43,7 @@ If something stops the panel saving, such as a tile with no label or a link to a
 
 - **Typing**: press keys such as Enter, Tab or an arrow, press a shortcut such as Ctrl and S, or type a phrase.
 - **Editing**: copy, cut, paste, select all, undo, redo, save, find.
-- **Apps and windows**: switch app forward or backward, app overview, show desktop, minimise, maximise or restore, close window.
+- **Apps and windows**: switch app forward or backward, app overview, show desktop, minimise, maximise or restore, close window, and move the window in front to a half, a corner, the centre or the next display.
 - **Browser**: back, forward, reload, tabs, address bar, zoom.
 - **Media**: play or pause, next and previous track, volume, mute.
 - **Mouse**: left, double and right click, or scroll, where the pointer is. Shift-click and the other More clicks act there too. A panel opened from the page after you choose a point acts at that point instead.
@@ -57,7 +57,7 @@ Your panels are saved on this computer. If you sign in to your account, they go 
 
 ## Rearrange the built-in menus
 
-Home and the menus it opens, More clicks, and Tabs inside Browser can all be rearranged. Choose a menu's row to open it in the same editor and move, add or remove its tiles, change their labels and colours, or give a tile a different action. The menu keeps its name. As shipped, Home's tiles share the colour of the panel they open (see [Colours](/using/home-menu/#colours)); you can change or clear them like any tile's colour. Choose **Save changes** and the next scan uses your arrangement, colours included, even if you later turn off **Colour the built-in panels**; the row then says **Rearranged**.
+Home and the menus it opens, More clicks, Tabs inside Browser and Move window inside Apps and windows can all be rearranged. Choose a menu's row to open it in the same editor and move, add or remove its tiles, change their labels and colours, or give a tile a different action. The menu keeps its name. As shipped, Home's tiles share the colour of the panel they open (see [Colours](/using/home-menu/#colours)); you can change or clear them like any tile's colour. Choose **Save changes** and the next scan uses your arrangement, colours included, even if you later turn off **Colour the built-in panels**; the row then says **Rearranged**.
 
 Three rules keep a menu usable: it must keep a tile that goes **Back** or closes it; Home must keep a tile that closes it, which ends scanning; and Home must keep **Scanning**, which holds Pause and Open Switchify. The editor says so and keeps Save off until the rule is met.
 
@@ -65,7 +65,7 @@ If you rearranged Home in an earlier version, it gains a row with **Displays** a
 
 **Reset to default** puts a menu back the way it came. Switchify PC asks first.
 
-The Shut down and Restart pages, the page of clicks that appears after you choose a point, and the mouse panel's own pages cannot be changed. More clicks, reached from that page of clicks, can.
+The Power, Shut down and Restart pages, the page of clicks that appears after you choose a point, and the mouse panel's own pages cannot be changed. More clicks, reached from that page of clicks, can.
 
 ![The editor open on the built-in Home menu: a bar named Home, then its four rows of tiles drawn as they scan, each tile that opens a panel in that panel's colour, each ending in a dashed plus button with tools beside it, a dashed Add row button under them, a Reset to default button beside Save changes, and no name field.](../../../assets/screenshots/builtin-menu-editor.png)
 

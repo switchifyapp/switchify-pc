@@ -11,11 +11,12 @@ use crate::{
 use std::collections::BTreeMap;
 
 /// The menus a user may rearrange, in the order the Panels page lists them.
-pub const EDITABLE: [Kind; 10] = [
+pub const EDITABLE: [Kind; 11] = [
     Kind::Home,
     Kind::Mouse,
     Kind::Editing,
     Kind::Windows,
+    Kind::MoveWindow,
     Kind::Browser,
     Kind::Tabs,
     Kind::Zoom,
@@ -98,7 +99,7 @@ pub fn menu_color(kind: Kind) -> Option<TileColor> {
     use TileColor::*;
     Some(match kind {
         Kind::Mouse | Kind::Actions | Kind::Scroll | Kind::ConfirmDrag => Green,
-        Kind::Windows | Kind::ShutDown | Kind::Restart => Purple,
+        Kind::Windows | Kind::MoveWindow | Kind::Power | Kind::ShutDown | Kind::Restart => Purple,
         Kind::Editing => Orange,
         Kind::Browser | Kind::Tabs => Pink,
         Kind::Media => Red,
@@ -382,6 +383,34 @@ mod tests {
         assert!(!super::by_kind(&overrides).contains_key(&Kind::More));
         overrides.insert("shutDown".into(), default_document(Kind::ShutDown));
         assert!(validate_overrides(&overrides).is_err());
+    }
+
+    #[test]
+    fn an_apps_and_windows_rearranged_before_power_keeps_its_power_tiles() {
+        // Saved by 1.18, when Shut down and Restart sat in Apps and windows.
+        let saved: CustomPanel = serde_json::from_value(serde_json::json!({
+            "id": "builtin-windows", "version": 3, "name": "Apps and windows", "description": "",
+            "rows": [
+                [{ "label": "Close window", "action": { "type": "command", "command": "closeWindow" }, "span": 1 },
+                 { "label": "Shut down", "action": { "type": "openPanel", "panel": { "menu": "shutDown" } }, "span": 1 },
+                 { "label": "Restart", "action": { "type": "openPanel", "panel": { "menu": "restart" } }, "span": 1 }],
+                [{ "label": "Back", "action": { "type": "back" }, "span": 1 },
+                 { "label": "Close menu", "action": { "type": "close" }, "span": 1 }]
+            ]
+        }))
+        .unwrap();
+        let mut overrides = BTreeMap::new();
+        overrides.insert(key(Kind::Windows), saved.clone());
+        assert_eq!(validate_overrides(&overrides), Ok(()));
+        let windows = document(Kind::Windows, &by_kind(&overrides), true);
+        assert_eq!(windows.rows, saved.rows);
+        for kind in [Kind::ShutDown, Kind::Restart] {
+            assert!(opens(&windows, kind), "{kind:?}");
+        }
+        // Untouched, it opens Move window and Power instead.
+        let shipped = default_document(Kind::Windows);
+        assert!(opens(&shipped, Kind::MoveWindow) && opens(&shipped, Kind::Power));
+        assert!(!opens(&shipped, Kind::ShutDown));
     }
 
     #[test]

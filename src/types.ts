@@ -99,8 +99,8 @@ export type SwitchProfile = {
 
 /** A built-in menu a custom panel tile can open. Matches `scan_menu::Kind`. */
 export type MenuKind =
-  | "home" | "more" | "mouse" | "editing" | "windows" | "browser" | "tabs"
-  | "zoom" | "media" | "displays" | "scanning" | "shutDown" | "restart";
+  | "home" | "more" | "mouse" | "editing" | "windows" | "moveWindow" | "browser" | "tabs"
+  | "zoom" | "media" | "displays" | "scanning" | "power" | "shutDown" | "restart";
 
 export type BuiltInPanel = "keyboard" | "mouse" | "point" | "switchify" | { menu: MenuKind };
 
