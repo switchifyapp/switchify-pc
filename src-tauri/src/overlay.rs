@@ -1462,7 +1462,7 @@ mod tests {
             let mut frame = ring_frame(PointerFeedback::Move);
             frame.color = color;
             let pixmap = render_marker(&frame, 1.0);
-            for pixel in pixmap.data().chunks_exact(4) {
+            for pixel in pixmap.data().as_chunks::<4>().0 {
                 assert!(pixel[0] <= pixel[3]);
                 assert!(pixel[1] <= pixel[3]);
                 assert!(pixel[2] <= pixel[3]);
@@ -1494,7 +1494,9 @@ mod tests {
         let strong_pixels = |pixmap: &Pixmap| {
             pixmap
                 .data()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|pixel| pixel[3] > 150)
                 .count()
         };
