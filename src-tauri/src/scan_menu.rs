@@ -103,10 +103,15 @@ pub enum Kind {
     Displays,
     Scanning,
     Actions,
+    /// Snaps the window in front to part of its display, or moves it to the
+    /// next display. It opens from Apps and windows.
+    MoveWindow,
     Scroll,
     ConfirmDrag,
     ShutDown,
     Restart,
+    /// Shut down and Restart, opened from Apps and windows.
+    Power,
     /// The list of the user's own panels. Its rows come from the panels.
     Panels,
     /// One of the user's own panels. Its rows come from the panel.
@@ -114,12 +119,13 @@ pub enum Kind {
 }
 /// The pages with fixed rows. `Panels` and `Custom` are built from data.
 #[cfg(test)]
-pub(crate) const ALL_MENU_KINDS: [Kind; 15] = [
+pub(crate) const ALL_MENU_KINDS: [Kind; 17] = [
     Kind::Home,
     Kind::Actions,
     Kind::Mouse,
     Kind::Editing,
     Kind::Windows,
+    Kind::MoveWindow,
     Kind::Browser,
     Kind::Tabs,
     Kind::Zoom,
@@ -130,6 +136,7 @@ pub(crate) const ALL_MENU_KINDS: [Kind; 15] = [
     Kind::ConfirmDrag,
     Kind::ShutDown,
     Kind::Restart,
+    Kind::Power,
 ];
 /// A page on the Back stack: a fixed page, or one of the user's panels by id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -427,6 +434,16 @@ pub enum Command {
     Minimize,
     Maximize,
     CloseWindow,
+    SnapLeft,
+    SnapRight,
+    SnapTop,
+    SnapBottom,
+    SnapTopLeft,
+    SnapTopRight,
+    SnapBottomLeft,
+    SnapBottomRight,
+    CenterWindow,
+    WindowToNextDisplay,
     BrowserBack,
     BrowserForward,
     Reload,
@@ -570,6 +587,8 @@ const COMMANDS: &[CommandSpec] = {
     const TABS: &[&str] = &["tabs"];
     const ZOOM: &[&str] = &["magnify", "text size"];
     const SOUND: &[&str] = &["sound", "audio"];
+    const SNAP: &[&str] = &["snap", "move window", "split screen"];
+    const QUARTER: &[&str] = &["snap", "move window", "quarter", "corner"];
     &[
         S::new(C::MiddleClick, "Middle click", Mouse, MODIFIER_CLICK).acts_at_point(),
         S::new(C::TripleClick, "Triple click", Mouse, MODIFIER_CLICK).acts_at_point(),
@@ -638,6 +657,30 @@ const COMMANDS: &[CommandSpec] = {
         // macOS closes through the window adapter instead.
         S::new(C::CloseWindow, "Close window", Windows, &["alt f4", "quit"])
             .other_keys(&["Alt", "F4"]),
+        // The window adapter places the window on every platform. The menu
+        // stays open so the user can try another place.
+        S::new(C::SnapLeft, "Left half", Windows, SNAP).keeps_menu_open(),
+        S::new(C::SnapRight, "Right half", Windows, SNAP).keeps_menu_open(),
+        S::new(C::SnapTop, "Top half", Windows, SNAP).keeps_menu_open(),
+        S::new(C::SnapBottom, "Bottom half", Windows, SNAP).keeps_menu_open(),
+        S::new(C::SnapTopLeft, "Top left", Windows, QUARTER).keeps_menu_open(),
+        S::new(C::SnapTopRight, "Top right", Windows, QUARTER).keeps_menu_open(),
+        S::new(C::SnapBottomLeft, "Bottom left", Windows, QUARTER).keeps_menu_open(),
+        S::new(C::SnapBottomRight, "Bottom right", Windows, QUARTER).keeps_menu_open(),
+        S::new(
+            C::CenterWindow,
+            "Centre",
+            Windows,
+            &["center", "middle", "move window"],
+        )
+        .keeps_menu_open(),
+        S::new(
+            C::WindowToNextDisplay,
+            "Move to next display",
+            Windows,
+            &["monitor", "screen", "move window"],
+        )
+        .keeps_menu_open(),
         S::new(C::BrowserBack, "Back", Browser, &["history", "navigate"])
             .mac_keys(&[P, "["])
             .other_keys(&["Alt", "ArrowLeft"]),
@@ -758,6 +801,7 @@ impl Kind {
             Self::Mouse => "More clicks",
             Self::Editing => "Editing",
             Self::Windows => "Apps and windows",
+            Self::MoveWindow => "Move window",
             Self::Browser => "Browser",
             Self::Tabs => "Tabs",
             Self::Zoom => "Zoom",
@@ -766,6 +810,7 @@ impl Kind {
             Self::Scanning => "Scanning",
             Self::ShutDown => "Shut down",
             Self::Restart => "Restart",
+            Self::Power => "Power",
             Self::Panels => "My panels",
             Self::Custom => "Panel",
         }
@@ -830,9 +875,9 @@ impl Kind {
                 Command(C::Desktop),
                 Command(C::Minimize),
                 Command(C::Maximize),
+                Group(Self::MoveWindow),
                 Command(C::CloseWindow),
-                Group(Self::ShutDown),
-                Group(Self::Restart),
+                Group(Self::Power),
                 Back,
             ],
             Self::Browser => vec![
@@ -868,6 +913,28 @@ impl Kind {
                 Back,
             ],
             Self::Displays => vec![Display(true), Display(false), Back],
+            // Laid out like the screen: each tile sits where it puts the window.
+            Self::MoveWindow => {
+                return vec![
+                    vec![
+                        Command(C::SnapTopLeft),
+                        Command(C::SnapTop),
+                        Command(C::SnapTopRight),
+                    ],
+                    vec![
+                        Command(C::SnapLeft),
+                        Command(C::CenterWindow),
+                        Command(C::SnapRight),
+                    ],
+                    vec![
+                        Command(C::SnapBottomLeft),
+                        Command(C::SnapBottom),
+                        Command(C::SnapBottomRight),
+                    ],
+                    // Back first and Close menu last, as on every page.
+                    vec![Back, Command(C::WindowToNextDisplay), Cancel],
+                ];
+            }
             // One row with the action in the middle: whatever the scan pattern or
             // direction, the first highlight on this page is Back or Close menu,
             // and the action needs a deliberate move and a second Select.
@@ -875,6 +942,8 @@ impl Kind {
             Self::Panels | Self::Custom => return vec![vec![Back, Cancel]],
             Self::ShutDown => return vec![vec![Back, Command(C::ShutDown), Cancel]],
             Self::Restart => return vec![vec![Back, Command(C::Restart), Cancel]],
+            // Each opens its own confirming page, so nothing here acts at once.
+            Self::Power => vec![Group(Self::ShutDown), Group(Self::Restart), Back],
             Self::Scanning => vec![
                 Switchify,
                 Pause,
@@ -907,10 +976,12 @@ mod tests {
         match Command::Copy {
             MiddleClick | TripleClick | ShiftClick | CtrlClick | AltClick | MetaClick | Copy
             | Cut | Paste | SelectAll | Undo | Redo | Save | Find | SwitchNext | SwitchPrevious
-            | Overview | Desktop | Minimize | Maximize | CloseWindow | BrowserBack
+            | Overview | Desktop | Minimize | Maximize | CloseWindow | SnapLeft | SnapRight
+            | SnapTop | SnapBottom | SnapTopLeft | SnapTopRight | SnapBottomLeft
+            | SnapBottomRight | CenterWindow | WindowToNextDisplay | BrowserBack
             | BrowserForward | Reload | NewTab | CloseTab | ReopenTab | NextTab | PreviousTab
             | Address | ZoomIn | ZoomOut | ZoomReset | PlayPause | NextTrack | PreviousTrack
-            | VolumeUp | VolumeDown | Mute | ShutDown | Restart => 41,
+            | VolumeUp | VolumeDown | Mute | ShutDown | Restart => 51,
         }
     }
 
@@ -1038,6 +1109,13 @@ mod tests {
                 // The action pages keep My panels between the way back and Close menu.
                 let expected = if kind == Kind::Actions {
                     vec![back, Item::Panels, Item::Cancel]
+                } else if kind == Kind::MoveWindow {
+                    // Move window keeps Next display there, below the grid of places.
+                    vec![
+                        back,
+                        Item::Command(Command::WindowToNextDisplay),
+                        Item::Cancel,
+                    ]
                 } else {
                     vec![back, Item::Cancel]
                 };
@@ -1091,7 +1169,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(commands.len(), 41);
+        assert_eq!(commands.len(), 51);
+        assert!(visited.contains(&Kind::MoveWindow));
+        assert!(visited.contains(&Kind::Power));
         assert!(visited.contains(&Kind::ShutDown));
         assert!(visited.contains(&Kind::Restart));
         assert!(visited.contains(&Kind::Scanning));
@@ -1107,8 +1187,16 @@ mod tests {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        assert!(windows.contains(&Item::Group(Kind::ShutDown)));
-        assert!(windows.contains(&Item::Group(Kind::Restart)));
+        // Apps and windows opens Power, which only opens the confirming pages.
+        assert!(windows.contains(&Item::Group(Kind::Power)));
+        assert!(!windows.contains(&Item::Group(Kind::ShutDown)));
+        assert_eq!(
+            Kind::Power.rows(),
+            [
+                vec![Item::Group(Kind::ShutDown), Item::Group(Kind::Restart)],
+                vec![Item::Back, Item::Cancel],
+            ]
+        );
         for (kind, command) in [
             (Kind::ShutDown, Command::ShutDown),
             (Kind::Restart, Command::Restart),

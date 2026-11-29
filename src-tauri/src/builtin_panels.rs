@@ -11,11 +11,12 @@ use crate::{
 use std::collections::BTreeMap;
 
 /// The menus a user may rearrange, in the order the Panels page lists them.
-pub const EDITABLE: [Kind; 10] = [
+pub const EDITABLE: [Kind; 11] = [
     Kind::Home,
     Kind::Mouse,
     Kind::Editing,
     Kind::Windows,
+    Kind::MoveWindow,
     Kind::Browser,
     Kind::Tabs,
     Kind::Zoom,
@@ -98,7 +99,7 @@ pub fn menu_color(kind: Kind) -> Option<TileColor> {
     use TileColor::*;
     Some(match kind {
         Kind::Mouse | Kind::Actions | Kind::Scroll | Kind::ConfirmDrag => Green,
-        Kind::Windows | Kind::ShutDown | Kind::Restart => Purple,
+        Kind::Windows | Kind::MoveWindow | Kind::Power | Kind::ShutDown | Kind::Restart => Purple,
         Kind::Editing => Orange,
         Kind::Browser | Kind::Tabs => Pink,
         Kind::Media => Red,

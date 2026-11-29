@@ -10,7 +10,7 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 | **Point** | Start [point scanning](/using/point-scanning/) to choose a spot on screen. |
 | **Mouse** | Open the [mouse panel](/using/mouse-panel/) to move the pointer step by step. |
 | **Keyboard** | Open the scanning [keyboard](/using/keyboard/). |
-| **Apps and windows** | Switch app forward or backward, open the app overview, show the desktop, minimise, maximise or restore (toggle full screen on a Mac), close the window, and shut down or restart the computer. |
+| **Apps and windows** | Switch app forward or backward, open the app overview, show the desktop, minimise, maximise or restore (toggle full screen on a Mac), [move the window](#move-window), close the window, and **Power**, which leads to shut down and restart. |
 | **Editing** | Copy, cut, paste, select all, undo, redo, save, find. |
 | **Browser** | Back, forward, reload, new tab, close tab, reopen a closed tab, next and previous tab, address bar. |
 | **Media** | Play or pause, next and previous track, volume up and down, mute. |
@@ -22,9 +22,25 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 
 Home and the menus it opens can be rearranged in the [Panels](/using/panels/) section of the Switchify PC window, and put back the way they came. The table above describes them before any change.
 
+## Move window
+
+**Move window** in Apps and windows moves the window in front. Its tiles are laid out like the screen, so each one sits where it puts the window:
+
+| | | |
+| --- | --- | --- |
+| **Top left** | **Top half** | **Top right** |
+| **Left half** | **Centre** | **Right half** |
+| **Bottom left** | **Bottom half** | **Bottom right** |
+
+The halves and corners fill that part of the screen. **Centre** keeps the window's size and moves it to the middle. The last row holds **Back**, **Move to next display** and **Close menu**. **Move to next display** moves the window to your next display and keeps its place and size on the screen, so a window on the left half of one display lands on the left half of the next. After the last display it goes back to the first.
+
+The window stays clear of the taskbar on Windows and of the menu bar and Dock on a Mac. A maximised window is restored first. The menu stays open after each move, so you can try another place; choose **Close menu** when you are done.
+
+Some windows can't be moved. On a Mac, take a window out of full screen first. On Windows, Switchify PC can't move a window that is running as administrator. When a window can't be moved, a short message appears beside the menu.
+
 ## Shut down or restart
 
-**Shut down** and **Restart** are the last items in Apps and windows. Each opens a page of its own with three tiles: **Back**, then **Shut down now** or **Restart now**, then **Close menu**. Scanning on that page starts on Back, or on Close menu if your scan direction is reversed, so a Select that lands early never shuts down or restarts. Nothing happens until you choose the middle tile.
+**Power** is the last item in Apps and windows. It opens a page with **Shut down** and **Restart**. Each of those opens a page of its own with three tiles: **Back**, then **Shut down now** or **Restart now**, then **Close menu**. Scanning on that page starts on Back, or on Close menu if your scan direction is reversed, so a Select that lands early never shuts down or restarts. Nothing happens until you choose the middle tile.
 
 Switchify PC asks Windows or macOS to shut down or restart and lets open apps close normally. Apps may ask you to save first, and a message from the computer may hold the shutdown until you deal with it. Nothing is forced closed. On a Mac, the first time you use Shut down or Restart, macOS asks whether Switchify PC may control System Events; choose Allow. If you chose Don't Allow, nothing happens when you choose Shut down now or Restart now, and the menu may show that the action failed. Turn it on again in System Settings under Privacy & Security, Automation, Switchify PC.
 
@@ -38,7 +54,7 @@ Each built-in panel has a colour, and the bar along its top shows it beside the 
 
 - Blue: the keyboard.
 - Green: the mouse panel, More clicks and the pages after you choose a point. Home's **Point** tile is green too.
-- Purple: Apps and windows, with Shut down and Restart.
+- Purple: Apps and windows, with Move window, Power, Shut down and Restart.
 - Orange: Editing.
 - Pink: Browser and Tabs.
 - Red: Media.

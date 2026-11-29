@@ -369,6 +369,7 @@ fn execute_command<I: InputInjector>(
     point: (i32, i32),
 ) -> Result<(), String> {
     use crate::scan_menu::Command::*;
+    use crate::window_placement::Placement;
     if input.has_active_drag() {
         return Err("End the active drag before choosing an action.".into());
     }
@@ -407,6 +408,16 @@ fn execute_command<I: InputInjector>(
         CloseWindow => input.injector.window("closeFocused"),
         Minimize => input.injector.window("minimizeFocused"),
         Maximize => input.injector.window("maximizeFocused"),
+        SnapLeft => input.injector.place_window(Placement::Left),
+        SnapRight => input.injector.place_window(Placement::Right),
+        SnapTop => input.injector.place_window(Placement::Top),
+        SnapBottom => input.injector.place_window(Placement::Bottom),
+        SnapTopLeft => input.injector.place_window(Placement::TopLeft),
+        SnapTopRight => input.injector.place_window(Placement::TopRight),
+        SnapBottomLeft => input.injector.place_window(Placement::BottomLeft),
+        SnapBottomRight => input.injector.place_window(Placement::BottomRight),
+        CenterWindow => input.injector.place_window(Placement::Center),
+        WindowToNextDisplay => input.injector.place_window(Placement::NextDisplay),
         // Nothing may stay held while the system closes applications, this one included.
         ShutDown | Restart => {
             input.release_all()?;
@@ -526,6 +537,13 @@ mod tests {
         }
         fn media(&mut self, action: &str) -> Result<(), String> {
             self.events.push(format!("media {action}"));
+            Ok(())
+        }
+        fn place_window(
+            &mut self,
+            placement: crate::window_placement::Placement,
+        ) -> Result<(), String> {
+            self.events.push(format!("place {placement:?}"));
             Ok(())
         }
         fn window(&mut self, action: &str) -> Result<(), String> {
@@ -1293,6 +1311,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(input.injector.events, ["window closeFocused"]);
+    }
+    #[test]
+    fn move_window_commands_place_the_window_without_typing_or_clicking() {
+        use crate::window_placement::Placement;
+        for (command, placement) in [
+            (Command::SnapLeft, Placement::Left),
+            (Command::SnapRight, Placement::Right),
+            (Command::SnapTop, Placement::Top),
+            (Command::SnapBottom, Placement::Bottom),
+            (Command::SnapTopLeft, Placement::TopLeft),
+            (Command::SnapTopRight, Placement::TopRight),
+            (Command::SnapBottomLeft, Placement::BottomLeft),
+            (Command::SnapBottomRight, Placement::BottomRight),
+            (Command::CenterWindow, Placement::Center),
+            (Command::WindowToNextDisplay, Placement::NextDisplay),
+        ] {
+            assert!(command.shortcut(false).is_none() && command.shortcut(true).is_none());
+            assert!(command.stays_open() && !command.at_point());
+            let mut input = DesktopInput::new(Fake::default());
+            execute(
+                &mut input,
+                Request::Command {
+                    command,
+                    point: (100, 200),
+                },
+                true,
+            )
+            .unwrap();
+            assert_eq!(input.injector.events, [format!("place {placement:?}")]);
+        }
     }
     #[test]
     fn power_commands_release_owned_input_then_ask_the_system_once() {

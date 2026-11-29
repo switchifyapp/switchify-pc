@@ -188,6 +188,12 @@ impl InputInjector for FakeInjector {
     fn media(&mut self, _action: &str) -> Result<(), String> {
         Ok(())
     }
+    fn place_window(
+        &mut self,
+        _placement: crate::window_placement::Placement,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     fn window(&mut self, _action: &str) -> Result<(), String> {
         Ok(())
     }

@@ -167,6 +167,9 @@ pub trait InputInjector {
     fn press_shortcut(&mut self, keys: &[String], shift_held: bool) -> Result<(), String>;
     fn media(&mut self, action: &str) -> Result<(), String>;
     fn window(&mut self, action: &str) -> Result<(), String>;
+    /// Snaps, centres or moves the window in front to another display.
+    fn place_window(&mut self, placement: crate::window_placement::Placement)
+        -> Result<(), String>;
     /// Asks the operating system to shut down or restart; it closes applications itself.
     fn power(&mut self, action: crate::power::Action) -> Result<(), String>;
 }
@@ -625,6 +628,12 @@ impl InputInjector for Enigo {
         ));
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         send_shortcut(self, keys, false)
+    }
+    fn place_window(
+        &mut self,
+        placement: crate::window_placement::Placement,
+    ) -> Result<(), String> {
+        crate::window_placement::place(placement)
     }
     fn power(&mut self, action: crate::power::Action) -> Result<(), String> {
         crate::power::request(action)
