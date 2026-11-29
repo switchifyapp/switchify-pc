@@ -21,7 +21,7 @@ use windows::Foundation::{Deferral, TypedEventHandler};
 use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
-use crate::ble_lifecycle::{RecoveryCoordinator, RECOVERY_DELAYS};
+use crate::ble_lifecycle::{RecoveryCoordinator, RECOVERY_DEADLINE, RECOVERY_DELAYS};
 use crate::desktop_dispatch::DesktopHost;
 use crate::display_navigation::{self, NavigationError};
 use crate::dwell::DwellController;
@@ -757,14 +757,17 @@ fn spawn_recovery(
             }
             Some(last_error)
         };
-        let last_error = match tokio::time::timeout(Duration::from_secs(30), recovery).await {
+        let last_error = match tokio::time::timeout(RECOVERY_DEADLINE, recovery).await {
             Ok(Some(error)) => error,
             Ok(None) => return,
             Err(_) => {
                 if generation_is_current(&lifecycle, generation) {
                     take_runtime();
                 }
-                "Bluetooth recovery exceeded the 30-second deadline.".to_string()
+                format!(
+                    "Bluetooth recovery exceeded the {}-second deadline.",
+                    RECOVERY_DEADLINE.as_secs()
+                )
             }
         };
         if lifecycle

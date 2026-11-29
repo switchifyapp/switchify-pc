@@ -9,6 +9,10 @@ pub const RECOVERY_DELAYS: [Duration; 6] = [
     Duration::from_secs(15),
 ];
 
+/// How long, from the start of recovery, Bluetooth has to become ready
+/// before recovery is reported as failed, on every platform.
+pub const RECOVERY_DEADLINE: Duration = Duration::from_secs(30);
+
 const DUPLICATE_RESUME_WINDOW: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +121,12 @@ impl RecoveryCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_deadline_leaves_time_after_the_last_attempt() {
+        let last = RECOVERY_DELAYS[RECOVERY_DELAYS.len() - 1];
+        assert!(RECOVERY_DEADLINE > last + Duration::from_secs(1));
+    }
 
     #[test]
     fn duplicate_resume_events_are_coalesced() {
