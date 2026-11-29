@@ -1481,8 +1481,8 @@ impl Workflow {
             self.mouse.opened();
         }
     }
-    /// Goes back from a direction or distance to choosing an area, and from
-    /// choosing an area to the mouse panel, without moving the pointer.
+    /// Goes back from a direction, a distance or inside a row to the rows of
+    /// areas, and from the rows to the mouse panel, without moving the pointer.
     fn radar_back(&mut self) {
         if !self.radar.as_mut().is_some_and(|radar| radar.back()) {
             self.end_radar(false);
@@ -1801,15 +1801,15 @@ impl Technique for Workflow {
         self.menu.suspend();
         self.error = Some(message);
     }
-    /// Open Mouse takes the radar from a direction or distance back to
-    /// picking an area. From picking an area it opens the panel afresh.
+    /// Open Mouse takes the radar from a direction, a distance or inside a
+    /// row back to the rows of areas. From the rows it opens the panel afresh.
     fn steps_back(&self, action: Action) -> bool {
         action == Action::OpenMouse
             && self.stage == Stage::MouseRadar
             && self
                 .radar
                 .as_ref()
-                .is_some_and(|radar| radar.phase != crate::scan_radar::Phase::Area)
+                .is_some_and(crate::scan_radar::Radar::can_go_back)
     }
     fn execution_succeeded(&mut self) {
         self.leaving_home = false;
@@ -2022,7 +2022,11 @@ impl Technique for Workflow {
             Stage::MouseRadar => {
                 if let Some(radar) = self.radar.as_mut() {
                     radar.advance(ms);
-                    if radar.exhausted() {
+                    if radar.exhausted() && radar.phase == crate::scan_radar::Phase::Area {
+                        // Left alone while choosing an area, even inside a
+                        // row, the radar gives way to the panel.
+                        self.end_radar(false);
+                    } else if radar.exhausted() {
                         self.radar_back();
                     } else if let Some(request) = self.radar_follow() {
                         // At most one move each tick, as the marker moves.
