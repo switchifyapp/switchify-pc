@@ -18,6 +18,8 @@ use licensing::{
     transfer_licence,
 };
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+mod control_session;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod desktop_dispatch;
 #[cfg(target_os = "macos")]
 mod macos;
