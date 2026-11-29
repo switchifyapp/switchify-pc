@@ -974,8 +974,8 @@ fn radar_sweeps_from_the_chosen_area_and_returns_to_the_mouse_panel() {
     workflow.handle(Action::Next);
     workflow.handle(Action::Select);
     assert!(
-        !workflow.steps_back(Action::OpenMouse),
-        "a row is still an area"
+        workflow.steps_back(Action::OpenMouse),
+        "inside a row, Open Mouse goes back to the rows"
     );
     workflow.handle(Action::Select);
     workflow.handle(Action::Select);

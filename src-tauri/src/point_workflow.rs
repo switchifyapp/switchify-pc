@@ -1801,15 +1801,15 @@ impl Technique for Workflow {
         self.menu.suspend();
         self.error = Some(message);
     }
-    /// Open Mouse takes the radar from a direction or distance back to
-    /// picking an area. From picking an area it opens the panel afresh.
+    /// Open Mouse takes the radar from a direction, a distance or inside a
+    /// row back to the rows of areas. From the rows it opens the panel afresh.
     fn steps_back(&self, action: Action) -> bool {
         action == Action::OpenMouse
             && self.stage == Stage::MouseRadar
             && self
                 .radar
                 .as_ref()
-                .is_some_and(|radar| radar.phase != crate::scan_radar::Phase::Area)
+                .is_some_and(crate::scan_radar::Radar::can_go_back)
     }
     fn execution_succeeded(&mut self) {
         self.leaving_home = false;

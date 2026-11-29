@@ -152,10 +152,15 @@ impl Radar {
         // The pointer stays where it is until another area is chosen.
         self.placed = None;
     }
-    /// Goes back to choosing an area. False when an area is already being
-    /// chosen, so the radar should end.
+    /// Whether `back` stays in the radar: from a direction or distance, or
+    /// from inside a row of areas.
+    pub fn can_go_back(&self) -> bool {
+        self.phase != Phase::Area || !self.areas.nav.path().is_empty()
+    }
+    /// Goes back to choosing an area, or from inside a row to the rows.
+    /// False when the rows are already being scanned, so the radar should end.
     pub fn back(&mut self) -> bool {
-        if self.phase == Phase::Area {
+        if !self.can_go_back() {
             return false;
         }
         self.choose_area();
@@ -767,6 +772,18 @@ mod tests {
         assert_eq!(r.phase, Phase::Area);
         assert!(!r.exhausted(), "passes start again");
         assert!(!r.back(), "back from choosing an area ends the radar");
+
+        // Back from inside a row goes to the rows, from the start.
+        let mut r = radar();
+        r.handle(Action::Next);
+        r.handle(Action::Select);
+        r.handle(Action::Next);
+        assert!(r.can_go_back());
+        assert!(r.back());
+        assert_eq!(r.phase, Phase::Area);
+        assert_eq!(r.highlight(), top());
+        assert!(!r.can_go_back());
+        assert!(!r.back());
     }
 
     #[test]
@@ -1026,7 +1043,8 @@ mod tests {
             ..Resolved::default()
         };
         let mut r = Radar::new(thick, 2, SCALED, 1.5);
-        r.handle(Action::Select);
+        pick(&mut r, 0);
+        assert_eq!(r.phase, Phase::Angle);
         assert_eq!(r.frame().sketch.unwrap().width, 2.0 * 1.5 * 2.0 * 3.0);
     }
 
