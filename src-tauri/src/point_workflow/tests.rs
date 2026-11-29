@@ -4556,3 +4556,50 @@ fn home_follows_the_built_in_colours_setting_while_it_is_open() {
     s.technique.apply_config(point, false);
     assert_eq!(keyboard_tile(&s).0, blue);
 }
+
+#[test]
+fn a_repeating_move_or_scroll_marks_its_key_until_it_stops() {
+    use crate::scan_mouse::Key;
+    let marked = |workflow: &Workflow| -> Vec<(String, bool)> {
+        workflow
+            .frame()
+            .tiles
+            .iter()
+            .filter(|tile| tile.text.ends_with("\nMoving") || tile.text.ends_with("\nScrolling"))
+            .map(|tile| {
+                (
+                    tile.text.clone(),
+                    tile.style.is_some_and(|style| style.active),
+                )
+            })
+            .collect()
+    };
+    for blocks in [false, true] {
+        for (key, text) in [
+            (Key::Move(1, -1), "↗\nMoving"),
+            (Key::Move(0, 1), "↓\nMoving"),
+            (Key::Scroll(1), "Scroll up\nScrolling"),
+            (Key::Scroll(-1), "Scroll down\nScrolling"),
+        ] {
+            let mut workflow = session(false).technique;
+            workflow.open_mouse(true);
+            workflow.set_mouse_settings(100, 1000, 250, 120, true);
+            workflow.mouse.blocks = blocks;
+            assert!(marked(&workflow).is_empty());
+            workflow.mouse_key(key);
+            assert!(workflow.mouse_repeating(), "{text}");
+            let frame = workflow.frame();
+            assert!(frame.tiles.iter().all(|tile| !tile.selected), "{text}");
+            assert!(frame.label.is_none(), "{text}");
+            assert_eq!(marked(&workflow), [(text.to_owned(), true)]);
+            assert!(workflow.stop_mouse_repeat());
+            assert!(marked(&workflow).is_empty(), "{text}");
+        }
+    }
+    // Without repeat, a single step marks nothing.
+    let mut workflow = session(false).technique;
+    workflow.open_mouse(true);
+    workflow.set_mouse_settings(100, 1000, 250, 120, false);
+    workflow.mouse_key(Key::Move(1, 0));
+    assert!(marked(&workflow).is_empty());
+}
