@@ -154,7 +154,7 @@ pub fn place(placement: Placement) -> Result<(), String> {
 mod platform {
     use super::{target, Frame, Placement};
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, RECT},
+        Foundation::{GetLastError, ERROR_TIMEOUT, HWND, LPARAM, RECT},
         Graphics::{
             Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
             Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
@@ -163,6 +163,23 @@ mod platform {
     };
 
     const UNMOVABLE: &str = "This window can't be moved.";
+    const NOT_RESPONDING: &str = "The window in front isn't responding.";
+
+    /// Whether the window's app answers within a second. Windows only calls
+    /// an app hung after five, and moving a window waits for its app on the
+    /// thread that scans.
+    fn responding(window: HWND) -> bool {
+        if unsafe { IsHungAppWindow(window) } != 0 {
+            return false;
+        }
+        let mut reply = 0;
+        let answered = unsafe {
+            SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, &mut reply)
+        };
+        // Any other failure, such as a window Windows keeps Switchify PC
+        // from messaging, is left to the move to report.
+        answered != 0 || unsafe { GetLastError() } != ERROR_TIMEOUT
+    }
 
     fn frame(rect: RECT) -> Frame {
         Frame {
@@ -250,8 +267,8 @@ mod platform {
             goal.height as i32 + (visible.top - outer.top) + (outer.bottom - visible.bottom);
         let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
         if unsafe { SetWindowPos(window, std::ptr::null_mut(), x, y, width, height, flags) } == 0 {
-            // Windows refuses a window that runs as administrator when
-            // Switchify PC does not.
+            // For example, a window that runs as administrator when this copy
+            // of Switchify PC lacks UI Access.
             return Err(UNMOVABLE.into());
         }
         Ok(())
@@ -268,10 +285,8 @@ mod platform {
         if unsafe { IsIconic(window) } != 0 {
             return Err("The window in front is minimised.".into());
         }
-        // Moving a window waits for its app, and this runs on the thread that
-        // scans, so a hung app would stop scanning too.
-        if unsafe { IsHungAppWindow(window) } != 0 {
-            return Err("The window in front isn't responding.".into());
+        if !responding(window) {
+            return Err(NOT_RESPONDING.into());
         }
         let works = work_areas();
         // Checked before anything changes, so a refusal leaves the window as it was.
@@ -313,6 +328,11 @@ mod platform {
     use core_graphics::geometry::{CGPoint, CGSize};
 
     const UNMOVABLE: &str = "This window can't be moved.";
+    const NOT_RESPONDING: &str = "The window in front isn't responding.";
+    /// `kAXErrorCannotComplete`: among other things, the app did not answer in time.
+    const CANNOT_COMPLETE: i32 = -25204;
+    /// `kAXErrorNoValue`.
+    const NO_VALUE: i32 = -25212;
     const POINT: u32 = 1;
     const SIZE: u32 = 2;
 
@@ -334,7 +354,17 @@ mod platform {
         fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut std::ffi::c_void) -> u8;
     }
 
-    fn attribute(element: &CFType, name: &str) -> Option<CFType> {
+    /// The failure to report for an Accessibility error.
+    fn why(code: i32, otherwise: &str) -> String {
+        let message = if code == CANNOT_COMPLETE {
+            NOT_RESPONDING
+        } else {
+            otherwise
+        };
+        message.into()
+    }
+
+    fn copy(element: &CFType, name: &str) -> Result<CFType, i32> {
         let name = CFString::new(name);
         let mut value = std::ptr::null();
         let result = unsafe {
@@ -344,12 +374,18 @@ mod platform {
                 &mut value,
             )
         };
-        (result == 0 && !value.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(value) })
+        if result != 0 {
+            return Err(result);
+        }
+        if value.is_null() {
+            return Err(NO_VALUE);
+        }
+        Ok(unsafe { CFType::wrap_under_create_rule(value) })
     }
 
     /// Reads an `AXValue` holding a `CGPoint` or `CGSize`, both plain data.
     fn read<T: Copy>(element: &CFType, name: &str, kind: u32) -> Result<T, String> {
-        let value = attribute(element, name).ok_or(UNMOVABLE)?;
+        let value = copy(element, name).map_err(|code| why(code, UNMOVABLE))?;
         let mut out: T = unsafe { std::mem::zeroed() };
         let ok =
             unsafe { AXValueGetValue(value.as_CFTypeRef(), kind, &mut out as *mut T as *mut _) };
@@ -374,7 +410,7 @@ mod platform {
             )
         };
         if result != 0 {
-            return Err(UNMOVABLE.into());
+            return Err(why(result, UNMOVABLE));
         }
         Ok(())
     }
@@ -412,10 +448,14 @@ mod platform {
         // This runs on the thread that scans: a hung app gives up after a
         // second instead of the system's six.
         unsafe { AXUIElementSetMessagingTimeout(application.as_CFTypeRef(), 1.0) };
-        let window = attribute(&application, "AXFocusedWindow")
-            .or_else(|| attribute(&application, "AXMainWindow"))
-            .ok_or("No window is in front.")?;
-        let full_screen = attribute(&window, "AXFullScreen")
+        let window = match copy(&application, "AXFocusedWindow") {
+            Ok(window) => window,
+            Err(CANNOT_COMPLETE) => return Err(NOT_RESPONDING.into()),
+            Err(_) => copy(&application, "AXMainWindow")
+                .map_err(|code| why(code, "No window is in front."))?,
+        };
+        let full_screen = copy(&window, "AXFullScreen")
+            .ok()
             .and_then(|value| value.downcast::<CFBoolean>())
             .is_some_and(bool::from);
         if full_screen {

@@ -1467,6 +1467,36 @@ fn synced_point_scan_fields_are_deliberate() {
 }
 
 #[test]
+fn version_twenty_two_documents_climb_unchanged_and_newer_ones_ask_for_an_update() {
+    let cloud = local();
+    let version_twenty_two = written_by(serde_json::to_value(cloud.document()).unwrap(), 22);
+    let parsed = parse(version_twenty_two.clone(), 22).unwrap();
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    assert_eq!(parsed.switches, cloud.switches);
+    assert!(matches!(
+        parse(version_twenty_two, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    // A panel tile that snaps a window syncs in the current version, which a
+    // version 22 install reads as newer rather than invalid.
+    let mut value = serde_json::to_value(cloud.document()).unwrap();
+    value["panels"] = json!([{
+        "id": "p1", "version": 1, "name": "Windows", "description": "",
+        "rows": [[{ "label": "Left half", "action": { "type": "command", "command": "snapLeft" }, "span": 1 },
+                  { "label": "Close", "action": { "type": "close" }, "span": 1 }]]
+    }]);
+    assert!(parse(value, SCHEMA_VERSION).is_ok());
+    assert!(matches!(
+        parse(json!({ "schemaVersion": SCHEMA_VERSION }), 22),
+        Err(ParseError::Invalid(_))
+    ));
+    assert!(matches!(
+        parse(json!({}), SCHEMA_VERSION + 1),
+        Err(ParseError::Newer(_))
+    ));
+}
+
+#[test]
 fn version_twenty_one_documents_read_with_built_in_panel_colours_on() {
     let mut local = local();
     local.point_scan.scan_preferences.panel_colors = false;
