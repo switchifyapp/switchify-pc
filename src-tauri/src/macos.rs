@@ -17,7 +17,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSHost, NSNotification, NSNotificationCenter, NSString, NSURL};
 use tauri::{AppHandle, Manager};
 
-use crate::ble_lifecycle::{RecoveryCoordinator, RECOVERY_DELAYS};
+use crate::ble_lifecycle::{RecoveryCoordinator, RECOVERY_DEADLINE, RECOVERY_DELAYS};
 use crate::desktop_dispatch::DesktopHost;
 use crate::display_navigation::{self, NavigationError};
 use crate::dwell::DwellController;
@@ -543,9 +543,6 @@ impl MacRuntime {
     }
 
     fn handle_system_suspend(&mut self) -> Result<(), String> {
-        if let Some(switches) = self.app.try_state::<crate::switch_runtime::Controller>() {
-            switches.suspend();
-        }
         self.lifecycle
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -558,6 +555,11 @@ impl MacRuntime {
             "Bluetooth paused while the Mac sleeps.",
         );
         emit_state(&self.app, &self.shared);
+        // Last, as on Windows: Bluetooth is already paused, so no phone
+        // input arrives while switch capture stops.
+        if let Some(switches) = self.app.try_state::<crate::switch_runtime::Controller>() {
+            switches.suspend();
+        }
         Ok(())
     }
 
@@ -611,9 +613,9 @@ impl MacRuntime {
                     }
                 }
             }
-            // Give the final fresh CoreBluetooth request one event-loop turn to report
-            // success before declaring the bounded recovery sequence exhausted.
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            // CoreBluetooth reports a fresh manager's readiness later, through its
+            // state callback. Give it until the shared deadline before giving up.
+            tokio::time::sleep_until(started_at + RECOVERY_DEADLINE).await;
             let (sender, receiver) = tokio::sync::oneshot::channel();
             if app
                 .run_on_main_thread(move || {
@@ -680,7 +682,10 @@ impl MacRuntime {
         self.reset_gatt();
         self.recovery_failed(
             generation,
-            "the Bluetooth stack did not become ready within 30 seconds".to_string(),
+            format!(
+                "the Bluetooth stack did not become ready within {} seconds",
+                RECOVERY_DEADLINE.as_secs()
+            ),
         )?;
         Ok(false)
     }
