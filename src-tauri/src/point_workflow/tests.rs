@@ -1141,6 +1141,40 @@ fn radar_returns_to_the_panel_after_unattended_passes() {
 }
 
 #[test]
+fn radar_left_alone_inside_a_row_returns_straight_to_the_panel() {
+    use crate::scan_mouse::Key;
+    let screen = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1280.0,
+        height: 720.0,
+    };
+    let mut s = Session::new(
+        Workflow::new(last_mode().point(), screen, 1.0).unwrap(),
+        false,
+    );
+    s.action(Action::Select);
+    s.technique.handle(Action::OpenMouse);
+    s.technique.set_pointer(Some((640.0, 360.0)));
+    s.technique.mouse_key(Key::Radar);
+    // Into the top row, then left alone.
+    s.action(Action::Select);
+    let mut ticks = 0;
+    while let Some(radar) = s.technique.radar.as_ref() {
+        assert!(radar.can_go_back(), "never back out to the rows");
+        assert!(ticks < 100_000, "the radar ends");
+        s.tick(100, false);
+        assert_eq!(s.take_selection(), None);
+        ticks += 1;
+    }
+    // Three passes over two quarters and the slot leaving the row.
+    let interval = s.technique.point.config.mouse_scan.interval_ms;
+    assert_eq!(ticks as u64 * 100, 9 * interval);
+    assert_eq!(s.technique.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    assert!(s.active());
+}
+
+#[test]
 fn a_window_that_cannot_move_keeps_move_window_open_to_try_again() {
     use crate::scan_menu::Command;
     let mut s = home_session();
