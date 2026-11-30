@@ -83,6 +83,16 @@ pub enum Request {
     DragMove(Point),
     DragEnd(Point),
 }
+/// Where a chosen tile sits. `Workflow::panel_action` lists what this changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TileOrigin {
+    /// A built-in menu built from its document.
+    BuiltInMenu,
+    /// One of the user's panels.
+    Panel,
+    /// A tile the user added to the mouse panel or the keyboard.
+    Added(ExtraTarget),
+}
 pub fn default_click(point: Point) -> Request {
     Request::Click {
         point,
@@ -1029,20 +1039,47 @@ impl Workflow {
             None => self.open(Kind::Actions),
         }
     }
-    /// A tile of the open custom panel, or of a built-in menu built from
-    /// its document, was chosen. On the user's panels, actions leave the
-    /// panel open so the next choice can follow, as on a communication
-    /// board. On the built-in menus they behave as the menus always have.
-    fn custom_selected(&mut self, index: usize) -> Option<Request> {
-        let action = self.menu.cell(index)?.action.clone();
-        let builtin = self.menu.custom_id.is_none();
+    /// After a tile on a page of tiles acts, the page stays open and scans
+    /// on as the user chose. The mouse panel and the keyboard carry on by
+    /// themselves.
+    fn tile_acted(&mut self, origin: TileOrigin) {
+        if !matches!(origin, TileOrigin::Added(_)) {
+            self.menu.continue_after_selection();
+        }
+    }
+    /// A tile was chosen: on one of the user's panels, on a built-in menu
+    /// built from its document, or added to the mouse panel or the keyboard.
+    /// A tile does the same thing wherever it sits. Only these differences
+    /// follow from where it sits (#1612):
+    /// - Built-in menus run Command, Setting and Display as the menu's own
+    ///   items, as they always have.
+    /// - A page of tiles stays open after an action; the mouse panel and the
+    ///   keyboard carry on by themselves.
+    /// - Opening a page from a page of tiles puts it on the Back stack. The
+    ///   mouse panel and the keyboard are not pages, so the tile leaves them
+    ///   and Back returns to the mouse panel, or from the keyboard goes Home.
+    /// - Pause and Reverse act on the scan the tile is on. The keyboard
+    ///   pauses and reverses itself before the tile reaches here.
+    /// - A missing panel is reported where the tile is.
+    /// - Back and Close on the mouse panel or the keyboard leave it as its
+    ///   own Close key does.
+    /// - A Keyboard tile on the keyboard does nothing: reopening it would
+    ///   forget where it returns to.
+    ///
+    /// Everything else is shared. Clicks land at the chosen point when there
+    /// is one and otherwise at the pointer; the mouse panel and the keyboard
+    /// never have a chosen point, so their tiles click at the pointer.
+    /// Opening Point from any tile returns to Home
+    /// if it fails, never to an action menu at a point nobody chose.
+    fn panel_action(&mut self, action: PanelAction, origin: TileOrigin) -> Option<Request> {
+        let builtin = origin == TileOrigin::BuiltInMenu;
         match action {
             PanelAction::Key { keys } => {
-                self.menu.continue_after_selection();
+                self.tile_acted(origin);
                 Some(Request::Chord(keys))
             }
             PanelAction::Text { text } => {
-                self.menu.continue_after_selection();
+                self.tile_acted(origin);
                 Some(Request::Text(text))
             }
             PanelAction::Command { command } if builtin => self.selected(Item::Command(command)),
@@ -1053,18 +1090,12 @@ impl Workflow {
                 } else {
                     self.source
                 };
-                self.menu.continue_after_selection();
+                self.tile_acted(origin);
                 Some(Request::Command { command, point })
             }
-            PanelAction::MyPanels => {
-                let next = Menu::panel_list(&self.panels, self.point.config.menu_scan);
-                self.push_menu(next);
-                None
-            }
+            PanelAction::Setting { setting } if builtin => self.selected(Item::Setting(setting)),
             PanelAction::Setting { setting } => {
-                if !builtin {
-                    self.menu.continue_after_selection();
-                }
+                self.tile_acted(origin);
                 Some(Request::Setting(setting))
             }
             PanelAction::Click {
@@ -1072,16 +1103,21 @@ impl Workflow {
                 ..
             } => {
                 let point = self.pointer_point()?;
-                self.menu.continue_after_selection();
+                self.tile_acted(origin);
                 Some(Request::Command {
                     command: crate::scan_menu::Command::MiddleClick,
                     point,
                 })
             }
             PanelAction::Click { button, count } => {
-                self.menu.continue_after_selection();
+                self.tile_acted(origin);
                 let right = button == MouseButton::Right;
-                Some(match self.chosen_point() {
+                // The mouse panel and the keyboard have no chosen point.
+                let chosen = match origin {
+                    TileOrigin::Added(_) => None,
+                    TileOrigin::BuiltInMenu | TileOrigin::Panel => self.chosen_point(),
+                };
+                Some(match chosen {
                     Some(point) => Request::Click {
                         point,
                         right,
@@ -1092,16 +1128,20 @@ impl Workflow {
             }
             PanelAction::Scroll { direction } => {
                 let point = self.pointer_point()?;
-                self.menu.continue_after_selection();
-                let (dx, dy) = match direction {
-                    ScrollDirection::Up => (0, 3),
-                    ScrollDirection::Down => (0, -3),
-                    ScrollDirection::Left => (-3, 0),
-                    ScrollDirection::Right => (3, 0),
-                };
+                self.tile_acted(origin);
+                let (dx, dy) = direction.delta();
                 Some(Request::Scroll { point, dx, dy })
             }
+            PanelAction::Display { next } if builtin => self.selected(Item::Display(next)),
+            PanelAction::Display { next } => {
+                self.tile_acted(origin);
+                Some(Request::Display(next))
+            }
             PanelAction::OpenPanel { panel } => match panel {
+                BuiltInPanel::Keyboard if origin == TileOrigin::Added(ExtraTarget::Keyboard) => {
+                    self.keyboard.cancel_activation();
+                    None
+                }
                 BuiltInPanel::Keyboard => self.selected(Item::Keyboard),
                 BuiltInPanel::Mouse => self.selected(Item::MousePanel),
                 BuiltInPanel::Point => self.selected(Item::PointScan),
@@ -1110,42 +1150,93 @@ impl Workflow {
                     self.open_home();
                     None
                 }
-                BuiltInPanel::Menu(kind) => self.selected(Item::Group(kind)),
+                BuiltInPanel::Menu(kind) => {
+                    let next = self.build(kind);
+                    self.open_page(next, origin);
+                    None
+                }
             },
             PanelAction::OpenCustomPanel { id } => {
-                if let Some(panel) = self.panels.iter().find(|panel| panel.id == id) {
-                    let next = Menu::custom(panel, self.point.config.menu_scan);
-                    self.push_menu(next);
-                } else {
-                    self.error = Some("That panel no longer exists.".into());
-                }
+                let Some(panel) = self.panels.iter().find(|panel| panel.id == id) else {
+                    match origin {
+                        TileOrigin::Added(ExtraTarget::Mouse) => {
+                            self.mouse.block_actions("That panel no longer exists")
+                        }
+                        TileOrigin::Added(ExtraTarget::Keyboard) => {
+                            self.keyboard.cancel_activation()
+                        }
+                        TileOrigin::BuiltInMenu | TileOrigin::Panel => {
+                            self.error = Some("That panel no longer exists.".into())
+                        }
+                    }
+                    return None;
+                };
+                let next = Menu::custom(panel, self.point.config.menu_scan);
+                self.open_page(next, origin);
+                None
+            }
+            PanelAction::MyPanels => {
+                let next = Menu::panel_list(&self.panels, self.point.config.menu_scan);
+                self.open_page(next, origin);
                 None
             }
             PanelAction::Pause => {
-                if builtin {
-                    return self.selected(Item::Pause);
+                match origin {
+                    TileOrigin::BuiltInMenu | TileOrigin::Panel => self.menu.suspend(),
+                    TileOrigin::Added(ExtraTarget::Mouse) => self.mouse.pause(),
+                    TileOrigin::Added(ExtraTarget::Keyboard) => {}
                 }
-                self.menu.suspend();
                 None
             }
             PanelAction::Reverse => {
-                self.menu.handle(Action::Reverse);
+                match origin {
+                    TileOrigin::BuiltInMenu | TileOrigin::Panel => {
+                        self.menu.handle(Action::Reverse);
+                    }
+                    TileOrigin::Added(ExtraTarget::Mouse) => self.mouse.reverse(),
+                    TileOrigin::Added(ExtraTarget::Keyboard) => {}
+                }
                 None
             }
-            PanelAction::Display { next } if builtin => self.selected(Item::Display(next)),
-            PanelAction::Display { next } => {
-                self.menu.continue_after_selection();
-                Some(Request::Display(next))
-            }
-            PanelAction::Back if builtin => self.selected(Item::Back),
-            PanelAction::Back => {
-                self.restore_actions();
-                None
-            }
-            PanelAction::Close if builtin => self.selected(Item::Cancel),
-            PanelAction::Close => {
+            PanelAction::Back => match origin {
+                TileOrigin::BuiltInMenu | TileOrigin::Panel => {
+                    self.restore_actions();
+                    None
+                }
+                TileOrigin::Added(target) => self.leave_panel(target),
+            },
+            PanelAction::Close => match origin {
+                TileOrigin::BuiltInMenu | TileOrigin::Panel => {
+                    self.reset();
+                    None
+                }
+                TileOrigin::Added(target) => self.leave_panel(target),
+            },
+        }
+    }
+    /// Back or Close added to the mouse panel or the keyboard leaves it as
+    /// its own Close key does.
+    fn leave_panel(&mut self, target: ExtraTarget) -> Option<Request> {
+        match target {
+            ExtraTarget::Mouse => {
                 self.reset();
+                Some(Request::Close)
+            }
+            ExtraTarget::Keyboard => {
+                self.keyboard_closed();
                 None
+            }
+        }
+    }
+    /// Opens a page a tile links to. From a page of tiles, Back returns to
+    /// it. The mouse panel and the keyboard are left for the page instead.
+    fn open_page(&mut self, next: Menu, origin: TileOrigin) {
+        match origin {
+            TileOrigin::BuiltInMenu | TileOrigin::Panel => self.push_menu(next),
+            TileOrigin::Added(target) => {
+                self.leave_for_page(target);
+                self.menu = next;
+                self.stage = Stage::Menu;
             }
         }
     }
@@ -1198,7 +1289,7 @@ impl Workflow {
                 return None;
             }
             self.mouse.choose(key);
-            return self.extra_action(action, ExtraTarget::Mouse);
+            return self.panel_action(action, TileOrigin::Added(ExtraTarget::Mouse));
         }
         if key == Key::Home && self.mouse.dragging {
             self.mouse.block_actions("End drag before opening Home");
@@ -1335,113 +1426,6 @@ impl Workflow {
             | Key::Column(..) => None,
         }
     }
-    /// A tile the user added to the mouse panel or the keyboard was chosen.
-    /// It acts as the same tile does on one of the user's panels; a way out
-    /// leaves the panel as its own Close key does.
-    fn extra_action(&mut self, action: PanelAction, origin: ExtraTarget) -> Option<Request> {
-        match action {
-            PanelAction::Key { keys } => Some(Request::Chord(keys)),
-            PanelAction::Text { text } => Some(Request::Text(text)),
-            PanelAction::Command { command } => {
-                let point = if command.at_point() {
-                    self.pointer_point()?
-                } else {
-                    self.source
-                };
-                Some(Request::Command { command, point })
-            }
-            PanelAction::Setting { setting } => Some(Request::Setting(setting)),
-            PanelAction::Click {
-                button: MouseButton::Middle,
-                ..
-            } => {
-                let point = self.pointer_point()?;
-                Some(Request::Command {
-                    command: crate::scan_menu::Command::MiddleClick,
-                    point,
-                })
-            }
-            PanelAction::Click { button, count } => Some(Request::MouseClick {
-                right: button == MouseButton::Right,
-                count,
-            }),
-            PanelAction::Scroll { direction } => {
-                let point = self.pointer_point()?;
-                let (dx, dy) = match direction {
-                    ScrollDirection::Up => (0, 3),
-                    ScrollDirection::Down => (0, -3),
-                    ScrollDirection::Left => (-3, 0),
-                    ScrollDirection::Right => (3, 0),
-                };
-                Some(Request::Scroll { point, dx, dy })
-            }
-            PanelAction::Display { next } => Some(Request::Display(next)),
-            PanelAction::OpenPanel { panel } => match panel {
-                // The keyboard is already open; reopening it would forget
-                // where it returns to.
-                BuiltInPanel::Keyboard if origin == ExtraTarget::Keyboard => {
-                    self.keyboard.cancel_activation();
-                    None
-                }
-                BuiltInPanel::Keyboard => self.selected(Item::Keyboard),
-                BuiltInPanel::Mouse => self.open_mouse(true),
-                BuiltInPanel::Point => self.open_point(),
-                BuiltInPanel::Switchify => self.selected(Item::Switchify),
-                BuiltInPanel::Menu(Kind::Home | Kind::More) => {
-                    self.open_home();
-                    None
-                }
-                BuiltInPanel::Menu(kind) => {
-                    self.leave_for_page(origin);
-                    self.open(kind);
-                    None
-                }
-            },
-            PanelAction::OpenCustomPanel { id } => {
-                if !self.panels.iter().any(|panel| panel.id == id) {
-                    match origin {
-                        ExtraTarget::Mouse => {
-                            self.mouse.block_actions("That panel no longer exists")
-                        }
-                        ExtraTarget::Keyboard => self.keyboard.cancel_activation(),
-                    }
-                    return None;
-                }
-                self.leave_for_page(origin);
-                self.open_custom(&id);
-                None
-            }
-            PanelAction::MyPanels => {
-                self.leave_for_page(origin);
-                self.menu = Menu::panel_list(&self.panels, self.point.config.menu_scan);
-                self.stage = Stage::Menu;
-                None
-            }
-            // The keyboard pauses and reverses itself.
-            PanelAction::Pause => {
-                if origin == ExtraTarget::Mouse {
-                    self.mouse.pause();
-                }
-                None
-            }
-            PanelAction::Reverse => {
-                if origin == ExtraTarget::Mouse {
-                    self.mouse.reverse();
-                }
-                None
-            }
-            PanelAction::Back | PanelAction::Close => match origin {
-                ExtraTarget::Mouse => {
-                    self.reset();
-                    Some(Request::Close)
-                }
-                ExtraTarget::Keyboard => {
-                    self.keyboard_closed();
-                    None
-                }
-            },
-        }
-    }
     /// Leaves the mouse panel or the keyboard for a page of tiles. From the
     /// mouse panel, Back on that page returns to it; from the keyboard, Back
     /// goes Home.
@@ -1527,7 +1511,7 @@ impl Workflow {
             }
             Some(crate::scan_keyboard::Output::Tile(key)) => {
                 let action = self.keyboard.cell(key)?.action.clone();
-                let request = self.extra_action(action, ExtraTarget::Keyboard);
+                let request = self.panel_action(action, TileOrigin::Added(ExtraTarget::Keyboard));
                 // Nothing to wait for: the keyboard scans on.
                 if request.is_none() && self.stage == Stage::Keyboard {
                     self.keyboard.cancel_activation();
@@ -1696,11 +1680,12 @@ impl Workflow {
             Item::Up | Item::Down | Item::Left | Item::Right => {
                 self.menu.continue_after_selection();
                 let (dx, dy) = match item {
-                    Item::Up => (0, 3),
-                    Item::Down => (0, -3),
-                    Item::Left => (-3, 0),
-                    _ => (3, 0),
-                };
+                    Item::Up => ScrollDirection::Up,
+                    Item::Down => ScrollDirection::Down,
+                    Item::Left => ScrollDirection::Left,
+                    _ => ScrollDirection::Right,
+                }
+                .delta();
                 return Some(Request::Scroll {
                     point: self.source,
                     dx,
@@ -1735,7 +1720,15 @@ impl Workflow {
                     None => self.error = Some("That panel no longer exists.".into()),
                 }
             }
-            Item::Custom(index) => return self.custom_selected(index),
+            Item::Custom(index) => {
+                let action = self.menu.cell(index)?.action.clone();
+                let origin = if self.menu.custom_id.is_some() {
+                    TileOrigin::Panel
+                } else {
+                    TileOrigin::BuiltInMenu
+                };
+                return self.panel_action(action, origin);
+            }
             Item::DragHere => {
                 self.stage = Stage::Executing;
                 self.elapsed = 0;

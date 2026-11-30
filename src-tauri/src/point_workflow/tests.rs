@@ -3125,6 +3125,362 @@ fn extra_columns_run_down_the_right_of_both_panels() {
     assert!(!workflow.keyboard_open(), "Close closed the keyboard");
 }
 
+/// A workflow with these tiles added to the mouse panel or the keyboard.
+fn with_added_tiles(target: ExtraTarget, tiles: Vec<crate::custom_panels::Cell>) -> Workflow {
+    let screen = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1280.0,
+        height: 720.0,
+    };
+    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    workflow.set_panels(vec![crate::custom_panels::sample("greetings", "Greetings")]);
+    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+        target,
+        crate::panel_extras::PanelExtras::rows(vec![tiles]),
+    )]));
+    workflow
+}
+fn open_keyboard_from_home(workflow: &mut Workflow) {
+    workflow.open_home();
+    assert_eq!(
+        workflow.selected(Item::Keyboard),
+        Some(Request::OpenKeyboard)
+    );
+    workflow.execution_succeeded();
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Keyboard));
+}
+/// Opens the only panel of a board session from Home's My panels.
+fn open_only_panel(s: &mut Session<Workflow>) {
+    s.action(Action::Select);
+    assert_eq!(choose_in(s, 3, 1), None);
+    assert_eq!(s.action(Action::Select), None);
+    assert!(s.technique.menu.custom_id.is_some());
+}
+
+#[test]
+fn a_tile_added_to_the_mouse_panel_clicks_and_scrolls_at_the_pointer() {
+    use crate::scan_mouse::Key;
+    let mut workflow = with_added_tiles(
+        ExtraTarget::Mouse,
+        vec![
+            extra(
+                "Right",
+                PanelAction::Click {
+                    button: MouseButton::Right,
+                    count: 1,
+                },
+                1,
+            ),
+            extra(
+                "Left",
+                PanelAction::Scroll {
+                    direction: ScrollDirection::Left,
+                },
+                1,
+            ),
+        ],
+    );
+    workflow.open_mouse(true);
+    workflow.set_pointer(Some((400.0, 300.0)));
+    // The mouse panel never has a chosen point, so the click is at the pointer.
+    assert_eq!(
+        workflow.choose_mouse_key(Key::Extra(0, 0)),
+        Some(Request::MouseClick {
+            right: true,
+            count: 1
+        })
+    );
+    workflow.execution_succeeded();
+    assert_eq!(
+        workflow.choose_mouse_key(Key::Extra(0, 1)),
+        Some(Request::Scroll {
+            point: (400, 300),
+            dx: -3,
+            dy: 0
+        })
+    );
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+}
+
+#[test]
+fn point_opened_from_any_tile_returns_home_if_it_fails() {
+    let point = || {
+        extra(
+            "Point",
+            PanelAction::OpenPanel {
+                panel: BuiltInPanel::Point,
+            },
+            1,
+        )
+    };
+    let fails_to_home = |workflow: &mut Workflow, request: Option<Request>| {
+        assert_eq!(request, Some(Request::OpenPoint));
+        workflow.execution_failed("Input could not be released.".into());
+        assert_eq!(workflow.menu.kind, Kind::Home);
+        assert!(workflow.home_open());
+    };
+    // Added to the mouse panel.
+    let mut workflow = with_added_tiles(ExtraTarget::Mouse, vec![point()]);
+    workflow.open_mouse(true);
+    let request = workflow.choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0));
+    fails_to_home(&mut workflow, request);
+    // Added to the keyboard.
+    let mut workflow = with_added_tiles(ExtraTarget::Keyboard, vec![point()]);
+    open_keyboard_from_home(&mut workflow);
+    let request = workflow.choose_key(crate::scan_keyboard::Key::Extra(0, 0));
+    fails_to_home(&mut workflow, request);
+    // On one of the user's panels.
+    let mut s = board_session(vec![board(
+        "first",
+        "First",
+        vec![vec![(
+            "Point",
+            PanelAction::OpenPanel {
+                panel: BuiltInPanel::Point,
+            },
+        )]],
+    )]);
+    open_only_panel(&mut s);
+    let request = s.action(Action::Select);
+    fails_to_home(&mut s.technique, request);
+}
+
+#[test]
+fn pause_pauses_the_scan_the_tile_is_on() {
+    // On one of the user's panels, the panel pauses and Select resumes it.
+    let mut s = board_session(vec![board(
+        "first",
+        "First",
+        vec![
+            vec![("Pause", PanelAction::Pause)],
+            vec![("Close", PanelAction::Close)],
+        ],
+    )]);
+    open_only_panel(&mut s);
+    assert_eq!(s.action(Action::Select), None);
+    assert!(s.technique.menu.suspended());
+    assert_eq!(s.action(Action::Select), None);
+    assert!(!s.technique.menu.suspended());
+    assert_eq!(s.technique.menu.custom_id.as_deref(), Some("first"));
+    // Added to the mouse panel, the mouse panel waits for Select.
+    let mut workflow = with_added_tiles(
+        ExtraTarget::Mouse,
+        vec![extra("Pause", PanelAction::Pause, 1)],
+    );
+    workflow.open_mouse(true);
+    assert_eq!(
+        workflow.choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0)),
+        None
+    );
+    assert!(workflow.mouse.suspended());
+    assert_eq!(
+        workflow.phase(),
+        Phase::Workflow(WorkflowPhase::MouseSuspended)
+    );
+    // Added to the keyboard, the keyboard waits for Select. The keyboard
+    // handles its own Pause before the tile reaches `panel_action`, so this
+    // checks the behaviour, not the dispatcher.
+    let mut workflow = with_added_tiles(
+        ExtraTarget::Keyboard,
+        vec![extra("Pause", PanelAction::Pause, 1)],
+    );
+    open_keyboard_from_home(&mut workflow);
+    assert_eq!(
+        workflow.choose_key(crate::scan_keyboard::Key::Extra(0, 0)),
+        None
+    );
+    assert!(workflow.keyboard.suspended());
+    assert_eq!(
+        workflow.phase(),
+        Phase::Workflow(WorkflowPhase::KeyboardSuspended)
+    );
+}
+
+/// The index of the first tile on the open page with this action.
+fn tile_index(menu: &Menu, action: &PanelAction) -> usize {
+    (0..)
+        .map_while(|index| menu.cell(index).map(|cell| (index, cell)))
+        .find(|(_, cell)| cell.action == *action)
+        .map(|(index, _)| index)
+        .unwrap_or_else(|| panic!("no {action:?} tile"))
+}
+
+#[test]
+fn back_on_a_menu_opened_from_the_mouse_panel_returns_to_it() {
+    let mut workflow = with_added_tiles(ExtraTarget::Mouse, vec![]);
+    workflow.handle(Action::OpenMouse);
+    workflow.set_pointer(Some((300.0, 200.0)));
+    open_more_clicks(&mut workflow);
+    assert_eq!(workflow.menu.kind, Kind::Mouse);
+    assert!(workflow.mouse_actions_open && workflow.parent_menu.is_empty());
+    let back = tile_index(&workflow.menu, &PanelAction::Back);
+    assert_eq!(workflow.selected(Item::Custom(back)), None);
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    assert!(!workflow.mouse_actions_open);
+}
+
+#[test]
+fn pause_reverse_and_close_tiles_on_a_built_in_menu() {
+    use crate::builtin_panels::{default_document, key};
+    let mut editing = default_document(Kind::Editing);
+    editing.rows.insert(
+        0,
+        vec![
+            extra("Pause", PanelAction::Pause, 1),
+            extra("Reverse", PanelAction::Reverse, 1),
+            extra("Close", PanelAction::Close, 1),
+        ],
+    );
+    let overrides = crate::builtin_panels::by_kind(&std::collections::BTreeMap::from([(
+        key(Kind::Editing),
+        editing,
+    )]));
+    let mut s = board_session(vec![]);
+    s.technique.set_menu_overrides(overrides);
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 1, 1), None);
+    assert_eq!(s.technique.menu.kind, Kind::Editing);
+    assert!(s.technique.menu.custom_id.is_none());
+    // Pause waits on the menu until Select.
+    let pause = tile_index(&s.technique.menu, &PanelAction::Pause);
+    assert_eq!(s.technique.selected(Item::Custom(pause)), None);
+    assert!(s.technique.menu.suspended());
+    assert_eq!(s.action(Action::Select), None);
+    assert!(!s.technique.menu.suspended());
+    assert_eq!(s.technique.menu.kind, Kind::Editing);
+    // Reverse turns the menu's scan around and leaves it open.
+    let reverse = tile_index(&s.technique.menu, &PanelAction::Reverse);
+    assert_eq!(s.technique.selected(Item::Custom(reverse)), None);
+    assert_eq!(s.technique.menu.kind, Kind::Editing);
+    assert!(s.active());
+    // Close ends scanning.
+    let close = tile_index(&s.technique.menu, &PanelAction::Close);
+    assert_eq!(s.technique.selected(Item::Custom(close)), None);
+    assert!(s.technique.finished());
+    assert!(!s.technique.menu_open());
+}
+
+#[test]
+fn back_or_close_added_to_the_mouse_panel_stops_scanning() {
+    for action in [PanelAction::Back, PanelAction::Close] {
+        let mut workflow =
+            with_added_tiles(ExtraTarget::Mouse, vec![extra("Leave", action.clone(), 1)]);
+        workflow.open_mouse(true);
+        assert_eq!(
+            workflow.choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0)),
+            Some(Request::Close),
+            "{action:?}"
+        );
+        assert!(workflow.stage == Stage::Idle);
+    }
+}
+
+#[test]
+fn reverse_added_to_the_mouse_panel_turns_its_scan_around() {
+    let mut workflow = with_added_tiles(
+        ExtraTarget::Mouse,
+        vec![extra("Reverse", PanelAction::Reverse, 1)],
+    );
+    workflow.open_mouse(true);
+    let highlighted = |workflow: &Workflow| {
+        workflow
+            .frame()
+            .tiles
+            .iter()
+            .filter(|tile| tile.selected)
+            .map(|tile| tile.text.clone())
+            .collect::<Vec<_>>()
+    };
+    // Step forward twice, then Reverse makes Next step back.
+    workflow.mouse.handle(Action::Next);
+    let first = highlighted(&workflow);
+    workflow.mouse.handle(Action::Next);
+    assert_ne!(highlighted(&workflow), first);
+    assert_eq!(
+        workflow.choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0)),
+        None
+    );
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    workflow.mouse.handle(Action::Next);
+    assert_eq!(highlighted(&workflow), first);
+}
+
+#[test]
+fn a_menu_opened_from_a_tile_goes_back_to_where_the_tile_was() {
+    let editing = || {
+        extra(
+            "Editing",
+            PanelAction::OpenPanel {
+                panel: BuiltInPanel::Menu(Kind::Editing),
+            },
+            1,
+        )
+    };
+    // From the mouse panel, Back returns to it.
+    let mut workflow = with_added_tiles(ExtraTarget::Mouse, vec![editing()]);
+    workflow.open_mouse(true);
+    assert_eq!(
+        workflow.choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0)),
+        None
+    );
+    assert_eq!(workflow.menu.kind, Kind::Editing);
+    assert_eq!(workflow.selected(Item::Back), None);
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    // From the keyboard, the keyboard closes and Back goes Home.
+    let mut workflow = with_added_tiles(ExtraTarget::Keyboard, vec![editing()]);
+    open_keyboard_from_home(&mut workflow);
+    assert_eq!(
+        workflow.choose_key(crate::scan_keyboard::Key::Extra(0, 0)),
+        None
+    );
+    assert!(!workflow.keyboard_open());
+    assert_eq!(workflow.menu.kind, Kind::Editing);
+    assert_eq!(workflow.selected(Item::Back), None);
+    assert!(workflow.home_open());
+    // From one of the user's panels, Back returns to that panel.
+    let mut s = board_session(vec![board(
+        "first",
+        "First",
+        vec![vec![(
+            "Editing",
+            PanelAction::OpenPanel {
+                panel: BuiltInPanel::Menu(Kind::Editing),
+            },
+        )]],
+    )]);
+    open_only_panel(&mut s);
+    assert_eq!(s.action(Action::Select), None);
+    assert_eq!(s.technique.menu.kind, Kind::Editing);
+    assert_eq!(s.technique.selected(Item::Back), None);
+    assert_eq!(s.technique.menu.custom_id.as_deref(), Some("first"));
+}
+
+#[test]
+fn back_and_close_tiles_leave_the_panel_they_are_on() {
+    // Added to the keyboard, Back closes it as its own Close key does.
+    let mut workflow = with_added_tiles(
+        ExtraTarget::Keyboard,
+        vec![extra("Back", PanelAction::Back, 1)],
+    );
+    open_keyboard_from_home(&mut workflow);
+    assert_eq!(
+        workflow.choose_key(crate::scan_keyboard::Key::Extra(0, 0)),
+        None
+    );
+    assert!(!workflow.keyboard_open());
+    assert!(workflow.home_open());
+    // On one of the user's panels, Close ends scanning without a request.
+    let mut s = board_session(vec![board(
+        "first",
+        "First",
+        vec![vec![("Close", PanelAction::Close)]],
+    )]);
+    open_only_panel(&mut s);
+    assert_eq!(s.action(Action::Select), None);
+    assert!(!s.active());
+}
+
 #[test]
 fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
     use crate::scan_keyboard::{Key, Page};
