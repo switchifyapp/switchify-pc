@@ -764,11 +764,13 @@ impl Setting {
                 let current = config
                     .resolved(crate::scan_preferences::Area::Menu)
                     .interval_ms;
-                let next = if self == Self::FasterScan {
-                    current.saturating_sub(100).max(100)
+                let rate = crate::timing::SCAN_RATE;
+                let step = u64::from(rate.step);
+                let next = rate.clamp(if self == Self::FasterScan {
+                    current.saturating_sub(step)
                 } else {
-                    current.saturating_add(100).min(10000)
-                };
+                    current.saturating_add(step)
+                });
                 if config.scan_preferences.menu.interval_ms.is_some() {
                     config.scan_preferences.menu.interval_ms = Some(next);
                 } else {

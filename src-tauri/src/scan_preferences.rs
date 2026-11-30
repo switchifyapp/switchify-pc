@@ -203,7 +203,7 @@ impl Preferences {
             automatic: local.automatic.unwrap_or(automatic),
             interval_ms: local
                 .interval_ms
-                .filter(|v| (100..=10000).contains(v))
+                .filter(|v| crate::timing::SCAN_RATE.within(*v))
                 .unwrap_or(interval_ms),
             direction: local.direction.unwrap_or(self.direction),
             pass_limit: local.pass_limit.filter(|v| valid_passes(*v)).unwrap_or(
@@ -263,13 +263,13 @@ pub fn deserialize_preferences<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Preferences, D::Error> {
     let mut value = serde_json::Value::deserialize(deserializer)?;
     // A choice this version does not know must not cost the other settings.
-    forget_unknown_choices(&mut value, false);
     for area in ["point", "menu", "keyboard", "mouse"] {
         if let Some(local) = value.get_mut(area) {
-            forget_unknown_choices(local, true);
+            let overrides: Overrides = read_field_by_field(local.take());
+            *local = serde_json::to_value(overrides).unwrap_or_default();
         }
     }
-    let mut preferences: Preferences = serde_json::from_value(value).unwrap_or_default();
+    let mut preferences: Preferences = read_field_by_field(value);
     if !valid_passes(preferences.pass_limit) {
         preferences.pass_limit = 3;
     }
@@ -285,29 +285,37 @@ pub fn deserialize_preferences<'de, D: serde::Deserializer<'de>>(
         &mut preferences.keyboard,
         &mut preferences.mouse,
     ] {
-        local.interval_ms = local.interval_ms.filter(|v| (100..=10000).contains(v));
+        local.interval_ms = local
+            .interval_ms
+            .filter(|v| crate::timing::SCAN_RATE.within(*v));
         local.pass_limit = local.pass_limit.filter(|v| valid_passes(*v));
     }
     Ok(preferences)
 }
-/// Only a scanner's own choice may be absent, which is saved as null.
-fn forget_unknown_choices(value: &mut serde_json::Value, optional: bool) {
-    let Some(fields) = value.as_object_mut() else {
-        return;
+/// Reads `value` one field at a time when it does not read whole, so a field
+/// this version cannot read, such as a choice saved by a newer version, falls
+/// back to its default alone. A new field is covered without listing it here.
+/// Only a scanner's own choice may be absent, which is saved as null, because
+/// only `Overrides` holds `Option`s.
+fn read_field_by_field<T: serde::de::DeserializeOwned + Default>(value: serde_json::Value) -> T {
+    if let Ok(read) = T::deserialize(&value) {
+        return read;
+    }
+    let serde_json::Value::Object(fields) = value else {
+        return T::default();
     };
-    fields.retain(|name, choice| match name.as_str() {
-        "panelSize" => !optional && PanelSize::deserialize(&*choice).is_ok(),
-        "panelTheme" => !optional && PanelTheme::deserialize(&*choice).is_ok(),
-        "panelColors" => !optional && choice.is_boolean(),
-        "nextScan" => (optional && choice.is_null()) || NextScan::deserialize(&*choice).is_ok(),
-        "startFrom" => (optional && choice.is_null()) || StartFrom::deserialize(&*choice).is_ok(),
-        "pattern" => (optional && choice.is_null()) || Pattern::deserialize(&*choice).is_ok(),
-        "rowGroups" => (optional && choice.is_null()) || choice.is_boolean(),
-        "firstItemMs" | "groupRatePercent" => {
-            !optional && choice.as_u64().is_some_and(|v| v <= u64::from(u16::MAX))
+    let mut kept = serde_json::Value::Object(serde_json::Map::new());
+    for (name, choice) in fields {
+        if let serde_json::Value::Object(map) = &mut kept {
+            map.insert(name.clone(), choice);
         }
-        _ => true,
-    });
+        if T::deserialize(&kept).is_err() {
+            if let serde_json::Value::Object(map) = &mut kept {
+                map.remove(&name);
+            }
+        }
+    }
+    T::deserialize(&kept).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -460,6 +468,77 @@ mod tests {
         let saved = read(serde_json::json!({"passLimit": 5, "nextScan": "sometimes"}));
         assert_eq!(saved.pass_limit, 5);
         assert_eq!(saved.next_scan, NextScan::Standard);
+    }
+    #[test]
+    fn any_field_this_version_cannot_read_falls_back_alone() {
+        // Every choice differs from its default, so a reset shows.
+        let override_all = Overrides {
+            automatic: Some(false),
+            interval_ms: Some(2500),
+            direction: Some(Direction::Reverse),
+            pass_limit: Some(5),
+            pattern: Some(Pattern::Linear),
+            row_groups: Some(true),
+            color: Some(ScannerColor::Red),
+            thickness: Some(Thickness::Thick),
+            next_scan: Some(NextScan::Wait),
+            start_from: Some(StartFrom::Selection),
+        };
+        let chosen = Preferences {
+            panel_size: PanelSize::Large,
+            panel_theme: PanelTheme::Dark,
+            panel_colors: false,
+            direction: Direction::Reverse,
+            pass_limit: 5,
+            pattern: Pattern::Linear,
+            row_groups: true,
+            thickness: Thickness::Thick,
+            next_scan: NextScan::Automatic,
+            start_from: StartFrom::Beginning,
+            first_item_ms: 1500,
+            group_rate_percent: 200,
+            point: override_all,
+            menu: override_all,
+            keyboard: override_all,
+            mouse: override_all,
+        };
+        let stored = serde_json::to_value(&chosen).unwrap();
+        let defaults = serde_json::to_value(Preferences::default()).unwrap();
+        assert_eq!(read(stored.clone()), chosen);
+        let names = |value: &serde_json::Value| {
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for name in names(&stored) {
+            if stored[&name].is_object() {
+                for local in names(&stored[&name]) {
+                    let mut saved = stored.clone();
+                    saved[&name][&local] = serde_json::json!("from a newer version");
+                    let mut expected = stored.clone();
+                    expected[&name][&local] = serde_json::Value::Null;
+                    assert_eq!(
+                        serde_json::to_value(read(saved)).unwrap(),
+                        expected,
+                        "{name}.{local}"
+                    );
+                }
+            }
+            let mut saved = stored.clone();
+            saved[&name] = serde_json::json!("from a newer version");
+            let mut expected = stored.clone();
+            expected[&name] = defaults[&name].clone();
+            assert_eq!(
+                serde_json::to_value(read(saved)).unwrap(),
+                expected,
+                "{name}"
+            );
+        }
+        // Something other than an object keeps nothing.
+        assert_eq!(read(serde_json::json!("bad")), Preferences::default());
     }
     #[test]
     fn row_groups_are_saved_beside_the_pattern_older_versions_read() {

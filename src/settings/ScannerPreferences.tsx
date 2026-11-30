@@ -2,9 +2,9 @@ import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { lastModeName, mouseRepeatStopInstruction, scannerColors, selectOpensHome, type ScanningController, type ScannerColor, type PointScanConfig } from '../scanning/useScanning';
-import { areaOptions, sharedOptions, defaultScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning, type PanelSize, type PanelTheme, type ScanArea, type ScanOptions } from '../scanning/preferences';
+import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning, type PanelSize, type PanelTheme, type ScanArea, type ScanOptions } from '../scanning/preferences';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper } from './controls';
-import { firstItemRange } from './timing';
+import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
 import type { SettingId } from '../find/index';
 
 const speedOptions = ["Very slow", "Slow", "Medium", "Fast", "Very fast"].map((label, value) => ({ label, value }));
@@ -61,6 +61,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
   const disabled = !state?.supported;
   const opensHome = selectOpensHome(config);
   const settings = config.scanPreferences ?? defaultScanPreferences;
+  const resolved = resolveScanPreferences(config);
   const shared = sharedOptions(config);
   const effective = area === 'shared' ? shared : areaOptions(config, area);
   // A scanner shows what it will do, so its usual behaviour stands in for "standard".
@@ -183,7 +184,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
         <Toggle label="Auto select" checked={config.autoSelectEnabled} disabled={disabled} onChange={(value) => update("autoSelectEnabled", value)} />
         {config.autoSelectEnabled && <label className="exact-speed">
           <span>Auto select delay (seconds)</span>
-          <Input type="number" min="0.1" max="100" step="0.1" disabled={disabled} value={config.autoSelectDelayMs / 1000}
+          <Input type="number" min={autoSelectDelayRange.min / 1000} max={autoSelectDelayRange.max / 1000} step={autoSelectDelayRange.step / 1000} disabled={disabled} value={config.autoSelectDelayMs / 1000}
             onChange={(event) => { if (event.currentTarget.validity.valid && event.currentTarget.value !== "") update("autoSelectDelayMs", Math.round(event.currentTarget.valueAsNumber * 1000)); }} />
         </label>}
       </SettingGroup></MoreOptions>
@@ -223,19 +224,19 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
     {field('automatic', 'Automatic scanning', locked => <Toggle label="Automatic scanning" checked={effective.automatic} disabled={locked} onChange={value => change('automatic', value)} />)}
     {field('intervalMs', 'Auto scan rate', locked => <>
       <div className="exact-speed"><span>Auto scan rate</span><div className="scan-rate-stepper">
-        <Button type="button" aria-label="Decrease auto scan interval by 0.1 seconds" disabled={locked || !effective.automatic || effective.intervalMs <= 100} onClick={() => change('intervalMs', Math.max(100, effective.intervalMs - 100))}>−</Button>
+        <Button type="button" aria-label="Decrease auto scan interval by 0.1 seconds" disabled={locked || !effective.automatic || effective.intervalMs <= scanRateRange.min} onClick={() => change('intervalMs', Math.max(scanRateRange.min, effective.intervalMs - scanRateRange.step))}>−</Button>
         <output aria-label="Auto scan rate" aria-live="polite">{effective.intervalMs / 1000} s</output>
-        <Button type="button" aria-label="Increase auto scan interval by 0.1 seconds" disabled={locked || !effective.automatic || effective.intervalMs >= 10000} onClick={() => change('intervalMs', Math.min(10000, effective.intervalMs + 100))}>+</Button>
+        <Button type="button" aria-label="Increase auto scan interval by 0.1 seconds" disabled={locked || !effective.automatic || effective.intervalMs >= scanRateRange.max} onClick={() => change('intervalMs', Math.min(scanRateRange.max, effective.intervalMs + scanRateRange.step))}>+</Button>
       </div></div>
       <p className="setting-note">{effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : 'Used in automatic scanning. Your rate is kept while scanning manually.'}</p>
     </>)}
     {area === 'shared' && <TimeStepper
-      setting="first-item" label="Extra time on the first item" range={firstItemRange} zeroLabel="Off" disabled={disabled} value={settings.firstItemMs ?? 0}
+      setting="first-item" label="Extra time on the first item" range={firstItemRange} zeroLabel="Off" disabled={disabled} value={resolved.firstItemMs}
       onChange={firstItemMs => update('scanPreferences', { ...settings, firstItemMs })}
       note={{ summary: 'The first item stays highlighted for longer when scanning starts, starts again after a selection, or moves into or back out of a row or group, giving you time to react. Set from Off to 3 seconds. Menus, the keyboard and the mouse panel use it in automatic scanning.' }}
     />}
     {area === 'shared' && <OptionGroup<number>
-      setting="group-rate" legend="Inside a row or group" columns="three" disabled={disabled} value={settings.groupRatePercent ?? 100}
+      setting="group-rate" legend="Inside a row or group" columns="three" disabled={disabled} value={resolved.groupRatePercent}
       options={[{ value: 100, label: 'Same rate' }, { value: 150, label: '1.5 times as long' }, { value: 200, label: 'Twice as long' }]}
       onChange={groupRatePercent => update('scanPreferences', { ...settings, groupRatePercent })}
       note={{ summary: 'How long each item inside a row or group stays highlighted, compared with the scan rate. Rows and groups themselves move at the scan rate. Menus, the keyboard and the mouse panel use it in automatic scanning.' }}
@@ -263,19 +264,19 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
     </div>
     <SettingGroup section="appearance" title="Appearance" description="Choose a highlight that is easy to see.">
     {area === 'shared' && <OptionGroup<PanelSize>
-      setting="panel-size" legend="Panel size" disabled={disabled} value={settings.panelSize ?? 'medium'}
+      setting="panel-size" legend="Panel size" disabled={disabled} value={resolved.panelSize}
       options={[{ value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }, { value: 'large', label: 'Large' }]}
       onChange={panelSize => update('scanPreferences', { ...settings, panelSize })}
       note={{ summary: 'Sizes the keyboard, the mouse panel, Home and the action menus. Each panel fits its controls and shrinks to fit the screen.' }}
     />}
     {area === 'shared' && <OptionGroup<PanelTheme>
-      setting="panel-theme" legend="Panel theme" columns="three" disabled={disabled} value={settings.panelTheme ?? 'system'}
+      setting="panel-theme" legend="Panel theme" columns="three" disabled={disabled} value={resolved.panelTheme}
       options={[{ value: 'system', label: 'Match system' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]}
       onChange={panelTheme => update('scanPreferences', { ...settings, panelTheme })}
       note={{ summary: 'Colours the keyboard, the mouse panel, Home and the action menus. Match system follows your computer\'s light or dark setting. On light panels the scanner colour is a deeper shade so it stays easy to see.' }}
     />}
     {area === 'shared' && <div className="scanner-preference" data-setting="panel-colours">
-      <Toggle label="Colour the built-in panels" checked={settings.panelColors ?? true} disabled={disabled} onChange={panelColors => update('scanPreferences', { ...settings, panelColors })} />
+      <Toggle label="Colour the built-in panels" checked={resolved.panelColors} disabled={disabled} onChange={panelColors => update('scanPreferences', { ...settings, panelColors })} />
       <p className="setting-note">Each built-in panel shows its own colour on the band along its top, beside its name: the keyboard blue, the mouse panel and the pages after you choose a point green, and each menu its own. Home's tiles share the colour of the panel they open. Off, the bars are plain, and so are Home's tiles unless you rearranged Home; colours saved with a rearranged menu or your own tiles stay.</p>
     </div>}
     {field('color', 'Scanner colour', locked => <fieldset disabled={locked}><legend>Scanner colour</legend><div className="scanner-colours">
@@ -291,7 +292,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
       <div className="scanner-area-cards">{(['menu', 'keyboard'] as const).map(key => {
         const options = areaOptions(config, key);
         // Row groups are part of the item scanning setting, not one of their own.
-        const count = Object.entries(settings[key] ?? {}).filter(([name, value]) => value != null && name !== 'rowGroups').length;
+        const count = Object.entries(resolved[key]).filter(([name, value]) => value != null && name !== 'rowGroups').length;
         return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}>
           <strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
           <span>{options.automatic ? `Automatic · ${options.intervalMs / 1000}s` : 'Manual'} · {options.direction === 'forward' ? 'Forward' : 'Reverse'}</span>
@@ -303,7 +304,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
     </section>}
     </MoreOptions>
     {area === 'shared' && pointer}
-    {area !== 'shared' && <Button type="button" className="secondary" disabled={disabled || Object.values(settings[area] ?? {}).every(value => value == null)} onClick={() => update('scanPreferences', { ...settings, [area]: {} })}>Reset scanning overrides</Button>}
+    {area !== 'shared' && <Button type="button" className="secondary" disabled={disabled || Object.values(resolved[area]).every(value => value == null)} onClick={() => update('scanPreferences', { ...settings, [area]: {} })}>Reset scanning overrides</Button>}
     <p className="setting-note scanner-save-note">Press Select to scan again.</p>
   </div>;
 }

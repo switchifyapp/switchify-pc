@@ -1,21 +1,31 @@
-// The ranges timing settings accept, set with a − / + stepper. Each takes any
+// The ranges settings accept, set with a − / + stepper. Each takes any
 // multiple of its step between its minimum and maximum, in milliseconds.
-// Mirrors src-tauri/src/timing.rs.
-export type TimeRange = { min: number; max: number; step: number };
+// They are the backend's ranges from src-tauri/src/timing.rs, written to
+// settingsContract.json by the backend's settings contract test.
+import contract from "./settingsContract.json";
 
-export const dwellClickDelayRange: TimeRange = { min: 100, max: 10000, step: 100 };
-export const keyRepeatInitialDelayRange: TimeRange = { min: 0, max: 2000, step: 50 };
-export const keyRepeatIntervalRange: TimeRange = { min: 100, max: 1000, step: 50 };
-export const mouseRepeatIntervalRange: TimeRange = { min: 100, max: 2000, step: 50 };
-export const mouseRepeatAccelerationRange: TimeRange = { min: 0, max: 3000, step: 100 };
+export type TimeRange = { min: number; max: number; step: number };
+const ranges: Record<keyof typeof contract.ranges, TimeRange> = contract.ranges;
+
+export const dwellClickDelayRange = ranges.dwellClickDelay;
+export const keyRepeatInitialDelayRange = ranges.keyRepeatInitialDelay;
+export const keyRepeatIntervalRange = ranges.keyRepeatInterval;
+export const mouseRepeatIntervalRange = ranges.mouseRepeatInterval;
+export const mouseRepeatAccelerationRange = ranges.mouseRepeatAcceleration;
 // A set time between block hops; 0 keeps the mouse panel's scan speed.
-export const mouseBlockIntervalRange: TimeRange = { min: 100, max: 10000, step: 100 };
-export const switchAcceptRange: TimeRange = { min: 0, max: 2000, step: 50 };
-export const switchIgnoreRepeatRange: TimeRange = { min: 0, max: 3000, step: 50 };
+export const mouseBlockIntervalRange = ranges.mouseBlockInterval;
+export const switchAcceptRange = ranges.switchAccept;
+export const switchIgnoreRepeatRange = ranges.switchIgnoreRepeat;
 // The backend takes any millisecond in this range, as earlier builds did;
 // the stepper moves on the step.
-export const holdIntervalRange: TimeRange = { min: 250, max: 5000, step: 50 };
-export const firstItemRange: TimeRange = { min: 0, max: 3000, step: 100 };
+export const holdIntervalRange = ranges.holdInterval;
+export const firstItemRange = ranges.firstItem;
+// The auto scan rate. Like the hold interval, any millisecond in the range
+// is accepted; the stepper moves on the step.
+export const scanRateRange = ranges.scanRate;
+export const autoSelectDelayRange = ranges.autoSelectDelay;
+// Pointer speed, a percentage of the base step rather than a time.
+export const pointerScalePercentRange = ranges.pointerScalePercent;
 
 /** A time in seconds, without floating-point noise: 350 ms is "0.35 s". */
 export function formatSeconds(ms: number) {

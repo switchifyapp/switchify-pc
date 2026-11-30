@@ -7,7 +7,7 @@ import type { AccountView, AppSettings, AppState, BuiltinPanelView, CustomPanel,
 import type { Binding } from "../scanning/useSwitches";
 import { actionLabel } from "../scanning/useSwitches";
 import { lastModeName, selectOpensHome, type PointScanConfig, type PointScanState } from "../scanning/useScanning";
-import { areaOptions, defaultScanPreferences, itemScanning, itemScanningLabels, sharedOptions, type ScanArea } from "../scanning/preferences";
+import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions, type ScanArea } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
 import { needsInputAccess } from "../inputAccess";
@@ -111,9 +111,9 @@ const catalogue = [
   { id: "scan-rate", label: "Auto scan rate", words: ["speed", "slower", "faster", "too fast", "too slow", "seconds", "interval", "time on each item", "rate", "step", "tempo", "pace", "dwell time"], page: "scanning", section: "movement",
     value: (c) => c.config ? `Every ${seconds(c.config.blockIntervalMs)}` : null, related: ["movement", "pass-limit", "advanced", "hold-interval"] },
   { id: "first-item", label: "Extra time on the first item", words: ["first item delay", "reaction time", "start delay", "more time", "first row", "first key"], page: "scanning", section: "movement",
-    value: (c) => c.config ? (c.config.scanPreferences?.firstItemMs ? seconds(c.config.scanPreferences.firstItemMs) : "Off") : null, related: ["scan-rate", "group-rate"] },
+    value: (c) => { if (!c.config) return null; const ms = resolveScanPreferences(c.config).firstItemMs; return ms ? seconds(ms) : "Off"; }, related: ["scan-rate", "group-rate"] },
   { id: "group-rate", label: "Inside a row or group", words: ["slower in groups", "item speed", "row speed", "second level", "in group rate", "slower inside"], page: "scanning", section: "movement",
-    value: (c) => { if (!c.config) return null; const p = c.config.scanPreferences?.groupRatePercent ?? 100; return p === 100 ? "Same rate" : p === 150 ? "1.5 times as long" : "Twice as long"; }, related: ["scan-rate", "first-item", "item-scanning"] },
+    value: (c) => { if (!c.config) return null; const p = resolveScanPreferences(c.config).groupRatePercent; return p === 100 ? "Same rate" : p === 150 ? "1.5 times as long" : "Twice as long"; }, related: ["scan-rate", "first-item", "item-scanning"] },
   { id: "after-selection", label: "After a selection", words: ["keep scanning", "wait for select", "after a click", "start again from", "where i selected", "beginning"], page: "scanning", section: "after",
     value: (c) => { if (!c.config) return null; const o = sharedOptions(c.config); return `${o.nextScan === "standard" ? "Usual for each scanner" : o.nextScan === "wait" ? "Wait for Select" : "Keep scanning"}. Start from ${o.startFrom === "standard" ? "the usual place" : o.startFrom === "selection" ? "where I selected" : "the beginning"}`; }, related: ["pass-limit", "item-scanning"] },
   { id: "direction", label: "Initial direction", words: ["forward", "reverse", "backwards", "order"], page: "scanning", section: "after",
@@ -127,11 +127,11 @@ const catalogue = [
   { id: "thickness", label: "Highlight thickness", words: ["thin", "thick", "line", "border", "width", "hard to see"], page: "scanning", section: "appearance",
     value: (c) => c.config ? cap(sharedOptions(c.config).thickness) : null, related: ["colour", "panel-size"] },
   { id: "panel-size", label: "Panel size", words: ["bigger", "smaller", "tiles", "large", "small", "panel text", "zoom", "keyboard size"], page: "scanning", section: "appearance",
-    value: (c) => c.config ? cap(c.config.scanPreferences?.panelSize ?? defaultScanPreferences.panelSize ?? "medium") : null, related: ["panel-theme", "thickness", "your-panels", "text-size"] },
+    value: (c) => c.config ? cap(resolveScanPreferences(c.config).panelSize) : null, related: ["panel-theme", "thickness", "your-panels", "text-size"] },
   { id: "panel-theme", label: "Panel theme", words: ["light", "dark", "dark mode", "light mode", "match system", "contrast", "colours"], page: "scanning", section: "appearance",
-    value: (c) => c.config ? ({ system: "Match system", light: "Light", dark: "Dark" })[c.config.scanPreferences?.panelTheme ?? "system"] : null, related: ["panel-size", "colour", "panel-colours"] },
+    value: (c) => c.config ? ({ system: "Match system", light: "Light", dark: "Dark" })[resolveScanPreferences(c.config).panelTheme] : null, related: ["panel-size", "colour", "panel-colours"] },
   { id: "panel-colours", label: "Colour the built-in panels", words: ["panel colours", "colour coded", "tell panels apart", "which panel", "band", "home tiles", "color"], page: "scanning", section: "appearance",
-    value: (c) => c.config ? ((c.config.scanPreferences?.panelColors ?? true) ? "On" : "Off") : null, related: ["panel-theme", "your-panels"] },
+    value: (c) => c.config ? (resolveScanPreferences(c.config).panelColors ? "On" : "Off") : null, related: ["panel-theme", "your-panels"] },
   { id: "advanced", label: "Menus and keyboard scanning", words: ["menus", "keyboard speed", "own settings", "override", "different speed", "customise", "advanced"], page: "scanning", section: "advanced",
     value: (c) => c.config ? (["menu", "keyboard"] as ScanArea[]).map((a) => `${a === "menu" ? "Menus" : "Keyboard"}: ${auto(areaOptions(c.config!, a))}`).join(". ") : null, related: ["scan-rate", "item-scanning", "keyboard-layout"] },
   { id: "keyboard-layout", label: "Keyboard layout", words: ["qwerty", "letters", "typing", "simple", "common letters first", "on-screen keyboard", "layout"], page: "scanning", section: "advanced", area: "keyboard",

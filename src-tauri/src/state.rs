@@ -154,10 +154,12 @@ impl Default for AppSettings {
 
 impl AppSettings {
     pub fn normalized(mut self) -> Result<Self, String> {
-        if !(5..=1350).contains(&self.pointer_scale_percent)
-            || !self.pointer_scale_percent.is_multiple_of(5)
-        {
-            return Err("Pointer speed must be between 5 and 1350 in steps of 5.".into());
+        let speed = crate::timing::POINTER_SCALE_PERCENT;
+        if !speed.contains(u32::from(self.pointer_scale_percent)) {
+            return Err(format!(
+                "Pointer speed must be between {} and {} in steps of {}.",
+                speed.min, speed.max, speed.step
+            ));
         }
         if !crate::timing::MOUSE_REPEAT_INTERVAL.contains(self.move_repeat_interval_ms)
             || !crate::timing::MOUSE_REPEAT_INTERVAL.contains(self.scroll_repeat_interval_ms)
@@ -199,7 +201,12 @@ pub fn normalize_pointer_scale_percent(scale_percent: f64) -> Result<u16, String
     if !scale_percent.is_finite() || scale_percent <= 0.0 {
         return Err("Pointer speed is invalid.".into());
     }
-    Ok(((scale_percent / 5.0).round() * 5.0).clamp(5.0, 1350.0) as u16)
+    let speed = crate::timing::POINTER_SCALE_PERCENT;
+    let step = f64::from(speed.step);
+    Ok(
+        ((scale_percent / step).round() * step).clamp(f64::from(speed.min), f64::from(speed.max))
+            as u16,
+    )
 }
 
 fn default_cursor_overlay_visibility() -> String {

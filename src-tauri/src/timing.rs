@@ -1,9 +1,14 @@
-//! The ranges timing settings accept, set in Settings with a − / + stepper.
+//! The ranges settings accept, set in Settings with a − / + stepper.
 //!
 //! Each setting takes any multiple of its step between its minimum and its
-//! maximum, in milliseconds. `src/settings/timing.ts` mirrors these ranges.
+//! maximum, in milliseconds unless its comment says otherwise. Every range
+//! lives here so the backend uses one set of numbers. The settings contract
+//! test writes them to `src/settings/settingsContract.json`, which
+//! `src/settings/timing.ts` reads.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct TimeRange {
     pub min: u32,
     pub max: u32,
@@ -22,6 +27,17 @@ impl TimeRange {
     /// `contains` for a setting stored as `u64`.
     pub fn contains_u64(self, ms: u64) -> bool {
         u32::try_from(ms).is_ok_and(|ms| self.contains(ms))
+    }
+
+    /// Between the ends, on the step or not, for a setting that has always
+    /// accepted any value in its range.
+    pub fn within(self, value: u64) -> bool {
+        (u64::from(self.min)..=u64::from(self.max)).contains(&value)
+    }
+
+    /// `value` moved to the nearer end when it is outside the range.
+    pub fn clamp(self, value: u64) -> u64 {
+        value.clamp(u64::from(self.min), u64::from(self.max))
     }
 }
 
@@ -49,6 +65,18 @@ pub const SWITCH_IGNORE_REPEAT: TimeRange = TimeRange::new(0, 3000, 50);
 /// Scanning: extra time on the first item. 0 is off. A saved time outside
 /// this range falls back to off rather than failing the other settings.
 pub const FIRST_ITEM: TimeRange = TimeRange::new(0, 3000, 100);
+/// Scanning: the auto scan rate, the time on each item, shared and per
+/// scanner. Settings and the menu move it by the step, but any millisecond
+/// in the range is accepted, as earlier builds did.
+pub const SCAN_RATE: TimeRange = TimeRange::new(100, 10_000, 100);
+/// Point scanning: the wait before auto select clicks.
+pub const AUTO_SELECT_DELAY: TimeRange = TimeRange::new(100, 100_000, 100);
+/// Switches: the time each hold action takes. Settings moves it by the step,
+/// but any millisecond in the range is accepted, as earlier builds did.
+pub const HOLD_INTERVAL: TimeRange = TimeRange::new(250, 5000, 50);
+/// Pointer speed: a percentage of the base step, not a time. `pointer_speed`
+/// and `src/settings/pointerSpeedScale.ts` show it as a level from 1 to 10.
+pub const POINTER_SCALE_PERCENT: TimeRange = TimeRange::new(5, 1350, 5);
 
 #[cfg(test)]
 mod tests {
@@ -91,6 +119,25 @@ mod tests {
         for ms in [0, 500, 1000, 1500, 2000] {
             assert!(FIRST_ITEM.contains_u64(ms), "first item {ms}");
         }
+    }
+
+    #[test]
+    fn scan_rate_and_hold_interval_take_any_millisecond_between_their_ends() {
+        for ms in [100, 150, 1234, 10_000] {
+            assert!(SCAN_RATE.within(ms), "scan rate {ms}");
+        }
+        for ms in [99, 10_001] {
+            assert!(!SCAN_RATE.within(ms), "scan rate {ms}");
+        }
+        for ms in [250, 333, 5000] {
+            assert!(HOLD_INTERVAL.within(ms), "hold {ms}");
+        }
+        for ms in [249, 5001] {
+            assert!(!HOLD_INTERVAL.within(ms), "hold {ms}");
+        }
+        assert_eq!(SCAN_RATE.clamp(0), 100);
+        assert_eq!(SCAN_RATE.clamp(20_000), 10_000);
+        assert_eq!(SCAN_RATE.clamp(150), 150);
     }
 
     #[test]

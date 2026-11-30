@@ -22,7 +22,7 @@ import { PanelsView } from "./panels/PanelsView";
 import { usePanels } from "./panels/usePanels";
 import { useSwitches, type SwitchController } from "./scanning/useSwitches";
 import { lastModeName, selectOpensHome, useScanning, type ScanningController } from "./scanning/useScanning";
-import { areaOptions, type ScanArea } from "./scanning/preferences";
+import { areaOptions, resolveScanPreferences, type ScanArea } from "./scanning/preferences";
 import { homeStatus } from "./homeStatus";
 import { BuyLicence } from "./licensing/BuyLicence";
 import { interfaceModeAdvice, reservedKeyAdvice } from "./help/keyAvailability";
@@ -720,7 +720,7 @@ export function App() {
   if (!state || !settings) return <div className="loading"><RefreshCw className="spin" size={24} /><span>Starting Switchify PC...</span></div>;
   const modal = setupOpen || state.pendingPairings.length > 0 || discard !== null;
   const current = ctx!;
-  return <DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={scanning.config.scanPreferences?.thickness ?? "standard"}>
+  return <DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
     <header className="app-bar" inert={modal}>
       <div className="brand"><img className="brand-mark" src={brandIconUrl} alt="" aria-hidden="true" /><div><strong>Switchify</strong><small>PC</small></div></div>
       <nav aria-label="Pages">{pages.map(id => <Button key={id} className="tile tile-nav" data-utility={id === "settings" || id === "support" ? id : undefined} data-active={view === id && !query} aria-current={view === id && !query ? "page" : undefined} onClick={() => selectView(id)}><span className="tile-icon" aria-hidden="true"><PageIcon page={id} /></span><span>{pageLabels[id]}</span></Button>)}</nav>
@@ -744,7 +744,7 @@ export function App() {
       {view === "home" && <HomeView state={state} switches={switches} scanning={scanning} navigate={selectView} ctx={current} jump={jump} recent={recent} onDisconnect={() => void perform(api.disconnectAll)} onAccessibility={() => void perform(() => api.checkAccessibility(true))} onReleaseSwitchKeys={(released) => void perform(() => api.setSwitchKeysReleased(released))} />}
       {view === "switches" && <div className="view"><PageHead title="Switches" blurb="The switches you use to control this computer." /><SectionStrip page="switches" ctx={current} jump={jump} /><SwitchesSection mobileConnected={state.bluetooth === "connected"} platform={state.capabilities.platform} controller={switches} suspended={pairingOpen} /><AlsoSee page="switches" ctx={current} jump={jump} /></div>}
       {view === "scanning" && <div className="view"><PageHead title="Scanning" blurb="How the highlight moves and looks, and the pointer it drives." /><SectionStrip page="scanning" ctx={current} jump={jump} /><ScanningSection controller={scanning} settings={settings ?? undefined} onSettingsChange={changeSettings} requestedArea={requestedArea} onAreaOpened={() => setRequestedArea(null)} /><AlsoSee page="scanning" ctx={current} jump={jump} /></div>}
-      {view === "panels" && <PanelsView controller={customPanels} theme={scanning.config.scanPreferences?.panelTheme} panelColors={scanning.config.scanPreferences?.panelColors ?? true} onDirtyChange={(dirty) => { panelEditorDirty.current = dirty; }} strip={<SectionStrip page="panels" ctx={current} jump={jump} />} alsoSee={<AlsoSee page="panels" ctx={current} jump={jump} />} />}
+      {view === "panels" && <PanelsView controller={customPanels} theme={scanning.config.scanPreferences?.panelTheme} panelColors={resolveScanPreferences(scanning.config).panelColors} onDirtyChange={(dirty) => { panelEditorDirty.current = dirty; }} strip={<SectionStrip page="panels" ctx={current} jump={jump} />} alsoSee={<AlsoSee page="panels" ctx={current} jump={jump} />} />}
       {view === "mobile" && <div className="view"><PageHead title="Mobile" blurb="Control this computer from Switchify on a phone or tablet." /><SectionStrip page="mobile" ctx={current} jump={jump} />
         <MobileConnection state={state} onDisconnect={() => void perform(api.disconnectAll)} />
         <DevicesView state={state} forget={(id) => void perform(() => api.forgetDevice(id))} />

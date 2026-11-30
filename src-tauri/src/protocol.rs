@@ -1895,9 +1895,9 @@ pub fn pointer_profile_response(
                     "supported": true,
                     "setSupported": true,
                     "scalePercent": settings.pointer_scale_percent,
-                    "minScalePercent": 5,
-                    "maxScalePercent": 1350,
-                    "stepPercent": 5,
+                    "minScalePercent": crate::timing::POINTER_SCALE_PERCENT.min,
+                    "maxScalePercent": crate::timing::POINTER_SCALE_PERCENT.max,
+                    "stepPercent": crate::timing::POINTER_SCALE_PERCENT.step,
                     "baseMoveDelta": crate::mouse_repeat::DIRECTION_MOVE_DELTA,
                     "effectiveMoveDelta": (f64::from(crate::mouse_repeat::DIRECTION_MOVE_DELTA) * f64::from(settings.pointer_scale_percent) / 100.0).round() as u32
                 },

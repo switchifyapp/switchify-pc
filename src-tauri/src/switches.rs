@@ -43,9 +43,7 @@ impl Default for Settings {
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1
-            // Any time from 0.25 to 5 seconds. Settings steps it by 0.05 s,
-            // but earlier builds accepted any millisecond in this range.
-            || !(250..=5000).contains(&self.hold_interval_ms)
+            || !crate::timing::HOLD_INTERVAL.within(self.hold_interval_ms)
             || !crate::timing::SWITCH_ACCEPT.contains_u64(self.accept_ms)
             || !crate::timing::SWITCH_IGNORE_REPEAT.contains_u64(self.ignore_repeat_ms)
             || self.bindings.len() > 128

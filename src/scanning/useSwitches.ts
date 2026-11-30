@@ -61,19 +61,19 @@ export type SwitchState = {
   escapeHoldMs: number;
   unavailableKeys: string[];
 };
-const defaults: SwitchSettings = {
+export const defaultSwitchSettings: SwitchSettings = {
   schemaVersion: 1,
   holdIntervalMs: 1000,
   bindings: [],
 };
 export function useSwitches() {
   const [state, setState] = useState<SwitchState | null>(null);
-  const [settings, setSettings] = useState(defaults);
+  const [settings, setSettings] = useState(defaultSwitchSettings);
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const model = useRef({
-    settings: defaults,
+    settings: defaultSwitchSettings,
     revision: 0,
     saved: 0,
     pending: 0,
@@ -98,7 +98,7 @@ export function useSwitches() {
     let stop: (() => void) | undefined;
     if (!("__TAURI_INTERNALS__" in window)) {
       receive({
-        settings: defaults,
+        settings: defaultSwitchSettings,
         capture: { active: false, key: null, error: null },
         supported: false,
         error: null,
