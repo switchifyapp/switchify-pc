@@ -70,7 +70,6 @@ mod platform {
         core::w,
         Win32::{
             Foundation::HWND,
-            System::LibraryLoader::GetModuleHandleW,
             UI::{
                 Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
                 WindowsAndMessaging::*,
@@ -133,6 +132,11 @@ mod platform {
             _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         }
     }
+    static CLASS: crate::layered_window::LayeredClass = crate::layered_window::LayeredClass::new(
+        w!("SwitchifyPointScanStrip"),
+        WNDCLASS_STYLES(0),
+        Some(window_proc),
+    );
     pub struct Host {
         windows: Vec<HWND>,
         last_rects: Vec<crate::scanning::PaintedRect>,
@@ -166,38 +170,8 @@ mod platform {
             self.clickable = clickable;
         }
         fn ensure_windows(&mut self, count: usize) -> Result<(), String> {
-            unsafe {
-                while self.windows.len() < count {
-                    let module = GetModuleHandleW(None).map_err(|e| e.to_string())?;
-                    let class = w!("SwitchifyPointScanStrip");
-                    RegisterClassW(&WNDCLASSW {
-                        lpfnWndProc: Some(window_proc),
-                        hInstance: module.into(),
-                        lpszClassName: class,
-                        ..Default::default()
-                    });
-                    self.windows.push(
-                        CreateWindowExW(
-                            WS_EX_LAYERED
-                                | WS_EX_TRANSPARENT
-                                | WS_EX_NOACTIVATE
-                                | WS_EX_TOOLWINDOW
-                                | WS_EX_TOPMOST,
-                            class,
-                            w!(""),
-                            WS_POPUP,
-                            0,
-                            0,
-                            1,
-                            1,
-                            None,
-                            None,
-                            Some(module.into()),
-                            None,
-                        )
-                        .map_err(|e| e.to_string())?,
-                    );
-                }
+            while self.windows.len() < count {
+                self.windows.push(CLASS.create_window()?);
             }
             Ok(())
         }
@@ -211,7 +185,7 @@ mod platform {
                 for (index, window) in self.windows.iter().enumerate() {
                     if let Some(paint) = rects.get(index) {
                         let r = &paint.rect;
-                        crate::overlay::platform::present_solid(
+                        crate::layered_window::present_solid(
                             *window,
                             r.x.round() as i32,
                             r.y.round() as i32,
@@ -274,7 +248,7 @@ mod platform {
                 return Ok(());
             }
             self.last_picture = None;
-            crate::overlay::platform::present_rgba(
+            crate::layered_window::present_rgba(
                 self.windows[0],
                 rect.x.round() as i32,
                 rect.y.round() as i32,
