@@ -1110,7 +1110,6 @@ async fn start_gatt(
                 );
                 return Ok(());
             };
-            let connected = subscriber_count > 0;
             // Read the identities before taking the lock, then compare with
             // and replace the last list this handler saw in one step, so
             // overlapping events never mix one event's count with another's
@@ -1118,7 +1117,7 @@ async fn start_gatt(
             let connected_ids = sender
                 .as_ref()
                 .and_then(|value| subscribed_client_ids(value).ok());
-            let change = {
+            let (change, ends_session) = {
                 let mut seen = subscribe_seen
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1128,11 +1127,13 @@ async fn start_gatt(
                     connected_ids.as_ref(),
                     notification_bytes,
                 );
+                let ends_session =
+                    subscriber_change_ends_session(&seen, subscriber_count, connected_ids.as_ref());
                 *seen = SeenSubscribers {
                     count: subscriber_count,
                     ids: connected_ids.clone(),
                 };
-                change
+                (change, ends_session)
             };
             // A pairing request belongs to the central that sent it; drop it
             // as soon as that central is gone, like the macOS adapter does.
@@ -1165,15 +1166,16 @@ async fn start_gatt(
                 }
                 cancelled
             };
+            // End the session before recording the change, as macOS does.
+            if ends_session {
+                let _ = end_control_session(&subscribe_app);
+            }
             crate::phone_messages::subscribers_changed(
                 &subscribe_shared,
                 change,
                 subscriber_count as usize,
                 cancelled,
             );
-            if !connected {
-                let _ = end_control_session(&subscribe_app);
-            }
             emit_state(&subscribe_app, &subscribe_shared);
             Ok(())
         }),
@@ -1507,6 +1509,24 @@ fn classify_subscriber_change(
         SubscriberChange::Joined { notification_bytes }
     } else {
         SubscriberChange::Left
+    }
+}
+
+/// Whether a subscription event ends the phone's control session: the last
+/// phone left, or every known phone was swapped for new ones in one event.
+/// macOS sees a swap as an unsubscribe down to none, which ends the session,
+/// so held drags, modifiers and repeats never carry over to another phone.
+fn subscriber_change_ends_session(
+    previous: &SeenSubscribers,
+    count: u32,
+    ids: Option<&HashSet<String>>,
+) -> bool {
+    if count == 0 {
+        return true;
+    }
+    match (previous.ids.as_ref(), ids) {
+        (Some(before), Some(now)) => !before.is_empty() && before.is_disjoint(now),
+        _ => false,
     }
 }
 
@@ -2551,6 +2571,58 @@ mod tests {
             classify(seen(1, Some(&["a"])), 2, Some(&["b", "c"])),
             REPLACED
         );
+    }
+
+    #[test]
+    fn a_phone_added_to_a_known_one_joins() {
+        assert_eq!(
+            classify(seen(1, Some(&["a"])), 2, Some(&["a", "b"])),
+            JOINED
+        );
+    }
+
+    #[test]
+    fn two_phones_swapped_for_one_new_one_is_replaced() {
+        assert_eq!(
+            classify(seen(2, Some(&["a", "b"])), 1, Some(&["c"])),
+            REPLACED
+        );
+    }
+
+    fn ends_session(previous: super::SeenSubscribers, count: u32, ids: Option<&[&str]>) -> bool {
+        super::subscriber_change_ends_session(&previous, count, ids.map(id_set).as_ref())
+    }
+
+    #[test]
+    fn the_session_ends_when_no_known_phone_remains() {
+        // The last phone left.
+        assert!(ends_session(seen(1, Some(&["a"])), 0, Some(&[])));
+        assert!(ends_session(seen(2, None), 0, None));
+        // Every known phone was swapped for new ones in one event.
+        assert!(ends_session(seen(1, Some(&["a"])), 1, Some(&["b"])));
+        assert!(ends_session(seen(2, Some(&["a", "b"])), 1, Some(&["c"])));
+        assert!(ends_session(seen(1, Some(&["a"])), 2, Some(&["b", "c"])));
+    }
+
+    #[test]
+    fn the_session_continues_while_a_known_phone_remains() {
+        assert!(!ends_session(seen(1, Some(&["a"])), 2, Some(&["a", "b"])));
+        assert!(!ends_session(
+            seen(2, Some(&["a", "b"])),
+            2,
+            Some(&["b", "c"])
+        ));
+        assert!(!ends_session(seen(2, Some(&["a", "b"])), 1, Some(&["b"])));
+        // A first subscriber, or identities that cannot be read, cannot show
+        // a swap.
+        assert!(!ends_session(seen(0, Some(&[])), 1, Some(&["a"])));
+        assert!(!ends_session(
+            super::SeenSubscribers::default(),
+            1,
+            Some(&["a"])
+        ));
+        assert!(!ends_session(seen(1, Some(&["a"])), 1, None));
+        assert!(!ends_session(seen(1, None), 1, Some(&["b"])));
     }
 
     #[test]
