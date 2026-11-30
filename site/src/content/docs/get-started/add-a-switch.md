@@ -62,7 +62,7 @@ In the switch editor, hold actions are tiles under **Hold**, in the order holdin
 
 Choose a tile to open its panel. There you can pick a different **Action**, **Move earlier** or **Move later** to change the order, or **Remove** it. **Close** closes the panel.
 
-![Editing Head switch: This switch shows the key and name side by side. Under What it does, a press and release runs Select, and two hold tiles follow: Hold 1s, Open keyboard, then Hold 2s, Pause / resume, with a tile to add another.](../../../assets/screenshots/switch-editor.png)
+![Editing Head switch: This switch shows the key and name side by side. Under What it does, a press and release runs Select, and two hold tiles follow: Hold 1 s, Open keyboard, then Hold 2 s, Pause / resume, with a tile to add another.](../../../assets/screenshots/switch-editor.png)
 
 ## Press timing
 
