@@ -904,18 +904,13 @@ impl Workflow {
         }
         // Use the same measured frame as rendering, never a keyboard-sized proxy.
         let frame = match self.stage {
-            Stage::Keyboard => self.keyboard.frame(
-                area,
-                self.point.units_per_logical_pixel,
-                self.point.config.scanner_color,
-            ),
+            Stage::Keyboard => self
+                .keyboard
+                .frame(area, self.point.units_per_logical_pixel),
             Stage::Menu => self.menu_frame(),
-            _ => self.mouse.frame(
-                area,
-                self.point.units_per_logical_pixel,
-                self.point.config.mouse_scan.color,
-                false,
-            ),
+            _ => self
+                .mouse
+                .frame(area, self.point.units_per_logical_pixel, false),
         };
         let bounds = frame
             .tiles
@@ -2168,7 +2163,6 @@ impl Technique for Workflow {
             Stage::Keyboard => self.keyboard.frame_repeating(
                 self.keyboard_area,
                 self.point.units_per_logical_pixel,
-                self.point.config.scanner_color,
                 self.key_repeat
                     .as_ref()
                     .filter(|_| self.key_repeating())
@@ -2177,7 +2171,6 @@ impl Technique for Workflow {
             Stage::Mouse | Stage::MouseMoving | Stage::MouseScrolling => self.mouse.frame(
                 self.mouse_area,
                 self.point.units_per_logical_pixel,
-                self.point.config.mouse_scan.color,
                 matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling),
             ),
             Stage::Countdown => {
@@ -2254,6 +2247,10 @@ impl Technique for Workflow {
                 });
             }
         }
+        // A panel draws with the colour and thickness its scanner was made
+        // with. Settings applied without a restart do not remake the open
+        // panel, so the current settings for the stage are applied here, to
+        // panels and to point scanning alike.
         let preferences = self.active_preferences();
         frame.color = match (&self.stage, self.cursor_color) {
             (Stage::MouseRadar, Some(color)) => color,

@@ -3,9 +3,9 @@ use crate::{
     custom_panels::Cell,
     panel_extras::PanelExtras,
     scan_items::{ItemScanner, Policy},
-    scan_panel::{Dock, Panel, PanelKey},
+    scan_panel::{Dock, Panel, PanelKey, Repeat},
     scan_preferences::Resolved,
-    scanning::{Action, Frame, Rect, ScannerColor, TileRole},
+    scanning::{Action, Frame, Rect, TileRole},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,9 @@ pub enum Key {
     /// A tile the user added beside the keys: its column and place in it.
     Column(usize, usize),
 }
+
+/// The width of a key, before scaling.
+const KEY_WIDTH: f64 = 128.0;
 
 pub struct MousePanel {
     pub more: bool,
@@ -130,16 +133,7 @@ impl MousePanel {
     }
     /// The width of the panel's own rows, in key widths with their gaps.
     fn keys_width() -> f64 {
-        (4.0 * 128.0 + 3.0 * crate::scan_panel::KEY_GAP) / 128.0
-    }
-    /// A column is as wide as its widest tile.
-    fn column_width(&self, column: usize) -> f64 {
-        self.extras.columns.get(column).map_or(1.0, |cells| {
-            cells
-                .iter()
-                .map(|cell| f64::from(cell.span))
-                .fold(1.0, f64::max)
-        })
+        (4.0 * KEY_WIDTH + 3.0 * crate::scan_panel::KEY_GAP) / KEY_WIDTH
     }
     /// The columns drawn on the current page: only the Movement page has them.
     fn drawn_columns(&self) -> usize {
@@ -149,80 +143,45 @@ impl MousePanel {
             self.extras.columns.len()
         }
     }
-    /// The blank that keeps a row's keys to the keys' width once columns
-    /// follow them, so every column lines up. A row a column added below
-    /// the panel is blank across the whole width of the keys.
-    fn row_filler(&self, row: &[Key]) -> Option<PanelKey> {
-        if self.drawn_columns() == 0 {
-            return None;
-        }
-        let gap = crate::scan_panel::KEY_GAP;
-        let keys: Vec<Key> = row
-            .iter()
-            .copied()
-            .filter(|key| !matches!(key, Key::Column(..)))
-            .collect();
-        let widest = Self::keys_width() * 128.0;
-        let slack = if keys.is_empty() {
-            widest
-        } else {
-            let slots = keys.len() + usize::from(keys.contains(&Key::Move(1, 0)));
-            let width: f64 = keys.iter().map(|&key| self.tile(key).weight).sum::<f64>() * 128.0
-                + slots.saturating_sub(1) as f64 * gap
-                + f64::from(keys.contains(&Key::Move(1, 0))) * 128.0;
-            widest - width - gap
-        };
-        (slack > 0.5).then(|| {
-            let mut blank = PanelKey::blank();
-            blank.weight = slack / 128.0;
-            blank
-        })
-    }
     /// A key as the panel draws it.
     fn tile(&self, key: Key) -> PanelKey {
         self.tile_repeating(key, None)
     }
+    /// What a key says while it keeps acting: an arrow moves the pointer
+    /// and a scroll key scrolls until a switch stops it.
+    fn repeat_mark(key: Key) -> Option<Repeat> {
+        match key {
+            Key::Move(..) => Some(Repeat::Moving),
+            Key::Scroll(..) => Some(Repeat::Scrolling),
+            _ => None,
+        }
+    }
     /// A key as the panel draws it while `repeating` moves or scrolls: that
     /// key is marked active and says what it is doing.
     fn tile_repeating(&self, key: Key, repeating: Option<Key>) -> PanelKey {
-        let moving = repeating == Some(key);
-        let text = match key {
-            Key::Move(..) if moving => format!("{}\nMoving", self.label(key)),
-            Key::Scroll(..) if moving => format!("{}\nScrolling", self.label(key)),
-            _ => self.label(key),
-        };
-        PanelKey {
-            text,
+        let tile = PanelKey {
+            text: self.label(key),
             weight: match key {
-                Key::Extra(row, column) => self.extra_weight(row, column),
-                Key::Column(column, _) => self.column_width(column),
+                Key::Extra(row, column) => {
+                    self.extras
+                        .row_weight(row, column, Self::keys_width(), KEY_WIDTH)
+                }
+                Key::Column(column, _) => self.extras.column_width(column),
                 _ => 1.0,
             },
             role: self.role(key),
-            active: moving
-                || match key {
-                    Key::Drag => self.dragging,
-                    Key::Position(dock) => dock == self.dock,
-                    _ => false,
-                },
+            active: match key {
+                Key::Drag => self.dragging,
+                Key::Position(dock) => dock == self.dock,
+                _ => false,
+            },
             blank: false,
             hidden: false,
-        }
-    }
-    /// A tile's share of its row. An extra row shares the width of the
-    /// panel's own rows between its tiles by span, as a row on the user's
-    /// panels does, so the keys decide how wide the panel is.
-    fn extra_weight(&self, row: usize, column: usize) -> f64 {
-        let Some(cells) = self.extras.rows.get(row) else {
-            return 1.0;
         };
-        let total: f64 = cells.iter().map(|cell| f64::from(cell.span)).sum();
-        let span = cells.get(column).map_or(1.0, |cell| f64::from(cell.span));
-        // The Movement page's rows are four keys wide, with three gaps; the
-        // row's own gaps come out of that width.
-        let gaps = cells.len().saturating_sub(1) as f64 * crate::scan_panel::KEY_GAP;
-        let keys = Self::keys_width() - gaps / 128.0;
-        span * keys / total.max(1.0)
+        match Self::repeat_mark(key) {
+            Some(mark) if repeating == Some(key) => tile.repeating(mark),
+            _ => tile,
+        }
     }
     fn rows(more: bool, positioning: bool, displays: usize, extras: &PanelExtras) -> Vec<Vec<Key>> {
         use Key::*;
@@ -441,9 +400,7 @@ impl MousePanel {
     /// Draws the panel. A `repeating` move or scroll hides the scan highlight
     /// and marks the key it started from. Only a failure is written out:
     /// waiting, pausing and going back show through the highlight alone.
-    pub fn frame(&self, screen: Rect, units: f64, color: ScannerColor, repeating: bool) -> Frame {
-        let escaping = self.scan.nav.escaping();
-        let highlight_row = self.scan.row_scan() || self.scan.group_scan() || escaping;
+    pub fn frame(&self, screen: Rect, units: f64, repeating: bool) -> Frame {
         let message = if self.error {
             Some("Mouse action failed · Select to resume".to_owned())
         } else {
@@ -452,58 +409,47 @@ impl MousePanel {
         let scanning = !repeating && !self.scan.suspended;
         let repeating = self
             .chosen
-            .filter(|key| repeating && matches!(key, Key::Move(..) | Key::Scroll(..)));
+            .filter(|&key| repeating && Self::repeat_mark(key).is_some());
         Panel {
-            key_width: 128.0,
-            size: self.scan.options.panel_size,
+            key_width: KEY_WIDTH,
             rows: self
                 .rows
                 .iter()
-                .map(|row| {
-                    let mut keys: Vec<PanelKey> = Vec::new();
-                    for &key in row.iter().filter(|key| !matches!(key, Key::Column(..))) {
-                        keys.push(self.tile_repeating(key, repeating));
-                        // Keep → under its diagonal arrow, with Radar between.
-                        if key == Key::Move(1, 0) {
-                            keys.push(PanelKey::blank());
-                        }
-                    }
-                    keys.extend(self.row_filler(row));
-                    // Every row carries a slot for each column, so a column
-                    // lines up where a row has no tile in it.
-                    for column in 0..self.drawn_columns() {
-                        let tile = row
-                            .iter()
-                            .find(|key| matches!(key, Key::Column(c, _) if *c == column));
-                        keys.push(match tile {
-                            Some(&key) => self.tile(key),
-                            None => {
-                                let mut blank = PanelKey::blank();
-                                blank.weight = self.column_width(column);
-                                blank
-                            }
-                        });
-                    }
-                    keys
-                })
+                .map(|row| self.drawn_row(row, repeating))
                 .collect(),
             message,
             dock: self.dock,
-            selected: scanning.then(|| self.scan.highlight(&self.rows)),
-            row_scan: highlight_row,
-            thickness: self.scan.options.thickness,
-            appearance: self.scan.options.panel_theme.appearance(),
-            title: crate::panel_extras::Target::Mouse.title().into(),
-            accent: self
-                .scan
-                .options
-                .panel_colors
-                .then(|| {
-                    crate::builtin_panels::panel_color(crate::panel_actions::BuiltInPanel::Mouse)
-                })
-                .flatten(),
+            ..Panel::from_scanner(
+                &self.scan,
+                &self.rows,
+                scanning,
+                crate::panel_extras::Target::Mouse.title(),
+                crate::builtin_panels::panel_color(crate::panel_actions::BuiltInPanel::Mouse),
+            )
         }
-        .frame(screen, units, color)
+        .frame(screen, units)
+    }
+    /// One row of keys as the panel draws it, with the columns beside it.
+    fn drawn_row(&self, row: &[Key], repeating: Option<Key>) -> Vec<PanelKey> {
+        let mut keys: Vec<PanelKey> = Vec::new();
+        for &key in row.iter().filter(|key| !matches!(key, Key::Column(..))) {
+            keys.push(self.tile_repeating(key, repeating));
+            // Keep → under its diagonal arrow, with Radar between.
+            if key == Key::Move(1, 0) {
+                keys.push(PanelKey::blank());
+            }
+        }
+        self.extras.lay_out_row(
+            keys,
+            Self::keys_width(),
+            KEY_WIDTH,
+            self.drawn_columns(),
+            |column| {
+                row.iter()
+                    .find(|key| matches!(key, Key::Column(c, _) if *c == column))
+                    .map(|&key| self.tile(key))
+            },
+        )
     }
 }
 
@@ -560,7 +506,7 @@ mod tests {
                     for row in 0..3 {
                         for column in 0..3 {
                             mouse.dock = Dock { row, column };
-                            let frame = mouse.frame(screen, units, ScannerColor::default(), false);
+                            let frame = mouse.frame(screen, units, false);
                             let bounds = frame.tiles[0].rect;
                             let scale = (units * size.scale())
                                 .min(width / 568.0)
@@ -581,13 +527,7 @@ mod tests {
                             assert_eq!(frame.tiles[7].rect.x, frame.tiles[11].rect.x);
                             assert!((frame.tiles[1].scale - scale).abs() < 1e-8);
                             mouse.error = true;
-                            assert_eq!(
-                                mouse
-                                    .frame(screen, units, ScannerColor::default(), false)
-                                    .tiles[0]
-                                    .rect,
-                                bounds
-                            );
+                            assert_eq!(mouse.frame(screen, units, false).tiles[0].rect, bounds);
                             mouse.error = false;
                         }
                     }
@@ -633,7 +573,6 @@ mod tests {
             width: 1920.0,
             height: 1080.0,
         };
-        let color = ScannerColor::default();
         let mut panel = MousePanel::new(Resolved::default(), 1, 100);
         panel.choose(Key::More);
         panel.choose(Key::Dock);
@@ -641,7 +580,7 @@ mod tests {
         assert_eq!(panel.rows[3], [Key::Back]);
         panel.set_displays(2);
         assert_eq!(panel.rows[3], [Key::Back], "position page ignores displays");
-        let frame = panel.frame(screen, 1.0, color, false);
+        let frame = panel.frame(screen, 1.0, false);
         let current = frame.tiles.iter().find(|tile| tile.text == "Bottom •");
         assert!(current.is_some_and(|tile| tile.style.unwrap().active));
         assert!(frame.label.is_none());
@@ -654,7 +593,7 @@ mod tests {
         panel.choose(Key::Position(Dock { column: 2, row: 0 }));
         assert_eq!(panel.dock, Dock { column: 2, row: 0 });
         assert_eq!(panel.rows[0][0], Key::Speed(-1));
-        let background = panel.frame(screen, 1.0, color, false).tiles[0].rect;
+        let background = panel.frame(screen, 1.0, false).tiles[0].rect;
         assert_eq!(
             (background.x + background.width, background.y),
             (1920.0, 0.0)
@@ -673,7 +612,7 @@ mod tests {
         // The message floating beside the panel: only a failure, never while scanning.
         let message = |panel: &MousePanel| {
             panel
-                .frame(screen, 1.0, ScannerColor::default(), false)
+                .frame(screen, 1.0, false)
                 .label
                 .map(|label| label.text)
         };
@@ -731,7 +670,7 @@ mod tests {
             width: 1280.0,
             height: 720.0,
         };
-        let frame = panel.frame(screen, 1.0, ScannerColor::default(), false);
+        let frame = panel.frame(screen, 1.0, false);
         assert!(frame.tiles.iter().any(|tile| tile.selected));
         assert!(frame
             .tiles
@@ -768,7 +707,7 @@ mod tests {
                     Direction::Reverse => Action::Next,
                 });
                 assert!(panel.scan.nav.escaping());
-                let frame = panel.frame(screen, 1.0, ScannerColor::default(), false);
+                let frame = panel.frame(screen, 1.0, false);
                 let selected: Vec<_> = frame.tiles.iter().filter(|tile| tile.selected).collect();
                 assert_eq!(
                     selected.len(),
@@ -794,7 +733,7 @@ mod tests {
         );
         linear.handle(Action::Back);
         assert!(!linear.scan.nav.escaping());
-        let frame = linear.frame(screen, 1.0, ScannerColor::default(), false);
+        let frame = linear.frame(screen, 1.0, false);
         assert_eq!(frame.tiles.iter().filter(|tile| tile.selected).count(), 1);
         assert!(frame.label.is_none(), "nothing is written beside the panel");
     }
@@ -816,7 +755,7 @@ mod tests {
                 .unwrap()
                 .rect
         };
-        let frame = panel.frame(screen, 1.0, ScannerColor::default(), false);
+        let frame = panel.frame(screen, 1.0, false);
         assert_eq!(tile(&frame, "←").x, tile(&frame, "↖").x);
         assert_eq!(tile(&frame, "←").width, tile(&frame, "↖").width);
         assert_eq!(tile(&frame, "→").x, tile(&frame, "↗").x);
@@ -830,7 +769,7 @@ mod tests {
         panel.handle(Action::Next);
         assert_eq!(panel.handle(Action::Select), Some(Key::Radar));
         panel.handle(Action::Next);
-        let frame = panel.frame(screen, 1.0, ScannerColor::default(), false);
+        let frame = panel.frame(screen, 1.0, false);
         let selected: Vec<_> = frame.tiles.iter().filter(|tile| tile.selected).collect();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].text, "→");
@@ -845,10 +784,9 @@ mod tests {
             width: 1920.0,
             height: 1080.0,
         };
-        let color = ScannerColor::default();
         let mut panel = MousePanel::new(Resolved::default(), 1, 100);
-        let frame = panel.frame(screen, 1.0, color, false);
-        let keyboard = crate::scan_keyboard::Keyboard::new(false).frame(screen, 1.0, color);
+        let frame = panel.frame(screen, 1.0, false);
+        let keyboard = crate::scan_keyboard::Keyboard::new(false).frame(screen, 1.0);
         assert!(frame.tiles[0].rect.width < keyboard.tiles[0].rect.width);
         assert_eq!(frame.tiles[0].rect.width, 568.0);
         assert!(
@@ -861,7 +799,7 @@ mod tests {
 
         // The highlight alone shows what Select will choose.
         let highlighted = |panel: &MousePanel| {
-            let frame = panel.frame(screen, 1.0, color, false);
+            let frame = panel.frame(screen, 1.0, false);
             assert!(frame.label.is_none());
             let selected: Vec<_> = frame
                 .tiles
@@ -880,12 +818,12 @@ mod tests {
 
         // A repeating move highlights nothing and writes nothing; only a
         // failure floats beside the panel.
-        let repeating = panel.frame(screen, 1.0, color, true);
+        let repeating = panel.frame(screen, 1.0, true);
         assert!(repeating.tiles.iter().all(|tile| !tile.selected));
         assert!(repeating.label.is_none());
 
         panel.failed();
-        let failed = panel.frame(screen, 1.0, color, false);
+        let failed = panel.frame(screen, 1.0, false);
         assert!(failed.tiles.iter().all(|tile| !tile.selected));
         assert_eq!(
             failed.label.map(|label| label.text).as_deref(),

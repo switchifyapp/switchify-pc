@@ -877,7 +877,7 @@ fn radar_sweeps_from_the_chosen_area_and_returns_to_the_mouse_panel() {
     assert_eq!(
         workflow
             .mouse
-            .frame(screen, 1.0, Default::default(), false)
+            .frame(screen, 1.0, false)
             .label
             .map(|label| label.text)
             .as_deref(),
@@ -1878,7 +1878,7 @@ fn mouse_motion_repeats_while_stop_switch_is_held_and_returns_to_first_row_on_re
     let selected: Vec<_> = session
         .technique
         .mouse
-        .frame(screen, 1.0, Default::default(), false)
+        .frame(screen, 1.0, false)
         .tiles
         .into_iter()
         .filter(|tile| tile.selected)

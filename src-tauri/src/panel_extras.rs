@@ -4,6 +4,7 @@
 use crate::{
     custom_panels::{Cell, MAX_CELLS_PER_ROW},
     panel_actions::PanelAction,
+    scan_panel::{PanelKey, KEY_GAP},
     scanning::TileRole,
 };
 use serde::{Deserialize, Serialize};
@@ -94,6 +95,70 @@ impl PanelExtras {
     pub fn validate(&self) -> Result<(), String> {
         validate_rows(&self.rows)?;
         validate_columns(&self.columns)
+    }
+    /// A column is as wide as its widest tile, in key widths.
+    pub fn column_width(&self, column: usize) -> f64 {
+        self.columns.get(column).map_or(1.0, |cells| {
+            cells
+                .iter()
+                .map(|cell| f64::from(cell.span))
+                .fold(1.0, f64::max)
+        })
+    }
+    /// A tile's share of its extra row, in key widths. The row shares the
+    /// width of the panel's widest row of keys, `keys_width` key widths of
+    /// `key_width` with their gaps, between its tiles by span, as a row on
+    /// the user's panels does, so the keys decide how wide the panel is.
+    pub fn row_weight(&self, row: usize, column: usize, keys_width: f64, key_width: f64) -> f64 {
+        let Some(cells) = self.rows.get(row) else {
+            return 1.0;
+        };
+        // The row's own gaps come out of the keys' width.
+        let gaps = cells.len().saturating_sub(1) as f64 * KEY_GAP / key_width;
+        let keys = keys_width - gaps;
+        let total: f64 = cells.iter().map(|cell| f64::from(cell.span)).sum();
+        let span = cells.get(column).map_or(1.0, |cell| f64::from(cell.span));
+        span * keys.max(1.0) / total.max(1.0)
+    }
+    /// A row as drawn with `columns` columns beside the keys: the row's own
+    /// `keys`, a blank that brings them to `keys_width` key widths so every
+    /// column lines up, then a slot for each column. A slot holds
+    /// `column_tile(column)`, or a blank as wide as the column where the row
+    /// has no tile in it. A row a column added below the keys is blank across
+    /// the whole width of the keys. Without columns the keys stretch across
+    /// the panel, so they are drawn as they are.
+    pub fn lay_out_row(
+        &self,
+        mut keys: Vec<PanelKey>,
+        keys_width: f64,
+        key_width: f64,
+        columns: usize,
+        column_tile: impl Fn(usize) -> Option<PanelKey>,
+    ) -> Vec<PanelKey> {
+        if columns == 0 {
+            return keys;
+        }
+        let widest = keys_width * key_width;
+        let slack = if keys.is_empty() {
+            widest
+        } else {
+            let width = keys.iter().map(|key| key.weight).sum::<f64>() * key_width
+                + keys.len().saturating_sub(1) as f64 * KEY_GAP;
+            widest - width - KEY_GAP
+        };
+        if slack > 0.5 {
+            let mut blank = PanelKey::blank();
+            blank.weight = slack / key_width;
+            keys.push(blank);
+        }
+        for column in 0..columns {
+            keys.push(column_tile(column).unwrap_or_else(|| {
+                let mut blank = PanelKey::blank();
+                blank.weight = self.column_width(column);
+                blank
+            }));
+        }
+        keys
     }
 }
 
@@ -257,6 +322,76 @@ mod tests {
             span: 1,
             color: None,
         }
+    }
+
+    fn spanned(span: u8) -> Cell {
+        Cell {
+            span,
+            ..tile("", PanelAction::Back)
+        }
+    }
+
+    fn drawn(weight: f64) -> PanelKey {
+        PanelKey {
+            weight,
+            ..PanelKey::blank()
+        }
+    }
+
+    #[test]
+    fn extra_rows_share_the_width_of_the_keys_by_span() {
+        let extras = PanelExtras::rows(vec![vec![spanned(1), spanned(3)]]);
+        // Four keys of 100 with three gaps between them; the row's one gap
+        // comes out of that.
+        let keys_width = 4.0 + 3.0 * KEY_GAP / 100.0;
+        let room = keys_width - KEY_GAP / 100.0;
+        assert_eq!(extras.row_weight(0, 0, keys_width, 100.0), room / 4.0);
+        assert_eq!(extras.row_weight(0, 1, keys_width, 100.0), 3.0 * room / 4.0);
+        // Keys narrower than the row's gaps still leave each span a key wide,
+        // on the mouse panel as on the keyboard.
+        let crowded = PanelExtras::rows(vec![vec![spanned(1); 8]]);
+        assert_eq!(crowded.row_weight(0, 0, 0.5, 100.0), 1.0 / 8.0);
+        // A tile the row no longer has is a key wide.
+        assert_eq!(extras.row_weight(5, 0, keys_width, 100.0), 1.0);
+    }
+
+    #[test]
+    fn a_row_with_columns_beside_it_keeps_the_columns_lined_up() {
+        let extras = PanelExtras {
+            rows: Vec::new(),
+            columns: vec![vec![spanned(1), spanned(2)], vec![spanned(1)]],
+        };
+        assert_eq!(extras.column_width(0), 2.0);
+        assert_eq!(extras.column_width(1), 1.0);
+        assert_eq!(extras.column_width(7), 1.0);
+        let keys_width = 4.0 + 3.0 * KEY_GAP / 100.0;
+        let tiles = |row: Vec<PanelKey>| {
+            extras.lay_out_row(row, keys_width, 100.0, 2, |column| {
+                (column == 0).then(|| PanelKey {
+                    text: "Column".into(),
+                    ..drawn(2.0)
+                })
+            })
+        };
+        // A full row needs no filler: its column slots follow straight on.
+        let full = tiles((0..4).map(|_| drawn(1.0)).collect());
+        assert_eq!(full.len(), 6);
+        assert_eq!(full[4].text, "Column");
+        // The second column has no tile here: a blank as wide as it holds its place.
+        assert!(full[5].blank);
+        assert_eq!(full[5].weight, 1.0);
+        // A short row is padded to the keys' width before the columns.
+        let short = tiles(vec![drawn(1.0), drawn(1.0)]);
+        assert_eq!(short.len(), 5);
+        assert!(short[2].blank);
+        let width = 2.0 * 100.0 + KEY_GAP + short[2].weight * 100.0 + KEY_GAP;
+        assert!((width - keys_width * 100.0).abs() < 1e-9);
+        // A row only a column reaches is blank across the keys.
+        let empty = tiles(Vec::new());
+        assert_eq!(empty[0].weight, keys_width);
+        // Without columns, the keys are drawn as they are.
+        let alone = extras.lay_out_row(vec![drawn(1.0)], keys_width, 100.0, 0, |_| None);
+        assert_eq!(alone.len(), 1);
     }
 
     #[test]

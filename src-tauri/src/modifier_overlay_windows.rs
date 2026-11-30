@@ -800,7 +800,7 @@ mod tests {
         use crate::{
             scan_panel::Dock,
             scan_preferences::{PanelSize, PanelTheme, Resolved},
-            scanning::{Rect, ScannerColor},
+            scanning::Rect,
         };
         let directory =
             std::env::var("SWITCHIFY_PANEL_FIXTURES").expect("fixture output directory");
@@ -830,7 +830,7 @@ mod tests {
             keyboard.set_panel_size(size);
             keyboard.set_panel_theme(theme);
             keyboard.enable_predictions(true);
-            let keyboard_frame = keyboard.frame(screen, 1.0, ScannerColor::default());
+            let keyboard_frame = keyboard.frame(screen, 1.0);
             // Some slots filled, an empty placeholder, and words long
             // enough to need shrinking.
             keyboard.predictions(
@@ -848,7 +848,7 @@ mod tests {
                 }),
                 false,
             );
-            let predictions_frame = keyboard.frame(screen, 1.0, ScannerColor::default());
+            let predictions_frame = keyboard.frame(screen, 1.0);
             // A tile beside the keys: the suggestions still span the key area.
             keyboard.set_extras(crate::panel_extras::PanelExtras {
                 rows: Vec::new(),
@@ -861,21 +861,21 @@ mod tests {
                     color: None,
                 }]],
             });
-            let columns_frame = keyboard.frame(screen, 1.0, ScannerColor::default());
+            let columns_frame = keyboard.frame(screen, 1.0);
             keyboard.set_extras(crate::panel_extras::PanelExtras::default());
             keyboard.predictions(None, false);
             let mut page = |page| {
                 keyboard.fixture_page(crate::scan_keyboard::Key::Page(page));
-                keyboard.frame(screen, 1.0, ScannerColor::default())
+                keyboard.frame(screen, 1.0)
             };
             let numbers_frame = page(crate::scan_keyboard::Page::Numbers);
             let symbols_frame = page(crate::scan_keyboard::Page::Symbols);
             keyboard.fixture_page(crate::scan_keyboard::Key::Dock);
-            let mouse_frame = mouse.frame(screen, 1.0, ScannerColor::default(), false);
+            let mouse_frame = mouse.frame(screen, 1.0, false);
             // The Speed and more page, with Blocks on.
             mouse.choose(crate::scan_mouse::Key::More);
             mouse.blocks = true;
-            let mouse_more_frame = mouse.frame(screen, 1.0, ScannerColor::default(), false);
+            let mouse_more_frame = mouse.frame(screen, 1.0, false);
             // One of the user's panels with a tile in every colour, an
             // uncoloured tile and the ways out; the scan is on the first row.
             let coloured = |label: &str, color| crate::custom_panels::Cell {
@@ -940,10 +940,7 @@ mod tests {
                 ("keyboard-predictions-columns", columns_frame),
                 ("keyboard-numbers", numbers_frame),
                 ("keyboard-symbols", symbols_frame),
-                (
-                    "keyboard-position",
-                    keyboard.frame(screen, 1.0, ScannerColor::default()),
-                ),
+                ("keyboard-position", keyboard.frame(screen, 1.0)),
             ] {
                 let bounds = frame.tiles[0].rect;
                 super::PANEL_FIXTURE.with(|fixture| {
@@ -983,7 +980,6 @@ mod tests {
                 height: 720.0,
             },
             1.0,
-            crate::scanning::ScannerColor::default(),
         );
         for tile in &frame.tiles {
             super::present_scan_tile(host.window, tile).unwrap();

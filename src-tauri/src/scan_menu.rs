@@ -370,10 +370,8 @@ impl Menu {
     /// while an action has `failed`, nothing is highlighted and the workflow
     /// shows the error itself, with what went wrong, beside the panel.
     pub fn frame(&self, screen: Rect, units: f64, dock: Dock, failed: bool) -> Frame {
-        let options = self.scan.options;
         Panel {
             key_width: 176.0,
-            size: options.panel_size,
             rows: self
                 .rows
                 .iter()
@@ -390,23 +388,17 @@ impl Menu {
                         .collect()
                 })
                 .collect(),
-            message: None,
             dock,
-            // Nothing can be chosen while an error or pause waits for Select.
-            selected: (!failed && !self.suspended()).then(|| self.scan.highlight(&self.rows)),
-            row_scan: self.scan.row_scan() || self.scan.group_scan() || self.scan.nav.escaping(),
-            thickness: options.thickness,
-            appearance: options.panel_theme.appearance(),
-            title: self
-                .title
-                .clone()
-                .unwrap_or_else(|| self.kind.label().into()),
-            accent: options
-                .panel_colors
-                .then(|| crate::builtin_panels::menu_color(self.kind))
-                .flatten(),
+            ..Panel::from_scanner(
+                &self.scan,
+                &self.rows,
+                // Nothing can be chosen while an error or pause waits for Select.
+                !failed && !self.suspended(),
+                self.title.as_deref().unwrap_or(self.kind.label()),
+                crate::builtin_panels::menu_color(self.kind),
+            )
         }
-        .frame(screen, units, options.color)
+        .frame(screen, units)
     }
 }
 

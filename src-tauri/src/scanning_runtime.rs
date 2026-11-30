@@ -2078,7 +2078,6 @@ mod ownership_tests {
                 height: 720.0,
             },
             1.0,
-            crate::scanning::ScannerColor::default(),
         );
         let previous = frame.tiles;
         let mut current = previous.clone();

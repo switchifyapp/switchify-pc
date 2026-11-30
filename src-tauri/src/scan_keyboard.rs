@@ -4,7 +4,8 @@ use crate::{
     panel_actions::PanelAction,
     panel_extras::PanelExtras,
     scan_items::{ItemScanner, Policy},
-    scanning::{Action, Frame, Rect, ScannerColor, TileRole, TileStyle},
+    scan_panel::{Panel, PanelKey, Repeat},
+    scanning::{Action, Frame, Rect, TileRole, TileStyle},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,6 +302,9 @@ fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) ->
     ]
 }
 
+/// The width of a key, before scaling. The Position page uses wider keys.
+const KEY_WIDTH: f64 = 68.0;
+
 pub struct Keyboard {
     pub page: Page,
     pub layout: crate::point_scan::KeyboardLayout,
@@ -459,18 +463,9 @@ impl Keyboard {
                     return 0.0;
                 }
                 fixed.iter().map(|&key| self.weight(key)).sum::<f64>()
-                    + fixed.len().saturating_sub(1) as f64 * gap / 68.0
+                    + fixed.len().saturating_sub(1) as f64 * gap / KEY_WIDTH
             })
             .fold(1.0, f64::max)
-    }
-    /// A column is as wide as its widest tile.
-    fn column_width(&self, column: usize) -> f64 {
-        self.extras.columns.get(column).map_or(1.0, |cells| {
-            cells
-                .iter()
-                .map(|cell| f64::from(cell.span))
-                .fold(1.0, f64::max)
-        })
     }
     /// The columns drawn on the current page: none while positioning.
     fn drawn_columns(&self) -> usize {
@@ -479,46 +474,6 @@ impl Keyboard {
         } else {
             self.extras.columns.len()
         }
-    }
-    /// The blank that keeps a row's keys to the widest row's width once
-    /// columns follow them, so every column lines up. A row a column added
-    /// below the keyboard is blank across the whole width of the keys.
-    fn row_filler(&self, row: &[Key]) -> Option<crate::scan_panel::PanelKey> {
-        if self.drawn_columns() == 0 {
-            return None;
-        }
-        let gap = crate::scan_panel::KEY_GAP;
-        let keys: Vec<Key> = row
-            .iter()
-            .copied()
-            .filter(|key| !matches!(key, Key::Column(..)))
-            .collect();
-        let widest = self.widest_keys() * 68.0;
-        let slack = if keys.is_empty() {
-            widest
-        } else {
-            let width = keys.iter().map(|&key| self.weight(key)).sum::<f64>() * 68.0
-                + keys.len().saturating_sub(1) as f64 * gap;
-            widest - width - gap
-        };
-        (slack > 0.5).then(|| {
-            let mut blank = crate::scan_panel::PanelKey::blank();
-            blank.weight = slack / 68.0;
-            blank
-        })
-    }
-    /// A tile's share of its row. An extra row shares the width of the
-    /// keyboard's widest row of keys between its tiles by span, as a row on
-    /// the user's panels does, so the keys decide how wide the keyboard is.
-    fn extra_weight(&self, row: usize, column: usize) -> f64 {
-        let Some(cells) = self.extras.rows.get(row) else {
-            return 1.0;
-        };
-        let gap = crate::scan_panel::KEY_GAP;
-        let keys = self.widest_keys() - cells.len().saturating_sub(1) as f64 * gap / 68.0;
-        let total: f64 = cells.iter().map(|cell| f64::from(cell.span)).sum();
-        let span = cells.get(column).map_or(1.0, |cell| f64::from(cell.span));
-        span * keys.max(1.0) / total.max(1.0)
     }
     /// A tile the user added could not act. The scan carries on.
     pub fn cancel_activation(&mut self) {
@@ -1192,8 +1147,11 @@ impl Keyboard {
     }
     fn weight(&self, key: Key) -> f64 {
         match key {
-            Key::Extra(row, column) => self.extra_weight(row, column),
-            Key::Column(column, _) => self.column_width(column),
+            Key::Extra(row, column) => {
+                self.extras
+                    .row_weight(row, column, self.widest_keys(), KEY_WIDTH)
+            }
+            Key::Column(column, _) => self.extras.column_width(column),
             Key::Character(' ', _) => 4.0,
             Key::Named("Backspace" | "Enter") => 1.9,
             Key::Named("Tab") | Key::Caps | Key::Modifier(_) => 1.6,
@@ -1213,10 +1171,12 @@ impl Keyboard {
             return 1.0;
         }
         let slots = crate::prediction::SLOTS as f64;
-        let gaps = (slots - 1.0) * crate::scan_panel::KEY_GAP / 68.0;
+        let gaps = (slots - 1.0) * crate::scan_panel::KEY_GAP / KEY_WIDTH;
         ((self.widest_keys() - gaps) / slots).max(1.0)
     }
-    fn style(&self, key: Key, row_scan: bool) -> TileStyle {
+    /// The key's role and whether it is on. The panel sets whether it is
+    /// row scanned.
+    fn style(&self, key: Key) -> TileStyle {
         TileStyle {
             role: match key {
                 Key::Extra(..) | Key::Column(..) => self
@@ -1238,23 +1198,15 @@ impl Keyboard {
                 Key::Position(dock) => self.dock == dock,
                 _ => false,
             },
-            row_scan,
+            row_scan: false,
         }
     }
-    pub fn frame(&self, screen: Rect, units: f64, color: ScannerColor) -> Frame {
-        self.frame_repeating(screen, units, color, None)
+    pub fn frame(&self, screen: Rect, units: f64) -> Frame {
+        self.frame_repeating(screen, units, None)
     }
     /// Marks the repeating key as active and labels it, while hiding the scan
     /// highlight so it cannot suggest that Select will choose another key.
-    pub fn frame_repeating(
-        &self,
-        screen: Rect,
-        units: f64,
-        color: ScannerColor,
-        repeating: Option<Key>,
-    ) -> Frame {
-        let escaping = self.scan.nav.escaping();
-        let highlight_row = self.scan.row_scan() || self.scan.group_scan() || escaping;
+    pub fn frame_repeating(&self, screen: Rect, units: f64, repeating: Option<Key>) -> Frame {
         let message = if self.error {
             Some("Input failed · Select to try again".to_owned())
         } else if self.layout_save_error {
@@ -1262,72 +1214,63 @@ impl Keyboard {
         } else {
             None
         };
-        crate::scan_panel::Panel {
-            key_width: if self.positioning { 128.0 } else { 68.0 },
-            size: self.scan.options.panel_size,
+        let panel = Panel::from_scanner(
+            &self.scan,
+            &self.rows,
+            repeating.is_none() && !self.scan.suspended && !self.disabled(),
+            crate::panel_extras::Target::Keyboard.title(),
+            crate::builtin_panels::panel_color(crate::panel_actions::BuiltInPanel::Keyboard),
+        );
+        Panel {
+            key_width: if self.positioning { 128.0 } else { KEY_WIDTH },
             rows: self
                 .rows
                 .iter()
-                .map(|row| {
-                    let tile = |key: Key| {
-                        let style = self.style(key, highlight_row);
-                        crate::scan_panel::PanelKey {
-                            text: if repeating == Some(key) {
-                                format!("{}\nRepeating", self.display(key))
-                            } else {
-                                self.display(key)
-                            },
-                            weight: self.weight(key),
-                            role: style.role,
-                            active: style.active || repeating == Some(key),
-                            blank: false,
-                            // An empty suggestion slot keeps its place
-                            // so the others do not move under the scan.
-                            hidden: matches!(key, Key::Prediction(_)) && self.label(key).is_empty(),
-                        }
-                    };
-                    let mut keys: Vec<crate::scan_panel::PanelKey> = row
-                        .iter()
-                        .filter(|key| !matches!(key, Key::Column(..)))
-                        .map(|&key| tile(key))
-                        .collect();
-                    keys.extend(self.row_filler(row));
-                    // Every row carries a slot for each column, so a column
-                    // lines up where a row has no tile in it.
-                    for column in 0..self.drawn_columns() {
-                        let found = row
-                            .iter()
-                            .find(|key| matches!(key, Key::Column(c, _) if *c == column));
-                        keys.push(match found {
-                            Some(&key) => tile(key),
-                            None => {
-                                let mut blank = crate::scan_panel::PanelKey::blank();
-                                blank.weight = self.column_width(column);
-                                blank
-                            }
-                        });
-                    }
-                    keys
-                })
+                .map(|row| self.drawn_row(row, repeating))
                 .collect(),
             message,
             dock: self.dock,
-            selected: (repeating.is_none() && !self.scan.suspended && !self.disabled())
-                .then(|| self.scan.highlight(&self.rows)),
-            row_scan: highlight_row,
-            thickness: Default::default(),
-            appearance: self.scan.options.panel_theme.appearance(),
-            title: crate::panel_extras::Target::Keyboard.title().into(),
-            accent: self
-                .scan
-                .options
-                .panel_colors
-                .then(|| {
-                    crate::builtin_panels::panel_color(crate::panel_actions::BuiltInPanel::Keyboard)
-                })
-                .flatten(),
+            ..panel
         }
-        .frame(screen, units, color)
+        .frame(screen, units)
+    }
+    /// A key as the keyboard draws it, marked when it is `repeating`.
+    fn tile(&self, key: Key, repeating: Option<Key>) -> PanelKey {
+        let style = self.style(key);
+        let tile = PanelKey {
+            text: self.display(key),
+            weight: self.weight(key),
+            role: style.role,
+            active: style.active,
+            blank: false,
+            // An empty suggestion slot keeps its place so the others do
+            // not move under the scan.
+            hidden: matches!(key, Key::Prediction(_)) && self.label(key).is_empty(),
+        };
+        if repeating == Some(key) {
+            tile.repeating(Repeat::Typing)
+        } else {
+            tile
+        }
+    }
+    /// One row of keys as the keyboard draws it, with the columns beside it.
+    fn drawn_row(&self, row: &[Key], repeating: Option<Key>) -> Vec<PanelKey> {
+        let keys = row
+            .iter()
+            .filter(|key| !matches!(key, Key::Column(..)))
+            .map(|&key| self.tile(key, repeating))
+            .collect();
+        self.extras.lay_out_row(
+            keys,
+            self.widest_keys(),
+            KEY_WIDTH,
+            self.drawn_columns(),
+            |column| {
+                row.iter()
+                    .find(|key| matches!(key, Key::Column(c, _) if *c == column))
+                    .map(|&key| self.tile(key, repeating))
+            },
+        )
     }
 }
 

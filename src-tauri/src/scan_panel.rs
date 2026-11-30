@@ -2,6 +2,7 @@
 //! bar and weighted rows of keys. Panels supply content; geometry lives here.
 use crate::{
     panel_theme::Appearance,
+    scan_items::ItemScanner,
     scan_preferences::{PanelSize, Thickness},
     scanning::{
         Frame, FrameLabel, FrameTile, HudPresentation, Rect, ScannerColor, TileRole, TileStyle,
@@ -39,6 +40,34 @@ impl PanelKey {
             active: false,
             blank: true,
             hidden: false,
+        }
+    }
+    /// The key while it keeps acting until a switch stops it: marked active,
+    /// with what it is doing written under its label.
+    pub fn repeating(mut self, mark: Repeat) -> Self {
+        self.text = format!("{}\n{}", self.text, mark.label());
+        self.active = true;
+        self
+    }
+}
+
+/// What a key that keeps acting says it is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    /// A keyboard key typing again and again.
+    Typing,
+    /// A mouse arrow moving the pointer.
+    Moving,
+    /// A mouse scroll key scrolling.
+    Scrolling,
+}
+
+impl Repeat {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Typing => "Repeating",
+            Self::Moving => "Moving",
+            Self::Scrolling => "Scrolling",
         }
     }
 }
@@ -286,10 +315,44 @@ pub struct Panel {
     pub title: String,
     /// The panel's own colour, which tints its band. None for a plain band.
     pub accent: Option<crate::panel_theme::TileColor>,
+    /// The scan highlight's colour.
+    pub color: ScannerColor,
 }
 
 impl Panel {
-    pub fn frame(&self, screen: Rect, units: f64, color: ScannerColor) -> Frame {
+    /// A panel drawn as `scan` scans `scanned`, with the scanner's settings:
+    /// its size, theme, highlight colour and thickness, whether it highlights
+    /// rows, and `accent` on its band when panel colours are on. Nothing is
+    /// highlighted unless the panel is `selectable`.
+    ///
+    /// The panel's own layout is left to the caller: it has no keys, no
+    /// message, the default dock and a key width of 128 until those are set.
+    pub fn from_scanner<T: Clone>(
+        scan: &ItemScanner<T>,
+        scanned: &[Vec<T>],
+        selectable: bool,
+        title: impl Into<String>,
+        accent: Option<crate::panel_theme::TileColor>,
+    ) -> Self {
+        let options = scan.options;
+        Self {
+            key_width: 128.0,
+            size: options.panel_size,
+            rows: Vec::new(),
+            message: None,
+            dock: Dock::default(),
+            selected: selectable.then(|| scan.highlight(scanned)),
+            row_scan: scan.row_scan() || scan.group_scan() || scan.nav.escaping(),
+            thickness: options.thickness,
+            appearance: options.panel_theme.appearance(),
+            title: title.into(),
+            accent: accent.filter(|_| options.panel_colors),
+            color: options.color,
+        }
+    }
+
+    pub fn frame(&self, screen: Rect, units: f64) -> Frame {
+        let color = self.color;
         let preferred_width = self
             .rows
             .iter()
@@ -539,8 +602,9 @@ mod tests {
             appearance: Appearance::Dark,
             title: "Editing".into(),
             accent,
+            color: ScannerColor::default(),
         };
-        let frame = panel(Some(TileColor::Orange)).frame(screen, 1.0, ScannerColor::default());
+        let frame = panel(Some(TileColor::Orange)).frame(screen, 1.0);
         let [background, title, settings, a] = frame.tiles.as_slice() else {
             panic!("expected background, title, Settings and one key");
         };
@@ -558,7 +622,7 @@ mod tests {
             Appearance::Dark.tile_fill(TileColor::Orange)
         );
         // Without a colour the band is plain, and the name stays.
-        let plain = panel(None).frame(screen, 1.0, ScannerColor::default());
+        let plain = panel(None).frame(screen, 1.0);
         assert!(plain.tiles.iter().all(|tile| tile.band.is_none()));
         assert_eq!(plain.tiles[1].text, "Editing");
         let image = crate::scan_tile::bitmap(&plain.tiles[0]).unwrap();
@@ -583,6 +647,7 @@ mod tests {
             appearance: Appearance::Dark,
             title: MENU_BAR_TITLE.into(),
             accent: None,
+            color: ScannerColor::default(),
         }
         .frame(
             Rect {
@@ -592,7 +657,6 @@ mod tests {
                 height: 1080.0,
             },
             1.0,
-            ScannerColor::default(),
         );
         let a = frame.tiles.iter().find(|t| t.text == "a").unwrap();
         let c = frame.tiles.iter().find(|t| t.text == "c").unwrap();
@@ -623,6 +687,7 @@ mod tests {
             appearance: Appearance::Dark,
             title: MENU_BAR_TITLE.into(),
             accent: None,
+            color: ScannerColor::default(),
         }
         .frame(
             Rect {
@@ -632,7 +697,6 @@ mod tests {
                 height: 1080.0,
             },
             1.0,
-            ScannerColor::default(),
         );
         for tile in &row.tiles {
             let placeholder = tile.style.is_some_and(|s| s.role == TileRole::Placeholder);
@@ -655,6 +719,7 @@ mod tests {
             appearance: Appearance::Dark,
             title: MENU_BAR_TITLE.into(),
             accent: None,
+            color: ScannerColor::default(),
         };
         let screen = Rect {
             x: -1920.0,
@@ -662,7 +727,7 @@ mod tests {
             width: 1920.0,
             height: 1080.0,
         };
-        let frame = panel.frame(screen, 1.0, ScannerColor::default());
+        let frame = panel.frame(screen, 1.0);
         let [background, title, menu_bar, a, b, c] = frame.tiles.as_slice() else {
             panic!("expected background, title, Settings and three keys");
         };
@@ -725,6 +790,7 @@ mod tests {
             appearance: Appearance::Dark,
             title: MENU_BAR_TITLE.into(),
             accent: None,
+            color: ScannerColor::default(),
         };
         let screen = Rect {
             x: 0.0,
@@ -732,7 +798,7 @@ mod tests {
             width: 800.0,
             height: 400.0,
         };
-        let frame = panel.frame(screen, 1.0, ScannerColor::default());
+        let frame = panel.frame(screen, 1.0);
         assert_eq!(frame.tiles[0].rect.y, 50.0);
         assert!(frame.tiles[0].rect.x >= 0.0 && frame.tiles[0].rect.width <= 800.0);
         assert!(!frame.tiles[1].selected, "title");
@@ -770,8 +836,9 @@ mod tests {
             appearance: Appearance::Dark,
             title: MENU_BAR_TITLE.into(),
             accent: None,
+            color: ScannerColor::default(),
         }
-        .frame(screen, 1.0, ScannerColor::default());
+        .frame(screen, 1.0);
         let panel = frame.tiles[0].rect;
         let label = frame.label.clone().unwrap();
         assert_eq!(label.text, FAILED);
@@ -929,8 +996,9 @@ mod tests {
             appearance: Appearance::Dark,
             title: MENU_BAR_TITLE.into(),
             accent: None,
+            color: ScannerColor::default(),
         }
-        .frame(screen, 1.0, ScannerColor::default());
+        .frame(screen, 1.0);
         let key_offset = frame.tiles[1].rect.y - frame.tiles[0].rect.y;
         let size = (frame.tiles[0].rect.width, frame.tiles[0].rect.height);
         move_frame(&mut frame, dock(1, 0), screen);
@@ -963,8 +1031,9 @@ mod tests {
                 appearance: Appearance::Dark,
                 title: MENU_BAR_TITLE.into(),
                 accent: None,
+                color: ScannerColor::default(),
             };
-            let rect = panel.frame(screen, 1.0, ScannerColor::default()).tiles[0].rect;
+            let rect = panel.frame(screen, 1.0).tiles[0].rect;
             let left = rect.x - screen.x;
             let right = screen.x + screen.width - (rect.x + rect.width);
             let above = rect.y - screen.y;
@@ -982,5 +1051,161 @@ mod tests {
             position_label(Dock { column: 0, row: 0 }, Dock::default()),
             "Top left"
         );
+    }
+
+    #[test]
+    fn a_panel_takes_its_settings_from_its_scanner() {
+        use crate::{
+            panel_theme::{PanelTheme, TileColor},
+            scan_items::{ItemScanner, Policy},
+            scan_preferences::{Pattern, Resolved},
+        };
+        let rows = vec![vec![1, 2], vec![3]];
+        let options = Resolved {
+            panel_size: PanelSize::Large,
+            panel_theme: PanelTheme::Dark,
+            panel_colors: true,
+            pattern: Pattern::Grouped,
+            color: ScannerColor::Red,
+            thickness: Thickness::Thick,
+            ..Default::default()
+        };
+        let scan = ItemScanner::configured_rows(&rows, Policy::KEYBOARD, options);
+        let panel = Panel::from_scanner(&scan, &rows, true, "Editing", Some(TileColor::Orange));
+        assert_eq!(panel.size, PanelSize::Large);
+        assert_eq!(panel.appearance, Appearance::Dark);
+        assert_eq!(panel.color, ScannerColor::Red);
+        assert_eq!(panel.thickness, Thickness::Thick);
+        assert_eq!(panel.title, "Editing");
+        assert_eq!(panel.accent, Some(TileColor::Orange));
+        assert_eq!(panel.selected, Some(scan.highlight(&rows)));
+        assert!(panel.row_scan, "grouped scanning starts on rows");
+        // Nothing is highlighted on a panel that cannot be chosen from.
+        assert_eq!(
+            Panel::from_scanner(&scan, &rows, false, "Editing", None).selected,
+            None
+        );
+        // Without panel colours the band is plain, and a linear scan
+        // highlights keys rather than rows.
+        let plain = Resolved {
+            panel_colors: false,
+            pattern: Pattern::Linear,
+            ..options
+        };
+        let scan = ItemScanner::configured_rows(&rows, Policy::KEYBOARD, plain);
+        let panel = Panel::from_scanner(&scan, &rows, true, "Editing", Some(TileColor::Orange));
+        assert_eq!(panel.accent, None);
+        assert!(!panel.row_scan);
+    }
+
+    #[test]
+    fn keyboard_mouse_and_menu_panels_draw_with_their_scanners_settings() {
+        use crate::{
+            panel_actions::BuiltInPanel,
+            panel_theme::PanelTheme,
+            scan_menu::{Kind, Menu},
+            scan_preferences::Resolved,
+        };
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 4000.0,
+            height: 3000.0,
+        };
+        for (thickness, color, panel_colors) in [
+            (Thickness::Thick, ScannerColor::Red, true),
+            (Thickness::Thin, ScannerColor::Yellow, false),
+        ] {
+            let options = Resolved {
+                panel_size: PanelSize::Large,
+                panel_theme: PanelTheme::Dark,
+                panel_colors,
+                color,
+                thickness,
+                ..Default::default()
+            };
+            let frames = [
+                (
+                    "keyboard",
+                    crate::scan_keyboard::Keyboard::configured(false, options).frame(screen, 1.0),
+                    crate::builtin_panels::panel_color(BuiltInPanel::Keyboard),
+                ),
+                (
+                    "mouse",
+                    crate::scan_mouse::MousePanel::new(options, 1, 100).frame(screen, 1.0, false),
+                    crate::builtin_panels::panel_color(BuiltInPanel::Mouse),
+                ),
+                (
+                    "menu",
+                    Menu::configured(Kind::Editing, options).frame(
+                        screen,
+                        1.0,
+                        Dock::default(),
+                        false,
+                    ),
+                    crate::builtin_panels::menu_color(Kind::Editing),
+                ),
+            ];
+            for (name, frame, accent) in frames {
+                for tile in &frame.tiles {
+                    assert_eq!(tile.color, color, "{name} {:?}", tile.text);
+                    assert_eq!(tile.appearance, Appearance::Dark, "{name}");
+                }
+                // The keyboard once drew its keys at the standard thickness
+                // whatever was set. The background is never highlighted.
+                for tile in &frame.tiles[1..] {
+                    assert_eq!(tile.thickness, thickness, "{name} {:?}", tile.text);
+                }
+                let background = &frame.tiles[0];
+                assert!(background.is_panel_background(), "{name}");
+                assert_eq!(background.scale, PanelSize::Large.scale(), "{name}");
+                assert!(accent.is_some(), "{name} has a colour of its own");
+                assert_eq!(background.band, accent.filter(|_| panel_colors), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_repeating_key_says_what_it_is_doing_on_every_panel() {
+        use crate::{scan_mouse::Key as MouseKey, scan_preferences::Resolved};
+        assert_eq!(Repeat::Typing.label(), "Repeating");
+        let marked = key("Backspace", 1.0).repeating(Repeat::Typing);
+        assert_eq!(marked.text, "Backspace\nRepeating");
+        assert!(marked.active);
+
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let active_texts = |frame: Frame| -> Vec<String> {
+            frame
+                .tiles
+                .into_iter()
+                .filter(|tile| tile.style.is_some_and(|style| style.active))
+                .map(|tile| tile.text)
+                .collect()
+        };
+        let keyboard = crate::scan_keyboard::Keyboard::new(false);
+        let enter = crate::scan_keyboard::Key::Named("Enter");
+        let mut repeating = active_texts(keyboard.frame_repeating(screen, 1.0, Some(enter)));
+        // The page key stays on; the repeating key joins it.
+        repeating.retain(|text| text.contains('\n'));
+        assert_eq!(repeating.len(), 1, "{repeating:?}");
+        assert!(repeating[0].ends_with("\nRepeating"), "{repeating:?}");
+
+        let mut mouse = crate::scan_mouse::MousePanel::new(Resolved::default(), 1, 100);
+        for (key, text) in [
+            (MouseKey::Move(0, -1), "↑\nMoving"),
+            (MouseKey::Scroll(1), "Scroll up\nScrolling"),
+        ] {
+            mouse.choose(key);
+            assert_eq!(active_texts(mouse.frame(screen, 1.0, true)), [text]);
+            assert!(active_texts(mouse.frame(screen, 1.0, false)).is_empty());
+        }
+        // Only a move or scroll repeats.
+        mouse.choose(MouseKey::Click);
+        assert!(active_texts(mouse.frame(screen, 1.0, true)).is_empty());
     }
 }
