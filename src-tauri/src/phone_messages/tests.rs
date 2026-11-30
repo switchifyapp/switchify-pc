@@ -33,6 +33,7 @@ struct FakeHost {
     desktop_outcome: Option<Result<(), String>>,
     desktop_response: Option<String>,
     desktop_commands: Vec<DesktopCommand>,
+    session_ended: bool,
 }
 
 impl FakeHost {
@@ -57,6 +58,7 @@ impl FakeHost {
             desktop_outcome: None,
             desktop_response: None,
             desktop_commands: Vec::new(),
+            session_ended: false,
         }
     }
 
@@ -188,6 +190,10 @@ impl PhoneHost for FakeHost {
             response: self.desktop_response.clone(),
             outcome: self.desktop_outcome.clone(),
         }
+    }
+
+    fn session_ended(&self) -> bool {
+        self.session_ended
     }
 
     fn log_activity(&self, kind: ActivityKind, message: String) {
@@ -507,6 +513,79 @@ fn engine_responses_are_sent_without_an_entry() {
         host.sent,
         vec![("{}".to_string(), NotificationTarget::AllSubscribers)]
     );
+}
+
+#[test]
+fn input_queued_in_an_ended_session_is_refused_with_an_error_reply() {
+    let mut host = FakeHost::new();
+    host.session_ended = true;
+    let events = [
+        EngineEvent::MouseMove(MouseMoveCommand {
+            id: "move-1".into(),
+            dx: 4.0,
+            dy: 0.0,
+            // Refusals are answered even when no reply was asked for.
+            response_mode: ResponseMode::None,
+        }),
+        EngineEvent::MouseClick(MouseClickCommand {
+            id: "click-1".into(),
+            button: MouseButton::Left,
+            click_count: 1,
+            response_mode: ResponseMode::Ack,
+        }),
+        text_command(SECRET_TEXT, ResponseMode::Ack),
+        // A mouse-down or modifier hold must not re-take input after the
+        // session's release.
+        desktop_command("mouse.dragStart"),
+        desktop_command("keyboard.modifierDown"),
+        // Nor may a stale disconnect end the next phone's session.
+        desktop_command("connection.disconnecting"),
+    ];
+    let ids = [
+        "move-1",
+        "click-1",
+        "text-1",
+        "desktop-1",
+        "desktop-1",
+        "desktop-1",
+    ];
+    for event in events {
+        handle_event(&mut host, Some("central-1"), event);
+    }
+
+    assert!(host.moves.is_empty());
+    assert!(host.clicks.is_empty());
+    assert!(host.typed.is_empty());
+    assert!(host.desktop_commands.is_empty());
+    assert_eq!(host.sent.len(), ids.len());
+    for ((sent, target), id) in host.sent.iter().zip(ids) {
+        let reply: Value = serde_json::from_str(sent).unwrap();
+        assert_eq!(*target, NotificationTarget::AllSubscribers);
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["error"]["code"], "input_failed");
+        assert_eq!(
+            reply["error"]["message"],
+            crate::control_session::SESSION_ENDED
+        );
+    }
+    host.assert_never_logged(SECRET_TEXT);
+}
+
+#[test]
+fn pairing_and_pointer_profiles_still_run_after_the_session_ended() {
+    let mut host = FakeHost::new();
+    host.session_ended = true;
+
+    request_pairing(&mut host, "central-1");
+    handle_event(&mut host, None, EngineEvent::PointerProfile("p-1".into()));
+
+    assert_eq!(host.expirations.borrow().len(), 1);
+    assert!(host.sent.last().unwrap().0.contains("p-1"));
+    assert!(!host
+        .sent
+        .iter()
+        .any(|(sent, _)| sent.contains(crate::control_session::SESSION_ENDED)));
 }
 
 #[test]

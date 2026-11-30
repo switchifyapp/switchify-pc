@@ -1786,6 +1786,20 @@ fn with_runtime_input<T>(
     operation(&mut runtime.input)
 }
 
+/// Runs phone input from `session` under the runtime lock, unless that
+/// session has ended. The session end advances the generation before it
+/// takes this lock to release input, so input either runs before that
+/// release, which then frees whatever it holds, or is refused. A queued
+/// mouse-down or modifier hold can never re-take input after the release.
+fn with_session_input<T>(
+    session: u64,
+    operation: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
+) -> Result<T, String> {
+    with_runtime_input(|input| {
+        crate::control_session::SESSION.start_if_current(session, || operation(input))
+    })
+}
+
 /// The Windows transport and input steps for
 /// [`crate::phone_messages::handle_frame`]. Input lives behind the global
 /// runtime lock, which each method takes and releases itself.
@@ -1857,7 +1871,7 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
             .state
             .settings
             .pointer_scale_percent;
-        let feedback = with_runtime_input(|input| {
+        let feedback = with_session_input(self.session, |input| {
             crate::remote_scan::allow_direct(app)?;
             input.set_pointer_scale_percent(scale);
             input.move_pointer(dx, dy)?;
@@ -1872,7 +1886,7 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
         let app = self.app;
         app.state::<DwellController>().cancel(app);
         stop_all_repeats(app);
-        with_runtime_input(|input| {
+        with_session_input(self.session, |input| {
             crate::remote_scan::allow_direct(app)?;
             input.click_pointer(button, count)
         })?;
@@ -1887,7 +1901,7 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
             || app.state::<DwellController>().cancel(app),
             || stop_all_repeats(app),
         );
-        let result = with_runtime_input(|input| {
+        let result = with_session_input(self.session, |input| {
             crate::remote_scan::allow_direct(app)?;
             input.type_text(text)
         });
@@ -1899,6 +1913,12 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
 
     fn phone_desktop_command(&mut self, command: DesktopCommand) -> Dispatched {
         crate::desktop_dispatch::dispatch(self, command)
+    }
+
+    /// A frame checked here can still meet an end partway through, so the
+    /// input, repeat and dwell steps check again under their own locks.
+    fn session_ended(&self) -> bool {
+        crate::control_session::SESSION.check(self.session).is_err()
     }
 }
 
@@ -1927,7 +1947,11 @@ impl<'a> Host<'a> {
 /// Arms dwell for phone input from `session`, unless that session ended.
 fn arm_dwell_for(app: &AppHandle, session: u64) {
     let dwell = app.state::<DwellController>();
-    crate::control_session::SESSION.arm_dwell(session, || dwell.arm(app), || dwell.cancel(app));
+    crate::control_session::SESSION.arm_dwell(
+        session,
+        || dwell.arm(app),
+        |armed| dwell.cancel_if(app, armed),
+    );
 }
 
 impl DesktopHost for Host<'_> {
@@ -1980,21 +2004,32 @@ impl DesktopHost for Host<'_> {
     }
 
     fn move_to_display(&mut self, direction: &str) -> Result<PointerFeedback, NavigationError> {
-        navigate_display(self.app, direction)
+        navigate_display(self.app, self.session, direction)
     }
 
     fn with_input<T>(
         &mut self,
         operation: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
     ) -> Result<T, String> {
-        with_runtime_input(operation)
+        with_session_input(self.session, operation)
     }
 }
 
-fn navigate_display(app: &AppHandle, direction: &str) -> Result<PointerFeedback, NavigationError> {
+fn navigate_display(
+    app: &AppHandle,
+    session: u64,
+    direction: &str,
+) -> Result<PointerFeedback, NavigationError> {
     let mut guard = runtime()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Under the runtime lock, as in `with_session_input`.
+    crate::control_session::SESSION
+        .check(session)
+        .map_err(|message| NavigationError {
+            code: "input_failed",
+            message,
+        })?;
     let input = &mut guard
         .as_mut()
         .ok_or_else(|| NavigationError {
@@ -2087,13 +2122,12 @@ fn begin_phone_repeat(
         // The session may have ended after this repeat started. Its end
         // either has stopped the repeat already, before this overlay was
         // drawn, or is about to. Stop it here and take the overlay down.
-        if let Err(error) = crate::control_session::SESSION.check(session) {
-            let generation = started.active.generation;
-            if !stop_repeat_if_current(app, &command.device_id, generation) {
-                app.state::<CursorOverlay>().end_repeat(generation);
-            }
-            return Err(error);
-        }
+        let generation = started.active.generation;
+        crate::control_session::SESSION.keep_started_repeat(
+            session,
+            || stop_repeat_if_current(app, &command.device_id, generation),
+            || app.state::<CursorOverlay>().end_repeat(generation),
+        )?;
         if let Some(delay_ms) = started.delay_ms {
             spawn_repeat_loop(
                 app.clone(),

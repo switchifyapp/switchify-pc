@@ -8,12 +8,18 @@ use tauri::{AppHandle, Manager};
 
 /// Counts control sessions so phone input that was queued before a session
 /// ended can tell. [`end`] advances it before anything else, so input
-/// holding an older value must not start a repeat or arm dwell.
+/// holding an older value is refused: it must not inject, start a repeat or
+/// arm dwell.
 ///
 /// Only Windows needs this: it ends sessions on the Bluetooth subscription
 /// thread while phone frames and repeat loops run elsewhere. macOS runs
 /// frames, repeat ticks and session ends as main-thread tasks in the order
 /// they arrived, so an end never falls between a frame's steps.
+///
+/// Limit: Windows reads the session number when its write callback runs,
+/// not when the phone wrote. A last write from the old phone whose callback
+/// only runs after the end is read as the new session and passes. Tying the
+/// session to the phone that owns it would close that, as a follow-up.
 pub(crate) struct Generation(AtomicU64);
 
 pub(crate) const SESSION_ENDED: &str = "The control session has ended.";
@@ -55,19 +61,46 @@ impl Generation {
         start()
     }
 
+    /// Checks a repeat from `session` once it has started and its overlay
+    /// is drawn. If the session ended meanwhile, `stop` stops the repeat and
+    /// ends its overlay, returning false when the end had already stopped
+    /// it; then `end_overlay` takes down the overlay drawn after that stop.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn keep_started_repeat(
+        &self,
+        session: u64,
+        stop: impl FnOnce() -> bool,
+        end_overlay: impl FnOnce(),
+    ) -> Result<(), String> {
+        let ended = self.check(session);
+        if ended.is_err() && !stop() {
+            end_overlay();
+        }
+        ended
+    }
+
     /// Arms dwell for input from `session`, unless that session has ended.
     ///
     /// An end can land between the check and the arm, after its own dwell
     /// cancel. Because [`end`] advances the generation before it cancels
-    /// dwell, checking again after arming catches that and cancels.
+    /// dwell, checking again after arming catches that. `arm` returns the
+    /// dwell it armed, if any, and `cancel` cancels only that one, so a
+    /// dwell the next phone armed in the meantime keeps running.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    pub(crate) fn arm_dwell(&self, session: u64, arm: impl FnOnce(), cancel: impl FnOnce()) {
+    pub(crate) fn arm_dwell<A>(
+        &self,
+        session: u64,
+        arm: impl FnOnce() -> Option<A>,
+        cancel: impl FnOnce(A),
+    ) {
         if self.check(session).is_err() {
             return;
         }
-        arm();
+        let Some(armed) = arm() else {
+            return;
+        };
         if self.check(session).is_err() {
-            cancel();
+            cancel(armed);
         }
     }
 }
@@ -238,10 +271,28 @@ mod tests {
         );
     }
 
-    /// A fake dwell controller that records arms and cancels.
+    /// A fake dwell controller: each arm gets a new generation, and a
+    /// cancel clears the dwell only if it is still the one it names, as
+    /// `DwellController::cancel_if` does.
     #[derive(Default)]
     struct Dwell {
-        calls: std::cell::RefCell<Vec<&'static str>>,
+        last: std::cell::Cell<u64>,
+        armed: std::cell::Cell<Option<u64>>,
+    }
+
+    impl Dwell {
+        fn arm(&self) -> Option<u64> {
+            let generation = self.last.get() + 1;
+            self.last.set(generation);
+            self.armed.set(Some(generation));
+            Some(generation)
+        }
+
+        fn cancel_if(&self, generation: u64) {
+            if self.armed.get() == Some(generation) {
+                self.armed.set(None);
+            }
+        }
     }
 
     #[test]
@@ -250,13 +301,9 @@ mod tests {
         let dwell = Dwell::default();
         let session = sessions.current();
 
-        sessions.arm_dwell(
-            session,
-            || dwell.calls.borrow_mut().push("arm"),
-            || dwell.calls.borrow_mut().push("cancel"),
-        );
+        sessions.arm_dwell(session, || dwell.arm(), |armed| dwell.cancel_if(armed));
 
-        assert_eq!(*dwell.calls.borrow(), ["arm"]);
+        assert_eq!(dwell.armed.get(), Some(1));
         assert_eq!(sessions.check(session), Ok(()));
     }
 
@@ -267,13 +314,10 @@ mod tests {
         let queued = sessions.current();
         sessions.advance();
 
-        sessions.arm_dwell(
-            queued,
-            || dwell.calls.borrow_mut().push("arm"),
-            || dwell.calls.borrow_mut().push("cancel"),
-        );
+        sessions.arm_dwell(queued, || dwell.arm(), |armed| dwell.cancel_if(armed));
 
-        assert!(dwell.calls.borrow().is_empty());
+        assert_eq!(dwell.armed.get(), None);
+        assert_eq!(dwell.last.get(), 0);
         assert_eq!(sessions.check(queued), Err(SESSION_ENDED.to_string()));
     }
 
@@ -286,14 +330,89 @@ mod tests {
         sessions.arm_dwell(
             session,
             || {
-                dwell.calls.borrow_mut().push("arm");
+                let armed = dwell.arm();
                 // The end advances and cancels dwell before this arm lands.
                 sessions.advance();
+                armed
             },
-            || dwell.calls.borrow_mut().push("cancel"),
+            |armed| dwell.cancel_if(armed),
         );
 
-        assert_eq!(*dwell.calls.borrow(), ["arm", "cancel"]);
+        assert_eq!(dwell.armed.get(), None);
+    }
+
+    /// Runs `keep_started_repeat` with fake stop and overlay steps, where
+    /// `still_running` says whether the end has not yet stopped the repeat.
+    fn keep(
+        sessions: &Generation,
+        session: u64,
+        still_running: bool,
+    ) -> (Result<(), String>, Vec<&'static str>) {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let result = sessions.keep_started_repeat(
+            session,
+            || {
+                calls.borrow_mut().push("stop");
+                still_running
+            },
+            || calls.borrow_mut().push("end_overlay"),
+        );
+        (result, calls.into_inner())
+    }
+
+    #[test]
+    fn a_started_repeat_from_the_current_session_keeps_running() {
+        let sessions = Generation::new();
+        let session = sessions.current();
+        let (result, calls) = keep(&sessions, session, true);
+        assert_eq!(result, Ok(()));
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn a_repeat_started_just_before_the_end_is_stopped_by_its_start() {
+        let sessions = Generation::new();
+        let session = sessions.current();
+        // The end advanced but has not reached its repeat stop yet.
+        sessions.advance();
+        let (result, calls) = keep(&sessions, session, true);
+        assert_eq!(result, Err(SESSION_ENDED.to_string()));
+        // Stopping it also ends its overlay, so nothing more is needed.
+        assert_eq!(calls, ["stop"]);
+    }
+
+    #[test]
+    fn a_repeat_the_end_already_stopped_has_its_late_overlay_removed() {
+        let sessions = Generation::new();
+        let session = sessions.current();
+        // The end stopped the repeat before its overlay was drawn.
+        sessions.advance();
+        let (result, calls) = keep(&sessions, session, false);
+        assert_eq!(result, Err(SESSION_ENDED.to_string()));
+        assert_eq!(calls, ["stop", "end_overlay"]);
+    }
+
+    #[test]
+    fn a_late_cancel_leaves_the_next_phones_dwell_running() {
+        let sessions = Generation::new();
+        let dwell = Dwell::default();
+        let session = sessions.current();
+
+        sessions.arm_dwell(
+            session,
+            || {
+                let stale = dwell.arm();
+                // The session ends, and the next phone moves and arms dwell,
+                // before the stale arm's re-check runs.
+                sessions.advance();
+                let next = sessions.current();
+                sessions.arm_dwell(next, || dwell.arm(), |armed| dwell.cancel_if(armed));
+                stale
+            },
+            |armed| dwell.cancel_if(armed),
+        );
+
+        assert_eq!(dwell.armed.get(), Some(2));
     }
 
     #[test]

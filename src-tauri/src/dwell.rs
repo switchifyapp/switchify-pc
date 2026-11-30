@@ -59,6 +59,18 @@ impl DwellState {
         self.armed = None;
     }
 
+    /// Cancels the dwell armed as `generation`, and nothing armed after it.
+    /// Returns whether it was still armed.
+    fn cancel_if(&mut self, generation: u64) -> bool {
+        let armed = self
+            .armed
+            .is_some_and(|armed| armed.generation == generation);
+        if armed {
+            self.cancel();
+        }
+        armed
+    }
+
     fn tick(&mut self, generation: u64, sample: PointerSample, now: Instant) -> TickResult {
         let Some(armed) = self.armed else {
             return TickResult::Stale;
@@ -100,22 +112,24 @@ pub struct DwellController {
 }
 
 impl DwellController {
-    pub fn arm(&self, app: &AppHandle) {
+    /// Arms dwell at the pointer. Returns the armed dwell's generation, for
+    /// [`DwellController::cancel_if`], or `None` when nothing was armed.
+    pub fn arm(&self, app: &AppHandle) -> Option<u64> {
         let snapshot = app.state::<AppModel>().snapshot();
         if !snapshot.settings.dwell_click_enabled || snapshot.bluetooth != BluetoothState::Connected
         {
             self.cancel(app);
-            return;
+            return None;
         }
         let sample = match sample_pointer(app) {
             Ok(sample) if !sample.button_pressed => sample,
             Ok(_) => {
                 self.cancel(app);
-                return;
+                return None;
             }
             Err(error) => {
                 self.fail(app, error);
-                return;
+                return None;
             }
         };
         let generation = self
@@ -130,6 +144,7 @@ impl DwellController {
         app.state::<CursorOverlay>()
             .show_dwell(0, snapshot.settings);
         schedule_tick(app.clone(), generation);
+        Some(generation)
     }
 
     pub fn cancel(&self, app: &AppHandle) {
@@ -139,6 +154,22 @@ impl DwellController {
             .cancel();
         if let Some(overlay) = app.try_state::<CursorOverlay>() {
             overlay.end_dwell();
+        }
+    }
+
+    /// Cancels only the dwell [`DwellController::arm`] returned as
+    /// `generation`, leaving any later arm running.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn cancel_if(&self, app: &AppHandle, generation: u64) {
+        let cancelled = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .cancel_if(generation);
+        if cancelled {
+            if let Some(overlay) = app.try_state::<CursorOverlay>() {
+                overlay.end_dwell();
+            }
         }
     }
 
@@ -389,6 +420,26 @@ mod tests {
         let mut pressed = sample(0.0, 0.0, 1.0);
         pressed.button_pressed = true;
         assert_eq!(state.tick(generation, pressed, now), TickResult::Cancel);
+    }
+
+    #[test]
+    fn cancelling_an_older_arm_leaves_a_newer_one_running() {
+        let now = Instant::now();
+        let mut state = DwellState::default();
+        let stale = state.arm(sample(0.0, 0.0, 1.0), now, Duration::from_secs(1));
+        let next = state.arm(sample(20.0, 20.0, 1.0), now, Duration::from_secs(1));
+
+        assert!(!state.cancel_if(stale));
+        assert!(matches!(
+            state.tick(next, sample(20.0, 20.0, 1.0), now),
+            TickResult::Progress(_)
+        ));
+
+        assert!(state.cancel_if(next));
+        assert_eq!(
+            state.tick(next, sample(20.0, 20.0, 1.0), now),
+            TickResult::Stale
+        );
     }
 
     #[test]
