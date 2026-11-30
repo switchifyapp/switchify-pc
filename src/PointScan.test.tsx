@@ -53,6 +53,19 @@ afterEach(() => {
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
 });
 
+// Sends a runtime state event to the handler the panel subscribed with.
+const emitState = (payload: PointScanState) => mocks.listen.mock.calls[0][1]({ payload });
+
+// Holds the next save open until the test resolves it.
+function holdNextSave() {
+  let resolve: ((value: PointScanState) => void) | undefined;
+  mocks.invoke.mockImplementationOnce(() => new Promise<PointScanState>((done) => { resolve = done; }));
+  return {
+    started: () => waitFor(() => expect(resolve).toBeTypeOf("function")),
+    resolve: (value: PointScanState) => resolve!(value),
+  };
+}
+
 it("saves settings without an enabled flag and keeps them editable while scanning runs", async () => {
   mocks.invoke.mockImplementation(async (command, args) =>
     command === "get_point_scan"
@@ -85,27 +98,20 @@ it("reports the scan phase while enabled", async () => {
 });
 
 it("keeps newer edits across old events", async () => {
-  let resolveSave!: (value: PointScanState) => void;
   render(<PointScan />);
   await screen.findByText(initial.message);
-  mocks.invoke.mockImplementationOnce(
-    () =>
-      new Promise<PointScanState>((resolve) => {
-        resolveSave = resolve;
-      }),
-  );
+  const save = holdNextSave();
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
   fireEvent.click(screen.getByRole("button", { name: "Grid then line" }));
-  await waitFor(() => expect(resolveSave).toBeTypeOf("function"));
+  await save.started();
   fireEvent.change(screen.getByLabelText("Grid size"), {
     target: { value: "7" },
   });
-  const event = mocks.listen.mock.calls[0][1];
-  act(() => event({ payload: initial }));
+  act(() => emitState(initial));
   expect(screen.getByLabelText("Grid size")).toHaveValue("7");
   await act(async () =>
-    resolveSave({ ...initial, config: { ...initial.config, mode: "grid" } }),
+    save.resolve({ ...initial, config: { ...initial.config, mode: "grid" } }),
   );
   await waitFor(() =>
     expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
@@ -140,22 +146,16 @@ it("keeps pending saves when its settings panel unmounts", async () => {
       <p>Another view</p>
     );
   }
-  let resolveSave!: (value: PointScanState) => void;
   const view = render(<Shell visible />);
   await screen.findByText(initial.message);
-  mocks.invoke.mockImplementationOnce(
-    () =>
-      new Promise<PointScanState>((resolve) => {
-        resolveSave = resolve;
-      }),
-  );
+  const save = holdNextSave();
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
   fireEvent.click(screen.getByRole("button", { name: "Grid then line" }));
-  await waitFor(() => expect(resolveSave).toBeTypeOf("function"));
+  await save.started();
   view.rerender(<Shell visible={false} />);
   await act(async () =>
-    resolveSave({ ...initial, config: { ...initial.config, mode: "grid" } }),
+    save.resolve({ ...initial, config: { ...initial.config, mode: "grid" } }),
   );
   view.rerender(<Shell visible />);
   more();
@@ -168,27 +168,19 @@ it("keeps pending saves when its settings panel unmounts", async () => {
 it("keeps a newer runtime event when an older save response arrives", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
-  let resolveSave!: (value: PointScanState) => void;
-  mocks.invoke.mockImplementationOnce(
-    () =>
-      new Promise<PointScanState>((resolve) => {
-        resolveSave = resolve;
-      }),
-  );
+  const save = holdNextSave();
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
   fireEvent.click(screen.getByRole("button", { name: "Grid then line" }));
-  await waitFor(() => expect(resolveSave).toBeTypeOf("function"));
+  await save.started();
   act(() =>
-    mocks.listen.mock.calls[0][1]({
-      payload: {
-        ...initial,
-        message: "Mobile device connected. Local scanning stopped.",
-      },
+    emitState({
+      ...initial,
+      message: "Mobile device connected. Local scanning stopped.",
     }),
   );
   await act(async () =>
-    resolveSave({ ...initial, enabled: true, message: "Ready." }),
+    save.resolve({ ...initial, enabled: true, message: "Ready." }),
   );
   expect(
     screen.getByText("Mobile device connected. Local scanning stopped."),
@@ -277,10 +269,9 @@ it("keeps a switch's Auto select change when an unsaved form retries", async () 
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
   fireEvent.click(screen.getByRole("button", { name: "Grid then line" }));
   await screen.findByText("Disk is full.");
-  const event = mocks.listen.mock.calls[0][1];
-  act(() => event({ payload: { ...initial, config: { ...initial.config, autoSelectEnabled: true } } }));
+  act(() => emitState({ ...initial, config: { ...initial.config, autoSelectEnabled: true } }));
   // Anything else the event carries leaves the unsaved form alone.
-  act(() => event({ payload: { ...initial, config: { ...initial.config, autoSelectEnabled: true, gridSize: 4 } } }));
+  act(() => emitState({ ...initial, config: { ...initial.config, autoSelectEnabled: true, gridSize: 4 } }));
   fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: { ...initial.config, mode: "grid", autoSelectEnabled: true },
@@ -296,7 +287,6 @@ it("keeps the Scanning menu's speed, mode and scan rate when an unsaved form ret
   more();
   fireEvent.click(screen.getByRole("radio", { name: "Green" }));
   await screen.findByText("Disk is full.");
-  const event = mocks.listen.mock.calls[0][1];
   const menuChanged = {
     ...initial.config,
     speed: 3,
@@ -305,7 +295,7 @@ it("keeps the Scanning menu's speed, mode and scan rate when an unsaved form ret
     gridSize: 4,
     scanPreferences: { ...defaultScanPreferences, menu: { intervalMs: 700 } },
   };
-  act(() => event({ payload: { ...initial, config: menuChanged } }));
+  act(() => emitState({ ...initial, config: menuChanged }));
   fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
   // The menu's changes join the form's own edit; grid size is not one of them.
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
@@ -315,44 +305,36 @@ it("keeps the Scanning menu's speed, mode and scan rate when an unsaved form ret
 });
 
 it("sends a switch's Auto select change with a save queued behind another", async () => {
-  let resolveFirst!: (value: PointScanState) => void;
   render(<PointScan />);
   await screen.findByText(initial.message);
-  mocks.invoke.mockImplementationOnce(
-    () => new Promise<PointScanState>((resolve) => { resolveFirst = resolve; }),
-  );
+  const first = holdNextSave();
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
   fireEvent.click(screen.getByRole("button", { name: "Grid then line" }));
-  await waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
+  await first.started();
   fireEvent.change(screen.getByLabelText("Grid size"), { target: { value: "7" } });
-  const event = mocks.listen.mock.calls[0][1];
-  act(() => event({ payload: { ...initial, config: { ...initial.config, autoSelectEnabled: true } } }));
-  await act(async () => resolveFirst({ ...initial, config: { ...initial.config, mode: "grid" } }));
+  act(() => emitState({ ...initial, config: { ...initial.config, autoSelectEnabled: true } }));
+  await act(async () => first.resolve({ ...initial, config: { ...initial.config, mode: "grid" } }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: { ...initial.config, mode: "grid", gridSize: 7, autoSelectEnabled: true },
   }));
 });
 
 it("does not take its own save's echo for a switch's Auto select change", async () => {
-  let resolveFirst!: (value: PointScanState) => void;
   render(<PointScan />);
   await screen.findByText(initial.message);
-  mocks.invoke.mockImplementationOnce(
-    () => new Promise<PointScanState>((resolve) => { resolveFirst = resolve; }),
-  );
+  const first = holdNextSave();
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
   fireEvent.click(screen.getByRole("button", { name: "Click options" }));
   const toggle = screen.getByRole("checkbox", { name: "Auto select" });
   fireEvent.click(toggle);
-  await waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
+  await first.started();
   mocks.invoke.mockRejectedValueOnce("Disk is full.");
   fireEvent.click(toggle);
   const echo = { ...initial, config: { ...initial.config, autoSelectEnabled: true } };
-  const event = mocks.listen.mock.calls[0][1];
-  act(() => event({ payload: echo }));
-  await act(async () => resolveFirst(echo));
+  act(() => emitState(echo));
+  await act(async () => first.resolve(echo));
   await screen.findByText("Disk is full.");
   expect(screen.getByRole("checkbox", { name: "Auto select" })).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Retry save" }));

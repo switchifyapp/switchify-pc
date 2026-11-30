@@ -159,6 +159,37 @@ fn bluetooth_status_advertises_platform_without_a_version_bump() {
 const NOW: i64 = 1_724_000_000_000;
 const TOKEN: &str = "shared-token";
 
+/// An engine already paired with `device_id` using `TOKEN`.
+fn paired(device_id: &str) -> ProtocolEngine {
+    let mut engine = ProtocolEngine::new("desktop-1".into());
+    engine.set_paired_token(device_id.into(), TOKEN.into());
+    engine
+}
+
+/// A version 1 command from `device_id`, not yet signed.
+fn command_from(device_id: &str, id: &str, kind: &str, timestamp: i64, payload: Value) -> Value {
+    json!({
+        "version": 1,
+        "id": id,
+        "deviceId": device_id,
+        "timestamp": timestamp,
+        "type": kind,
+        "payload": payload
+    })
+}
+
+/// Asks for no success response, as `"responseMode": "none"`.
+fn no_ack(mut command: Value) -> Value {
+    command["responseMode"] = Value::String("none".into());
+    command
+}
+
+/// The command signed with `TOKEN` the way Android signs it.
+fn signed(mut command: Value) -> Value {
+    sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    command
+}
+
 fn pairing_request(id: &str, device_id: &str, device_name: &str, nonce: &str) -> Value {
     json!({
         "version": 1,
@@ -343,8 +374,7 @@ fn validates_utf16_length_and_controls() {
 
 #[test]
 fn expired_licence_blocks_input_but_preserves_authenticated_connection() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.set_paired_token("remote-1".into(), TOKEN.into());
+    let mut engine = paired("remote-1");
     engine.set_access_deadline(Some(NOW / 1000));
     for (id, kind, payload, expected) in [
         (
@@ -368,8 +398,7 @@ fn expired_licence_blocks_input_but_preserves_authenticated_connection() {
         ),
         ("locked-ping", "connection.ping", json!({}), true),
     ] {
-        let mut command = json!({"version":1,"id":id,"deviceId":"remote-1","timestamp":NOW,"type":kind,"payload":payload});
-        sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+        let command = signed(command_from("remote-1", id, kind, NOW, payload));
         let event = engine.process_message(&command.to_string(), NOW).unwrap();
         if expected {
             assert!(matches!(event, EngineEvent::AuthenticatedConnection(_)));
@@ -383,10 +412,14 @@ fn expired_licence_blocks_input_but_preserves_authenticated_connection() {
 
 #[test]
 fn licence_expiry_allows_authenticated_stop_and_disconnect_after_input_started() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.set_paired_token("remote-1".into(), TOKEN.into());
-    let mut movement = json!({"version":1,"id":"before-expiry","deviceId":"remote-1","timestamp":NOW,"type":"mouse.move","payload":{"dx":1,"dy":1}});
-    sign(&mut movement, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    let mut engine = paired("remote-1");
+    let movement = signed(command_from(
+        "remote-1",
+        "before-expiry",
+        "mouse.move",
+        NOW,
+        json!({"dx":1,"dy":1}),
+    ));
     assert!(matches!(
         engine.process_message(&movement.to_string(), NOW).unwrap(),
         EngineEvent::MouseMove(_)
@@ -402,8 +435,7 @@ fn licence_expiry_allows_authenticated_stop_and_disconnect_after_input_started()
         ),
         ("disconnect-expired", "connection.disconnecting", json!({})),
     ] {
-        let mut command = json!({"version":1,"id":id,"deviceId":"remote-1","timestamp":NOW,"type":kind,"payload":payload});
-        sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+        let command = signed(command_from("remote-1", id, kind, NOW, payload));
         assert!(matches!(
             engine.process_message(&command.to_string(), NOW).unwrap(),
             EngineEvent::Desktop(_)
@@ -413,18 +445,15 @@ fn licence_expiry_allows_authenticated_stop_and_disconnect_after_input_started()
 
 #[test]
 fn authenticated_ping_emits_connection_events_for_legacy_and_named_payloads() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.set_paired_token("remote-1".into(), TOKEN.into());
+    let mut engine = paired("remote-1");
 
-    let mut legacy = json!({
-        "version": 1,
-        "id": "ping-legacy",
-        "deviceId": "remote-1",
-        "timestamp": NOW,
-        "type": "connection.ping",
-        "payload": {}
-    });
-    sign(&mut legacy, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    let legacy = signed(command_from(
+        "remote-1",
+        "ping-legacy",
+        "connection.ping",
+        NOW,
+        json!({}),
+    ));
     let EngineEvent::AuthenticatedConnection(legacy_connection) =
         engine.process_message(&legacy.to_string(), NOW).unwrap()
     else {
@@ -438,15 +467,13 @@ fn authenticated_ping_emits_connection_events_for_legacy_and_named_payloads() {
         .complete_authenticated_connection(&legacy_connection, false)
         .contains("\"type\":\"ack\""));
 
-    let mut named = json!({
-        "version": 1,
-        "id": "ping-named",
-        "deviceId": "remote-1",
-        "timestamp": NOW + 1,
-        "type": "connection.ping",
-        "payload": { "deviceName": "  Kitchen Remote 📱  " }
-    });
-    sign(&mut named, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    let named = signed(command_from(
+        "remote-1",
+        "ping-named",
+        "connection.ping",
+        NOW + 1,
+        json!({ "deviceName": "  Kitchen Remote 📱  " }),
+    ));
     let EngineEvent::AuthenticatedConnection(connection) =
         engine.process_message(&named.to_string(), NOW + 1).unwrap()
     else {
@@ -466,21 +493,18 @@ fn authenticated_ping_emits_connection_events_for_legacy_and_named_payloads() {
 
 #[test]
 fn remote_names_reject_controls_and_more_than_forty_unicode_characters() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.set_paired_token("remote-1".into(), TOKEN.into());
+    let mut engine = paired("remote-1");
     for (id, device_name) in [
         ("ping-control", "Phone\nSpoof".to_owned()),
         ("ping-long", "📱".repeat(41)),
     ] {
-        let mut command = json!({
-            "version": 1,
-            "id": id,
-            "deviceId": "remote-1",
-            "timestamp": NOW,
-            "type": "connection.ping",
-            "payload": { "deviceName": device_name }
-        });
-        sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+        let command = signed(command_from(
+            "remote-1",
+            id,
+            "connection.ping",
+            NOW,
+            json!({ "deviceName": device_name }),
+        ));
         let EngineEvent::Response(response) =
             engine.process_message(&command.to_string(), NOW).unwrap()
         else {
@@ -813,18 +837,14 @@ fn pairing_requests_expire_independently_and_summaries_exclude_nonces() {
 
 #[test]
 fn rejects_expired_and_replayed_authenticated_commands() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.tokens.insert("android-1".into(), TOKEN.into());
-    let mut command = json!({
-        "version": 1,
-        "id": "text-1",
-        "deviceId": "android-1",
-        "timestamp": NOW,
-        "type": "keyboard.typeText",
-        "payload": { "text": "Hello" },
-        "auth": ""
-    });
-    sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    let mut engine = paired("android-1");
+    let mut command = signed(command_from(
+        "android-1",
+        "text-1",
+        "keyboard.typeText",
+        NOW,
+        json!({ "text": "Hello" }),
+    ));
     assert!(matches!(
         engine.process_message(&command.to_string(), NOW).unwrap(),
         EngineEvent::Text(_)
@@ -845,19 +865,15 @@ fn rejects_expired_and_replayed_authenticated_commands() {
 
 #[test]
 fn rejects_replay_of_future_stamped_command_after_receive_window() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.tokens.insert("android-1".into(), TOKEN.into());
+    let mut engine = paired("android-1");
     let skew = 30_000;
-    let mut command = json!({
-        "version": 1,
-        "id": "text-1",
-        "deviceId": "android-1",
-        "timestamp": NOW + skew,
-        "type": "keyboard.typeText",
-        "payload": { "text": "Hello" },
-        "auth": ""
-    });
-    sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    let command = signed(command_from(
+        "android-1",
+        "text-1",
+        "keyboard.typeText",
+        NOW + skew,
+        json!({ "text": "Hello" }),
+    ));
     assert!(matches!(
         engine.process_message(&command.to_string(), NOW).unwrap(),
         EngineEvent::Text(_)
@@ -909,21 +925,18 @@ fn authenticated_mouse_move_supports_ack_and_no_ack_modes() {
         ("move-ack", None, ResponseMode::Ack),
         ("move-none", Some("none"), ResponseMode::None),
     ] {
-        let mut engine = ProtocolEngine::new("desktop-1".into());
-        engine.tokens.insert("android-1".into(), TOKEN.into());
-        let mut command = json!({
-            "version": 1,
-            "id": id,
-            "deviceId": "android-1",
-            "timestamp": NOW,
-            "type": "mouse.move",
-            "payload": { "dx": 12, "dy": -6 },
-            "auth": ""
-        });
+        let mut engine = paired("android-1");
+        let mut command = command_from(
+            "android-1",
+            id,
+            "mouse.move",
+            NOW,
+            json!({ "dx": 12, "dy": -6 }),
+        );
         if let Some(response_mode) = response_mode {
             command["responseMode"] = Value::String(response_mode.into());
         }
-        sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+        let command = signed(command);
         let event = engine.process_message(&command.to_string(), NOW).unwrap();
         let EngineEvent::MouseMove(command) = event else {
             panic!("expected a mouse move command");
@@ -937,19 +950,14 @@ fn authenticated_mouse_move_supports_ack_and_no_ack_modes() {
 
 #[test]
 fn mouse_move_validates_boundaries_and_reports_no_ack_failures() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.tokens.insert("android-1".into(), TOKEN.into());
-    let mut boundary = json!({
-        "version": 1,
-        "id": "move-boundary",
-        "deviceId": "android-1",
-        "timestamp": NOW,
-        "type": "mouse.move",
-        "payload": { "dx": -500, "dy": 500 },
-        "responseMode": "none",
-        "auth": ""
-    });
-    sign(&mut boundary, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    let mut engine = paired("android-1");
+    let boundary = signed(no_ack(command_from(
+        "android-1",
+        "move-boundary",
+        "mouse.move",
+        NOW,
+        json!({ "dx": -500, "dy": 500 }),
+    )));
     let EngineEvent::MouseMove(command) =
         engine.process_message(&boundary.to_string(), NOW).unwrap()
     else {
@@ -964,18 +972,8 @@ fn mouse_move_validates_boundaries_and_reports_no_ack_failures() {
         ("move-too-large", json!({ "dx": 501, "dy": 0 })),
         ("move-malformed", json!({ "dx": "right", "dy": 0 })),
     ] {
-        let mut engine = ProtocolEngine::new("desktop-1".into());
-        engine.tokens.insert("android-1".into(), TOKEN.into());
-        let mut invalid = json!({
-            "version": 1,
-            "id": id,
-            "deviceId": "android-1",
-            "timestamp": NOW,
-            "type": "mouse.move",
-            "payload": payload,
-            "auth": ""
-        });
-        sign(&mut invalid, TOKEN, SlashEscaping::AndroidHtmlSafe);
+        let mut engine = paired("android-1");
+        let invalid = signed(command_from("android-1", id, "mouse.move", NOW, payload));
         assert!(matches!(
             engine.process_message(&invalid.to_string(), NOW).unwrap(),
             EngineEvent::Response(response) if response.contains("invalid_payload")
@@ -1008,19 +1006,14 @@ fn authenticated_mouse_clicks_support_buttons_counts_and_no_ack() {
             1,
         ),
     ] {
-        let mut engine = ProtocolEngine::new("desktop-1".into());
-        engine.tokens.insert("android-1".into(), TOKEN.into());
-        let mut command = json!({
-            "version": 1,
-            "id": id,
-            "deviceId": "android-1",
-            "timestamp": NOW,
-            "type": command_type,
-            "payload": payload,
-            "responseMode": "none",
-            "auth": ""
-        });
-        sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+        let mut engine = paired("android-1");
+        let command = signed(no_ack(command_from(
+            "android-1",
+            id,
+            command_type,
+            NOW,
+            payload,
+        )));
         let EngineEvent::MouseClick(command) =
             engine.process_message(&command.to_string(), NOW).unwrap()
         else {
@@ -1050,18 +1043,8 @@ fn mouse_clicks_reject_invalid_button_payloads() {
             json!({ "button": "right" }),
         ),
     ] {
-        let mut engine = ProtocolEngine::new("desktop-1".into());
-        engine.tokens.insert("android-1".into(), TOKEN.into());
-        let mut command = json!({
-            "version": 1,
-            "id": id,
-            "deviceId": "android-1",
-            "timestamp": NOW,
-            "type": command_type,
-            "payload": payload,
-            "auth": ""
-        });
-        sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+        let mut engine = paired("android-1");
+        let command = signed(command_from("android-1", id, command_type, NOW, payload));
         assert!(matches!(
             engine.process_message(&command.to_string(), NOW).unwrap(),
             EngineEvent::Response(response) if response.contains("invalid_payload")
@@ -1290,8 +1273,7 @@ fn repeat_command_names_stay_out_of_the_parallel_command_lists() {
 
 #[test]
 fn no_ack_mouse_repeat_commands_are_accepted_without_a_response() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.tokens.insert("android-1".into(), TOKEN.into());
+    let mut engine = paired("android-1");
     for (index, command_type) in ["mouse.repeat.start", "mouse.repeat.stop"]
         .into_iter()
         .enumerate()
@@ -1302,17 +1284,13 @@ fn no_ack_mouse_repeat_commands_are_accepted_without_a_response() {
         } else {
             json!({})
         };
-        let mut command = json!({
-            "version": 1,
-            "id": format!("repeat-{index}"),
-            "deviceId": "android-1",
-            "timestamp": NOW + index as i64,
-            "type": command_type,
-            "payload": payload,
-            "responseMode": "none",
-            "auth": ""
-        });
-        sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+        let command = signed(no_ack(command_from(
+            "android-1",
+            &format!("repeat-{index}"),
+            command_type,
+            NOW + index as i64,
+            payload,
+        )));
         let event = engine
             .process_message(&command.to_string(), NOW + index as i64)
             .unwrap();
@@ -1331,17 +1309,13 @@ fn no_ack_mouse_repeat_commands_are_accepted_without_a_response() {
             .contains("input_failed"));
     }
 
-    let mut rejected = json!({
-        "version": 1,
-        "id": "profile-none",
-        "deviceId": "android-1",
-        "timestamp": NOW + 10,
-        "type": "pointer.profile",
-        "payload": {},
-        "responseMode": "none",
-        "auth": ""
-    });
-    sign(&mut rejected, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    let rejected = signed(no_ack(command_from(
+        "android-1",
+        "profile-none",
+        "pointer.profile",
+        NOW + 10,
+        json!({}),
+    )));
     assert!(matches!(
         engine.process_message(&rejected.to_string(), NOW + 10).unwrap(),
         EngineEvent::Response(response) if response.contains("invalid_payload")
@@ -1448,17 +1422,14 @@ fn display_navigation_accepts_only_one_bounded_direction() {
 
 #[test]
 fn display_navigation_executes_only_after_authentication() {
-    let mut engine = ProtocolEngine::new("desktop-1".into());
-    engine.tokens.insert("android-1".into(), TOKEN.into());
-    let mut command = json!({
-        "version": 1,
-        "id": "display-auth",
-        "deviceId": "android-1",
-        "timestamp": NOW,
-        "type": "pointer.display.move",
-        "payload": { "direction": "right" },
-        "auth": ""
-    });
+    let mut engine = paired("android-1");
+    let command = command_from(
+        "android-1",
+        "display-auth",
+        "pointer.display.move",
+        NOW,
+        json!({ "direction": "right" }),
+    );
     let mut rejected = command.clone();
     rejected["id"] = Value::String("display-rejected".into());
     rejected["auth"] = Value::String("bad-proof".into());
@@ -1467,7 +1438,7 @@ fn display_navigation_executes_only_after_authentication() {
         EngineEvent::Response(response) if response.contains("invalid_auth")
     ));
 
-    sign(&mut command, TOKEN, SlashEscaping::AndroidHtmlSafe);
+    let command = signed(command);
     let event = engine.process_message(&command.to_string(), NOW).unwrap();
     let EngineEvent::Desktop(command) = event else {
         panic!("expected a desktop command");

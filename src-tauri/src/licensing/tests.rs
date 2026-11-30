@@ -2,6 +2,7 @@ use super::*;
 use activation::IdentityStore;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
+use std::path::Path;
 
 struct FakeTransport {
     outcome: Mutex<&'static str>,
@@ -62,12 +63,41 @@ fn purchase() -> String {
         )
     )
 }
-fn online_service() -> (Licensing, Arc<FakeTransport>, PathBuf) {
+/// A test's temporary directory, removed when the test ends even if an
+/// assertion fails. A passing test must have written to it unless
+/// `allow_missing` was called.
+struct TestDir {
+    path: PathBuf,
+    must_exist: bool,
+}
+impl TestDir {
+    fn new(prefix: &str) -> Self {
+        Self {
+            path: std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4())),
+            must_exist: true,
+        }
+    }
+    fn allow_missing(&mut self) {
+        self.must_exist = false;
+    }
+}
+impl std::ops::Deref for TestDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let removed = std::fs::remove_dir_all(&self.path);
+        if self.must_exist && !std::thread::panicking() {
+            removed.expect("the test wrote to its directory");
+        }
+    }
+}
+fn online_service() -> (Licensing, Arc<FakeTransport>, TestDir) {
     let mut service = configured_service(Record::new(now()));
-    let dir = std::env::temp_dir().join(format!(
-        "switchify-activation-test-{}",
-        uuid::Uuid::new_v4()
-    ));
+    let dir = TestDir::new("switchify-activation-test");
     service.path = dir.join("licence.json");
     service.keys = vec![(
         "test".into(),
@@ -89,7 +119,7 @@ fn online_service() -> (Licensing, Arc<FakeTransport>, PathBuf) {
 }
 #[tokio::test]
 async fn unverifiable_request_guidance_does_not_replace_or_revoke_cached_access() {
-    let (service, transport, dir) = online_service();
+    let (service, transport, _dir) = online_service();
     service
         .check("activate", Some(&purchase()), false)
         .await
@@ -102,11 +132,11 @@ async fn unverifiable_request_guidance_does_not_replace_or_revoke_cached_access(
     );
     assert_eq!(service.view().status, "licensed");
     assert!(service.data.lock().unwrap().record == before);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn rejected_initial_activation_preserves_trial_and_suggests_key_and_clock_checks() {
-    let (service, transport, dir) = online_service();
+    let (service, transport, mut dir) = online_service();
+    dir.allow_missing();
     *transport.outcome.lock().unwrap() = "invalid";
     assert_eq!(
         service
@@ -125,7 +155,6 @@ async fn rejected_initial_activation_preserves_trial_and_suggests_key_and_clock_
         .unwrap()
         .key
         .is_none());
-    std::fs::remove_dir_all(dir).ok();
 }
 fn restart(source: &Licensing, record: Record) -> Licensing {
     let mut service = configured_service(record);
@@ -140,7 +169,7 @@ fn restart(source: &Licensing, record: Record) -> Licensing {
 }
 #[tokio::test]
 async fn file_only_transplant_never_grants_paid_access_even_after_seat_conflict() {
-    let (source, transport, dir) = online_service();
+    let (source, transport, _dir) = online_service();
     source.data.lock().unwrap().record = Some(Record::new(0));
     source
         .check("activate", Some(&purchase()), false)
@@ -166,11 +195,10 @@ async fn file_only_transplant_never_grants_paid_access_even_after_seat_conflict(
         .unwrap()
         .lease
         .is_none());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn cold_restart_waits_for_os_identity_then_recovers_offline_after_unlock() {
-    let (source, transport, dir) = online_service();
+    let (source, transport, _dir) = online_service();
     source
         .check("activate", Some(&purchase()), false)
         .await
@@ -213,11 +241,10 @@ async fn cold_restart_waits_for_os_identity_then_recovers_offline_after_unlock()
         "licensed",
         "outage after verification keeps the allowance"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn locked_startup_checkpoint_cannot_restore_an_older_terminal_mirror() {
-    let (source, transport, dir) = online_service();
+    let (source, transport, _dir) = online_service();
     source
         .check("activate", Some(&purchase()), false)
         .await
@@ -243,11 +270,10 @@ async fn locked_startup_checkpoint_cannot_restore_an_older_terminal_mirror() {
         cold.data.lock().unwrap().record.as_ref().unwrap().lease,
         record.lease
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn authenticated_mirror_defeats_older_and_modified_revocation_rollbacks() {
-    let (source, transport, dir) = online_service();
+    let (source, transport, _dir) = online_service();
     source
         .check("activate", Some(&purchase()), false)
         .await
@@ -271,11 +297,10 @@ async fn authenticated_mirror_defeats_older_and_modified_revocation_rollbacks() 
         assert_eq!(cold.view().status, "revoked");
         assert!(cold.view().locked);
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn frozen_and_rolled_back_wall_clock_cannot_stop_running_lease_expiry() {
-    let (service, _transport, dir) = online_service();
+    let (service, _transport, _dir) = online_service();
     service
         .check("activate", Some(&purchase()), false)
         .await
@@ -301,11 +326,10 @@ async fn frozen_and_rolled_back_wall_clock_cannot_stop_running_lease_expiry() {
     let cold = restart(&service, record);
     cold.sync_mirror().await;
     assert_eq!(cold.view().status, "lease_expired");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn same_lease_reconciliation_keeps_highest_authenticated_time_marker() {
-    let (service, _transport, dir) = online_service();
+    let (service, _transport, _dir) = online_service();
     service
         .check("activate", Some(&purchase()), false)
         .await
@@ -324,11 +348,10 @@ async fn same_lease_reconciliation_keeps_highest_authenticated_time_marker() {
             .status,
         "lease_expired"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn unsigned_v2_cache_keeps_trial_and_purchase_for_online_recovery() {
-    let (source, _transport, dir) = online_service();
+    let (source, _transport, _dir) = online_service();
     source.data.lock().unwrap().record = Some(Record::new(0));
     source
         .check("activate", Some(&purchase()), false)
@@ -353,11 +376,10 @@ async fn unsigned_v2_cache_keeps_trial_and_purchase_for_online_recovery() {
         cold.data.lock().unwrap().record.as_ref().unwrap().version,
         3
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn online_activation_outage_replay_refund_and_deactivation_use_one_access_gate() {
-    let (service, transport, dir) = online_service();
+    let (service, transport, _dir) = online_service();
     service
         .check("activate", Some(&purchase()), false)
         .await
@@ -418,11 +440,10 @@ async fn online_activation_outage_replay_refund_and_deactivation_use_one_access_
         .unwrap()
         .key
         .is_none());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn seat_conflict_preserves_trial_and_requires_explicit_transfer() {
-    let (service, transport, dir) = online_service();
+    let (service, transport, _dir) = online_service();
     let first_run = service
         .data
         .lock()
@@ -453,7 +474,6 @@ async fn seat_conflict_preserves_trial_and_requires_explicit_transfer() {
             .first_run,
         first_run
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 struct LockedIdentity;
 impl activation::IdentityStore for LockedIdentity {
@@ -463,7 +483,7 @@ impl activation::IdentityStore for LockedIdentity {
 }
 #[tokio::test]
 async fn cached_lease_opens_with_locked_keychain_and_mirror_heals_after_unlock() {
-    let (mut service, _transport, dir) = online_service();
+    let (mut service, _transport, _dir) = online_service();
     service
         .check("activate", Some(&purchase()), false)
         .await
@@ -482,7 +502,6 @@ async fn cached_lease_opens_with_locked_keychain_and_mirror_heals_after_unlock()
     assert!(!service.view().storage_warning);
     service.check("check", None, false).await.unwrap();
     assert_eq!(service.view().status, "licensed");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn verified_revocation_locks_current_session_even_when_record_file_cannot_be_written() {
@@ -492,7 +511,7 @@ async fn verified_revocation_locks_current_session_even_when_record_file_cannot_
         .await
         .unwrap();
     let old = service.data.lock().unwrap().record.clone().unwrap();
-    service.path = dir.clone(); // A directory cannot be replaced by the record file.
+    service.path = dir.to_path_buf(); // A directory cannot be replaced by the record file.
     *transport.outcome.lock().unwrap() = "revoked";
     service.check("check", None, false).await.unwrap();
     assert!(service.view().locked);
@@ -505,11 +524,10 @@ async fn verified_revocation_locks_current_session_even_when_record_file_cannot_
         "revoked",
         "terminal mirror was durable before the command succeeded"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn modified_cache_without_mirror_requires_online_recovery() {
-    let (source, _transport, dir) = online_service();
+    let (source, _transport, _dir) = online_service();
     source.data.lock().unwrap().record = Some(Record::new(0));
     source
         .check("activate", Some(&purchase()), false)
@@ -533,7 +551,6 @@ async fn modified_cache_without_mirror_requires_online_recovery() {
         cold.data.lock().unwrap().record.as_ref().unwrap().revision,
         1
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn v1_record_migrates_without_resetting_trial_or_granting_purchase_only_access() {
@@ -554,7 +571,7 @@ fn v1_record_migrates_without_resetting_trial_or_granting_purchase_only_access()
 }
 #[tokio::test]
 async fn corrected_clock_recovers_paid_access_without_resetting_trial_high_water() {
-    let (service, _transport, dir) = online_service();
+    let (service, _transport, _dir) = online_service();
     service
         .check("activate", Some(&purchase()), false)
         .await
@@ -595,11 +612,11 @@ async fn corrected_clock_recovers_paid_access_without_resetting_trial_high_water
         "expired",
         "online recovery cannot restart the trial"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[tokio::test]
 async fn unconfigured_build_does_not_start_a_persisted_trial() {
-    let (mut service, _transport, dir) = online_service();
+    let (mut service, _transport, mut dir) = online_service();
+    dir.allow_missing();
     service.configured = false;
     service.persist_file().await;
     service.sync_mirror().await;
@@ -608,7 +625,7 @@ async fn unconfigured_build_does_not_start_a_persisted_trial() {
 }
 #[tokio::test]
 async fn paid_recovery_from_unreadable_record_does_not_restart_trial() {
-    let (service, _transport, dir) = online_service();
+    let (service, _transport, _dir) = online_service();
     service.data.lock().unwrap().record = None;
     service
         .check("activate", Some(&purchase()), false)
@@ -628,7 +645,6 @@ async fn paid_recovery_from_unreadable_record_does_not_restart_trial() {
             .first_run,
         0
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 struct StalledMirror {
     entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -653,7 +669,7 @@ impl activation::MirrorStore for StalledMirror {
 }
 #[tokio::test]
 async fn stalled_keychain_never_holds_access_lock_or_delays_revocation_cleanup() {
-    let (mut service, transport, dir) = online_service();
+    let (mut service, transport, _dir) = online_service();
     service
         .check("activate", Some(&purchase()), false)
         .await
@@ -708,7 +724,6 @@ async fn stalled_keychain_never_holds_access_lock_or_delays_revocation_cleanup()
         "revoked",
         "a stale mirror completion cannot restore access"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 struct PausedReadMirror {
     entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -733,7 +748,7 @@ impl activation::MirrorStore for PausedReadMirror {
 }
 #[tokio::test]
 async fn delayed_initial_read_establishes_old_revision_before_fresh_server_commit() {
-    let (mut service, transport, dir) = online_service();
+    let (mut service, transport, _dir) = online_service();
     service
         .check("activate", Some(&purchase()), false)
         .await
@@ -780,7 +795,6 @@ async fn delayed_initial_read_establishes_old_revision_before_fresh_server_commi
     let saved = decode_record(&std::fs::read_to_string(&service.path).unwrap()).unwrap();
     assert!(saved.revision > old.revision);
     assert_eq!(saved.first_run, old.first_run);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn trial_uses_exact_boundary_and_never_restarts_on_rollback() {

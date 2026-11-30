@@ -871,33 +871,66 @@ fn version_fourteen_documents_read_with_scan_speed_blocks() {
     assert_eq!(base.app.mouse_block_interval_ms, 0);
 }
 
+/// `value` with the time at JSON `pointer` replaced by `ms`.
+fn with_time(value: &Value, pointer: &str, ms: u64) -> Value {
+    let mut odd = value.clone();
+    *odd.pointer_mut(pointer)
+        .unwrap_or_else(|| panic!("{pointer} is in the document")) = json!(ms);
+    odd
+}
+
+/// Writes `local` as `version` wrote it and reads it back, which must climb
+/// to the current version. Each `(pointer, ms)` is a time `version` never
+/// offered, so a document holding it is rejected.
+fn read_as_version(local: &Local, version: u32, unoffered: &[(&str, u64)]) -> (Value, Document) {
+    let older = written_by(serde_json::to_value(local.document()).unwrap(), version);
+    assert_eq!(older["schemaVersion"], json!(version));
+    let parsed = parse(older.clone(), version).unwrap();
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    for &(pointer, ms) in unoffered {
+        assert!(
+            matches!(
+                parse(with_time(&older, pointer, ms), version),
+                Err(ParseError::Invalid(_))
+            ),
+            "{pointer} {ms}"
+        );
+    }
+    (older, parsed)
+}
+
+/// Writes `local` in the current version and plans it onto `before`. Each
+/// `(pointer, ms)` is a time outside the current range: the document parses
+/// but cannot be planned.
+fn plan_current(local: &Local, before: &Local, out_of_range: &[(&str, u64)]) -> (Value, Plan) {
+    let value = serde_json::to_value(local.document()).unwrap();
+    let planned = plan(before, parse(value.clone(), SCHEMA_VERSION).unwrap()).unwrap();
+    for &(pointer, ms) in out_of_range {
+        let parsed = parse(with_time(&value, pointer, ms), SCHEMA_VERSION).unwrap();
+        assert!(plan(local, parsed).is_err(), "{pointer} {ms}");
+    }
+    (value, planned)
+}
+
 #[test]
 fn version_sixteen_documents_keep_their_dwell_and_key_repeat_timing() {
     let mut local = local();
     local.settings.dwell_click_delay_ms = 4000;
     local.settings.key_repeat_initial_delay_ms = 250;
     local.settings.key_repeat_interval_ms = 100;
-    let older = written_by(serde_json::to_value(local.document()).unwrap(), 16);
-    assert_eq!(older["schemaVersion"], json!(16));
-    let parsed = parse(older.clone(), 16).unwrap();
-    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    // Version 16 offered only its fixed choices.
+    let (_, parsed) = read_as_version(
+        &local,
+        16,
+        &[
+            ("/app/dwellClickDelayMs", 2500),
+            ("/app/keyRepeatInitialDelayMs", 750),
+            ("/app/keyRepeatIntervalMs", 150),
+        ],
+    );
     assert_eq!(parsed.app.dwell_click_delay_ms, 4000);
     assert_eq!(parsed.app.key_repeat_initial_delay_ms, 250);
     assert_eq!(parsed.app.key_repeat_interval_ms, 100);
-
-    // Version 16 offered only its fixed choices.
-    for (field, ms) in [
-        ("dwellClickDelayMs", 2500),
-        ("keyRepeatInitialDelayMs", 750),
-        ("keyRepeatIntervalMs", 150),
-    ] {
-        let mut odd = older.clone();
-        odd["app"][field] = json!(ms);
-        assert!(
-            matches!(parse(odd, 16), Err(ParseError::Invalid(_))),
-            "{field}"
-        );
-    }
 }
 
 #[test]
@@ -906,34 +939,25 @@ fn stepped_dwell_and_key_repeat_timing_syncs_in_the_current_version() {
     local.settings.dwell_click_delay_ms = 2500;
     local.settings.key_repeat_initial_delay_ms = 750;
     local.settings.key_repeat_interval_ms = 150;
-    let value = serde_json::to_value(local.document()).unwrap();
-    let parsed = parse(value.clone(), SCHEMA_VERSION).unwrap();
-    let settings = plan(
-        &super::Local {
-            settings: Default::default(),
-            ..local.clone()
-        },
-        parsed,
-    )
-    .unwrap()
-    .settings
-    .unwrap();
+    let before = Local {
+        settings: Default::default(),
+        ..local.clone()
+    };
+    let (_, planned) = plan_current(
+        &local,
+        &before,
+        &[
+            ("/app/dwellClickDelayMs", 10_100),
+            ("/app/dwellClickDelayMs", 50),
+            ("/app/keyRepeatInitialDelayMs", 2050),
+            ("/app/keyRepeatIntervalMs", 1050),
+            ("/app/keyRepeatIntervalMs", 125),
+        ],
+    );
+    let settings = planned.settings.unwrap();
     assert_eq!(settings.dwell_click_delay_ms, 2500);
     assert_eq!(settings.key_repeat_initial_delay_ms, 750);
     assert_eq!(settings.key_repeat_interval_ms, 150);
-
-    for (field, ms) in [
-        ("dwellClickDelayMs", 10_100),
-        ("dwellClickDelayMs", 50),
-        ("keyRepeatInitialDelayMs", 2050),
-        ("keyRepeatIntervalMs", 1050),
-        ("keyRepeatIntervalMs", 125),
-    ] {
-        let mut odd = value.clone();
-        odd["app"][field] = json!(ms);
-        let parsed = parse(odd, SCHEMA_VERSION).unwrap();
-        assert!(plan(&local, parsed).is_err(), "{field} {ms}");
-    }
 }
 
 #[test]
@@ -942,27 +966,19 @@ fn version_seventeen_documents_keep_their_mouse_repeat_timing() {
     local.settings.move_repeat_interval_ms = 500;
     local.settings.scroll_repeat_interval_ms = 1000;
     local.settings.mouse_repeat_acceleration_duration_ms = 2000;
-    let older = written_by(serde_json::to_value(local.document()).unwrap(), 17);
-    assert_eq!(older["schemaVersion"], json!(17));
-    let parsed = parse(older.clone(), 17).unwrap();
-    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    // Version 17 offered only its fixed choices.
+    let (_, parsed) = read_as_version(
+        &local,
+        17,
+        &[
+            ("/app/moveRepeatIntervalMs", 150),
+            ("/app/scrollRepeatIntervalMs", 2000),
+            ("/app/mouseRepeatAccelerationDurationMs", 300),
+        ],
+    );
     assert_eq!(parsed.app.move_repeat_interval_ms, 500);
     assert_eq!(parsed.app.scroll_repeat_interval_ms, 1000);
     assert_eq!(parsed.app.mouse_repeat_acceleration_duration_ms, 2000);
-
-    // Version 17 offered only its fixed choices.
-    for (field, ms) in [
-        ("moveRepeatIntervalMs", 150),
-        ("scrollRepeatIntervalMs", 2000),
-        ("mouseRepeatAccelerationDurationMs", 300),
-    ] {
-        let mut odd = older.clone();
-        odd["app"][field] = json!(ms);
-        assert!(
-            matches!(parse(odd, 17), Err(ParseError::Invalid(_))),
-            "{field}"
-        );
-    }
 }
 
 #[test]
@@ -971,34 +987,25 @@ fn stepped_mouse_repeat_timing_syncs_in_the_current_version() {
     local.settings.move_repeat_interval_ms = 150;
     local.settings.scroll_repeat_interval_ms = 2000;
     local.settings.mouse_repeat_acceleration_duration_ms = 300;
-    let value = serde_json::to_value(local.document()).unwrap();
-    let parsed = parse(value.clone(), SCHEMA_VERSION).unwrap();
-    let settings = plan(
-        &super::Local {
-            settings: Default::default(),
-            ..local.clone()
-        },
-        parsed,
-    )
-    .unwrap()
-    .settings
-    .unwrap();
+    let before = Local {
+        settings: Default::default(),
+        ..local.clone()
+    };
+    let (_, planned) = plan_current(
+        &local,
+        &before,
+        &[
+            ("/app/moveRepeatIntervalMs", 2050),
+            ("/app/moveRepeatIntervalMs", 125),
+            ("/app/scrollRepeatIntervalMs", 50),
+            ("/app/mouseRepeatAccelerationDurationMs", 3100),
+            ("/app/mouseRepeatAccelerationDurationMs", 250),
+        ],
+    );
+    let settings = planned.settings.unwrap();
     assert_eq!(settings.move_repeat_interval_ms, 150);
     assert_eq!(settings.scroll_repeat_interval_ms, 2000);
     assert_eq!(settings.mouse_repeat_acceleration_duration_ms, 300);
-
-    for (field, ms) in [
-        ("moveRepeatIntervalMs", 2050),
-        ("moveRepeatIntervalMs", 125),
-        ("scrollRepeatIntervalMs", 50),
-        ("mouseRepeatAccelerationDurationMs", 3100),
-        ("mouseRepeatAccelerationDurationMs", 250),
-    ] {
-        let mut odd = value.clone();
-        odd["app"][field] = json!(ms);
-        let parsed = parse(odd, SCHEMA_VERSION).unwrap();
-        assert!(plan(&local, parsed).is_err(), "{field} {ms}");
-    }
 }
 
 #[test]
@@ -1006,31 +1013,26 @@ fn version_eighteen_documents_keep_their_press_timing() {
     let mut local = local();
     local.switches.accept_ms = 300;
     local.switches.ignore_repeat_ms = 2000;
-    let older = written_by(serde_json::to_value(local.document()).unwrap(), 18);
-    assert_eq!(older["schemaVersion"], json!(18));
-    let parsed = parse(older.clone(), 18).unwrap();
-    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    // Version 18 offered only its fixed choices.
+    let (older, parsed) = read_as_version(
+        &local,
+        18,
+        &[
+            ("/switches/acceptMs", 150),
+            ("/switches/ignoreRepeatMs", 750),
+        ],
+    );
     assert_eq!(parsed.switches.accept_ms, 300);
     assert_eq!(parsed.switches.ignore_repeat_ms, 2000);
 
     // Press timing that is off is left out, as version 18 wrote it.
-    let mut off = older.clone();
+    let mut off = older;
     let switches = off["switches"].as_object_mut().unwrap();
     switches.remove("acceptMs");
     switches.remove("ignoreRepeatMs");
     let parsed = parse(off, 18).unwrap();
     assert_eq!(parsed.switches.accept_ms, 0);
     assert_eq!(parsed.switches.ignore_repeat_ms, 0);
-
-    // Version 18 offered only its fixed choices.
-    for (field, ms) in [("acceptMs", 150), ("ignoreRepeatMs", 750)] {
-        let mut odd = older.clone();
-        odd["switches"][field] = json!(ms);
-        assert!(
-            matches!(parse(odd, 18), Err(ParseError::Invalid(_))),
-            "{field}"
-        );
-    }
 }
 
 #[test]
@@ -1038,81 +1040,63 @@ fn stepped_press_timing_syncs_in_the_current_version() {
     let mut local = local();
     local.switches.accept_ms = 150;
     local.switches.ignore_repeat_ms = 2750;
-    let value = serde_json::to_value(local.document()).unwrap();
-    let parsed = parse(value.clone(), SCHEMA_VERSION).unwrap();
-    let switches = plan(
-        &super::Local {
-            switches: switches::Settings {
-                bindings: local.switches.bindings.clone(),
-                ..switches::Settings::default()
-            },
-            ..local.clone()
+    let before = Local {
+        switches: switches::Settings {
+            bindings: local.switches.bindings.clone(),
+            ..switches::Settings::default()
         },
-        parsed,
-    )
-    .unwrap()
-    .switches
-    .unwrap();
+        ..local.clone()
+    };
+    let (_, planned) = plan_current(
+        &local,
+        &before,
+        &[
+            ("/switches/acceptMs", 2050),
+            ("/switches/acceptMs", 125),
+            ("/switches/ignoreRepeatMs", 3050),
+            ("/switches/ignoreRepeatMs", 260),
+        ],
+    );
+    let switches = planned.switches.unwrap();
     assert_eq!(switches.accept_ms, 150);
     assert_eq!(switches.ignore_repeat_ms, 2750);
-
-    for (field, ms) in [
-        ("acceptMs", 2050),
-        ("acceptMs", 125),
-        ("ignoreRepeatMs", 3050),
-        ("ignoreRepeatMs", 260),
-    ] {
-        let mut odd = value.clone();
-        odd["switches"][field] = json!(ms);
-        let parsed = parse(odd, SCHEMA_VERSION).unwrap();
-        assert!(plan(&local, parsed).is_err(), "{field} {ms}");
-    }
 }
 
 #[test]
 fn version_nineteen_documents_keep_their_first_item_time() {
     let mut local = local();
     local.point_scan.scan_preferences.first_item_ms = 1500;
-    let older = written_by(serde_json::to_value(local.document()).unwrap(), 19);
-    assert_eq!(older["schemaVersion"], json!(19));
-    let parsed = parse(older.clone(), 19).unwrap();
-    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
-    assert_eq!(parsed.point_scan.scan_preferences.first_item_ms, 1500);
-
     // Version 19 offered only its fixed choices.
-    let mut odd = older.clone();
-    odd["pointScan"]["scanPreferences"]["firstItemMs"] = json!(300);
-    assert!(matches!(parse(odd, 19), Err(ParseError::Invalid(_))));
+    let (_, parsed) = read_as_version(
+        &local,
+        19,
+        &[("/pointScan/scanPreferences/firstItemMs", 300)],
+    );
+    assert_eq!(parsed.point_scan.scan_preferences.first_item_ms, 1500);
 }
 
 #[test]
 fn stepped_first_item_time_syncs_in_the_current_version() {
     let mut local = local();
     local.point_scan.scan_preferences.first_item_ms = 300;
-    let value = serde_json::to_value(local.document()).unwrap();
+    let before = Local {
+        point_scan: point_scan::Config {
+            scan_preferences: Default::default(),
+            ..local.point_scan.clone()
+        },
+        ..local.clone()
+    };
+    let (value, planned) = plan_current(&local, &before, &[]);
     let parsed = parse(value.clone(), SCHEMA_VERSION).unwrap();
     assert_eq!(parsed.point_scan.scan_preferences.first_item_ms, 300);
-    let point_scan = plan(
-        &super::Local {
-            point_scan: point_scan::Config {
-                scan_preferences: Default::default(),
-                ..local.point_scan.clone()
-            },
-            ..local.clone()
-        },
-        parsed,
-    )
-    .unwrap()
-    .point_scan
-    .unwrap();
+    let point_scan = planned.point_scan.unwrap();
     assert_eq!(point_scan.scan_preferences.first_item_ms, 300);
 
     // Saved preferences read a time outside the range as off, so a
     // document holding one no longer round-trips and is rejected rather
     // than turning the time off.
     for ms in [3100, 250] {
-        let mut odd = value.clone();
-        odd["pointScan"]["scanPreferences"]["firstItemMs"] = json!(ms);
+        let odd = with_time(&value, "/pointScan/scanPreferences/firstItemMs", ms);
         assert!(
             matches!(parse(odd, SCHEMA_VERSION), Err(ParseError::Invalid(_))),
             "{ms}"
@@ -1124,16 +1108,9 @@ fn stepped_first_item_time_syncs_in_the_current_version() {
 fn version_fifteen_documents_keep_their_block_speed() {
     let mut local = local();
     local.settings.mouse_block_interval_ms = 1500;
-    let older = written_by(serde_json::to_value(local.document()).unwrap(), 15);
-    assert_eq!(older["schemaVersion"], json!(15));
-    let parsed = parse(older.clone(), 15).unwrap();
-    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
-    assert_eq!(parsed.app.mouse_block_interval_ms, 1500);
-
     // Version 15 offered only its five times and Scan speed.
-    let mut odd = older;
-    odd["app"]["mouseBlockIntervalMs"] = json!(1200);
-    assert!(matches!(parse(odd, 15), Err(ParseError::Invalid(_))));
+    let (_, parsed) = read_as_version(&local, 15, &[("/app/mouseBlockIntervalMs", 1200)]);
+    assert_eq!(parsed.app.mouse_block_interval_ms, 1500);
 
     // A version 14 document still reaches the current version.
     let oldest = written_by(serde_json::to_value(local.document()).unwrap(), 14);
@@ -1173,24 +1150,16 @@ fn any_tenth_of_a_second_block_speed_syncs_in_the_current_version() {
 fn block_speed_round_trips_and_rejects_unknown_speeds() {
     let mut local = local();
     local.settings.mouse_block_interval_ms = 1500;
-    let value = serde_json::to_value(local.document()).unwrap();
-    assert_eq!(value["app"]["mouseBlockIntervalMs"], json!(1500));
-    let parsed = parse(value.clone(), SCHEMA_VERSION).unwrap();
-    assert_eq!(parsed.app.mouse_block_interval_ms, 1500);
     let mut other = local.clone();
     other.settings.mouse_block_interval_ms = 0;
+    let (value, planned) = plan_current(&local, &other, &[("/app/mouseBlockIntervalMs", 1234)]);
+    assert_eq!(value["app"]["mouseBlockIntervalMs"], json!(1500));
+    let parsed = parse(value, SCHEMA_VERSION).unwrap();
+    assert_eq!(parsed.app.mouse_block_interval_ms, 1500);
     assert_eq!(
-        plan(&other, parsed)
-            .unwrap()
-            .settings
-            .map(|s| s.mouse_block_interval_ms),
+        planned.settings.map(|s| s.mouse_block_interval_ms),
         Some(1500)
     );
-
-    let mut odd = value;
-    odd["app"]["mouseBlockIntervalMs"] = json!(1234);
-    let parsed = parse(odd, SCHEMA_VERSION).unwrap();
-    assert!(plan(&local, parsed).is_err());
 }
 
 #[test]
