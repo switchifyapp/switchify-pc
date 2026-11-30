@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -1094,8 +1093,7 @@ async fn start_gatt(
     let subscribe_shared = shared.clone();
     let subscribe_notifications = notifications.clone();
     let subscribe_lifecycle = lifecycle.clone();
-    let subscribe_count = Arc::new(AtomicU32::new(0));
-    let subscribe_ids = Arc::new(Mutex::new(None::<HashSet<String>>));
+    let subscribe_seen = Arc::new(Mutex::new(SeenSubscribers::default()));
     tx.SubscribedClientsChanged(
         &TypedEventHandler::<GattLocalCharacteristic, IInspectable>::new(move |sender, _| {
             if !generation_is_current(&subscribe_lifecycle, generation)
@@ -1113,33 +1111,28 @@ async fn start_gatt(
                 return Ok(());
             };
             let connected = subscriber_count > 0;
-            // Windows reports only the new list, so compare it with the last
-            // count this handler saw. A reshuffled list counts as a join, as
-            // it does for the notification queue.
-            let previous_count = subscribe_count.swap(subscriber_count, Ordering::SeqCst);
+            // Read the identities before taking the lock, then compare with
+            // and replace the last list this handler saw in one step, so
+            // overlapping events never mix one event's count with another's
+            // identities.
             let connected_ids = sender
                 .as_ref()
                 .and_then(|value| subscribed_client_ids(value).ok());
-            // Whether a phone left while another joined, keeping the count.
-            // Unknown identities never count as a swap.
-            let swapped = {
-                let mut known = subscribe_ids
+            let change = {
+                let mut seen = subscribe_seen
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let swapped = subscriber_count == previous_count
-                    && matches!(
-                        (known.as_ref(), connected_ids.as_ref()),
-                        (Some(before), Some(now)) if before != now
-                    );
-                *known = connected_ids.clone();
-                swapped
-            };
-            let change = if connected && swapped {
-                SubscriberChange::Replaced { notification_bytes }
-            } else if connected && subscriber_count >= previous_count {
-                SubscriberChange::Joined { notification_bytes }
-            } else {
-                SubscriberChange::Left
+                let change = classify_subscriber_change(
+                    &seen,
+                    subscriber_count,
+                    connected_ids.as_ref(),
+                    notification_bytes,
+                );
+                *seen = SeenSubscribers {
+                    count: subscriber_count,
+                    ids: connected_ids.clone(),
+                };
+                change
             };
             // A pairing request belongs to the central that sent it; drop it
             // as soon as that central is gone, like the macOS adapter does.
@@ -1474,6 +1467,46 @@ fn recover_after_advertising_stopped(
     if let Some(next_generation) = next_generation {
         reset_transport(&app, &shared, BluetoothState::Initializing);
         spawn_recovery(app, shared, lifecycle, next_generation);
+    }
+}
+
+/// The subscriber list the last subscription event saw. `ids` is `None` when
+/// Windows could not report the identities.
+#[derive(Debug, Default)]
+struct SeenSubscribers {
+    count: u32,
+    ids: Option<HashSet<String>>,
+}
+
+/// Classifies a subscription event. Windows reports only the new list.
+///
+/// With both lists' identities known: an empty list is `Left`; a known phone
+/// missing while a new one appeared is `Replaced`, whatever the counts; a
+/// known phone missing with none new is `Left`; otherwise it is `Joined`,
+/// including the same set reported again. Without identities, a count that
+/// did not fall is `Joined`, as the notification queue treats it.
+fn classify_subscriber_change(
+    previous: &SeenSubscribers,
+    count: u32,
+    ids: Option<&HashSet<String>>,
+    notification_bytes: usize,
+) -> SubscriberChange {
+    if count == 0 {
+        return SubscriberChange::Left;
+    }
+    if let (Some(before), Some(now)) = (previous.ids.as_ref(), ids) {
+        let one_left = before.iter().any(|id| !now.contains(id));
+        let one_joined = now.iter().any(|id| !before.contains(id));
+        return match (one_left, one_joined) {
+            (true, true) => SubscriberChange::Replaced { notification_bytes },
+            (true, false) => SubscriberChange::Left,
+            (false, _) => SubscriberChange::Joined { notification_bytes },
+        };
+    }
+    if count >= previous.count {
+        SubscriberChange::Joined { notification_bytes }
+    } else {
+        SubscriberChange::Left
     }
 }
 
@@ -2416,6 +2449,7 @@ mod tests {
         NOTIFICATION_DELIVERY_ERROR,
     };
     use crate::display_navigation::Display;
+    use crate::phone_messages::SubscriberChange;
     use crate::protocol::{
         create_notification_frames, pointer_profile_response, BluetoothFrame, EngineEvent,
         FrameReassembler, NotificationTarget, PointerProfile, ProtocolEngine,
@@ -2468,6 +2502,82 @@ mod tests {
             .into_iter()
             .find_map(|frame| engine.receive_frame(&frame, 1_724_000_000_000).unwrap())
             .expect("complete protocol message")
+    }
+
+    fn seen(count: u32, ids: Option<&[&str]>) -> super::SeenSubscribers {
+        super::SeenSubscribers {
+            count,
+            ids: ids.map(id_set),
+        }
+    }
+
+    fn id_set(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| (*id).to_string()).collect()
+    }
+
+    fn classify(
+        previous: super::SeenSubscribers,
+        count: u32,
+        ids: Option<&[&str]>,
+    ) -> SubscriberChange {
+        super::classify_subscriber_change(&previous, count, ids.map(id_set).as_ref(), 160)
+    }
+
+    const JOINED: SubscriberChange = SubscriberChange::Joined {
+        notification_bytes: 160,
+    };
+    const REPLACED: SubscriberChange = SubscriberChange::Replaced {
+        notification_bytes: 160,
+    };
+
+    #[test]
+    fn a_first_subscriber_without_known_identities_joins() {
+        assert_eq!(classify(seen(0, None), 1, Some(&["a"])), JOINED);
+        assert_eq!(classify(super::SeenSubscribers::default(), 1, None), JOINED);
+    }
+
+    #[test]
+    fn the_same_set_reported_again_or_reordered_is_a_join() {
+        assert_eq!(
+            classify(seen(2, Some(&["a", "b"])), 2, Some(&["b", "a"])),
+            JOINED
+        );
+    }
+
+    #[test]
+    fn a_phone_swapped_for_another_is_replaced() {
+        assert_eq!(classify(seen(1, Some(&["a"])), 1, Some(&["b"])), REPLACED);
+        assert_eq!(
+            classify(seen(1, Some(&["a"])), 2, Some(&["b", "c"])),
+            REPLACED
+        );
+    }
+
+    #[test]
+    fn a_known_phone_leaving_without_a_new_one_is_left() {
+        assert_eq!(
+            classify(seen(2, Some(&["a", "b"])), 1, Some(&["b"])),
+            SubscriberChange::Left
+        );
+    }
+
+    #[test]
+    fn a_drop_to_zero_is_left() {
+        assert_eq!(
+            classify(seen(1, Some(&["a"])), 0, Some(&[])),
+            SubscriberChange::Left
+        );
+        assert_eq!(classify(seen(2, None), 0, None), SubscriberChange::Left);
+    }
+
+    #[test]
+    fn unreadable_identities_fall_back_to_the_count() {
+        assert_eq!(classify(seen(1, Some(&["a"])), 1, None), JOINED);
+        assert_eq!(classify(seen(1, None), 2, Some(&["a", "b"])), JOINED);
+        assert_eq!(
+            classify(seen(2, Some(&["a", "b"])), 1, None),
+            SubscriberChange::Left
+        );
     }
 
     #[test]

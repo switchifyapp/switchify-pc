@@ -299,6 +299,7 @@ fn expire_pairing_at<H: PhoneHost>(
 }
 
 /// How the set of subscribed phones changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubscriberChange {
     /// A phone subscribed. `notification_bytes` is the smallest notification
     /// size among the subscribed phones, which replies to every phone are cut
@@ -306,8 +307,8 @@ pub enum SubscriberChange {
     Joined {
         notification_bytes: usize,
     },
-    /// One phone left and another joined, so the count stayed the same.
-    /// Only Windows reports this; the Mac sees each change separately.
+    /// A known phone left while another joined in the same change. Only
+    /// Windows reports this; the Mac sees each change separately.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Replaced {
         notification_bytes: usize,
@@ -324,7 +325,13 @@ pub fn subscribers_changed(
     remaining: usize,
     cancelled_pairings: usize,
 ) {
-    let joined = matches!(change, SubscriberChange::Joined { .. });
+    // Only a pure join keeps the name shown. After Replaced or Left a phone
+    // has gone, so the name may be the departed phone's, and which phones
+    // remain is not known here.
+    let keeps_shown_name = match change {
+        SubscriberChange::Joined { .. } => true,
+        SubscriberChange::Replaced { .. } | SubscriberChange::Left => false,
+    };
     let message = if cancelled_pairings > 0 {
         "Pairing request cancelled.".to_string()
     } else {
@@ -340,15 +347,13 @@ pub fn subscribers_changed(
         let mut data = lock(model);
         if remaining > 0 {
             data.state.bluetooth = BluetoothState::Connected;
-            if joined {
+            if keeps_shown_name {
                 // Keep a name a phone already reported; authentication
                 // replaces the placeholder with the phone's own name.
                 data.state
                     .connected_device_name
                     .get_or_insert_with(|| CONNECTED_DEVICE_PLACEHOLDER.to_string());
             } else {
-                // A phone left, so the name shown may be the departed
-                // phone's, and which phones remain is not known here.
                 data.state.connected_device_name = Some(CONNECTED_DEVICE_PLACEHOLDER.to_string());
             }
         } else {
