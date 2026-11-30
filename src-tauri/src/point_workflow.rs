@@ -1068,7 +1068,8 @@ impl Workflow {
     ///
     /// Everything else is shared. Clicks land at the chosen point when there
     /// is one and otherwise at the pointer; the mouse panel and the keyboard
-    /// never have a chosen point. Opening Point from any tile returns to Home
+    /// never have a chosen point, so their tiles click at the pointer.
+    /// Opening Point from any tile returns to Home
     /// if it fails, never to an action menu at a point nobody chose.
     fn panel_action(&mut self, action: PanelAction, origin: TileOrigin) -> Option<Request> {
         let builtin = origin == TileOrigin::BuiltInMenu;
@@ -1111,7 +1112,12 @@ impl Workflow {
             PanelAction::Click { button, count } => {
                 self.tile_acted(origin);
                 let right = button == MouseButton::Right;
-                Some(match self.chosen_point() {
+                // The mouse panel and the keyboard have no chosen point.
+                let chosen = match origin {
+                    TileOrigin::Added(_) => None,
+                    TileOrigin::BuiltInMenu | TileOrigin::Panel => self.chosen_point(),
+                };
+                Some(match chosen {
                     Some(point) => Request::Click {
                         point,
                         right,

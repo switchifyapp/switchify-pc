@@ -3278,7 +3278,9 @@ fn pause_pauses_the_scan_the_tile_is_on() {
         workflow.phase(),
         Phase::Workflow(WorkflowPhase::MouseSuspended)
     );
-    // Added to the keyboard, the keyboard waits for Select.
+    // Added to the keyboard, the keyboard waits for Select. The keyboard
+    // handles its own Pause before the tile reaches `panel_action`, so this
+    // checks the behaviour, not the dispatcher.
     let mut workflow = with_added_tiles(
         ExtraTarget::Keyboard,
         vec![extra("Pause", PanelAction::Pause, 1)],
@@ -3293,6 +3295,115 @@ fn pause_pauses_the_scan_the_tile_is_on() {
         workflow.phase(),
         Phase::Workflow(WorkflowPhase::KeyboardSuspended)
     );
+}
+
+/// The index of the first tile on the open page with this action.
+fn tile_index(menu: &Menu, action: &PanelAction) -> usize {
+    (0..)
+        .map_while(|index| menu.cell(index).map(|cell| (index, cell)))
+        .find(|(_, cell)| cell.action == *action)
+        .map(|(index, _)| index)
+        .unwrap_or_else(|| panic!("no {action:?} tile"))
+}
+
+#[test]
+fn back_on_a_menu_opened_from_the_mouse_panel_returns_to_it() {
+    let mut workflow = with_added_tiles(ExtraTarget::Mouse, vec![]);
+    workflow.handle(Action::OpenMouse);
+    workflow.set_pointer(Some((300.0, 200.0)));
+    open_more_clicks(&mut workflow);
+    assert_eq!(workflow.menu.kind, Kind::Mouse);
+    assert!(workflow.mouse_actions_open && workflow.parent_menu.is_empty());
+    let back = tile_index(&workflow.menu, &PanelAction::Back);
+    assert_eq!(workflow.selected(Item::Custom(back)), None);
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    assert!(!workflow.mouse_actions_open);
+}
+
+#[test]
+fn pause_reverse_and_close_tiles_on_a_built_in_menu() {
+    use crate::builtin_panels::{default_document, key};
+    let mut editing = default_document(Kind::Editing);
+    editing.rows.insert(
+        0,
+        vec![
+            extra("Pause", PanelAction::Pause, 1),
+            extra("Reverse", PanelAction::Reverse, 1),
+            extra("Close", PanelAction::Close, 1),
+        ],
+    );
+    let overrides = crate::builtin_panels::by_kind(&std::collections::BTreeMap::from([(
+        key(Kind::Editing),
+        editing,
+    )]));
+    let mut s = board_session(vec![]);
+    s.technique.set_menu_overrides(overrides);
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 1, 1), None);
+    assert_eq!(s.technique.menu.kind, Kind::Editing);
+    assert!(s.technique.menu.custom_id.is_none());
+    // Pause waits on the menu until Select.
+    let pause = tile_index(&s.technique.menu, &PanelAction::Pause);
+    assert_eq!(s.technique.selected(Item::Custom(pause)), None);
+    assert!(s.technique.menu.suspended());
+    assert_eq!(s.action(Action::Select), None);
+    assert!(!s.technique.menu.suspended());
+    assert_eq!(s.technique.menu.kind, Kind::Editing);
+    // Reverse turns the menu's scan around and leaves it open.
+    let reverse = tile_index(&s.technique.menu, &PanelAction::Reverse);
+    assert_eq!(s.technique.selected(Item::Custom(reverse)), None);
+    assert_eq!(s.technique.menu.kind, Kind::Editing);
+    assert!(s.active());
+    // Close ends scanning.
+    let close = tile_index(&s.technique.menu, &PanelAction::Close);
+    assert_eq!(s.technique.selected(Item::Custom(close)), None);
+    assert!(s.technique.finished());
+    assert!(!s.technique.menu_open());
+}
+
+#[test]
+fn back_or_close_added_to_the_mouse_panel_stops_scanning() {
+    for action in [PanelAction::Back, PanelAction::Close] {
+        let mut workflow =
+            with_added_tiles(ExtraTarget::Mouse, vec![extra("Leave", action.clone(), 1)]);
+        workflow.open_mouse(true);
+        assert_eq!(
+            workflow.choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0)),
+            Some(Request::Close),
+            "{action:?}"
+        );
+        assert!(workflow.stage == Stage::Idle);
+    }
+}
+
+#[test]
+fn reverse_added_to_the_mouse_panel_turns_its_scan_around() {
+    let mut workflow = with_added_tiles(
+        ExtraTarget::Mouse,
+        vec![extra("Reverse", PanelAction::Reverse, 1)],
+    );
+    workflow.open_mouse(true);
+    let highlighted = |workflow: &Workflow| {
+        workflow
+            .frame()
+            .tiles
+            .iter()
+            .filter(|tile| tile.selected)
+            .map(|tile| tile.text.clone())
+            .collect::<Vec<_>>()
+    };
+    // Step forward twice, then Reverse makes Next step back.
+    workflow.mouse.handle(Action::Next);
+    let first = highlighted(&workflow);
+    workflow.mouse.handle(Action::Next);
+    assert_ne!(highlighted(&workflow), first);
+    assert_eq!(
+        workflow.choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0)),
+        None
+    );
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    workflow.mouse.handle(Action::Next);
+    assert_eq!(highlighted(&workflow), first);
 }
 
 #[test]
