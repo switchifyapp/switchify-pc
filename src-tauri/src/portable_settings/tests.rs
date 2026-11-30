@@ -875,7 +875,7 @@ fn version_fourteen_documents_read_with_scan_speed_blocks() {
 fn with_time(value: &Value, pointer: &str, ms: u64) -> Value {
     let mut odd = value.clone();
     *odd.pointer_mut(pointer)
-        .unwrap_or_else(|| panic!("{pointer} is in the document")) = json!(ms);
+        .unwrap_or_else(|| panic!("{pointer} is missing from the document")) = json!(ms);
     odd
 }
 

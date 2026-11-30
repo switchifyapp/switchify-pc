@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, browserState } from "../api";
+import { captureHandler } from "../test-utils";
 import type { AccountView, SyncView } from "../types";
 import { AccountSection } from "./AccountSection";
 
@@ -62,8 +63,11 @@ describe("AccountSection", () => {
     it("announces the sync status only once it is known", async () => {
       vi.spyOn(api, "account").mockResolvedValue(signedIn);
       vi.spyOn(api, "onAccount").mockResolvedValue(() => undefined);
-      let resolve: (view: SyncView) => void = () => undefined;
-      vi.spyOn(api, "settingsSync").mockImplementation(() => new Promise((done) => { resolve = done; }));
+      // Made before render, so resolving it works whether or not the row has
+      // asked for the status yet. Its effect can run after the placeholder shows.
+      let resolve!: (view: SyncView) => void;
+      const known = new Promise<SyncView>((done) => { resolve = done; });
+      vi.spyOn(api, "settingsSync").mockReturnValue(known);
       vi.spyOn(api, "onSettingsSync").mockResolvedValue(() => undefined);
       render(<AccountSection />);
       const placeholder = await screen.findByText("Checking settings sync…");
@@ -73,11 +77,10 @@ describe("AccountSection", () => {
     });
 
     it("follows sync changes from the backend", async () => {
-      let receive: (view: SyncView) => void = () => undefined;
       vi.spyOn(api, "account").mockResolvedValue(signedIn);
       vi.spyOn(api, "onAccount").mockResolvedValue(() => undefined);
       vi.spyOn(api, "settingsSync").mockResolvedValue({ status: "upToDate", lastSyncedAt: null, message: null });
-      vi.spyOn(api, "onSettingsSync").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+      const receive = captureHandler("onSettingsSync");
       render(<AccountSection />);
       await screen.findByText("Settings are up to date.");
       receive({ status: "error", lastSyncedAt: null, message: "Could not reach Switchify to sync settings." });
@@ -198,9 +201,8 @@ describe("AccountSection", () => {
   });
 
   it("never carries a delete confirmation into the next sign-in after a rejected session", async () => {
-    let receive: (view: AccountView) => void = () => undefined;
     vi.spyOn(api, "account").mockResolvedValue(signedIn);
-    vi.spyOn(api, "onAccount").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onAccount");
     // The backend signs out (and emits) before the command fails.
     vi.spyOn(api, "deleteAccount").mockImplementation(async () => {
       receive(signedOut);
@@ -217,9 +219,8 @@ describe("AccountSection", () => {
   });
 
   it("focuses the keychain notice when a request finds the keychain locked", async () => {
-    let receive: (view: AccountView) => void = () => undefined;
     vi.spyOn(api, "account").mockResolvedValue(signedOut);
-    vi.spyOn(api, "onAccount").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onAccount");
     vi.spyOn(api, "requestSignInCode").mockImplementation(async () => {
       receive({ ...signedOut, keychainUnavailable: true });
       throw "This computer's keychain is unavailable. Unlock it, then try again.";
@@ -232,9 +233,8 @@ describe("AccountSection", () => {
   });
 
   it("leaves focus alone when the backend changes screens while focus is elsewhere", async () => {
-    let receive: (view: AccountView) => void = () => undefined;
     vi.spyOn(api, "account").mockResolvedValue(signedOut);
-    vi.spyOn(api, "onAccount").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onAccount");
     vi.spyOn(api, "settingsSync").mockResolvedValue({ status: "upToDate", lastSyncedAt: null, message: null });
     vi.spyOn(api, "onSettingsSync").mockResolvedValue(() => undefined);
     render(<><button>Elsewhere</button><AccountSection /></>);

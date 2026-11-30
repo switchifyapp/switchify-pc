@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, browserState } from "../api";
+import { captureHandler } from "../test-utils";
 import type { AppSettings } from "../types";
 import { speedLevel, speedPercent } from "./pointerSpeedScale";
 
@@ -80,9 +81,8 @@ describe("Switchify PC settings", () => {
 
   // Fake state and progress events; the download itself never runs.
   const fakeUpdateEvents = () => {
-    let stateHandler: ((state: typeof browserState) => void) | undefined;
+    const stateHandler = captureHandler("onState");
     const progressHandlers = new Set<(progress: { downloadedBytes: number; totalBytes: number | null }) => void>();
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => { stateHandler = handler; return () => undefined; });
     const onProgress = vi.spyOn(api, "onUpdateProgress").mockImplementation(async (handler) => {
       progressHandlers.add(handler);
       return () => { progressHandlers.delete(handler); };
@@ -93,7 +93,7 @@ describe("Switchify PC settings", () => {
       sendProgress: (downloadedBytes: number, totalBytes: number | null) =>
         act(() => progressHandlers.forEach((handler) => handler({ downloadedBytes, totalBytes }))),
       sendUpdater: (updater: typeof browserState.updater) =>
-        act(() => stateHandler?.({ ...structuredClone(browserState), updater })),
+        act(() => stateHandler({ ...structuredClone(browserState), updater })),
     };
   };
   const downloadingUpdater = { status: "downloading" as const, version: "1.0.0-beta.2", downloadedBytes: 0, totalBytes: null, error: null, retryAction: null };
@@ -457,12 +457,8 @@ describe("Switchify PC settings", () => {
   });
 
   it("preserves newer runtime state when a settings save completes", async () => {
-    let stateHandler: ((state: typeof browserState) => void) | undefined;
+    const stateHandler = captureHandler("onState");
     let finishSave: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => {
-      stateHandler = handler;
-      return () => undefined;
-    });
     vi.spyOn(api, "saveSettings").mockImplementation(() => new Promise((resolve) => {
       finishSave = resolve;
     }));
@@ -476,7 +472,7 @@ describe("Switchify PC settings", () => {
       bluetooth: "connected" as const,
       connectedDeviceName: "Newer connected device",
     };
-    act(() => stateHandler?.(runtimeState));
+    act(() => stateHandler(runtimeState));
     await act(async () => {
       finishSave?.(stateWithSettings({ ...defaultBrowserSettings, pointerScalePercent: 50 }));
     });
@@ -487,12 +483,8 @@ describe("Switchify PC settings", () => {
   });
 
   it("rebases local edits on newer backend settings", async () => {
-    let stateHandler: ((state: typeof browserState) => void) | undefined;
+    const stateHandler = captureHandler("onState");
     const saves: Array<{ settings: AppSettings; resolve: (state: typeof browserState) => void }> = [];
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => {
-      stateHandler = handler;
-      return () => undefined;
-    });
     vi.spyOn(api, "saveSettings").mockImplementation((settings) => new Promise((resolve) => {
       saves.push({ settings: structuredClone(settings), resolve });
     }));
@@ -504,7 +496,7 @@ describe("Switchify PC settings", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Share anonymous diagnostic data" }));
     await openMouse();
     setPointerSpeed(50);
-    act(() => stateHandler?.(stateWithSettings({ ...defaultBrowserSettings, pointerScalePercent: 150 })));
+    act(() => stateHandler(stateWithSettings({ ...defaultBrowserSettings, pointerScalePercent: 150 })));
 
     expect(screen.getByRole("slider", { name: "Pointer speed" })).toHaveValue("5.8");
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -812,15 +804,11 @@ describe("Switchify PC settings", () => {
   });
 
   it("reflects a backend speed change without overwriting it", async () => {
-    let stateHandler: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => {
-      stateHandler = handler;
-      return () => undefined;
-    });
+    const stateHandler = captureHandler("onState");
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
     await openMouse();
-    act(() => stateHandler?.(stateWithSettings({ ...defaultBrowserSettings, pointerScalePercent: 175 })));
+    act(() => stateHandler(stateWithSettings({ ...defaultBrowserSettings, pointerScalePercent: 175 })));
     expect(screen.getByRole("slider", { name: "Pointer speed" })).toHaveValue("6.1");
   });
 
