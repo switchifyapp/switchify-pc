@@ -7,24 +7,16 @@ import type { AccountView, BluetoothState, SwitchProfile } from "./types";
 import * as switchHooks from "./scanning/useSwitches";
 import * as scanHooks from "./scanning/useScanning";
 import { defaultScanPreferences } from "./scanning/preferences";
+import { captureHandler } from "./test-utils";
 
-const defaultBrowserSettings = structuredClone(browserState.settings);
+const defaultBrowserState = structuredClone(browserState);
 
 describe("Switchify PC shell", () => {
   beforeEach(() => {
-    browserState.accessibility = "required";
+    // Restore every field, so one added to the state later cannot leak between tests.
+    Object.assign(browserState, structuredClone(defaultBrowserState));
     browserState.capabilities.platform = "windows";
-    browserState.settings = structuredClone(defaultBrowserSettings);
-    browserState.bluetooth = "initializing";
-    browserState.pendingPairings = [];
-    browserState.pairedDevices = [];
-    browserState.connectedDeviceName = null;
-    browserState.lastActivity = null;
-    browserState.diagnostics = { recentBluetooth: [], lastDisconnect: null, recentErrors: [] };
-    browserState.telemetry = { consent: "undecided", available: true };
-    browserState.updater = { status: "unconfigured", version: null, downloadedBytes: 0, totalBytes: null, error: null, retryAction: null };
     browserState.setup = { shown: true, completed: false, autoOpenEligible: false };
-    browserState.switchKeysReleased = false;
     resetBrowserPanels();
   });
 
@@ -64,14 +56,13 @@ describe("Switchify PC shell", () => {
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
     const scanning: scanHooks.ScanningController = { config: { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, point: { automatic: false } } }, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
-    let receive: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onState");
     render(<App />);
     await screen.findByRole("heading", { name: "Ready" });
     expect(screen.getByText("1 saved. Select assigned")).toBeInTheDocument();
     expect(screen.getByText("Select opens Home. Manual")).toBeInTheDocument();
     scanning.state = { ...scanning.state!, paused: true };
-    act(() => receive?.({ ...structuredClone(browserState), bluetooth: "connected" }));
+    act(() => receive({ ...structuredClone(browserState), bluetooth: "connected" }));
     expect(screen.getByText("Local scanning is paused while a mobile device is connected.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeInTheDocument();
   });
@@ -162,19 +153,18 @@ describe("Switchify PC shell", () => {
     browserState.setup.autoOpenEligible = true;
     const switches = localSwitches();
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
-    let receive: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onState");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     const pending = { ...structuredClone(browserState), pendingPairings: [{ requestId: "one", deviceId: "phone", deviceName: "Phone", verificationCode: "123456", expiresAt: 100 }] };
     switches.state!.capture.active = true;
-    act(() => receive?.(pending));
+    act(() => receive(pending));
     await screen.findByRole("dialog", { name: "Pairing requests" });
     expect(screen.queryByRole("dialog", { name: "Add your switch" })).not.toBeInTheDocument();
     expect(switches.cancelCapture).toHaveBeenCalled();
     switches.state!.capture.active = false;
-    act(() => receive?.({ ...pending, pendingPairings: [] }));
+    act(() => receive({ ...pending, pendingPairings: [] }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Add your switch" })).toHaveFocus());
   });
 
@@ -193,8 +183,7 @@ describe("Switchify PC shell", () => {
   it("dismisses standalone capture before presenting pairing controls", async () => {
     const switches = localSwitches();
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
-    let receive: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onState");
     switches.capture = vi.fn(async () => { switches.state!.capture.active = true; });
     const { rerender } = render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Switches" }));
@@ -202,7 +191,7 @@ describe("Switchify PC shell", () => {
     switches.state!.capture.active = true;
     rerender(<App />);
     await screen.findByRole("dialog", { name: "Press and release your switch" });
-    act(() => receive?.({ ...structuredClone(browserState), pendingPairings: [{ requestId: "one", deviceId: "phone", deviceName: "Phone", verificationCode: "123456", expiresAt: 100 }] }));
+    act(() => receive({ ...structuredClone(browserState), pendingPairings: [{ requestId: "one", deviceId: "phone", deviceName: "Phone", verificationCode: "123456", expiresAt: 100 }] }));
     const dialog = await screen.findByRole("dialog", { name: "Pairing requests" });
     expect(screen.queryByRole("dialog", { name: "Press and release your switch" })).not.toBeInTheDocument();
     expect(switches.cancelCapture).toHaveBeenCalled();
@@ -302,23 +291,19 @@ describe("Switchify PC shell", () => {
   });
 
   it("routes tray navigation without discarding a dirty profile silently", async () => {
-    let navigate: ((target: "home" | "settings" | "profiles") => void) | undefined;
-    vi.spyOn(api, "onNavigateRequested").mockImplementation(async (handler) => {
-      navigate = handler;
-      return () => undefined;
-    });
+    const navigate = captureHandler("onNavigateRequested");
 
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
 
-    act(() => navigate?.("profiles"));
+    act(() => navigate("profiles"));
     fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Unsaved tray profile" } });
-    act(() => navigate?.("settings"));
+    act(() => navigate("settings"));
     expect(screen.getByRole("alertdialog", { name: "Discard unsaved profile changes?" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     expect(screen.getByRole("textbox", { name: "Profile name" })).toBeInTheDocument();
-    act(() => navigate?.("settings"));
+    act(() => navigate("settings"));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
   });
@@ -347,17 +332,16 @@ describe("Switchify PC shell", () => {
   });
 
   it("keeps a dirty profile on a same-page tray jump without asking to discard", async () => {
-    let navigate: ((target: "home" | "settings" | "profiles") => void) | undefined;
-    vi.spyOn(api, "onNavigateRequested").mockImplementation(async (handler) => { navigate = handler; return () => undefined; });
+    const navigate = captureHandler("onNavigateRequested");
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
-    act(() => navigate?.("profiles"));
+    act(() => navigate("profiles"));
     fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
     fireEvent.change(screen.getByLabelText("Profile name"), { target: { value: "Unsaved tray profile" } });
-    act(() => navigate?.("profiles"));
+    act(() => navigate("profiles"));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Profile name")).toHaveValue("Unsaved tray profile");
-    act(() => navigate?.("settings"));
+    act(() => navigate("settings"));
     expect(screen.getByRole("alertdialog", { name: "Discard unsaved profile changes?" })).toBeInTheDocument();
   });
 
@@ -464,11 +448,10 @@ describe("Switchify PC shell", () => {
     browserState.capabilities.platform = "macos";
     browserState.setup.autoOpenEligible = true;
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
-    let receive: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async handler => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onState");
     render(<App />);
     await screen.findByRole("dialog", { name: "Input access" });
-    act(() => receive?.({ ...structuredClone(browserState), accessibility: "granted" }));
+    act(() => receive({ ...structuredClone(browserState), accessibility: "granted" }));
     await waitFor(() => expect(screen.getByRole("dialog", { name: "How will you connect?" })).toHaveFocus());
     expect(screen.getByLabelText("Step 1 of 5")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
@@ -478,12 +461,12 @@ describe("Switchify PC shell", () => {
     expect(screen.getByRole("dialog", { name: "Add your switch" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add switch" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel new switch" })).toBeInTheDocument());
-    act(() => receive?.({ ...structuredClone(browserState), accessibility: "required" }));
+    act(() => receive({ ...structuredClone(browserState), accessibility: "required" }));
     expect(screen.getByRole("dialog", { name: "Add your switch" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel new switch" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel new switch" }));
-    act(() => receive?.({ ...structuredClone(browserState), accessibility: "granted" }));
+    act(() => receive({ ...structuredClone(browserState), accessibility: "granted" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("dialog", { name: "Scanning pace" })).toBeInTheDocument();
@@ -679,8 +662,7 @@ describe("Switchify PC shell", () => {
 
   it("pairs a phone in setup instead of adding a switch", async () => {
     browserState.bluetooth = "advertising";
-    let receive: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onState");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
@@ -692,7 +674,7 @@ describe("Switchify PC shell", () => {
     expect(within(screen.getByRole("dialog", { name: "Connect your phone" })).getByText("Ready to connect")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription(/Pair later/);
-    act(() => receive?.({ ...structuredClone(browserState), pairedDevices: [{ deviceId: "phone", deviceName: "Pixel", pairedAt: 1, lastSeenAt: 1 }] }));
+    act(() => receive({ ...structuredClone(browserState), pairedDevices: [{ deviceId: "phone", deviceName: "Pixel", pairedAt: 1, lastSeenAt: 1 }] }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
     expect(screen.getByText("Paired with Pixel")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pair later" })).not.toBeInTheDocument();
@@ -750,29 +732,27 @@ describe("Switchify PC shell", () => {
 
   it("drops a phone choice when Bluetooth stops being usable", async () => {
     browserState.bluetooth = "advertising";
-    let receive: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onState");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "Switchify on my Android phone or tablet" }));
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
-    act(() => receive?.({ ...structuredClone(browserState), bluetooth: "error" }));
+    act(() => receive({ ...structuredClone(browserState), bluetooth: "error" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeDisabled());
     expect(screen.getByRole("button", { name: "Switchify on my Android phone or tablet" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("asks again how to connect when Bluetooth fails on the phone step", async () => {
     browserState.bluetooth = "advertising";
-    let receive: ((state: typeof browserState) => void) | undefined;
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+    const receive = captureHandler("onState");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "Switchify on my Android phone or tablet" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("dialog", { name: "Connect your phone" })).toBeInTheDocument();
-    act(() => receive?.({ ...structuredClone(browserState), bluetooth: "error" }));
+    act(() => receive({ ...structuredClone(browserState), bluetooth: "error" }));
     expect(await screen.findByRole("dialog", { name: "How will you connect?" })).toBeInTheDocument();
     expect(screen.getByLabelText(/^Step 1 of/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
@@ -832,16 +812,12 @@ describe("Switchify PC shell", () => {
   });
 
   it("clears a cancelled pairing request from the setup guide runtime event", async () => {
-    let stateHandler: ((state: typeof browserState) => void) | undefined;
+    const stateHandler = captureHandler("onState");
     browserState.capabilities.platform = "macos";
     browserState.setup = { shown: false, completed: false, autoOpenEligible: true };
     browserState.pendingPairings = [
       { requestId: "pair-cancelled", deviceId: "android-1", deviceName: "Galaxy", verificationCode: "063781", expiresAt: 1 },
     ];
-    vi.spyOn(api, "onState").mockImplementation(async (handler) => {
-      stateHandler = handler;
-      return () => undefined;
-    });
     const markShown = vi.spyOn(api, "markSetupShown");
 
     render(<App />);
@@ -854,7 +830,7 @@ describe("Switchify PC shell", () => {
 
     browserState.pendingPairings = [];
     browserState.lastActivity = { kind: "info", message: "Pairing request cancelled." };
-    act(() => stateHandler?.(structuredClone(browserState)));
+    act(() => stateHandler(structuredClone(browserState)));
 
     expect(await screen.findByRole("dialog", { name: "Input access" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Verification code for Galaxy")).not.toBeInTheDocument();
@@ -1417,14 +1393,13 @@ describe("Switchify PC shell", () => {
     const signedOut: AccountView = { ...signedIn, signedIn: false, email: null };
     let lastStatus: ReturnType<typeof vi.spyOn> | undefined;
     const mockAccount = (view: AccountView) => {
-      let receive: (next: AccountView) => void = () => undefined;
       const status = vi.spyOn(api, "accountStatus").mockResolvedValue(view);
       vi.spyOn(api, "account").mockResolvedValue(view);
-      vi.spyOn(api, "onAccount").mockImplementation(async (handler) => { receive = handler; return () => undefined; });
+      const receive = captureHandler("onAccount");
       lastStatus = status;
       vi.spyOn(api, "settingsSync").mockResolvedValue({ status: "upToDate", lastSyncedAt: null, message: null });
       vi.spyOn(api, "onSettingsSync").mockResolvedValue(() => undefined);
-      return (next: AccountView) => receive(next);
+      return receive;
     };
 
     it("shows the signed-in account as a section of Settings", async () => {
@@ -1486,8 +1461,7 @@ describe("Switchify PC shell", () => {
   });
 
   it("refreshes Switch Forwarding profiles when settings sync changes them", async () => {
-    let changed: () => void = () => undefined;
-    vi.spyOn(api, "onProfilesChanged").mockImplementation(async (handler) => { changed = handler; return () => undefined; });
+    const changed = captureHandler("onProfilesChanged");
     const list = vi.spyOn(api, "listProfiles");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Mobile" }));
@@ -1532,25 +1506,21 @@ describe("Switchify PC shell", () => {
   });
 
   it("coordinates native close and quit with the dirty editor", async () => {
-    let exitHandler: ((action: "hide" | "quit") => void) | undefined;
     const cancelExit = vi.spyOn(api, "cancelProfileExit").mockResolvedValue();
     const completeExit = vi.spyOn(api, "completeProfileExit").mockResolvedValue();
-    vi.spyOn(api, "onProfileExitRequested").mockImplementation(async (handler) => {
-      exitHandler = handler;
-      return () => undefined;
-    });
+    const exitHandler = captureHandler("onProfileExitRequested");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Mobile" }));
     fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Unsaved controls" } });
 
-    act(() => exitHandler?.("hide"));
+    act(() => exitHandler("hide"));
     expect(await screen.findByText("The window will close and your profile changes will be lost.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     expect(cancelExit).toHaveBeenCalledOnce();
     expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
 
-    act(() => exitHandler?.("quit"));
+    act(() => exitHandler("quit"));
     expect(await screen.findByText("Switchify PC will quit and your profile changes will be lost.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Discard and quit" }));
     expect(completeExit).toHaveBeenCalledOnce();
@@ -1601,17 +1571,13 @@ describe("Switchify PC shell", () => {
 
   it("hides input access after permission arrives from the runtime event", async () => {
     browserState.capabilities.platform = "macos";
-    let stateHandler: ((state: typeof browserState) => void) | undefined;
-    const listener = vi.spyOn(api, "onState").mockImplementation(async (handler) => {
-      stateHandler = handler;
-      return () => undefined;
-    });
+    const stateHandler = captureHandler("onState");
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
-    stateHandler?.({ ...structuredClone(browserState), accessibility: "granted" });
+    stateHandler({ ...structuredClone(browserState), accessibility: "granted" });
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Input access" })).not.toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Open Accessibility Settings" })).not.toBeInTheDocument();
-    listener.mockRestore();
+    stateHandler.spy.mockRestore();
   });
 
   it("lists the Help sections on the page strip and jumps to one", async () => {
