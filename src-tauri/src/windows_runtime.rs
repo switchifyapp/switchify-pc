@@ -1095,6 +1095,7 @@ async fn start_gatt(
     let subscribe_notifications = notifications.clone();
     let subscribe_lifecycle = lifecycle.clone();
     let subscribe_count = Arc::new(AtomicU32::new(0));
+    let subscribe_ids = Arc::new(Mutex::new(None::<HashSet<String>>));
     tx.SubscribedClientsChanged(
         &TypedEventHandler::<GattLocalCharacteristic, IInspectable>::new(move |sender, _| {
             if !generation_is_current(&subscribe_lifecycle, generation)
@@ -1116,16 +1117,33 @@ async fn start_gatt(
             // count this handler saw. A reshuffled list counts as a join, as
             // it does for the notification queue.
             let previous_count = subscribe_count.swap(subscriber_count, Ordering::SeqCst);
-            let change = if connected && subscriber_count >= previous_count {
+            let connected_ids = sender
+                .as_ref()
+                .and_then(|value| subscribed_client_ids(value).ok());
+            // Whether a phone left while another joined, keeping the count.
+            // Unknown identities never count as a swap.
+            let swapped = {
+                let mut known = subscribe_ids
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let swapped = subscriber_count == previous_count
+                    && matches!(
+                        (known.as_ref(), connected_ids.as_ref()),
+                        (Some(before), Some(now)) if before != now
+                    );
+                *known = connected_ids.clone();
+                swapped
+            };
+            let change = if connected && swapped {
+                SubscriberChange::Replaced { notification_bytes }
+            } else if connected && subscriber_count >= previous_count {
                 SubscriberChange::Joined { notification_bytes }
             } else {
                 SubscriberChange::Left
             };
             // A pairing request belongs to the central that sent it; drop it
             // as soon as that central is gone, like the macOS adapter does.
-            let orphaned_request_ids = sender
-                .as_ref()
-                .and_then(|value| subscribed_client_ids(value).ok())
+            let orphaned_request_ids = connected_ids
                 .map(|connected_ids| {
                     pairing_centrals()
                         .lock()

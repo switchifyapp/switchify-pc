@@ -307,10 +307,16 @@ fn windows_chord_keys(keys: &[&str], scan: impl Fn(u16) -> i16) -> Result<Vec<Ch
 /// The enigo key for a resolved shortcut key.
 fn chord_enigo_key(key: &ChordKey) -> Result<Key, String> {
     match key {
-        ChordKey::Named(name) => named_key(name).ok_or_else(|| format!("Unsupported key: {name}")),
+        ChordKey::Named(name) => resolve_key(name),
         #[cfg(target_os = "windows")]
         ChordKey::Virtual(code) => Ok(Key::Other((*code).into())),
     }
+}
+
+/// The enigo key for a protocol key name, or the error a phone gets for one
+/// that is not supported.
+pub(crate) fn resolve_key(name: &str) -> Result<Key, String> {
+    named_key(name).ok_or_else(|| format!("Unsupported key: {name}"))
 }
 
 fn named_key(name: &str) -> Option<Key> {
@@ -534,7 +540,7 @@ impl InputInjector for Enigo {
         Ok(())
     }
     fn set_key(&mut self, key: &str, down: bool) -> Result<(), String> {
-        let key = named_key(key).ok_or_else(|| format!("Unsupported key: {key}"))?;
+        let key = resolve_key(key)?;
         self.key(
             key,
             if down {

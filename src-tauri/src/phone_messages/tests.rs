@@ -383,7 +383,7 @@ fn desktop_commands_record_their_type_or_error() {
     host.desktop_outcome = Some(Ok(()));
     handle_event(&mut host, None, desktop_command("keyboard.key"));
     host.desktop_outcome = Some(Err("Stop Switch Forwarding first.".into()));
-    handle_event(&mut host, None, desktop_command("keyboard.key"));
+    handle_event(&mut host, None, desktop_command("mouse.scroll"));
     host.desktop_outcome = Some(Ok(()));
     handle_event(
         &mut host,
@@ -409,28 +409,69 @@ fn desktop_commands_record_their_type_or_error() {
 }
 
 #[test]
-fn unsupported_key_errors_never_echo_the_key() {
+fn keyboard_errors_never_echo_the_key() {
     let mut host = FakeHost::new();
     for (command_type, key) in [
         ("keyboard.key", "Hyper"),
         ("keyboard.shortcut", "Ünïcödé"),
-        ("keyboard.modifierDown", "🔑"),
-        ("mouse.repeat.start", "LetMeIn"),
+        ("keyboard.modifierDown", "Clé🔑"),
+        ("keyboard.modifierUp", "LetMeIn"),
     ] {
-        host.desktop_outcome = Some(Err(format!("Unsupported key: {key}")));
+        // The error the real key lookup in input.rs gives the phone.
+        let error = crate::input::resolve_key(key).map(|_| ()).unwrap_err();
+        assert!(error.contains(key), "{error:?} no longer names the key");
+        host.desktop_outcome = Some(Err(error));
         handle_event(&mut host, None, desktop_command(command_type));
         host.assert_never_logged(key);
     }
-    assert_eq!(host.messages(), vec![KEY_NOT_SUPPORTED; 4]);
+    // However a keyboard error is worded, activity gets the fixed sentence.
+    host.desktop_outcome = Some(Err("Hyper cannot be used here.".into()));
+    handle_event(&mut host, None, desktop_command("keyboard.key"));
+    host.assert_never_logged("Hyper");
+    assert_eq!(host.messages(), vec![KEY_NOT_PRESSED; 5]);
     // The diagnostic history saw the error, with the fixed sentence.
     assert!(host
         .model
         .diagnostics
         .events()
         .iter()
-        .any(|event| event.detail.as_deref() == Some(KEY_NOT_SUPPORTED)));
-    // The phone still gets the detailed reply from the desktop dispatcher;
-    // only the activity is replaced.
+        .any(|event| event.detail.as_deref() == Some(KEY_NOT_PRESSED)));
+}
+
+#[test]
+fn unsupported_key_errors_from_other_commands_never_echo_the_key() {
+    let mut host = FakeHost::new();
+    let error = crate::input::resolve_key("LetMeIn")
+        .map(|_| ())
+        .unwrap_err();
+    host.desktop_outcome = Some(Err(error));
+    handle_event(&mut host, None, desktop_command("mouse.repeat.start"));
+    host.assert_never_logged("LetMeIn");
+    assert_eq!(host.messages(), vec![KEY_NOT_SUPPORTED]);
+}
+
+#[test]
+fn a_phone_swapped_for_another_drops_the_departed_name() {
+    let host = FakeHost::new();
+    lock(host.model()).state.connected_device_name = Some("Pixel".into());
+    subscribers_changed(
+        host.model(),
+        SubscriberChange::Replaced {
+            notification_bytes: 160,
+        },
+        1,
+        0,
+    );
+    let state = host.model.snapshot();
+    assert_eq!(state.bluetooth, BluetoothState::Connected);
+    assert_eq!(
+        state.connected_device_name.as_deref(),
+        Some(CONNECTED_DEVICE_PLACEHOLDER)
+    );
+    assert_eq!(
+        state.last_activity.unwrap().message,
+        "Mobile device connected. Notification limit: 160 bytes."
+    );
 }
 
 #[test]

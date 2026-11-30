@@ -25,6 +25,7 @@ pub const CONNECTED_DEVICE_PLACEHOLDER: &str = "Bluetooth device";
 const PHONE_NOT_CONNECTED: &str = "The device that asked to pair is no longer connected.";
 const TEXT_NOT_TYPED: &str = "The text could not be typed.";
 const KEY_NOT_SUPPORTED: &str = "That key is not supported.";
+const KEY_NOT_PRESSED: &str = "The keyboard command from the phone could not be completed.";
 
 /// The platform steps a runtime provides to the shared handler.
 ///
@@ -305,6 +306,12 @@ pub enum SubscriberChange {
     Joined {
         notification_bytes: usize,
     },
+    /// One phone left and another joined, so the count stayed the same.
+    /// Only Windows reports this; the Mac sees each change separately.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    Replaced {
+        notification_bytes: usize,
+    },
     Left,
 }
 
@@ -322,7 +329,8 @@ pub fn subscribers_changed(
         "Pairing request cancelled.".to_string()
     } else {
         match change {
-            SubscriberChange::Joined { notification_bytes } => {
+            SubscriberChange::Joined { notification_bytes }
+            | SubscriberChange::Replaced { notification_bytes } => {
                 format!("Mobile device connected. Notification limit: {notification_bytes} bytes.")
             }
             SubscriberChange::Left => "Mobile device disconnected.".to_string(),
@@ -339,8 +347,8 @@ pub fn subscribers_changed(
                     .connected_device_name
                     .get_or_insert_with(|| CONNECTED_DEVICE_PLACEHOLDER.to_string());
             } else {
-                // The name shown may belong to the phone that left, and which
-                // phones remain is not known here.
+                // A phone left, so the name shown may be the departed
+                // phone's, and which phones remain is not known here.
                 data.state.connected_device_name = Some(CONNECTED_DEVICE_PLACEHOLDER.to_string());
             }
         } else {
@@ -396,11 +404,15 @@ fn click_activity(button: MouseButton, count: u8) -> String {
     format!("{action} the {button} mouse button.")
 }
 
-/// The activity text for a failed desktop command. Text stream errors can
-/// echo a key from the stream, so they are replaced with a fixed sentence.
+/// The activity text for a failed desktop command. Every keyboard command
+/// carries keys or text from the phone, and its errors can echo them, so
+/// whatever the error says, activity gets a fixed sentence. The phone still
+/// gets the detailed reply.
 fn desktop_error(command_type: &str, error: String) -> String {
     if command_type.starts_with("keyboard.textStream.") {
         TEXT_NOT_TYPED.into()
+    } else if command_type.starts_with("keyboard.") {
+        KEY_NOT_PRESSED.into()
     } else {
         error
     }
