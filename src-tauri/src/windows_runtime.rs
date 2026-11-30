@@ -1910,6 +1910,21 @@ impl DesktopHost for Host<'_> {
         with_runtime_input(|input| input.release_all())
     }
 
+    fn end_session(&mut self) -> Result<(), String> {
+        // The phone used to hear this error when there was no runtime to
+        // release, so it still does, after the cleanup has run.
+        let ready = runtime()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some();
+        let release = end_control_session(self.app);
+        if ready {
+            release
+        } else {
+            Err("Bluetooth runtime is not ready.".into())
+        }
+    }
+
     fn start_repeat(&mut self, command: &DesktopCommand) -> Result<(), String> {
         begin_phone_repeat(self.app, self.shared, command)
     }
@@ -2403,9 +2418,15 @@ pub fn disconnect_all(app: &AppHandle, shared: &SharedModel) -> Result<(), Strin
 
 fn reset_transport(app: &AppHandle, shared: &SharedModel, bluetooth: BluetoothState) {
     // Dropping the runtime releases input as it stops the transport.
-    crate::control_session::end(
+    let _ = crate::control_session::end(
         app,
-        &mut crate::control_session::With(|| stop_all_repeats(app), take_runtime),
+        &mut crate::control_session::With(
+            || stop_all_repeats(app),
+            || {
+                take_runtime();
+                Ok(())
+            },
+        ),
     );
     pairing_centrals()
         .lock()
@@ -2453,15 +2474,10 @@ fn release_input_session() -> Result<(), String> {
 /// Ends the phone's control session in the shared order, keeping the
 /// transport. Returns whether held input was released.
 fn end_control_session(app: &AppHandle) -> Result<(), String> {
-    let mut release = Ok(());
     crate::control_session::end(
         app,
-        &mut crate::control_session::With(
-            || stop_all_repeats(app),
-            || release = release_input_session(),
-        ),
-    );
-    release
+        &mut crate::control_session::With(|| stop_all_repeats(app), release_input_session),
+    )
 }
 
 #[cfg(test)]

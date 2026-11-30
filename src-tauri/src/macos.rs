@@ -1440,12 +1440,7 @@ impl MacRuntime {
     /// transport. Returns whether held input was released.
     fn end_control_session(&mut self) -> Result<(), String> {
         let app = self.app.clone();
-        let mut session = MacSession {
-            runtime: self,
-            release: Ok(()),
-        };
-        crate::control_session::end(&app, &mut session);
-        session.release
+        crate::control_session::end(&app, &mut MacSession { runtime: self })
     }
 }
 
@@ -1700,6 +1695,18 @@ impl DesktopHost for MacRuntime {
         }
     }
 
+    fn end_session(&mut self) -> Result<(), String> {
+        // As before, input is looked for first, and the phone still hears
+        // that it is unavailable, after the cleanup has run.
+        let available = self.input.is_some() || self.refresh_accessibility(false).unwrap_or(false);
+        let release = self.end_control_session();
+        if available {
+            release
+        } else {
+            Err(INPUT_PERMISSION_REQUIRED.to_string())
+        }
+    }
+
     fn start_repeat(&mut self, command: &DesktopCommand) -> Result<(), String> {
         self.handle_repeat_start(command)
     }
@@ -1747,17 +1754,20 @@ impl Drop for MacRuntime {
 /// The Mac's repeats and input share the runtime, so both steps borrow it.
 struct MacSession<'a> {
     runtime: &'a mut MacRuntime,
-    release: Result<(), String>,
 }
 
 impl crate::control_session::Session for MacSession<'_> {
     fn stop_repeats(&mut self) {
         self.runtime.stop_all_repeats();
     }
-    fn release_input(&mut self) {
-        if let Some(input) = self.runtime.input.as_mut() {
-            self.release = input.release_all();
-            input.end_control_session();
+    fn release_input(&mut self) -> Result<(), String> {
+        match self.runtime.input.as_mut() {
+            Some(input) => {
+                let release = input.release_all();
+                input.end_control_session();
+                release
+            }
+            None => Ok(()),
         }
     }
 }

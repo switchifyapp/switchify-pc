@@ -30,6 +30,10 @@ pub trait DesktopHost {
     fn stop_repeats(&mut self);
     /// Releases held input before a switch session starts.
     fn release_input(&mut self) -> Result<(), String>;
+    /// Ends the phone's control session through
+    /// [`crate::control_session::end`]. Every cleanup step runs even when
+    /// held input could not be released; the result says whether it was.
+    fn end_session(&mut self) -> Result<(), String>;
     /// Starts the repeat a `mouse.repeat.start` command asks for.
     fn start_repeat(&mut self, command: &DesktopCommand) -> Result<(), String>;
     /// Stops the phone's repeat for `mouse.repeat.stop`.
@@ -73,8 +77,25 @@ fn cancels_dwell(command_type: &str) -> bool {
             | "mouse.doubleClick"
             | "mouse.rightClick"
             | "switch.session.start"
-            | "connection.disconnecting"
     )
+}
+
+/// The phone is leaving: end its control session in the shared order, then
+/// answer it as before, with an error only if held input stayed held.
+fn end_session<H: DesktopHost>(host: &mut H, command: &DesktopCommand) -> Dispatched {
+    let result = host.end_session();
+    let response = complete(
+        host.shared(),
+        command,
+        result
+            .as_ref()
+            .map(|_| ())
+            .map_err(|error| ("input_failed", error.as_str())),
+    );
+    Dispatched {
+        response,
+        outcome: Some(result),
+    }
 }
 
 pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispatched {
@@ -103,6 +124,9 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
                 .map(|_| ())
                 .map_err(|e| ("input_failed", e.as_str())),
         ));
+    }
+    if command.command_type == "connection.disconnecting" {
+        return end_session(host, &command);
     }
     if matches!(
         command.command_type.as_str(),
@@ -202,10 +226,6 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
                     overlay.mark_control_active(settings);
                 }
             }
-            if command.command_type == "connection.disconnecting" {
-                crate::scanning_runtime::cancel(&app);
-                overlay.end_session();
-            }
         }
     }
     if moves_display && result.is_ok() {
@@ -239,7 +259,112 @@ fn complete(
 
 #[cfg(test)]
 mod tests {
-    use super::cancels_dwell;
+    use super::*;
+    use crate::protocol::ResponseMode;
+    use crate::state::AppModel;
+    use crate::storage::AppStorage;
+
+    /// Records which host steps the dispatcher asks for. Anything a
+    /// disconnect must not touch panics.
+    struct FakeHost {
+        shared: SharedModel,
+        release: Result<(), String>,
+        calls: Vec<&'static str>,
+    }
+
+    impl FakeHost {
+        fn new(release: Result<(), String>) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("switchify-dispatch-{}", uuid::Uuid::new_v4()));
+            let model = AppModel::with_storage_for_test(AppStorage::at(root.join("state.json")));
+            Self {
+                shared: model.shared.clone(),
+                release,
+                calls: Vec::new(),
+            }
+        }
+    }
+
+    impl DesktopHost for FakeHost {
+        fn app(&self) -> &AppHandle {
+            unreachable!("a disconnect does not need the app")
+        }
+        fn shared(&self) -> &SharedModel {
+            &self.shared
+        }
+        fn settings(&self) -> AppSettings {
+            unreachable!("a disconnect does not read settings")
+        }
+        fn stop_repeats(&mut self) {
+            self.calls.push("stop_repeats");
+        }
+        fn release_input(&mut self) -> Result<(), String> {
+            self.calls.push("release_input");
+            Ok(())
+        }
+        fn end_session(&mut self) -> Result<(), String> {
+            self.calls.push("end_session");
+            self.release.clone()
+        }
+        fn start_repeat(&mut self, _: &DesktopCommand) -> Result<(), String> {
+            unreachable!("a disconnect does not start a repeat")
+        }
+        fn stop_repeat(&mut self, _: &DesktopCommand) -> Result<(), String> {
+            unreachable!("a disconnect does not stop one repeat")
+        }
+        fn move_to_display(&mut self, _: &str) -> Result<PointerFeedback, NavigationError> {
+            unreachable!("a disconnect does not move the pointer")
+        }
+        fn with_input<T>(
+            &mut self,
+            _: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
+        ) -> Result<T, String> {
+            unreachable!("a disconnect does not run input in an order of its own")
+        }
+    }
+
+    fn disconnecting() -> DesktopCommand {
+        DesktopCommand {
+            id: "request-1".into(),
+            device_id: "phone".into(),
+            command_type: "connection.disconnecting".into(),
+            payload: serde_json::json!({}),
+            response_mode: ResponseMode::Ack,
+        }
+    }
+
+    #[test]
+    fn a_disconnect_ends_the_session_through_the_shared_step_only() {
+        let mut host = FakeHost::new(Ok(()));
+        let command = disconnecting();
+
+        let dispatched = end_session(&mut host, &command);
+
+        assert_eq!(host.calls, ["end_session"]);
+        assert_eq!(dispatched.outcome, Some(Ok(())));
+        assert_eq!(
+            dispatched.response,
+            complete(&host.shared, &command, Ok(()))
+        );
+    }
+
+    #[test]
+    fn a_failed_release_on_disconnect_still_ends_the_session_and_reports_it() {
+        let mut host = FakeHost::new(Err("Meta is still held.".into()));
+        let command = disconnecting();
+
+        let dispatched = end_session(&mut host, &command);
+
+        assert_eq!(host.calls, ["end_session"]);
+        assert_eq!(dispatched.outcome, Some(Err("Meta is still held.".into())));
+        let expected = complete(
+            &host.shared,
+            &command,
+            Err(("input_failed", "Meta is still held.")),
+        );
+        assert!(expected.is_some());
+        assert_eq!(dispatched.response, expected);
+    }
 
     #[test]
     fn pointer_actions_and_session_changes_cancel_dwell() {
@@ -251,7 +376,6 @@ mod tests {
             "mouse.doubleClick",
             "mouse.rightClick",
             "switch.session.start",
-            "connection.disconnecting",
         ] {
             assert!(cancels_dwell(command), "{command}");
         }
@@ -260,6 +384,8 @@ mod tests {
     #[test]
     fn other_commands_leave_dwell_running() {
         for command in [
+            // Cancels dwell as part of `DesktopHost::end_session` instead.
+            "connection.disconnecting",
             "keyboard.key",
             "pointer.display.move",
             "pointer.speed.set",
