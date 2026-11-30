@@ -864,7 +864,6 @@ impl ProtocolEngine {
         ))
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn expire_pairing(&mut self, request_id: &str, now_ms: i64) -> Option<String> {
         let should_expire = self
             .pending_pairings
@@ -900,14 +899,6 @@ impl ProtocolEngine {
     pub fn complete_mouse_click_command(
         &self,
         command: &MouseClickCommand,
-        result: Result<(), &str>,
-    ) -> Option<String> {
-        complete_input_command(&command.id, command.response_mode, result)
-    }
-
-    pub fn complete_desktop_command(
-        &self,
-        command: &DesktopCommand,
         result: Result<(), &str>,
     ) -> Option<String> {
         complete_input_command(&command.id, command.response_mode, result)

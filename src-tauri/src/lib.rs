@@ -35,6 +35,8 @@ mod overlay;
 mod panel_actions;
 mod panel_position;
 mod panel_theme;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod phone_messages;
 mod point_scan;
 mod point_scan_activation;
 mod point_scan_runtime;
