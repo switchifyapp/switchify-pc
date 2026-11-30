@@ -884,11 +884,17 @@ impl MacRuntime {
                     .central_resubscribed(&central_id, maximum_notification_bytes);
             }
             self.subscribers_changed(true);
+            // Report the size replies to every phone are cut to, as Windows
+            // does.
+            let notification_bytes = self
+                .subscribers
+                .values()
+                .map(|subscriber| subscriber.maximum_update_value_length)
+                .min()
+                .unwrap_or(maximum_notification_bytes);
             crate::phone_messages::subscribers_changed(
                 &self.shared,
-                SubscriberChange::Joined {
-                    notification_bytes: maximum_notification_bytes,
-                },
+                SubscriberChange::Joined { notification_bytes },
                 self.subscribers.len(),
                 0,
             );

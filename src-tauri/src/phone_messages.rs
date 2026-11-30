@@ -24,6 +24,7 @@ use crate::state::{now_ms, set_activity, ActivityKind, BluetoothState, ModelData
 pub const CONNECTED_DEVICE_PLACEHOLDER: &str = "Bluetooth device";
 const PHONE_NOT_CONNECTED: &str = "The device that asked to pair is no longer connected.";
 const TEXT_NOT_TYPED: &str = "The text could not be typed.";
+const KEY_NOT_SUPPORTED: &str = "That key is not supported.";
 
 /// The platform steps a runtime provides to the shared handler.
 ///
@@ -215,17 +216,28 @@ pub fn approve_pairing<H: PhoneHost>(host: &mut H, request_id: &str) -> Result<(
         let response = model.engine.approve_pairing(request_id, now_ms());
         model.state.pending_pairings = model.engine.pending_pairings();
         response
-    }?;
+    };
+    let response = match response {
+        Ok(response) => response,
+        Err(error) => {
+            // The request may have left the pending list, for example when
+            // it expired; show that.
+            host.publish_state();
+            return Err(error);
+        }
+    };
     host.with_pairing_centrals(|registry| registry.remove(request_id));
     // The approval carries the token: it only ever goes to the phone that
     // asked, and never into activity or logs.
-    host.send_to_phone(&response, NotificationTarget::Central(central_id))?;
-    host.log_activity(
-        ActivityKind::Success,
-        "Device paired for this app session.".into(),
-    );
+    let sent = host.send_to_phone(&response, NotificationTarget::Central(central_id));
+    if sent.is_ok() {
+        host.log_activity(
+            ActivityKind::Success,
+            "Device paired for this app session.".into(),
+        );
+    }
     host.publish_state();
-    Ok(())
+    sent
 }
 
 /// Rejects a pairing request, answering the phone if it is still connected.
@@ -235,15 +247,23 @@ pub fn reject_pairing<H: PhoneHost>(host: &mut H, request_id: &str) -> Result<()
         let response = model.engine.reject_pairing(request_id);
         model.state.pending_pairings = model.engine.pending_pairings();
         response
-    }?;
+    };
+    let response = match response {
+        Ok(response) => response,
+        Err(error) => {
+            host.publish_state();
+            return Err(error);
+        }
+    };
     // The request is rejected locally either way; the phone only needs the
     // answer if it is still connected.
-    if let Some(central_id) = host.with_pairing_centrals(|registry| registry.remove(request_id)) {
-        host.send_to_phone(&response, NotificationTarget::Central(central_id))?;
-    }
+    let sent = match host.with_pairing_centrals(|registry| registry.remove(request_id)) {
+        Some(central_id) => host.send_to_phone(&response, NotificationTarget::Central(central_id)),
+        None => Ok(()),
+    };
     host.log_activity(ActivityKind::Info, "Pairing request rejected.".into());
     host.publish_state();
-    Ok(())
+    sent
 }
 
 /// Expires a pairing request that is still waiting once its time runs out.
@@ -267,19 +287,21 @@ fn expire_pairing_at<H: PhoneHost>(
     let Some(response) = response else {
         return Ok(());
     };
-    let central_id = host.with_pairing_centrals(|registry| registry.remove(request_id));
-    if let Some(central_id) = central_id {
-        host.send_to_phone(&response, NotificationTarget::Central(central_id))?;
-    }
+    // The request has expired locally either way.
+    let sent = match host.with_pairing_centrals(|registry| registry.remove(request_id)) {
+        Some(central_id) => host.send_to_phone(&response, NotificationTarget::Central(central_id)),
+        None => Ok(()),
+    };
     host.log_activity(ActivityKind::Info, "Pairing request expired.".into());
     host.publish_state();
-    Ok(())
+    sent
 }
 
 /// How the set of subscribed phones changed.
 pub enum SubscriberChange {
-    /// A phone subscribed. `notification_bytes` is the notification size
-    /// replies to it are cut to.
+    /// A phone subscribed. `notification_bytes` is the smallest notification
+    /// size among the subscribed phones, which replies to every phone are cut
+    /// to. Both platforms report it the same way.
     Joined {
         notification_bytes: usize,
     },
@@ -295,6 +317,7 @@ pub fn subscribers_changed(
     remaining: usize,
     cancelled_pairings: usize,
 ) {
+    let joined = matches!(change, SubscriberChange::Joined { .. });
     let message = if cancelled_pairings > 0 {
         "Pairing request cancelled.".to_string()
     } else {
@@ -309,11 +332,17 @@ pub fn subscribers_changed(
         let mut data = lock(model);
         if remaining > 0 {
             data.state.bluetooth = BluetoothState::Connected;
-            // Keep a name the phone already reported; authentication replaces
-            // the placeholder with the phone's own name.
-            data.state
-                .connected_device_name
-                .get_or_insert_with(|| CONNECTED_DEVICE_PLACEHOLDER.to_string());
+            if joined {
+                // Keep a name a phone already reported; authentication
+                // replaces the placeholder with the phone's own name.
+                data.state
+                    .connected_device_name
+                    .get_or_insert_with(|| CONNECTED_DEVICE_PLACEHOLDER.to_string());
+            } else {
+                // The name shown may belong to the phone that left, and which
+                // phones remain is not known here.
+                data.state.connected_device_name = Some(CONNECTED_DEVICE_PLACEHOLDER.to_string());
+            }
         } else {
             data.state.bluetooth = BluetoothState::Advertising;
             data.state.connected_device_name = None;
@@ -338,7 +367,18 @@ fn status(result: &Result<(), String>) -> Result<(), &str> {
 fn record<H: PhoneHost>(host: &H, result: Result<(), String>, success: impl FnOnce() -> String) {
     match result {
         Ok(()) => host.log_activity(ActivityKind::Success, success()),
-        Err(error) => host.log_activity(ActivityKind::Error, error),
+        Err(error) => host.log_activity(ActivityKind::Error, without_phone_text(error)),
+    }
+}
+
+/// Replaces an error that echoes a key the phone sent. Activity errors reach
+/// Recent errors and, when the user shares diagnostics, telemetry, and a key
+/// name can be any text a client sends.
+fn without_phone_text(error: String) -> String {
+    if error.starts_with("Unsupported key") {
+        KEY_NOT_SUPPORTED.into()
+    } else {
+        error
     }
 }
 

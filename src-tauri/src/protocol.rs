@@ -864,7 +864,6 @@ impl ProtocolEngine {
         ))
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn expire_pairing(&mut self, request_id: &str, now_ms: i64) -> Option<String> {
         let should_expire = self
             .pending_pairings

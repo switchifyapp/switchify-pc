@@ -25,6 +25,7 @@ struct FakeHost {
     account_checks: RefCell<Vec<String>>,
     publishes: Cell<usize>,
     connection_saved: bool,
+    fail_sends: bool,
     input: Result<(), String>,
     moves: Vec<(i32, i32)>,
     clicks: Vec<(MouseButton, u8)>,
@@ -48,6 +49,7 @@ impl FakeHost {
             account_checks: RefCell::default(),
             publishes: Cell::new(0),
             connection_saved: true,
+            fail_sends: false,
             input: Ok(()),
             moves: Vec::new(),
             clicks: Vec::new(),
@@ -77,14 +79,23 @@ impl FakeHost {
             .map(|activity| activity.message.clone())
     }
 
-    /// No entry, and nothing shown, contains `secret`.
+    /// No entry, the last activity (which telemetry reads) and the diagnostic
+    /// history contain `secret`.
     fn assert_never_logged(&self, secret: &str) {
         assert!(!secret.is_empty());
-        for message in self.messages().iter().chain(self.last_shown().iter()) {
-            assert!(
-                !message.contains(secret),
-                "activity {message:?} contains a secret"
-            );
+        let diagnostics = self
+            .model
+            .diagnostics
+            .events()
+            .into_iter()
+            .filter_map(|event| event.detail);
+        for message in self
+            .messages()
+            .into_iter()
+            .chain(self.last_shown())
+            .chain(diagnostics)
+        {
+            assert!(!message.contains(secret), "{message:?} contains a secret");
         }
     }
 }
@@ -105,6 +116,9 @@ impl PhoneHost for FakeHost {
     }
 
     fn send_to_phone(&mut self, message: &str, target: NotificationTarget) -> Result<(), String> {
+        if self.fail_sends {
+            return Err("Bluetooth notification could not be delivered.".into());
+        }
         if let NotificationTarget::Central(central_id) = &target {
             if !self.subscribed.contains(central_id) {
                 return Err(PHONE_NOT_CONNECTED.into());
@@ -179,6 +193,11 @@ impl PhoneHost for FakeHost {
     fn log_activity(&self, kind: ActivityKind, message: String) {
         self.activity.borrow_mut().push((kind, message.clone()));
         set_activity(self.model(), kind, message);
+        // What emitting state does: the diagnostic history records error
+        // activity, and telemetry reads the same last activity.
+        self.model
+            .diagnostics
+            .observe(&self.model.snapshot(), now_ms());
     }
 }
 
@@ -363,7 +382,7 @@ fn desktop_commands_record_their_type_or_error() {
     let mut host = FakeHost::new();
     host.desktop_outcome = Some(Ok(()));
     handle_event(&mut host, None, desktop_command("keyboard.key"));
-    host.desktop_outcome = Some(Err("Unsupported key: Hyper".into()));
+    host.desktop_outcome = Some(Err("Stop Switch Forwarding first.".into()));
     handle_event(&mut host, None, desktop_command("keyboard.key"));
     host.desktop_outcome = Some(Ok(()));
     handle_event(
@@ -375,7 +394,10 @@ fn desktop_commands_record_their_type_or_error() {
         host.entries(),
         vec![
             (ActivityKind::Success, "Handled keyboard.key.".to_string()),
-            (ActivityKind::Error, "Unsupported key: Hyper".to_string()),
+            (
+                ActivityKind::Error,
+                "Stop Switch Forwarding first.".to_string()
+            ),
             (
                 ActivityKind::Success,
                 "Handled keyboard.textStream.chunk.".to_string()
@@ -384,6 +406,31 @@ fn desktop_commands_record_their_type_or_error() {
     );
     assert_eq!(host.desktop_commands.len(), 3);
     host.assert_never_logged(SECRET_TEXT);
+}
+
+#[test]
+fn unsupported_key_errors_never_echo_the_key() {
+    let mut host = FakeHost::new();
+    for (command_type, key) in [
+        ("keyboard.key", "Hyper"),
+        ("keyboard.shortcut", "Ünïcödé"),
+        ("keyboard.modifierDown", "🔑"),
+        ("mouse.repeat.start", "LetMeIn"),
+    ] {
+        host.desktop_outcome = Some(Err(format!("Unsupported key: {key}")));
+        handle_event(&mut host, None, desktop_command(command_type));
+        host.assert_never_logged(key);
+    }
+    assert_eq!(host.messages(), vec![KEY_NOT_SUPPORTED; 4]);
+    // The diagnostic history saw the error, with the fixed sentence.
+    assert!(host
+        .model
+        .diagnostics
+        .events()
+        .iter()
+        .any(|event| event.detail.as_deref() == Some(KEY_NOT_SUPPORTED)));
+    // The phone still gets the detailed reply from the desktop dispatcher;
+    // only the activity is replaced.
 }
 
 #[test]
@@ -627,13 +674,75 @@ fn the_last_phone_leaving_disconnects() {
 }
 
 #[test]
-fn one_of_two_phones_leaving_stays_connected() {
+fn one_of_two_phones_leaving_stays_connected_without_its_name() {
     let host = FakeHost::new();
     lock(host.model()).state.connected_device_name = Some("Pixel".into());
     subscribers_changed(host.model(), SubscriberChange::Left, 1, 0);
     let state = host.model.snapshot();
     assert_eq!(state.bluetooth, BluetoothState::Connected);
-    assert_eq!(state.connected_device_name.as_deref(), Some("Pixel"));
+    // The name may have belonged to the phone that left.
+    assert_eq!(
+        state.connected_device_name.as_deref(),
+        Some(CONNECTED_DEVICE_PLACEHOLDER)
+    );
+    assert_eq!(
+        state.last_activity.unwrap().message,
+        "Mobile device disconnected."
+    );
+}
+
+#[test]
+fn approval_that_cannot_be_sent_still_shows_the_pending_change() {
+    let mut host = FakeHost::new();
+    let request_id = request_pairing(&mut host, "central-1");
+    host.fail_sends = true;
+    let publishes = host.publishes.get();
+    assert!(approve_pairing(&mut host, &request_id).is_err());
+    assert_eq!(host.publishes.get(), publishes + 1);
+    assert!(lock(host.model()).state.pending_pairings.is_empty());
+    // Not recorded as paired, and nothing secret in activity.
+    assert_eq!(
+        host.messages(),
+        vec!["Review the pairing code before approving this device."]
+    );
+}
+
+#[test]
+fn rejection_and_expiry_that_cannot_be_sent_still_publish() {
+    for expire in [false, true] {
+        let mut host = FakeHost::new();
+        let request_id = request_pairing(&mut host, "central-1");
+        host.fail_sends = true;
+        let publishes = host.publishes.get();
+        let result = if expire {
+            expire_pairing_at(&mut host, &request_id, i64::MAX)
+        } else {
+            reject_pairing(&mut host, &request_id)
+        };
+        assert!(result.is_err());
+        assert_eq!(host.publishes.get(), publishes + 1);
+        assert!(lock(host.model()).state.pending_pairings.is_empty());
+        assert_eq!(
+            host.messages().last().unwrap(),
+            if expire {
+                "Pairing request expired."
+            } else {
+                "Pairing request rejected."
+            }
+        );
+    }
+}
+
+#[test]
+fn approving_an_unknown_request_still_publishes() {
+    let mut host = FakeHost::new();
+    let request_id = request_pairing(&mut host, "central-1");
+    lock(host.model()).engine.cancel_pairing(&request_id);
+    let publishes = host.publishes.get();
+    assert!(approve_pairing(&mut host, &request_id).is_err());
+    assert_eq!(host.publishes.get(), publishes + 1);
+    assert!(lock(host.model()).state.pending_pairings.is_empty());
+    assert!(host.sent.is_empty());
 }
 
 #[test]
