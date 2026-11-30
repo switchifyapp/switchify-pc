@@ -1,5 +1,47 @@
 use super::*;
-use crate::{point_scan::Config, scanning::Session};
+use crate::{panel_extras::PanelExtras, point_scan::Config, scanning::Session};
+
+/// The 1280x720 display most of these scans run on.
+const SCREEN: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    width: 1280.0,
+    height: 720.0,
+};
+/// A display left of the main one, for scans that start from Home.
+const LEFT_SCREEN: Rect = Rect {
+    x: -1000.0,
+    y: 20.0,
+    width: 1000.0,
+    height: 800.0,
+};
+/// A frame update with movement on, nothing paused and no switch held.
+const MOVING: UpdateContext = UpdateContext {
+    movement_enabled: true,
+    paused: false,
+    switch_held: false,
+};
+
+/// A workflow for `config` on `screen` at a scale of 1.
+fn workflow_on(config: &Config, screen: Rect) -> Workflow {
+    Workflow::new(config.point(), screen, 1.0).unwrap()
+}
+
+/// Panel extras that give one panel these tiles.
+fn extras_on(
+    target: ExtraTarget,
+    extras: PanelExtras,
+) -> std::collections::BTreeMap<ExtraTarget, PanelExtras> {
+    std::collections::BTreeMap::from([(target, extras)])
+}
+
+/// Panel extras that add these rows to one panel.
+fn extra_rows(
+    target: ExtraTarget,
+    rows: crate::panel_extras::Rows,
+) -> std::collections::BTreeMap<ExtraTarget, PanelExtras> {
+    extras_on(target, PanelExtras::rows(rows))
+}
 
 /// The area Radar highlights. Its fill sits just inside, under the rounded outline.
 fn radar_highlight(frame: &Frame) -> Rect {
@@ -22,21 +64,13 @@ fn last_mode() -> Config {
 }
 fn home_session() -> Session<Workflow> {
     Session::new(
-        Workflow::new(
-            Config {
+        workflow_on(
+            &Config {
                 block_interval_ms: 250,
                 ..Config::default()
-            }
-            .point(),
-            Rect {
-                x: -1000.0,
-                y: 20.0,
-                width: 1000.0,
-                height: 800.0,
             },
-            1.0,
-        )
-        .unwrap(),
+            LEFT_SCREEN,
+        ),
         false,
     )
 }
@@ -219,20 +253,7 @@ fn board_session(panels: Vec<CustomPanel>) -> Session<Workflow> {
         ..Config::default()
     };
     config.scan_preferences.start_from = crate::scan_preferences::StartFrom::Beginning;
-    let mut session = Session::new(
-        Workflow::new(
-            config.point(),
-            Rect {
-                x: -1000.0,
-                y: 20.0,
-                width: 1000.0,
-                height: 800.0,
-            },
-            1.0,
-        )
-        .unwrap(),
-        false,
-    );
+    let mut session = Session::new(workflow_on(&config, LEFT_SCREEN), false);
     session.technique.set_panels(panels);
     session
 }
@@ -322,13 +343,8 @@ fn the_point_and_mouse_action_pages_reach_the_users_panels() {
 #[test]
 fn close_ends_scanning_on_every_mouse_page_and_releases_a_drag() {
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.handle(Action::OpenMouse);
     workflow.set_pointer(Some((321.4, 246.6)));
     // Close menu on More clicks ends scanning, as on every menu.
@@ -375,11 +391,10 @@ fn an_open_panel_follows_its_edit_and_leaves_when_deleted() {
         .iter()
         .position(|tile| tile.selected);
     s.technique.set_panels(vec![edited]);
-    s.technique
-        .set_panel_extras(std::collections::BTreeMap::from([(
-            ExtraTarget::Keyboard,
-            crate::panel_extras::PanelExtras::rows(vec![vec![extra("Hi", PanelAction::Back, 1)]]),
-        )]));
+    s.technique.set_panel_extras(extra_rows(
+        ExtraTarget::Keyboard,
+        vec![vec![extra("Hi", PanelAction::Back, 1)]],
+    ));
     assert_eq!(
         s.technique
             .frame()
@@ -429,25 +444,20 @@ fn an_open_menu_and_list_follow_their_edits() {
 
 #[test]
 fn an_open_mouse_panel_follows_its_extra_tiles() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.open_mouse(true);
     assert!(workflow.mouse_open());
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+    workflow.set_panel_extras(extra_rows(
         ExtraTarget::Mouse,
-        crate::panel_extras::PanelExtras::rows(vec![vec![extra(
+        vec![vec![extra(
             "Hello",
             PanelAction::Text {
                 text: "Hello".into(),
             },
             1,
-        )]]),
-    )]));
+        )]],
+    ));
     assert!(workflow.mouse_open());
     let frame = workflow.frame();
     assert!(tile_rect(&frame, "Hello").y < tile_rect(&frame, "Home").y);
@@ -828,12 +838,7 @@ fn home_opens_from_the_point_action_menu_and_the_mouse_panel() {
 #[test]
 fn radar_moves_at_the_radar_speed_or_else_the_line_speed() {
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     // Very slow is 45 logical pixels a second; very fast is 270.
     for (radar_speed, reach) in [(None, 45), (Some(4), 270), (Some(0), 45)] {
         let config = Config {
@@ -841,7 +846,7 @@ fn radar_moves_at_the_radar_speed_or_else_the_line_speed() {
             radar_speed,
             ..last_mode()
         };
-        let mut workflow = Workflow::new(config.point(), screen, 1.0).unwrap();
+        let mut workflow = workflow_on(&config, screen);
         workflow.handle(Action::OpenMouse);
         workflow.set_pointer(Some((640.0, 360.0)));
         workflow.mouse_key(Key::Radar);
@@ -863,13 +868,8 @@ fn radar_moves_at_the_radar_speed_or_else_the_line_speed() {
 #[test]
 fn radar_sweeps_from_the_chosen_area_and_returns_to_the_mouse_panel() {
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.handle(Action::OpenMouse);
     // Without a pointer the display it is on may not be known.
     assert_eq!(workflow.mouse_key(Key::Radar), None);
@@ -1008,19 +1008,14 @@ fn radar_sweeps_from_the_chosen_area_and_returns_to_the_mouse_panel() {
 #[test]
 fn radar_divides_a_scaled_display_left_of_the_main_one() {
     use crate::scan_mouse::Key;
-    let main = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let main = SCREEN;
     let left = Rect {
         x: -2561.0,
         y: -301.0,
         width: 2561.0,
         height: 1441.0,
     };
-    let mut workflow = Workflow::new(last_mode().point(), main, 1.0).unwrap();
+    let mut workflow = workflow_on(&last_mode(), main);
     workflow.handle(Action::OpenMouse);
     workflow.set_mouse_area(left, left, 1.5, 2);
     workflow.set_pointer(Some((-100.0, 1000.0)));
@@ -1063,16 +1058,8 @@ fn radar_divides_a_scaled_display_left_of_the_main_one() {
 #[test]
 fn stepping_back_from_a_paused_direction_resumes_picking_an_area() {
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut s = Session::new(
-        Workflow::new(last_mode().point(), screen, 1.0).unwrap(),
-        false,
-    );
+    let screen = SCREEN;
+    let mut s = Session::new(workflow_on(&last_mode(), screen), false);
     s.action(Action::Select);
     s.technique.handle(Action::OpenMouse);
     s.technique.set_pointer(Some((640.0, 360.0)));
@@ -1105,16 +1092,8 @@ fn stepping_back_from_a_paused_direction_resumes_picking_an_area() {
 #[test]
 fn radar_returns_to_the_panel_after_unattended_passes() {
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut s = Session::new(
-        Workflow::new(last_mode().point(), screen, 1.0).unwrap(),
-        false,
-    );
+    let screen = SCREEN;
+    let mut s = Session::new(workflow_on(&last_mode(), screen), false);
     s.action(Action::Select);
     s.technique.handle(Action::OpenMouse);
     s.technique.set_pointer(Some((640.0, 360.0)));
@@ -1143,16 +1122,8 @@ fn radar_returns_to_the_panel_after_unattended_passes() {
 #[test]
 fn radar_left_alone_inside_a_row_returns_straight_to_the_panel() {
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut s = Session::new(
-        Workflow::new(last_mode().point(), screen, 1.0).unwrap(),
-        false,
-    );
+    let screen = SCREEN;
+    let mut s = Session::new(workflow_on(&last_mode(), screen), false);
     s.action(Action::Select);
     s.technique.handle(Action::OpenMouse);
     s.technique.set_pointer(Some((640.0, 360.0)));
@@ -1236,13 +1207,8 @@ fn power_actions_confirm_on_their_own_page_then_return_to_home_or_mouse() {
 #[test]
 fn more_clicks_use_the_current_pointer_and_return_to_mouse() {
     use crate::scan_menu::Command;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.handle(Action::OpenMouse);
     workflow.set_pointer(Some((321.4, 246.6)));
     open_more_clicks(&mut workflow);
@@ -1283,13 +1249,8 @@ fn open_more_clicks(workflow: &mut Workflow) {
 #[test]
 fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.handle(Action::OpenMouse);
     workflow.set_pointer(Some((100.0, 200.0)));
     assert_eq!(workflow.mouse_key(Key::Drag), Some(Request::MouseDrag));
@@ -1336,16 +1297,8 @@ fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
 #[test]
 fn more_clicks_stop_and_unavailable_pointer_never_reuse_an_old_target() {
     use crate::scan_menu::Command;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut session = Session::new(
-        Workflow::new(last_mode().point(), screen, 1.0).unwrap(),
-        true,
-    );
+    let screen = SCREEN;
+    let mut session = Session::new(workflow_on(&last_mode(), screen), true);
     session.action(Action::OpenMouse);
     session.technique.set_pointer(Some((40.0, 50.0)));
     open_more_clicks(&mut session.technique);
@@ -1372,17 +1325,12 @@ fn more_clicks_stop_and_unavailable_pointer_never_reuse_an_old_target() {
 
 #[test]
 fn select_resumes_saved_mode_and_switching_updates_it() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     let config = Config {
         control_mode: crate::point_scan::ControlMode::Mouse,
         ..last_mode()
     };
-    let mut session = Session::new(Workflow::new(config.point(), screen, 1.0).unwrap(), true);
+    let mut session = Session::new(workflow_on(&config, screen), true);
     assert_eq!(session.action(Action::Select), None);
     assert_eq!(
         session.technique.phase(),
@@ -1423,13 +1371,8 @@ fn stopped_mouse_motion_waits_at_the_arrow_where_the_user_chose_to() {
     let mut config = last_mode();
     config.scan_preferences.mouse.next_scan = Some(NextScan::Wait);
     config.scan_preferences.mouse.start_from = Some(StartFrom::Selection);
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut session = Session::new(Workflow::new(config.point(), screen, 1.0).unwrap(), true);
+    let screen = SCREEN;
+    let mut session = Session::new(workflow_on(&config, screen), true);
     // The message beside the panel: only a failure, never a wait.
     let message =
         |session: &Session<Workflow>| session.technique.frame().label.map(|label| label.text);
@@ -1489,12 +1432,7 @@ fn stopped_mouse_motion_waits_at_the_arrow_where_the_user_chose_to() {
 #[test]
 fn panels_wait_on_opening_where_the_user_chose_to() {
     use crate::scan_preferences::NextScan;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     for next_scan in [NextScan::Standard, NextScan::Automatic, NextScan::Wait] {
         for automatic in [false, true] {
             let waits = automatic && next_scan == NextScan::Wait;
@@ -1505,7 +1443,7 @@ fn panels_wait_on_opening_where_the_user_chose_to() {
             };
             config.scan_preferences.mouse.next_scan = Some(next_scan);
             config.scan_preferences.keyboard.next_scan = Some(next_scan);
-            let mut s = Session::new(Workflow::new(config.point(), screen, 1.0).unwrap(), true);
+            let mut s = Session::new(workflow_on(&config, screen), true);
             // The Select that starts scanning is not waited after.
             s.action(Action::Select);
             assert_eq!(s.technique.phase(), Phase::Workflow(WorkflowPhase::Mouse));
@@ -1601,7 +1539,7 @@ fn a_refused_switch_click_shows_on_the_mouse_panel_and_keeps_the_drag_and_its_cu
         width: 1000.0,
         height: 800.0,
     };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.handle(Action::OpenMouse);
     workflow.mouse.dragging = true;
     workflow.switch_click_refused();
@@ -1626,7 +1564,7 @@ fn turning_auto_select_off_mid_countdown_opens_the_action_menu() {
         width: 1000.0,
         height: 800.0,
     };
-    let mut s = Session::new(Workflow::new(config.point(), screen, 1.0).unwrap(), true);
+    let mut s = Session::new(workflow_on(&config, screen), true);
     for _ in 0..3 {
         s.action(Action::Select);
     }
@@ -1666,13 +1604,8 @@ fn the_next_point_scan_starts_by_itself_where_the_user_chose_to() {
             config.scan_preferences.point.next_scan = Some(next_scan);
             // The menu's own choice does not decide this.
             config.scan_preferences.menu.next_scan = Some(NextScan::Automatic);
-            let screen = Rect {
-                x: -1000.0,
-                y: 20.0,
-                width: 1000.0,
-                height: 800.0,
-            };
-            let mut s = Session::new(Workflow::new(config.point(), screen, 1.0).unwrap(), true);
+            let screen = LEFT_SCREEN;
+            let mut s = Session::new(workflow_on(&config, screen), true);
             for _ in 0..3 {
                 assert_eq!(s.action(Action::Select), None);
             }
@@ -1738,13 +1671,8 @@ fn a_drag_or_a_closing_command_is_followed_by_the_next_point_scan() {
             ..last_mode()
         };
         config.scan_preferences.point.next_scan = Some(next_scan);
-        let screen = Rect {
-            x: -1000.0,
-            y: 20.0,
-            width: 1000.0,
-            height: 800.0,
-        };
-        let new = || Session::new(Workflow::new(config.point(), screen, 1.0).unwrap(), false);
+        let screen = LEFT_SCREEN;
+        let new = || Session::new(workflow_on(&config, screen), false);
         let mut s = new();
         open(&mut s);
         choose(&mut s, 1, 1);
@@ -1801,13 +1729,8 @@ fn scrolling_continues_in_the_menu_as_the_user_chose() {
         };
         config.scan_preferences.menu.next_scan = Some(next_scan);
         config.scan_preferences.menu.start_from = Some(start_from);
-        let screen = Rect {
-            x: -1000.0,
-            y: 20.0,
-            width: 1000.0,
-            height: 800.0,
-        };
-        let mut s = Session::new(Workflow::new(config.point(), screen, 1.0).unwrap(), true);
+        let screen = LEFT_SCREEN;
+        let mut s = Session::new(workflow_on(&config, screen), true);
         open(&mut s);
         choose(&mut s, 1, 0);
         assert!(matches!(choose(&mut s, 0, 1), Some(Request::Scroll { .. })));
@@ -1833,16 +1756,8 @@ fn scrolling_continues_in_the_menu_as_the_user_chose() {
 }
 #[test]
 fn mouse_motion_repeats_while_stop_switch_is_held_and_returns_to_first_row_on_release() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut session = Session::new(
-        Workflow::new(last_mode().point(), screen, 1.0).unwrap(),
-        true,
-    );
+    let screen = SCREEN;
+    let mut session = Session::new(workflow_on(&last_mode(), screen), true);
     assert_eq!(session.action(Action::OpenMouse), Some(Request::OpenMouse));
     assert_eq!(
         session.technique.phase(),
@@ -1892,13 +1807,8 @@ fn mouse_motion_repeats_while_stop_switch_is_held_and_returns_to_first_row_on_re
 
 #[test]
 fn mouse_without_repeat_moves_once_and_keeps_scanning() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.open_mouse(true);
     workflow.set_mouse_settings(50, 1000, 250, 250, false);
     assert_eq!(
@@ -1910,14 +1820,7 @@ fn mouse_without_repeat_moves_once_and_keeps_scanning() {
         workflow.mouse_feedback(),
         Some(crate::input::PointerFeedback::Move)
     );
-    workflow.update(
-        1000,
-        UpdateContext {
-            movement_enabled: true,
-            paused: false,
-            switch_held: false,
-        },
-    );
+    workflow.update(1000, MOVING);
     assert!(workflow.take_selection().is_none());
     assert!(!workflow.stop_mouse_repeat());
 }
@@ -1926,13 +1829,8 @@ fn mouse_without_repeat_moves_once_and_keeps_scanning() {
 fn blocks_without_repeat_jump_one_block_per_press_at_each_size() {
     use crate::mouse_repeat::{BlockSize, MouseMovement};
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.open_mouse(true);
     // Speed has no say in a block.
     workflow.set_mouse_settings(50, 1000, 250, 250, false);
@@ -1956,14 +1854,7 @@ fn blocks_without_repeat_jump_one_block_per_press_at_each_size() {
         assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
         assert!(!workflow.mouse_repeating());
     }
-    workflow.update(
-        5000,
-        UpdateContext {
-            movement_enabled: true,
-            paused: false,
-            switch_held: false,
-        },
-    );
+    workflow.update(5000, MOVING);
     assert!(workflow.take_selection().is_none());
 
     // A tall display measures a block on its width, and smooth is as before.
@@ -2000,11 +1891,7 @@ fn blocks_with_repeat_hop_at_the_scan_rate_until_a_switch_stops_them() {
         BlockSize::Large,
     );
     let interval = workflow.point.config.mouse_scan.interval_ms;
-    let context = UpdateContext {
-        movement_enabled: true,
-        paused: false,
-        switch_held: false,
-    };
+    let context = MOVING;
     // The first block moves at once.
     assert_eq!(
         workflow.mouse_key(Key::Move(0, 1)),
@@ -2056,11 +1943,7 @@ fn blocks_with_a_chosen_speed_hop_at_that_interval() {
         workflow.point.screen.height,
         BlockSize::Medium,
     );
-    let context = UpdateContext {
-        movement_enabled: true,
-        paused: false,
-        switch_held: false,
-    };
+    let context = MOVING;
     assert_eq!(
         workflow.mouse_key(Key::Move(-1, 0)),
         Some(Request::MouseMove { dx: -block, dy: 0 })
@@ -2123,11 +2006,7 @@ fn a_hop_left_by_another_page_never_resumes_and_draws_no_acceleration() {
     use crate::input::PointerFeedback;
     use crate::mouse_repeat::{BlockSize, MouseMovement};
     use crate::scan_mouse::Key;
-    let context = UpdateContext {
-        movement_enabled: true,
-        paused: false,
-        switch_held: false,
-    };
+    let context = MOVING;
     let mut workflow = session(false).technique;
     workflow.open_mouse(true);
     workflow.set_mouse_settings(100, 1000, 250, 250, true);
@@ -2200,12 +2079,7 @@ fn the_blocks_tile_label_follows_the_setting() {
 
 #[test]
 fn mouse_one_step_uses_the_shared_direction_distance_at_saved_speeds() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     for (speed, distance) in [(5, 1), (100, 12), (225, 27), (1350, 162)] {
         for (x, y) in [
             (-1, -1),
@@ -2217,7 +2091,7 @@ fn mouse_one_step_uses_the_shared_direction_distance_at_saved_speeds() {
             (0, 1),
             (1, 1),
         ] {
-            let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+            let mut workflow = workflow_on(&last_mode(), screen);
             workflow.open_mouse(true);
             workflow.set_mouse_settings(speed, 1000, 250, 250, false);
             assert_eq!(
@@ -2250,30 +2124,15 @@ fn scanned_scroll_repeats_while_held_and_stops_on_release() {
             workflow.mouse_feedback(),
             Some(crate::input::PointerFeedback::RepeatScroll { dx: 0, dy })
         );
-        workflow.update(
-            119,
-            UpdateContext {
-                movement_enabled: true,
-                paused: false,
-                switch_held: false,
-            },
-        );
+        workflow.update(119, MOVING);
         assert_eq!(workflow.take_selection(), None);
-        workflow.update(
-            1,
-            UpdateContext {
-                movement_enabled: true,
-                paused: false,
-                switch_held: false,
-            },
-        );
+        workflow.update(1, MOVING);
         assert_eq!(workflow.take_selection(), Some(Request::MouseScroll { dy }));
         workflow.update(
             370,
             UpdateContext {
-                movement_enabled: true,
-                paused: false,
                 switch_held: true,
+                ..MOVING
             },
         );
         assert_eq!(workflow.take_selection(), Some(Request::MouseScroll { dy }));
@@ -2281,14 +2140,7 @@ fn scanned_scroll_repeats_while_held_and_stops_on_release() {
         assert!(workflow.stop_mouse_repeat());
         assert!(!workflow.stop_mouse_repeat());
         assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
-        workflow.update(
-            120,
-            UpdateContext {
-                movement_enabled: true,
-                paused: false,
-                switch_held: false,
-            },
-        );
+        workflow.update(120, MOVING);
         assert_eq!(workflow.take_selection(), None);
     }
 }
@@ -2371,13 +2223,8 @@ fn changing_mouse_settings_or_display_ends_a_held_move_repeat() {
 #[test]
 fn panel_position_is_shared_and_survives_rebuilding_panels() {
     use crate::{scan_mouse::Key, scan_panel::Dock};
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.open_mouse(true);
     let dock = Dock { column: 2, row: 1 };
     assert_eq!(workflow.mouse_key(Key::Dock), None);
@@ -2403,20 +2250,13 @@ fn panel_position_is_shared_and_survives_rebuilding_panels() {
 #[test]
 fn a_saved_panel_position_is_restored_and_only_chosen_positions_are_saved() {
     use crate::{scan_mouse::Key, scan_panel::Dock};
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     let config = Config {
         panel_avoids_pointer: true,
         ..last_mode()
     };
     let saved = Dock { column: 1, row: 0 };
-    let mut workflow = Workflow::new(config.point(), screen, 1.0)
-        .unwrap()
-        .with_dock(saved);
+    let mut workflow = workflow_on(&config, screen).with_dock(saved);
     assert_eq!(workflow.unsaved_dock(), None, "a loaded dock is saved");
     workflow.open_mouse(true);
     assert_eq!(
@@ -2441,9 +2281,7 @@ fn a_saved_panel_position_is_restored_and_only_chosen_positions_are_saved() {
     assert_eq!(workflow.unsaved_dock(), None, "saved once");
 
     // The next scan keeps the chosen dock.
-    let mut next = Workflow::new(config.point(), screen, 1.0)
-        .unwrap()
-        .with_dock(Dock::default());
+    let mut next = workflow_on(&config, screen).with_dock(Dock::default());
     next.resume_from(&workflow);
     next.open_mouse(true);
     assert_eq!(next.mouse.dock, chosen);
@@ -2485,7 +2323,7 @@ fn back_scans_the_parent_from_the_top_with_the_current_preferences() {
             .collect::<Vec<_>>()
     };
     let mut config = last_mode();
-    let mut w = Workflow::new(config.point(), screen, 1.0).unwrap();
+    let mut w = workflow_on(&config, screen);
     w.source = (120, 80);
     w.stage = Stage::Menu;
     w.selected(Item::Group(Kind::Mouse));
@@ -2501,7 +2339,7 @@ fn back_scans_the_parent_from_the_top_with_the_current_preferences() {
     assert_eq!(w.menu.kind, Kind::Mouse);
 
     // The same menu opened afresh with the same preferences looks identical.
-    let mut fresh = Workflow::new(config.point(), screen, 1.0).unwrap();
+    let mut fresh = workflow_on(&config, screen);
     fresh.source = (120, 80);
     fresh.stage = Stage::Menu;
     fresh.selected(Item::Group(Kind::Mouse));
@@ -2509,7 +2347,7 @@ fn back_scans_the_parent_from_the_top_with_the_current_preferences() {
     assert_eq!(selected_texts(&back), selected_texts(&opened));
     assert_eq!(back.tiles[0].rect, opened.tiles[0].rect);
     // The larger size took effect: the menu grew past its default width.
-    let mut standard = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let mut standard = workflow_on(&last_mode(), screen);
     standard.stage = Stage::Menu;
     standard.selected(Item::Group(Kind::Mouse));
     assert!(back.tiles[0].rect.width > standard.frame().tiles[0].rect.width);
@@ -2524,7 +2362,7 @@ fn size_changes_update_open_panels_without_resetting_the_scan() {
         height: 1080.0,
     };
     let mut config = last_mode();
-    let mut workflow = Workflow::new(config.point(), screen, 1.0).unwrap();
+    let mut workflow = workflow_on(&config, screen);
     workflow.open_mouse(true);
     workflow.handle(Action::Next);
     let selected = workflow
@@ -2553,17 +2391,12 @@ fn size_changes_update_open_panels_without_resetting_the_scan() {
 #[test]
 fn open_panels_move_out_of_the_pointers_way_only_when_enabled() {
     use crate::scan_panel::Dock;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     let background = |workflow: &Workflow| workflow.frame().tiles[0].rect;
     let bottom = Dock::default().rect(screen, (568.0, 372.0));
     let top = Dock { column: 1, row: 0 }.rect(screen, (568.0, 372.0));
     let over_bottom = Some((640.0, 700.0));
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.open_mouse(true);
     workflow.set_pointer(over_bottom);
     assert_eq!(background(&workflow), bottom, "off by default");
@@ -2633,7 +2466,7 @@ fn menus_share_the_panel_dock_avoid_the_pointer_and_mark_their_points() {
         panel_avoids_pointer: true,
         ..last_mode()
     };
-    let mut workflow = Workflow::new(config.point(), screen, 1.0).unwrap();
+    let mut workflow = workflow_on(&config, screen);
     workflow.set_keyboard_area(work);
     let top = Dock { column: 1, row: 0 };
     workflow.set_dock(top);
@@ -2769,13 +2602,8 @@ fn tile_rect(frame: &Frame, text: &str) -> Rect {
 #[test]
 fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
     use crate::scan_mouse::Key;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.set_panels(vec![crate::custom_panels::sample("greetings", "Greetings")]);
     let hello = extra(
         "Hello",
@@ -2785,10 +2613,7 @@ fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
         1,
     );
     let mine = extra("Mine", PanelAction::MyPanels, 2);
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
-        ExtraTarget::Mouse,
-        crate::panel_extras::PanelExtras::rows(vec![vec![hello, mine]]),
-    )]));
+    workflow.set_panel_extras(extra_rows(ExtraTarget::Mouse, vec![vec![hello, mine]]));
     workflow.open_mouse(true);
     // The row sits above the panel's bottom row; a span of two is twice as wide.
     let frame = workflow.frame();
@@ -2831,10 +2656,10 @@ fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
     assert!(!workflow.mouse.dragging);
     // Close stops scanning and keeps Mouse mode, as the panel's own key does,
     // letting go of a held drag.
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+    workflow.set_panel_extras(extra_rows(
         ExtraTarget::Mouse,
-        crate::panel_extras::PanelExtras::rows(vec![vec![extra("Done", PanelAction::Close, 1)]]),
-    )]));
+        vec![vec![extra("Done", PanelAction::Close, 1)]],
+    ));
     workflow.open_mouse(true);
     assert_eq!(workflow.mouse_key(Key::Drag), Some(Request::MouseDrag));
     assert_eq!(
@@ -2848,10 +2673,10 @@ fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
         crate::point_scan::ControlMode::Mouse
     );
     // An added Back tile leaves the same way.
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+    workflow.set_panel_extras(extra_rows(
         ExtraTarget::Mouse,
-        crate::panel_extras::PanelExtras::rows(vec![vec![extra("Done", PanelAction::Back, 1)]]),
-    )]));
+        vec![vec![extra("Done", PanelAction::Back, 1)]],
+    ));
     workflow.open_mouse(true);
     assert_eq!(
         workflow.choose_mouse_key(Key::Extra(0, 0)),
@@ -2867,14 +2692,14 @@ fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
         .iter()
         .all(|tile| tile.text != "Done"));
     // A row of wide tiles shares the panel's width; the keys decide it.
-    let plain = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
-    let mut wide = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
-    wide.set_panel_extras(std::collections::BTreeMap::from([(
+    let plain = workflow_on(&last_mode(), screen);
+    let mut wide = workflow_on(&last_mode(), screen);
+    wide.set_panel_extras(extra_rows(
         ExtraTarget::Mouse,
-        crate::panel_extras::PanelExtras::rows(vec![(0..8)
+        vec![(0..8)
             .map(|n| extra(&format!("Tile {n}"), PanelAction::Close, 4))
-            .collect()]),
-    )]));
+            .collect()],
+    ));
     let (mut plain, mut wide) = (plain, wide);
     plain.open_mouse(true);
     wide.open_mouse(true);
@@ -2889,13 +2714,8 @@ fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
 
 #[test]
 fn switch_panel_actions_start_resume_and_handle_deleted_panels() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.set_panels(vec![crate::custom_panels::sample("greetings", "Greetings")]);
     let mut session = Session::new(workflow, true);
     assert_eq!(
@@ -2941,20 +2761,12 @@ fn line_or_grid_chosen_from_home_keeps_home_open() {
 
 #[test]
 fn switches_and_tiles_saved_for_more_actions_open_home() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     // A switch assigned to More actions before it was retired.
     let action: Action = serde_json::from_str(r#"{"openMenu":"more"}"#).unwrap();
     assert_eq!(action, Action::OpenMenu(Kind::More));
     assert!(action.valid_assignment());
-    let mut session = Session::new(
-        Workflow::new(last_mode().point(), screen, 1.0).unwrap(),
-        true,
-    );
+    let mut session = Session::new(workflow_on(&last_mode(), screen), true);
     assert_eq!(session.action(action), None);
     assert!(session.active());
     assert_eq!(session.technique.menu.kind, Kind::Home);
@@ -2982,13 +2794,8 @@ fn switches_and_tiles_saved_for_more_actions_open_home() {
 
 #[test]
 fn a_trial_opens_the_page_over_home_so_back_returns_there() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.set_panels(vec![crate::custom_panels::sample("greetings", "Greetings")]);
     // One of the user's panels, with Back leading Home.
     assert_eq!(
@@ -3043,13 +2850,7 @@ fn a_trial_opens_the_page_over_home_so_back_returns_there() {
 
 #[test]
 fn extra_columns_run_down_the_right_of_both_panels() {
-    use crate::panel_extras::PanelExtras;
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     let hello = extra(
         "Hello",
         PanelAction::Text {
@@ -3061,14 +2862,14 @@ fn extra_columns_run_down_the_right_of_both_panels() {
         .map(|n| extra(&format!("C{n}"), PanelAction::Close, 1))
         .collect();
     // Mouse: a column of six beside five rows adds a sixth row below.
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+    let mut workflow = workflow_on(&last_mode(), screen);
+    workflow.set_panel_extras(extras_on(
         ExtraTarget::Mouse,
         PanelExtras {
             rows: Vec::new(),
             columns: vec![vec![hello.clone()], column.clone()],
         },
-    )]));
+    ));
     workflow.open_mouse(true);
     let frame = workflow.frame();
     let (drag, first, c0, c5, actions) = (
@@ -3096,14 +2897,14 @@ fn extra_columns_run_down_the_right_of_both_panels() {
     );
     // Keyboard: the column lines up down rows of different widths, and
     // a tile beside the suggestions can be chosen.
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+    let mut workflow = workflow_on(&last_mode(), screen);
+    workflow.set_panel_extras(extras_on(
         ExtraTarget::Keyboard,
         PanelExtras {
             rows: Vec::new(),
             columns: vec![column.clone()],
         },
-    )]));
+    ));
     workflow.open_home();
     workflow.selected(Item::Keyboard);
     workflow.execution_succeeded();
@@ -3127,18 +2928,10 @@ fn extra_columns_run_down_the_right_of_both_panels() {
 
 /// A workflow with these tiles added to the mouse panel or the keyboard.
 fn with_added_tiles(target: ExtraTarget, tiles: Vec<crate::custom_panels::Cell>) -> Workflow {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.set_panels(vec![crate::custom_panels::sample("greetings", "Greetings")]);
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
-        target,
-        crate::panel_extras::PanelExtras::rows(vec![tiles]),
-    )]));
+    workflow.set_panel_extras(extra_rows(target, vec![tiles]));
     workflow
 }
 fn open_keyboard_from_home(workflow: &mut Workflow) {
@@ -3484,16 +3277,11 @@ fn back_and_close_tiles_leave_the_panel_they_are_on() {
 #[test]
 fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
     use crate::scan_keyboard::{Key, Page};
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
+    workflow.set_panel_extras(extra_rows(
         ExtraTarget::Keyboard,
-        crate::panel_extras::PanelExtras::rows(vec![vec![
+        vec![vec![
             extra(
                 "Hello",
                 PanelAction::Text {
@@ -3502,8 +3290,8 @@ fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
                 1,
             ),
             extra("Done", PanelAction::Close, 1),
-        ]]),
-    )]));
+        ]],
+    ));
     workflow.open_home();
     assert_eq!(
         workflow.selected(Item::Keyboard),
@@ -3533,9 +3321,9 @@ fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
     assert!(!workflow.keyboard.suspended());
     // A tile that cannot act leaves the keyboard scanning.
     workflow.set_panels(vec![]);
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+    workflow.set_panel_extras(extra_rows(
         ExtraTarget::Keyboard,
-        crate::panel_extras::PanelExtras::rows(vec![vec![
+        vec![vec![
             extra(
                 "Gone",
                 PanelAction::OpenCustomPanel {
@@ -3544,16 +3332,16 @@ fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
                 1,
             ),
             extra("Done", PanelAction::Close, 1),
-        ]]),
-    )]));
+        ]],
+    ));
     workflow.open_home();
     workflow.selected(Item::Keyboard);
     workflow.execution_succeeded();
     assert_eq!(workflow.choose_key(Key::Extra(0, 0)), None);
     // So does a tile that opens the keyboard from the keyboard.
-    workflow.set_panel_extras(std::collections::BTreeMap::from([(
+    workflow.set_panel_extras(extra_rows(
         ExtraTarget::Keyboard,
-        crate::panel_extras::PanelExtras::rows(vec![vec![
+        vec![vec![
             extra(
                 "Keys",
                 PanelAction::OpenPanel {
@@ -3562,8 +3350,8 @@ fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
                 1,
             ),
             extra("Done", PanelAction::Close, 1),
-        ]]),
-    )]));
+        ]],
+    ));
     workflow.open_home();
     workflow.selected(Item::Keyboard);
     workflow.execution_succeeded();
@@ -3575,17 +3363,17 @@ fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
     assert!(!workflow.keyboard_open());
     assert!(workflow.home_open());
     // A row of wide tiles shares the keyboard's width; the keys decide it.
-    let mut plain = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let mut plain = workflow_on(&last_mode(), screen);
     plain.open_home();
     plain.selected(Item::Keyboard);
     plain.execution_succeeded();
-    let mut wide = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
-    wide.set_panel_extras(std::collections::BTreeMap::from([(
+    let mut wide = workflow_on(&last_mode(), screen);
+    wide.set_panel_extras(extra_rows(
         ExtraTarget::Keyboard,
-        crate::panel_extras::PanelExtras::rows(vec![(0..8)
+        vec![(0..8)
             .map(|n| extra(&format!("Tile {n}"), PanelAction::Close, 4))
-            .collect()]),
-    )]));
+            .collect()],
+    ));
     wide.open_home();
     wide.selected(Item::Keyboard);
     wide.execution_succeeded();
@@ -3599,13 +3387,8 @@ fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
 
 #[test]
 fn mouse_keyboard_return_and_drag_state() {
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut workflow = Workflow::new(last_mode().point(), screen, 1.0).unwrap();
+    let screen = SCREEN;
+    let mut workflow = workflow_on(&last_mode(), screen);
     workflow.open_mouse(true);
     assert_eq!(
         workflow.mouse_key(crate::scan_mouse::Key::Drag),
@@ -3664,22 +3447,14 @@ fn mouse_input_failure_clears_repeat_and_ring_until_resumed() {
 }
 fn session(automatic: bool) -> Session<Workflow> {
     Session::new(
-        Workflow::new(
-            Config {
+        workflow_on(
+            &Config {
                 automatic,
                 block_interval_ms: 250,
                 ..last_mode()
-            }
-            .point(),
-            Rect {
-                x: -1000.0,
-                y: 20.0,
-                width: 1000.0,
-                height: 800.0,
             },
-            1.0,
-        )
-        .unwrap(),
+            LEFT_SCREEN,
+        ),
         automatic,
     )
 }
@@ -3718,12 +3493,7 @@ fn direct_keyboard_opens_from_every_workflow_and_cancels_pending_actions() {
 #[test]
 fn chosen_keyboard_layout_opens_from_point_and_mouse_and_survives_save_failure() {
     use crate::point_scan::{ControlMode, KeyboardLayout};
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
+    let screen = SCREEN;
     for mode in [ControlMode::Point, ControlMode::Mouse] {
         for layout in [KeyboardLayout::CommonLetters, KeyboardLayout::SimpleQwerty] {
             let config = Config {
@@ -3731,7 +3501,7 @@ fn chosen_keyboard_layout_opens_from_point_and_mouse_and_survives_save_failure()
                 keyboard_layout: layout,
                 ..last_mode()
             };
-            let mut workflow = Workflow::new(config.point(), screen, 1.0).unwrap();
+            let mut workflow = workflow_on(&config, screen);
             if mode == ControlMode::Mouse {
                 workflow.handle(Action::OpenMouse);
             }
@@ -3955,13 +3725,8 @@ fn keyboard_session(edge: crate::point_scan::MouseRepeatStopEdge) -> Session<Wor
         mouse_repeat_stop_edge: edge,
         ..last_mode()
     };
-    let screen = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1280.0,
-        height: 720.0,
-    };
-    let mut s = Session::new(Workflow::new(config.point(), screen, 1.0).unwrap(), false);
+    let screen = SCREEN;
+    let mut s = Session::new(workflow_on(&config, screen), false);
     assert_eq!(s.action(Action::OpenKeyboard), Some(Request::OpenKeyboard));
     s.technique.execution_succeeded();
     assert_eq!(
@@ -4323,17 +4088,15 @@ fn auto_session(
         auto_select_enabled: true,
         ..last_mode()
     };
-    let workflow = Workflow::new(
-        config.point(),
+    let workflow = workflow_on(
+        &config,
         Rect {
             x: -1000.0,
             y: -100.0,
             width: 800.0,
             height: 600.0,
         },
-        1.0,
-    )
-    .unwrap();
+    );
     let mut session = crate::scanning::Session::new(workflow, automatic);
     let presses = if mode == crate::point_scan::Mode::Grid {
         5
@@ -4462,17 +4225,7 @@ fn countdown_artwork_has_transparent_center_and_growing_colour() {
 
 #[test]
 fn nested_back_restores_parent_and_pause_resumes_without_selection() {
-    let mut w = Workflow::new(
-        last_mode().point(),
-        Rect {
-            x: 0.,
-            y: 0.,
-            width: 1280.,
-            height: 720.,
-        },
-        1.,
-    )
-    .unwrap();
+    let mut w = workflow_on(&last_mode(), SCREEN);
     w.source = (120, 80);
     w.stage = Stage::Menu;
     w.selected(Item::Group(Kind::Mouse));
@@ -4574,17 +4327,7 @@ fn menu_errors_stay_clear_of_the_panel_inside_the_work_area() {
     }
     assert!(moved > 0, "some panels moved away from the pointer");
     // An empty message still says what happened.
-    let mut w = Workflow::new(
-        last_mode().point(),
-        Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 1280.0,
-            height: 720.0,
-        },
-        1.0,
-    )
-    .unwrap();
+    let mut w = workflow_on(&last_mode(), SCREEN);
     w.stage = Stage::Menu;
     w.execution_failed(String::new());
     assert_eq!(
@@ -4594,17 +4337,7 @@ fn menu_errors_stay_clear_of_the_panel_inside_the_work_area() {
 }
 #[test]
 fn command_failure_preserves_point_and_requires_acknowledgement() {
-    let mut w = Workflow::new(
-        last_mode().point(),
-        Rect {
-            x: 0.,
-            y: 0.,
-            width: 1280.,
-            height: 720.,
-        },
-        1.,
-    )
-    .unwrap();
+    let mut w = workflow_on(&last_mode(), SCREEN);
     w.source = (120, 80);
     w.stage = Stage::Menu;
     assert!(matches!(
