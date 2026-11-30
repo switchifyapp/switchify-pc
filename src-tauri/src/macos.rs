@@ -43,7 +43,6 @@ const RX_UUID: &str = "7a78f7e9-1d6d-4d92-9ef0-1f89d3db21f4";
 const TX_UUID: &str = "7a78f7ea-1d6d-4d92-9ef0-1f89d3db21f4";
 const STATUS_UUID: &str = "7a78f7eb-1d6d-4d92-9ef0-1f89d3db21f4";
 const FALLBACK_DISPLAY_NAME: &str = "Switchify PC";
-const MAX_QUEUED_NOTIFICATIONS: usize = 512;
 const ACCESSIBILITY_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
@@ -406,7 +405,7 @@ pub fn disconnect_all(app: &AppHandle, shared: &SharedModel) -> Result<(), Strin
         let release = runtime.end_control_session();
         runtime.subscribers.clear();
         runtime.pairing_centrals.clear();
-        runtime.outbound.clear();
+        runtime.outbound.invalidate();
         {
             let mut model = shared
                 .lock()
@@ -913,6 +912,7 @@ impl MacRuntime {
                     maximum_update_value_length: maximum_notification_bytes,
                 },
             );
+            self.subscribers_changed();
             self.set_bluetooth(BluetoothState::Connected);
             set_activity(
                 &self.shared,
@@ -935,6 +935,7 @@ impl MacRuntime {
         if characteristic.uuid().eq_ignore_ascii_case(TX_UUID) {
             let central_id = central.identifier();
             self.subscribers.remove(&central_id);
+            self.subscribers_changed();
             let request_ids = self.pairing_centrals.take_for_central(&central_id);
             let cancelled = if request_ids.is_empty() {
                 0
@@ -952,7 +953,7 @@ impl MacRuntime {
             };
             if self.subscribers.is_empty() {
                 let _ = self.end_control_session();
-                self.outbound.clear();
+                self.outbound.invalidate();
                 self.set_bluetooth(BluetoothState::Advertising);
             }
             if cancelled > 0 {
@@ -1662,13 +1663,25 @@ impl MacRuntime {
                 .min()
                 .ok_or_else(|| "No mobile device is subscribed for notifications.".to_string())?,
         };
-        self.outbound.push_notification_message(
-            message,
-            MAX_QUEUED_NOTIFICATIONS,
-            maximum_notification_bytes,
-            target,
-        )?;
+        self.outbound
+            .push_notification_message(message, maximum_notification_bytes, target)?;
         self.flush_outbound()
+    }
+
+    /// Starts a new outbound delivery for the current subscriber set, so
+    /// frames sized for the previous set or notification size are dropped.
+    fn subscribers_changed(&mut self) {
+        match self
+            .subscribers
+            .values()
+            .map(|subscriber| subscriber.maximum_update_value_length)
+            .min()
+        {
+            Some(maximum_notification_bytes) => self
+                .outbound
+                .update_delivery(maximum_notification_bytes, true),
+            None => self.outbound.invalidate(),
+        }
     }
 
     fn flush_outbound(&mut self) -> Result<(), String> {
@@ -1715,7 +1728,7 @@ impl MacRuntime {
         self.tx_characteristic = None;
         self.subscribers.clear();
         self.pairing_centrals.clear();
-        self.outbound.clear();
+        self.outbound.invalidate();
         {
             let mut model = self
                 .shared

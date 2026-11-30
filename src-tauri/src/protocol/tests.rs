@@ -1524,8 +1524,8 @@ fn notification_frames_fit_the_negotiated_limit_and_round_trip() {
 #[test]
 fn outbound_queue_preserves_backpressured_frame() {
     let mut queue = OutboundQueue::default();
-    queue.push_message(&"x".repeat(400), 10).unwrap();
-    let initial = queue.len();
+    queue.push_message(&"x".repeat(400)).unwrap();
+    let initial = queue.queued_frames();
     let mut attempts = 0;
     queue
         .flush(|_, _| {
@@ -1534,9 +1534,9 @@ fn outbound_queue_preserves_backpressured_frame() {
         })
         .unwrap();
     assert_eq!(attempts, 1);
-    assert_eq!(queue.len(), initial);
+    assert_eq!(queue.queued_frames(), initial);
     queue.flush(|_, _| Ok(true)).unwrap();
-    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.queued_frames(), 0);
 }
 
 #[test]
@@ -1545,7 +1545,6 @@ fn outbound_queue_keeps_each_frame_target() {
     queue
         .push_notification_message(
             "broadcast",
-            10,
             FRAME_PAYLOAD_BYTES * 2,
             NotificationTarget::AllSubscribers,
         )
@@ -1553,7 +1552,6 @@ fn outbound_queue_keeps_each_frame_target() {
     queue
         .push_notification_message(
             &"x".repeat(400),
-            10,
             FRAME_PAYLOAD_BYTES * 2,
             NotificationTarget::Central("central-a".into()),
         )
@@ -1570,6 +1568,229 @@ fn outbound_queue_keeps_each_frame_target() {
     assert!(targets[1..]
         .iter()
         .all(|target| *target == NotificationTarget::Central("central-a".into())));
+}
+
+fn drain(queue: &mut OutboundQueue) -> Vec<Vec<u8>> {
+    let mut sent = Vec::new();
+    queue
+        .flush(|frame, _| {
+            sent.push(frame.to_vec());
+            Ok(true)
+        })
+        .unwrap();
+    sent
+}
+
+fn frame_with_message_id(frame: &[u8], message_id: &str) -> String {
+    let text = std::str::from_utf8(frame).unwrap().to_string();
+    let parsed: BluetoothFrame = serde_json::from_slice(frame).unwrap();
+    text.replace(&parsed.message_id, message_id)
+}
+
+// Existing Android and desktop clients reassemble these frames, so their
+// exact bytes are part of the protocol.
+#[test]
+fn notification_frames_keep_their_wire_format() {
+    let single = create_notification_frames("hi", 182).unwrap();
+    assert_eq!(single.len(), 1);
+    assert_eq!(
+        frame_with_message_id(&single[0], "ID"),
+        r#"{"version":1,"messageId":"ID","sequence":0,"isFinal":true,"totalBytes":2,"payloadBase64":"aGk="}"#
+    );
+
+    let message = "x".repeat(400);
+    let frames = create_notification_frames(&message, 160).unwrap();
+    assert_eq!(frames.len(), 20);
+    assert_eq!(
+        frame_with_message_id(&frames[0], "ID"),
+        format!(
+            r#"{{"version":1,"messageId":"ID","sequence":0,"isFinal":false,"totalBytes":400,"payloadBase64":"{}"}}"#,
+            general_purpose::STANDARD.encode("x".repeat(21))
+        )
+    );
+    assert_eq!(
+        frame_with_message_id(&frames[19], "ID"),
+        r#"{"version":1,"messageId":"ID","sequence":19,"isFinal":true,"totalBytes":400,"payloadBase64":"eA=="}"#
+    );
+    assert!(frames.iter().all(|frame| frame.len() <= 160));
+}
+
+#[test]
+fn outbound_queue_sends_frames_byte_for_byte_in_order() {
+    let first = create_notification_frames(&"a".repeat(300), 160).unwrap();
+    let second = create_notification_frames("b", 160).unwrap();
+
+    let mut queue = OutboundQueue::default();
+    queue.update_delivery(160, true);
+    queue
+        .push_frames(None, first.clone(), NotificationTarget::AllSubscribers)
+        .unwrap();
+    queue
+        .push_frames(None, second.clone(), NotificationTarget::AllSubscribers)
+        .unwrap();
+    let flushed = drain(&mut queue);
+    assert_eq!(flushed, [first.clone(), second.clone()].concat());
+
+    queue
+        .push_frames(None, first.clone(), NotificationTarget::AllSubscribers)
+        .unwrap();
+    let (_, popped, target) = queue.pop_message().unwrap().into_parts();
+    assert_eq!(Vec::from(popped), first);
+    assert_eq!(target, NotificationTarget::AllSubscribers);
+    assert_eq!(queue.queued_frames(), 0);
+    assert!(queue.pop_message().is_none());
+}
+
+#[test]
+fn outbound_queue_capacity_rejects_whole_messages_atomically() {
+    let mut queue = OutboundQueue::default();
+    queue
+        .push_frames(
+            None,
+            vec![vec![0]; MAX_QUEUED_NOTIFICATION_FRAMES],
+            NotificationTarget::AllSubscribers,
+        )
+        .unwrap();
+    assert_eq!(
+        queue.push_frames(
+            None,
+            vec![vec![1], vec![2]],
+            NotificationTarget::AllSubscribers
+        ),
+        Err(NOTIFICATION_QUEUE_FULL.into())
+    );
+    assert_eq!(queue.queued_frames(), MAX_QUEUED_NOTIFICATION_FRAMES);
+}
+
+#[test]
+fn outbound_queue_always_admits_one_maximum_size_message_when_empty() {
+    let message = "x".repeat(MAX_MESSAGE_BYTES);
+    let frames = create_notification_frames(&message, 160).unwrap();
+    assert!(frames.len() > MAX_QUEUED_NOTIFICATION_FRAMES);
+
+    let mut queue = OutboundQueue::default();
+    queue.update_delivery(160, true);
+    queue
+        .push_notification_message(&message, 160, NotificationTarget::AllSubscribers)
+        .unwrap();
+    assert_eq!(queue.queued_frames(), frames.len());
+    assert_eq!(
+        queue.push_frames(None, vec![vec![1]], NotificationTarget::AllSubscribers),
+        Err(NOTIFICATION_QUEUE_FULL.into())
+    );
+
+    // A large message is not admitted on top of frames already queued.
+    let mut queue = OutboundQueue::default();
+    queue
+        .push_frames(None, vec![vec![0]], NotificationTarget::AllSubscribers)
+        .unwrap();
+    assert_eq!(
+        queue.push_frames(None, frames.clone(), NotificationTarget::AllSubscribers),
+        Err(NOTIFICATION_QUEUE_FULL.into())
+    );
+    drain(&mut queue);
+    queue
+        .push_frames(None, frames.clone(), NotificationTarget::AllSubscribers)
+        .unwrap();
+    assert_eq!(drain(&mut queue), frames);
+}
+
+#[test]
+fn outbound_queue_drops_frames_built_for_an_earlier_delivery() {
+    let mut queue = OutboundQueue::default();
+    queue.update_delivery(514, true);
+    let delivery = queue.delivery();
+    let frames = create_notification_frames(&"pointer-profile".repeat(80), 514).unwrap();
+    queue
+        .push_frames(
+            Some(delivery),
+            frames.clone(),
+            NotificationTarget::AllSubscribers,
+        )
+        .unwrap();
+
+    // A new subscriber set drops queued frames and refuses ones built for
+    // the old one.
+    queue.update_delivery(514, true);
+    assert_eq!(queue.queued_frames(), 0);
+    assert!(!queue.is_current(delivery.generation));
+    assert_eq!(
+        queue.push_frames(
+            Some(delivery),
+            frames.clone(),
+            NotificationTarget::AllSubscribers
+        ),
+        Err(NOTIFICATION_SUBSCRIPTION_CHANGED.into())
+    );
+
+    // So does a new notification size for the same subscribers.
+    let delivery = queue.delivery();
+    queue
+        .push_frames(
+            Some(delivery),
+            frames.clone(),
+            NotificationTarget::AllSubscribers,
+        )
+        .unwrap();
+    queue.update_delivery(247, false);
+    assert_eq!(queue.queued_frames(), 0);
+    assert!(!queue.is_current(delivery.generation));
+    assert_eq!(queue.delivery().maximum_encoded_bytes, 247);
+    assert_eq!(
+        queue.push_frames(
+            Some(delivery),
+            frames.clone(),
+            NotificationTarget::AllSubscribers
+        ),
+        Err(NOTIFICATION_SUBSCRIPTION_CHANGED.into())
+    );
+
+    // With no subscribers, nothing queued survives.
+    queue
+        .push_notification_message("ack", 247, NotificationTarget::AllSubscribers)
+        .unwrap();
+    queue.invalidate();
+    assert_eq!(queue.queued_frames(), 0);
+    assert!(drain(&mut queue).is_empty());
+    assert_eq!(queue.delivery().maximum_encoded_bytes, 0);
+}
+
+#[test]
+fn outbound_queue_keeps_frames_when_the_delivery_is_unchanged() {
+    let mut queue = OutboundQueue::default();
+    queue.update_delivery(514, true);
+    let delivery = queue.delivery();
+    queue
+        .push_notification_message("ack", 514, NotificationTarget::AllSubscribers)
+        .unwrap();
+
+    queue.update_delivery(514, false);
+
+    assert!(queue.is_current(delivery.generation));
+    assert_eq!(queue.delivery(), delivery);
+    assert_eq!(queue.queued_frames(), 1);
+}
+
+#[test]
+fn outbound_queue_drops_the_rest_of_a_partly_sent_message_on_change() {
+    let mut queue = OutboundQueue::default();
+    queue.update_delivery(160, true);
+    queue
+        .push_notification_message(&"x".repeat(400), 160, NotificationTarget::AllSubscribers)
+        .unwrap();
+    let mut sent = 0;
+    queue
+        .flush(|_, _| {
+            sent += 1;
+            Ok(sent < 3)
+        })
+        .unwrap();
+    assert_eq!(queue.queued_frames(), 18);
+
+    queue.update_delivery(247, true);
+
+    assert_eq!(queue.queued_frames(), 0);
+    assert!(drain(&mut queue).is_empty());
 }
 
 #[test]

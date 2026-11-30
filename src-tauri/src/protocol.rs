@@ -1,6 +1,4 @@
-#[cfg(any(target_os = "macos", test))]
-use std::collections::VecDeque;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use base64::{engine::general_purpose, Engine as _};
 use hmac::{Hmac, KeyInit, Mac};
@@ -246,80 +244,162 @@ pub enum NotificationTarget {
     Central(String),
 }
 
-#[cfg(any(target_os = "macos", test))]
+/// The normal limit on queued outgoing notification frames. One whole message
+/// is always admitted into an empty queue even when it needs more frames: at
+/// the 160-byte fallback notification size, a maximum-size protocol message
+/// can itself need more than this many frames.
+pub const MAX_QUEUED_NOTIFICATION_FRAMES: usize = 512;
+pub const NOTIFICATION_QUEUE_FULL: &str = "Bluetooth notification queue is full.";
+pub const NOTIFICATION_SUBSCRIPTION_CHANGED: &str = "Bluetooth notification subscription changed.";
+
+/// The subscriber set and notification size that queued frames are built
+/// for. Frames built for an earlier delivery are never queued or sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OutboundDelivery {
+    pub generation: u64,
+    pub maximum_encoded_bytes: usize,
+}
+
+/// One protocol message's frames, all sent to the same target.
 #[derive(Debug)]
-struct OutboundFrame {
-    bytes: Vec<u8>,
+pub struct OutboundMessage {
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    generation: u64,
+    frames: VecDeque<Vec<u8>>,
     target: NotificationTarget,
 }
 
-#[derive(Debug, Default)]
-#[cfg(any(target_os = "macos", test))]
-pub struct OutboundQueue {
-    frames: VecDeque<OutboundFrame>,
+impl OutboundMessage {
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn into_parts(self) -> (u64, VecDeque<Vec<u8>>, NotificationTarget) {
+        (self.generation, self.frames, self.target)
+    }
 }
 
-#[cfg(any(target_os = "macos", test))]
+/// Outgoing notification frames. The macOS and Windows transports share it
+/// so both apply the same admission and invalidation rules.
+#[derive(Debug, Default)]
+pub struct OutboundQueue {
+    delivery: OutboundDelivery,
+    queued_frames: usize,
+    messages: VecDeque<OutboundMessage>,
+}
+
 impl OutboundQueue {
-    #[cfg(test)]
-    pub fn push_message(&mut self, message: &str, maximum_frames: usize) -> Result<(), String> {
-        let frames = create_frames(message)?;
-        self.push_frames(frames, maximum_frames, NotificationTarget::AllSubscribers)
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn delivery(&self) -> OutboundDelivery {
+        self.delivery
     }
 
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.delivery.generation == generation
+    }
+
+    /// Records the subscriber set's notification size. When the subscriber
+    /// set or the size changed, queued frames are dropped and a new
+    /// generation starts, so frames already handed out for the old delivery
+    /// stop being sent.
+    pub fn update_delivery(&mut self, maximum_encoded_bytes: usize, subscribers_changed: bool) {
+        if subscribers_changed || self.delivery.maximum_encoded_bytes != maximum_encoded_bytes {
+            self.start_generation();
+        }
+        self.delivery.maximum_encoded_bytes = maximum_encoded_bytes;
+    }
+
+    /// Drops every queued frame and starts a new generation with no
+    /// notification size, for when no central is subscribed.
+    pub fn invalidate(&mut self) {
+        self.start_generation();
+        self.delivery.maximum_encoded_bytes = 0;
+    }
+
+    fn start_generation(&mut self) {
+        self.delivery.generation = self.delivery.generation.wrapping_add(1).max(1);
+        self.queued_frames = 0;
+        self.messages.clear();
+    }
+
+    #[cfg(test)]
+    pub fn push_message(&mut self, message: &str) -> Result<(), String> {
+        let frames = create_frames(message)?;
+        self.push_frames(None, frames, NotificationTarget::AllSubscribers)
+    }
+
+    /// Frames `message` at `maximum_encoded_bytes` and queues it for the
+    /// current delivery.
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn push_notification_message(
         &mut self,
         message: &str,
-        maximum_frames: usize,
         maximum_encoded_bytes: usize,
         target: NotificationTarget,
     ) -> Result<(), String> {
         let frames = create_notification_frames(message, maximum_encoded_bytes)?;
-        self.push_frames(frames, maximum_frames, target)
+        self.push_frames(None, frames, target)
     }
 
-    fn push_frames(
+    /// Queues one message's frames whole or not at all. With `expected`, the
+    /// frames are refused when they were built for an earlier delivery.
+    pub fn push_frames(
         &mut self,
+        expected: Option<OutboundDelivery>,
         frames: Vec<Vec<u8>>,
-        maximum_frames: usize,
         target: NotificationTarget,
     ) -> Result<(), String> {
-        if self.frames.len() + frames.len() > maximum_frames {
-            return Err("Bluetooth notification queue is full.".into());
+        if expected.is_some_and(|expected| expected != self.delivery) {
+            return Err(NOTIFICATION_SUBSCRIPTION_CHANGED.into());
         }
-        self.frames
-            .extend(frames.into_iter().map(|bytes| OutboundFrame {
-                bytes,
-                target: target.clone(),
-            }));
+        let admission_limit = MAX_QUEUED_NOTIFICATION_FRAMES.max(frames.len());
+        if self.queued_frames + frames.len() > admission_limit {
+            return Err(NOTIFICATION_QUEUE_FULL.into());
+        }
+        self.queued_frames += frames.len();
+        self.messages.push_back(OutboundMessage {
+            generation: self.delivery.generation,
+            frames: frames.into(),
+            target,
+        });
         Ok(())
+    }
+
+    /// Removes the next whole message. Its frames stop counting against the
+    /// queue limit.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn pop_message(&mut self) -> Option<OutboundMessage> {
+        let message = self.messages.pop_front()?;
+        self.queued_frames -= message.frames.len();
+        Some(message)
     }
 
     /// Sends queued frames in order. `send` returns `Ok(false)` when the
     /// transport cannot take more right now; the frame is kept for the next
     /// flush.
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn flush(
         &mut self,
         mut send: impl FnMut(&[u8], &NotificationTarget) -> Result<bool, String>,
     ) -> Result<(), String> {
-        while let Some(frame) = self.frames.pop_front() {
-            if !send(&frame.bytes, &frame.target)? {
-                self.frames.push_front(frame);
+        while let Some(message) = self.messages.front_mut() {
+            let Some(frame) = message.frames.front() else {
+                self.messages.pop_front();
+                continue;
+            };
+            if !send(frame, &message.target)? {
                 break;
+            }
+            message.frames.pop_front();
+            self.queued_frames -= 1;
+            if message.frames.is_empty() {
+                self.messages.pop_front();
             }
         }
         Ok(())
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
-    pub fn clear(&mut self) {
-        self.frames.clear();
-    }
-
     #[cfg(test)]
-    fn len(&self) -> usize {
-        self.frames.len()
+    pub fn queued_frames(&self) -> usize {
+        self.queued_frames
     }
 }
 

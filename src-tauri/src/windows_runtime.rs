@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::future::Future;
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -34,8 +34,8 @@ use crate::mouse_repeat::{
 use crate::overlay::CursorOverlay;
 use crate::protocol::{
     bluetooth_status_payload, create_notification_frames, pointer_profile_response, DesktopCommand,
-    EngineEvent, MouseClickCommand, MouseMoveCommand, NotificationTarget, PairingCentralRegistry,
-    PointerProfile, TextCommand,
+    EngineEvent, MouseClickCommand, MouseMoveCommand, NotificationTarget, OutboundDelivery,
+    OutboundMessage, OutboundQueue, PairingCentralRegistry, PointerProfile, TextCommand,
 };
 use crate::state::{
     emit_state, set_activity, AccessibilityState, ActivityKind, AppModel, BluetoothState,
@@ -48,25 +48,14 @@ const RX_UUID: GUID = GUID::from_u128(0x7a78f7e9_1d6d_4d92_9ef0_1f89d3db21f4);
 const TX_UUID: GUID = GUID::from_u128(0x7a78f7ea_1d6d_4d92_9ef0_1f89d3db21f4);
 const STATUS_UUID: GUID = GUID::from_u128(0x7a78f7eb_1d6d_4d92_9ef0_1f89d3db21f4);
 const NOTIFICATION_BYTES: usize = 160;
-const MAX_QUEUED_NOTIFICATION_FRAMES: usize = 512;
 const NOTIFICATION_DELIVERY_ERROR: &str = "Bluetooth notification could not be delivered.";
 const ADVERTISEMENT_STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Debug)]
-struct QueuedNotificationMessage {
-    generation: u64,
-    frames: Vec<Vec<u8>>,
-    target: NotificationTarget,
-}
-
 #[derive(Debug, Default)]
 struct NotificationQueueState {
-    generation: u64,
     subscribed: bool,
     subscriber_count: u32,
-    maximum_encoded_bytes: usize,
-    queued_frames: usize,
-    messages: VecDeque<QueuedNotificationMessage>,
+    queue: OutboundQueue,
     shutdown: bool,
 }
 
@@ -104,19 +93,14 @@ impl NotificationDispatcher {
         if subscriber_count == 0 {
             Self::invalidate_locked(&mut state);
         } else {
-            if !state.subscribed {
-                state.generation = state.generation.wrapping_add(1).max(1);
-                state.subscribed = true;
-            } else if subscriber_list_changed
-                || state.subscriber_count != subscriber_count
-                || state.maximum_encoded_bytes != maximum_encoded_bytes
-            {
-                state.generation = state.generation.wrapping_add(1).max(1);
-                state.queued_frames = 0;
-                state.messages.clear();
-            }
+            let subscribers_changed = !state.subscribed
+                || subscriber_list_changed
+                || state.subscriber_count != subscriber_count;
+            state
+                .queue
+                .update_delivery(maximum_encoded_bytes, subscribers_changed);
+            state.subscribed = true;
             state.subscriber_count = subscriber_count;
-            state.maximum_encoded_bytes = maximum_encoded_bytes;
         }
     }
 
@@ -142,16 +126,13 @@ impl NotificationDispatcher {
     }
 
     fn invalidate_locked(state: &mut NotificationQueueState) {
-        state.generation = state.generation.wrapping_add(1).max(1);
+        state.queue.invalidate();
         state.subscribed = false;
         state.subscriber_count = 0;
-        state.maximum_encoded_bytes = 0;
-        state.queued_frames = 0;
-        state.messages.clear();
     }
 
     fn enqueue(&self, message: &str, target: NotificationTarget) -> Result<(), String> {
-        let (generation, maximum_encoded_bytes) = {
+        let delivery = {
             let state = self
                 .inner
                 .state
@@ -160,10 +141,10 @@ impl NotificationDispatcher {
             if !state.subscribed {
                 return Err("No mobile device is subscribed for notifications.".into());
             }
-            (state.generation, state.maximum_encoded_bytes)
+            state.queue.delivery()
         };
-        let frames = create_notification_frames(message, maximum_encoded_bytes)?;
-        self.enqueue_frames_for(Some((generation, maximum_encoded_bytes)), frames, target)
+        let frames = create_notification_frames(message, delivery.maximum_encoded_bytes)?;
+        self.enqueue_frames_for(Some(delivery), frames, target)
     }
 
     #[cfg(test)]
@@ -173,7 +154,7 @@ impl NotificationDispatcher {
 
     fn enqueue_frames_for(
         &self,
-        expected_delivery: Option<(u64, usize)>,
+        expected_delivery: Option<OutboundDelivery>,
         frames: Vec<Vec<u8>>,
         target: NotificationTarget,
     ) -> Result<(), String> {
@@ -185,31 +166,13 @@ impl NotificationDispatcher {
         if !state.subscribed {
             return Err("No mobile device is subscribed for notifications.".into());
         }
-        if expected_delivery.is_some_and(|(generation, maximum_encoded_bytes)| {
-            state.generation != generation || state.maximum_encoded_bytes != maximum_encoded_bytes
-        }) {
-            return Err("Bluetooth notification subscription changed.".into());
-        }
-        // Keep the normal backlog at 512 frames, but always admit one otherwise-valid
-        // protocol message when the queue is empty. At the 160-byte fallback limit, a
-        // maximum-size protocol message itself can require more than 512 frames.
-        let admission_limit = MAX_QUEUED_NOTIFICATION_FRAMES.max(frames.len());
-        if state.queued_frames + frames.len() > admission_limit {
-            return Err("Bluetooth notification queue is full.".into());
-        }
-        let generation = state.generation;
-        state.queued_frames += frames.len();
-        state.messages.push_back(QueuedNotificationMessage {
-            generation,
-            frames,
-            target,
-        });
+        state.queue.push_frames(expected_delivery, frames, target)?;
         drop(state);
         self.inner.ready.notify_one();
         Ok(())
     }
 
-    async fn next_message(&self) -> Option<QueuedNotificationMessage> {
+    async fn next_message(&self) -> Option<OutboundMessage> {
         loop {
             let notified = self.inner.ready.notified();
             let (message, shutdown) = {
@@ -218,11 +181,7 @@ impl NotificationDispatcher {
                     .state
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let message = state.messages.pop_front();
-                if let Some(message) = message.as_ref() {
-                    state.queued_frames -= message.frames.len();
-                }
-                (message, state.shutdown)
+                (state.queue.pop_message(), state.shutdown)
             };
             if let Some(message) = message {
                 return Some(message);
@@ -240,7 +199,17 @@ impl NotificationDispatcher {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.subscribed && state.generation == generation
+        state.subscribed && state.queue.is_current(generation)
+    }
+
+    #[cfg(test)]
+    fn delivery(&self) -> OutboundDelivery {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .queue
+            .delivery()
     }
 
     #[cfg(test)]
@@ -249,7 +218,8 @@ impl NotificationDispatcher {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .queued_frames
+            .queue
+            .queued_frames()
     }
 }
 
@@ -299,15 +269,16 @@ async fn run_notification_worker<SendFrame, SendFuture, ReportError>(
     ReportError: FnMut(&str),
 {
     while let Some(message) = dispatcher.next_message().await {
-        if !dispatcher.is_current(message.generation) {
+        let (generation, frames, target) = message.into_parts();
+        if !dispatcher.is_current(generation) {
             continue;
         }
-        for frame in message.frames {
-            if !dispatcher.is_current(message.generation) {
+        for frame in frames {
+            if !dispatcher.is_current(generation) {
                 break;
             }
-            let result = send_frame(frame, message.target.clone()).await;
-            if !dispatcher.is_current(message.generation) {
+            let result = send_frame(frame, target.clone()).await;
+            if !dispatcher.is_current(generation) {
                 break;
             }
             if result.is_err() {
@@ -2547,13 +2518,14 @@ mod tests {
         pointer_profile_for_display, run_notification_worker, select_notification_bytes,
         should_cancel_pending_pairings, tasklist_has_other_switchify_process,
         validate_notification_statuses, wait_for_advertising_readiness,
-        AdvertisementStartupDecision, NotificationDispatcher, MAX_QUEUED_NOTIFICATION_FRAMES,
-        NOTIFICATION_BYTES, NOTIFICATION_DELIVERY_ERROR,
+        AdvertisementStartupDecision, NotificationDispatcher, NOTIFICATION_BYTES,
+        NOTIFICATION_DELIVERY_ERROR,
     };
     use crate::display_navigation::Display;
     use crate::protocol::{
         create_notification_frames, pointer_profile_response, BluetoothFrame, EngineEvent,
         FrameReassembler, NotificationTarget, PointerProfile, ProtocolEngine,
+        MAX_QUEUED_NOTIFICATION_FRAMES,
     };
     use crate::state::AppSettings;
     use serde_json::json;
@@ -2736,14 +2708,14 @@ mod tests {
         dispatcher
             .enqueue(&message, NotificationTarget::AllSubscribers)
             .unwrap();
-        let wide = dispatcher.next_message().await.unwrap().frames;
+        let (_, wide, _) = dispatcher.next_message().await.unwrap().into_parts();
         assert!(wide.iter().all(|frame| frame.len() <= 514));
 
         dispatcher.subscribers_changed(1, 247);
         dispatcher
             .enqueue(&message, NotificationTarget::AllSubscribers)
             .unwrap();
-        let narrow = dispatcher.next_message().await.unwrap().frames;
+        let (_, narrow, _) = dispatcher.next_message().await.unwrap().into_parts();
         assert!(narrow.iter().all(|frame| frame.len() <= 247));
         assert!(narrow.len() > wide.len());
     }
@@ -2752,27 +2724,20 @@ mod tests {
     fn subscriber_change_rejects_frames_built_for_the_previous_limit() {
         let dispatcher = NotificationDispatcher::default();
         dispatcher.subscribers_changed(1, 514);
-        let (generation, maximum_encoded_bytes) = {
-            let state = dispatcher
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (state.generation, state.maximum_encoded_bytes)
-        };
+        let delivery = dispatcher.delivery();
         let frames = create_notification_frames(&"pointer-profile".repeat(80), 514).unwrap();
 
         dispatcher.subscribers_changed(2, 247);
 
         assert_eq!(
             dispatcher.enqueue_frames_for(
-                Some((generation, maximum_encoded_bytes)),
+                Some(delivery),
                 frames,
                 NotificationTarget::AllSubscribers
             ),
             Err("Bluetooth notification subscription changed.".into())
         );
-        assert!(!dispatcher.is_current(generation));
+        assert!(!dispatcher.is_current(delivery.generation));
         assert_eq!(dispatcher.queued_frames(), 0);
     }
 
@@ -2780,12 +2745,7 @@ mod tests {
     fn unchanged_preflight_refresh_preserves_the_current_generation() {
         let dispatcher = NotificationDispatcher::default();
         dispatcher.subscribers_changed(1, 514);
-        let generation = dispatcher
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .generation;
+        let generation = dispatcher.delivery().generation;
 
         dispatcher.subscribers_refreshed(1, 514);
 
