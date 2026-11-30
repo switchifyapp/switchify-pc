@@ -9,6 +9,8 @@ PC control is built into Switchify on Android. Once [paired](/android/pairing/),
 
 Move the pointer in eight directions, click, double click, right click, start and end a drag, and scroll. Set the pointer speed, hold to repeat movement, and step between monitors.
 
+Repeated movement stops by itself when the pointer reaches the edge of the screen and cannot go further in that direction. It carries on across to another monitor when one is next to it. If **Click when I stop** is on, its countdown starts as it would if you had let go.
+
 ## Typing
 
 Type live into the focused control, or write a draft and send it when you are ready. Send common keys, shortcuts, held modifiers, and repeating navigation keys such as the arrows, Tab and Backspace.

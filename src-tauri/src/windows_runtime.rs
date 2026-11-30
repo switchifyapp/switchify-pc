@@ -27,7 +27,7 @@ use crate::display_navigation::{self, NavigationError};
 use crate::dwell::DwellController;
 use crate::input::{execute_dwell_click, DesktopInput, MobileTypingRoute, PointerFeedback};
 use crate::modifier_overlay::ModifierOverlay;
-use crate::mouse_repeat::{MouseRepeatController, RepeatCommand, MOVE_TICK_INTERVAL_MS};
+use crate::mouse_repeat::{self, ActiveRepeat, MouseRepeatController, RepeatCommand, StartPlan};
 use crate::overlay::CursorOverlay;
 use crate::protocol::{
     bluetooth_status_payload, create_notification_frames, pointer_profile_response, DesktopCommand,
@@ -1892,20 +1892,13 @@ fn complete_repeat_start(
     let settings = overlay_settings(shared);
     let repeat_command = RepeatCommand::parse(&command.payload);
     let result = repeat_command.and_then(|repeat_command| {
-        let enabled = if repeat_command.repeat_key().is_some() {
-            settings.key_repeat_enabled
-        } else {
-            settings.mouse_repeat_enabled
-        };
-        if !enabled {
-            stop_repeat_for_device(app, &command.device_id);
-            return Err(if repeat_command.repeat_key().is_some() {
-                "Key repeat is disabled in settings.".to_string()
-            } else {
-                "Mouse repeat is disabled in settings.".to_string()
-            });
-        }
+        let plan = mouse_repeat::start_plan(repeat_command, &settings);
         stop_repeat_for_device(app, &command.device_id);
+        match plan {
+            StartPlan::Stationary => return Ok(()),
+            StartPlan::Disabled(message) => return Err(message.to_string()),
+            StartPlan::Start => {}
+        }
         let (active, initial_feedback) = {
             let mut guard = runtime()
                 .lock()
@@ -1913,16 +1906,10 @@ fn complete_repeat_start(
             let runtime = guard
                 .as_mut()
                 .ok_or_else(|| "Bluetooth runtime is not ready.".to_string())?;
-            // A key repeat injects keystrokes, which `DesktopInput::execute`
-            // refuses during Switch Forwarding; the repeat path bypasses that
-            // guard, so it enforces the same rule itself. Scoped to keys
-            // deliberately: pointer repeats have always been allowed here, and
-            // changing that is a separate behaviour decision.
-            if repeat_command.repeat_key().is_some() && runtime.input.has_active_switch_session() {
-                return Err(
-                    "Stop Switch Forwarding before using other PC control commands.".to_string(),
-                );
-            }
+            mouse_repeat::check_switch_forwarding(
+                repeat_command,
+                runtime.input.has_active_switch_session(),
+            )?;
             let active = runtime.repeats.start(
                 command.device_id.clone(),
                 repeat_command,
@@ -1935,12 +1922,8 @@ fn complete_repeat_start(
                         .repeats
                         .initial_move(&command.device_id, active.generation)
                         .unwrap_or((0, 0));
-                    if dx == 0 && dy == 0 {
-                        Ok(runtime.input.pointer_feedback_for_move())
-                    } else {
-                        runtime.input.move_pointer_pixels(dx, dy)
-                    }
-                    .map(Some)
+                    execute_repeat_move(runtime, &command.device_id, active.generation, dx, dy)
+                        .map(Some)
                 }
                 RepeatCommand::Scroll { dx, dy } => {
                     runtime.input.execute_repeat_scroll(dx, dy).map(Some)
@@ -2014,49 +1997,56 @@ fn complete_repeat_stop(
         .complete_desktop_command(&command, Ok(()))
 }
 
+/// Moves the pointer one repeat step and remembers where it started, so the
+/// next tick can tell whether the move is pinned at a screen edge. Windows
+/// keeps the relative move on the desktop itself.
+fn execute_repeat_move(
+    runtime: &mut WindowsRuntime,
+    device_id: &str,
+    generation: u64,
+    dx: i32,
+    dy: i32,
+) -> Result<PointerFeedback, String> {
+    if dx == 0 && dy == 0 {
+        return Ok(runtime.input.pointer_feedback_for_move());
+    }
+    let before = display_navigation::cursor_position().map_err(|error| error.message)?;
+    let feedback = runtime.input.move_pointer_pixels(dx, dy)?;
+    runtime
+        .repeats
+        .record_move_origin(device_id, generation, before);
+    Ok(feedback)
+}
+
 fn spawn_repeat_loop(app: AppHandle, shared: SharedModel, device_id: String, generation: u64) {
     tauri::async_runtime::spawn(async move {
         loop {
             let settings = overlay_settings(&shared);
-            let active = {
+            let (enabled, delay_ms) = {
                 let guard = runtime()
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                guard
-                    .as_ref()
-                    .and_then(|runtime| runtime.repeats.current(&device_id, generation))
-            };
-            let Some(active) = active else { return };
-            let is_key_repeat = active.command.repeat_key().is_some();
-            let enabled = if is_key_repeat {
-                settings.key_repeat_enabled
-            } else {
-                settings.mouse_repeat_enabled
+                let Some(runtime) = guard.as_ref() else {
+                    return;
+                };
+                let Some(active) = runtime.repeats.current(&device_id, generation) else {
+                    return;
+                };
+                (
+                    active.command.enabled(&settings),
+                    runtime
+                        .repeats
+                        .next_delay_ms(&device_id, generation, &settings),
+                )
             };
             if !enabled {
                 stop_repeat_if_current(&app, &device_id, generation);
                 return;
             }
-            let delay_ms = match active.command {
-                RepeatCommand::Move { .. } => MOVE_TICK_INTERVAL_MS,
-                RepeatCommand::Scroll { .. } => u64::from(active.command.interval_ms(&settings)),
-                RepeatCommand::Key { .. } => {
-                    let delay = runtime()
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .as_ref()
-                        .and_then(|runtime| {
-                            runtime
-                                .repeats
-                                .key_delay_ms(&device_id, generation, &settings)
-                        });
-                    let Some(delay) = delay else { return };
-                    u64::from(delay)
-                }
-            };
+            let Some(delay_ms) = delay_ms else { return };
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
             let settings = overlay_settings(&shared);
-            let result = {
+            let (active, origin) = {
                 let mut guard = runtime()
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2066,60 +2056,98 @@ fn spawn_repeat_loop(app: AppHandle, shared: SharedModel, device_id: String, gen
                 let Some(active) = runtime.repeats.current(&device_id, generation) else {
                     return;
                 };
-                let enabled = if active.command.repeat_key().is_some() {
-                    settings.key_repeat_enabled
-                } else {
-                    settings.mouse_repeat_enabled
+                (
+                    active,
+                    runtime.repeats.take_move_origin(&device_id, generation),
+                )
+            };
+            if !active.command.enabled(&settings) {
+                stop_repeat_if_current(&app, &device_id, generation);
+                return;
+            }
+            // Reading the monitors goes through the app's event loop, so the
+            // edge check runs without the runtime lock held.
+            match mouse_repeat::move_still_progressing(
+                active.command,
+                origin,
+                || display_navigation::cursor_position().map_err(|error| error.message),
+                || {
+                    display_navigation::displays(&app)
+                        .map(|(_, displays)| displays)
+                        .map_err(|error| error.message)
+                },
+            ) {
+                Ok(true) => {}
+                Ok(false) => {
+                    // Pinned at a screen edge: stop as if the phone let go.
+                    if stop_repeat_if_current(&app, &device_id, generation) {
+                        app.state::<DwellController>().arm(&app);
+                    }
+                    return;
+                }
+                Err(error) => {
+                    report_repeat_failure(&app, &shared, &device_id, generation, active, &error);
+                    return;
+                }
+            }
+            let result = {
+                let mut guard = runtime()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let Some(runtime) = guard.as_mut() else {
+                    return;
                 };
-                if !enabled {
-                    Err("Repeat was disabled.".to_string())
-                } else {
-                    match active.command {
-                        RepeatCommand::Move { .. } => {
-                            let Some((dx, dy)) = runtime.repeats.advance_move(
-                                &device_id,
-                                generation,
-                                Instant::now(),
-                                settings.move_repeat_interval_ms,
-                                settings.pointer_scale_percent,
-                            ) else {
-                                return;
-                            };
-                            if dx == 0 && dy == 0 {
-                                Ok(())
-                            } else {
-                                runtime.input.move_pointer_pixels(dx, dy).map(|_| ())
-                            }
+                match active.command {
+                    RepeatCommand::Move { .. } => {
+                        let Some((dx, dy)) = runtime.repeats.advance_move(
+                            &device_id,
+                            generation,
+                            Instant::now(),
+                            settings.move_repeat_interval_ms,
+                            settings.pointer_scale_percent,
+                        ) else {
+                            return;
+                        };
+                        execute_repeat_move(runtime, &device_id, generation, dx, dy).map(|_| ())
+                    }
+                    RepeatCommand::Scroll { dx, dy } => {
+                        if runtime.repeats.current(&device_id, generation).is_none() {
+                            return;
                         }
-                        RepeatCommand::Scroll { dx, dy } => {
-                            runtime.input.execute_repeat_scroll(dx, dy).map(|_| ())
-                        }
-                        RepeatCommand::Key { .. } => {
-                            let Some(key) = runtime.repeats.advance_key(&device_id, generation)
-                            else {
-                                return;
-                            };
-                            runtime.input.execute_repeat_key(key)
-                        }
+                        runtime.input.execute_repeat_scroll(dx, dy).map(|_| ())
+                    }
+                    RepeatCommand::Key { .. } => {
+                        let Some(key) = runtime.repeats.advance_key(&device_id, generation) else {
+                            return;
+                        };
+                        runtime.input.execute_repeat_key(key)
                     }
                 }
             };
             if let Err(error) = result {
-                if stop_repeat_if_current(&app, &device_id, generation) {
-                    set_activity(
-                        &shared,
-                        ActivityKind::Error,
-                        format!(
-                            "{} repeat stopped: {error}",
-                            if is_key_repeat { "Key" } else { "Mouse" }
-                        ),
-                    );
-                    emit_state(&app, &shared);
-                }
+                report_repeat_failure(&app, &shared, &device_id, generation, active, &error);
                 return;
             }
         }
     });
+}
+
+fn report_repeat_failure(
+    app: &AppHandle,
+    shared: &SharedModel,
+    device_id: &str,
+    generation: u64,
+    active: ActiveRepeat,
+    error: &str,
+) {
+    if stop_repeat_if_current(app, device_id, generation) {
+        set_activity(
+            shared,
+            ActivityKind::Error,
+            active.command.stopped_message(error),
+        );
+        emit_state(app, shared);
+    }
 }
 
 fn stop_repeat_if_current(app: &AppHandle, device_id: &str, generation: u64) -> bool {
@@ -2144,10 +2172,7 @@ fn stop_repeat_if_current(app: &AppHandle, device_id: &str, generation: u64) -> 
     stopped
 }
 
-fn stop_repeat_for_device(
-    app: &AppHandle,
-    device_id: &str,
-) -> Option<crate::mouse_repeat::ActiveRepeat> {
+fn stop_repeat_for_device(app: &AppHandle, device_id: &str) -> Option<ActiveRepeat> {
     let active = {
         let mut guard = runtime()
             .lock()

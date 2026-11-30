@@ -65,6 +65,21 @@ pub fn cursor_position() -> Result<(f64, f64), NavigationError> {
     Ok((cursor.x, cursor.y))
 }
 
+/// Pointer position in the same physical coordinates as `displays`. Reads the
+/// system directly rather than through the app's event loop, so it is safe to
+/// call while the runtime lock is held.
+#[cfg(target_os = "windows")]
+pub fn cursor_position() -> Result<(f64, f64), NavigationError> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    let mut point = POINT::default();
+    // SAFETY: GetCursorPos only writes the cursor position into `point`.
+    unsafe { GetCursorPos(&mut point) }
+        .map_err(|_| NavigationError::adapter("The pointer position could not be read."))?;
+    Ok((f64::from(point.x), f64::from(point.y)))
+}
+
 /// Pointer position in the same coordinates as `displays`, without reading the monitors.
 #[cfg(target_os = "macos")]
 pub fn pointer(app: &AppHandle) -> Result<(f64, f64), NavigationError> {

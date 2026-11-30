@@ -23,7 +23,7 @@ use crate::display_navigation::{self, NavigationError};
 use crate::dwell::DwellController;
 use crate::input::{execute_dwell_click, DesktopInput, MobileTypingRoute, PointerFeedback};
 use crate::modifier_overlay::ModifierOverlay;
-use crate::mouse_repeat::{MouseRepeatController, RepeatCommand, MOVE_TICK_INTERVAL_MS};
+use crate::mouse_repeat::{self, ActiveRepeat, MouseRepeatController, RepeatCommand, StartPlan};
 use crate::overlay::CursorOverlay;
 use crate::protocol::{
     bluetooth_status_payload, pointer_profile_response, DesktopCommand, EngineEvent, MouseButton,
@@ -151,7 +151,6 @@ pub fn install(app: AppHandle, shared: SharedModel) -> Result<(), String> {
             outbound: OutboundQueue::default(),
             input: None,
             repeats: MouseRepeatController::default(),
-            pending_repeat_moves: HashMap::new(),
             lifecycle,
             service_generation: None,
             notification_center: None,
@@ -465,7 +464,6 @@ struct MacRuntime {
     outbound: OutboundQueue,
     input: Option<DesktopInput<Enigo>>,
     repeats: MouseRepeatController,
-    pending_repeat_moves: HashMap<u64, PendingRepeatMove>,
     lifecycle: Arc<Mutex<RecoveryCoordinator>>,
     service_generation: Option<u64>,
     notification_center: Option<Retained<NSNotificationCenter>>,
@@ -476,11 +474,6 @@ pub fn shutdown(_app: &AppHandle, _shared: &SharedModel) {
     RUNTIME.with(|slot| {
         slot.borrow_mut().take();
     });
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct PendingRepeatMove {
-    before: (f64, f64),
 }
 
 /// A central subscribed to TX, kept so a message can be delivered to that
@@ -1291,24 +1284,13 @@ impl MacRuntime {
         let settings = self.overlay_settings();
         let parsed = RepeatCommand::parse(&command.payload);
         let injection = parsed.and_then(|repeat_command| {
-            if repeat_move_is_stationary(repeat_command) {
-                self.stop_repeat_for_device(&command.device_id);
-                return Ok(());
-            }
-            let enabled = if repeat_command.repeat_key().is_some() {
-                settings.key_repeat_enabled
-            } else {
-                settings.mouse_repeat_enabled
-            };
-            if !enabled {
-                self.stop_repeat_for_device(&command.device_id);
-                return Err(if repeat_command.repeat_key().is_some() {
-                    "Key repeat is disabled in settings.".to_string()
-                } else {
-                    "Mouse repeat is disabled in settings.".to_string()
-                });
-            }
+            let plan = mouse_repeat::start_plan(repeat_command, &settings);
             self.stop_repeat_for_device(&command.device_id);
+            match plan {
+                StartPlan::Stationary => return Ok(()),
+                StartPlan::Disabled(message) => return Err(message.to_string()),
+                StartPlan::Start => {}
+            }
             if self.input.is_none() && !self.refresh_accessibility(false)? {
                 return Err(if repeat_command.repeat_key().is_some() {
                     "Accessibility permission is required before input can be controlled."
@@ -1317,21 +1299,12 @@ impl MacRuntime {
                     "Accessibility permission is required before the pointer can move.".to_string()
                 });
             }
-            // A key repeat injects keystrokes, which `DesktopInput::execute`
-            // refuses during Switch Forwarding; the repeat path bypasses that
-            // guard, so it enforces the same rule itself. Scoped to keys
-            // deliberately: pointer repeats have always been allowed here, and
-            // changing that is a separate behaviour decision.
-            if repeat_command.repeat_key().is_some()
-                && self
-                    .input
+            mouse_repeat::check_switch_forwarding(
+                repeat_command,
+                self.input
                     .as_ref()
-                    .is_some_and(|input| input.has_active_switch_session())
-            {
-                return Err(
-                    "Stop Switch Forwarding before using other PC control commands.".to_string(),
-                );
-            }
+                    .is_some_and(|input| input.has_active_switch_session()),
+            )?;
             let active = self.repeats.start(
                 command.device_id.clone(),
                 repeat_command,
@@ -1344,7 +1317,8 @@ impl MacRuntime {
                         .repeats
                         .initial_move(&command.device_id, active.generation)
                         .unwrap_or((0, 0));
-                    self.execute_repeat_move(active.generation, dx, dy).map(Some)
+                    self.execute_repeat_move(&command.device_id, active.generation, dx, dy)
+                        .map(Some)
                 }
                 RepeatCommand::Scroll { dx, dy } => match self.input.as_mut() {
                     Some(input) => input.execute_repeat_scroll(dx, dy).map(Some),
@@ -1389,16 +1363,12 @@ impl MacRuntime {
                 ),
                 None => self.app.state::<CursorOverlay>().hide_for_typing(),
             }
-            let delay_ms = match repeat_command {
-                RepeatCommand::Move { .. } => MOVE_TICK_INTERVAL_MS,
-                RepeatCommand::Scroll { .. } => u64::from(repeat_command.interval_ms(&settings)),
-                RepeatCommand::Key { .. } => u64::from(
-                    self.repeats
-                        .key_delay_ms(&command.device_id, active.generation, &settings)
-                        .unwrap_or_else(|| settings.key_repeat_initial_delay_ms.max(1)),
-                ),
-            };
-            self.schedule_repeat_tick(command.device_id.clone(), active.generation, delay_ms);
+            if let Some(delay_ms) =
+                self.repeats
+                    .next_delay_ms(&command.device_id, active.generation, &settings)
+            {
+                self.schedule_repeat_tick(command.device_id.clone(), active.generation, delay_ms);
+            }
             Ok(())
         });
         self.complete_repeat_command(command, injection);
@@ -1455,44 +1425,47 @@ impl MacRuntime {
         let Some(active) = self.repeats.current(&device_id, generation) else {
             return Ok(());
         };
-        let is_key_repeat = active.command.repeat_key().is_some();
-        let enabled = if is_key_repeat {
-            settings.key_repeat_enabled
-        } else {
-            settings.mouse_repeat_enabled
-        };
-        if !enabled {
+        if !active.command.enabled(&settings) {
             self.stop_repeat_if_current(&device_id, generation, false);
             return Ok(());
         }
-        if matches!(active.command, RepeatCommand::Move { .. }) {
-            match self.pending_repeat_made_progress(generation, active.command) {
-                Ok(true) => {}
-                Ok(false) => {
-                    self.stop_repeat_if_current(&device_id, generation, true);
-                    return Ok(());
+        let origin = self.repeats.take_move_origin(&device_id, generation);
+        let app = &self.app;
+        let progress = mouse_repeat::move_still_progressing(
+            active.command,
+            origin,
+            || display_navigation::cursor_position().map_err(|error| error.message),
+            || {
+                display_navigation::displays(app)
+                    .map(|(_, displays)| displays)
+                    .map_err(|error| error.message)
+            },
+        );
+        match progress {
+            Ok(true) => {}
+            Ok(false) => {
+                // Pinned at a screen edge: stop as if the phone let go.
+                self.stop_repeat_if_current(&device_id, generation, true);
+                return Ok(());
+            }
+            Err(error) => {
+                if self.stop_repeat_if_current(&device_id, generation, false) {
+                    self.report_error(active.command.stopped_message(&error));
                 }
-                Err(error) => {
-                    if self.stop_repeat_if_current(&device_id, generation, false) {
-                        self.report_error(format!("Mouse repeat stopped: {error}"));
-                    }
-                    return Ok(());
-                }
+                return Ok(());
             }
         }
-        let movement = match active.command {
-            RepeatCommand::Move { .. } => self.repeats.advance_move(
+        let result = match active.command {
+            RepeatCommand::Move { .. } => match self.repeats.advance_move(
                 &device_id,
                 generation,
                 Instant::now(),
                 settings.move_repeat_interval_ms,
                 settings.pointer_scale_percent,
-            ),
-            RepeatCommand::Scroll { .. } | RepeatCommand::Key { .. } => None,
-        };
-        let result = match active.command {
-            RepeatCommand::Move { .. } => match movement {
-                Some((dx, dy)) => self.execute_repeat_move(generation, dx, dy).map(|_| ()),
+            ) {
+                Some((dx, dy)) => self
+                    .execute_repeat_move(&device_id, generation, dx, dy)
+                    .map(|_| ()),
                 None => Ok(()),
             },
             RepeatCommand::Scroll { dx, dy } => match self.input.as_mut() {
@@ -1515,30 +1488,26 @@ impl MacRuntime {
         };
         if let Err(error) = result {
             if self.stop_repeat_if_current(&device_id, generation, false) {
-                self.report_error(format!(
-                    "{} repeat stopped: {error}",
-                    if is_key_repeat { "Key" } else { "Mouse" }
-                ));
+                self.report_error(active.command.stopped_message(&error));
             }
             return Ok(());
         }
-        let delay_ms = match active.command {
-            RepeatCommand::Move { .. } => MOVE_TICK_INTERVAL_MS,
-            RepeatCommand::Scroll { .. } => u64::from(active.command.interval_ms(&settings)),
-            RepeatCommand::Key { .. } => {
-                let Some(delay) = self.repeats.key_delay_ms(&device_id, generation, &settings)
-                else {
-                    return Ok(());
-                };
-                u64::from(delay)
-            }
+        let Some(delay_ms) = self
+            .repeats
+            .next_delay_ms(&device_id, generation, &settings)
+        else {
+            return Ok(());
         };
         self.schedule_repeat_tick(device_id, generation, delay_ms);
         Ok(())
     }
 
+    /// Moves the pointer one repeat step, clamped to the displays, and
+    /// remembers where it started so the next tick can tell whether the move
+    /// is pinned at a screen edge.
     fn execute_repeat_move(
         &mut self,
+        device_id: &str,
         generation: u64,
         dx: i32,
         dy: i32,
@@ -1554,31 +1523,9 @@ impl MacRuntime {
         let target = display_navigation::clamped_pointer_target(before, dx, dy, &displays)
             .ok_or_else(|| "No active display could be resolved.".to_string())?;
         let feedback = input.move_pointer_pixels_absolute(target.0, target.1)?;
-        self.pending_repeat_moves
-            .insert(generation, PendingRepeatMove { before });
+        self.repeats
+            .record_move_origin(device_id, generation, before);
         Ok(feedback)
-    }
-
-    fn pending_repeat_made_progress(
-        &mut self,
-        generation: u64,
-        command: RepeatCommand,
-    ) -> Result<bool, String> {
-        let Some(pending) = self.pending_repeat_moves.remove(&generation) else {
-            return Ok(true);
-        };
-        let RepeatCommand::Move { dx, dy } = command else {
-            return Ok(true);
-        };
-        let after = display_navigation::cursor_position().map_err(|error| error.message)?;
-        if repeat_move_made_progress(dx, dy, pending.before, after) {
-            return Ok(true);
-        }
-        let (_, displays) =
-            display_navigation::displays(&self.app).map_err(|error| error.message)?;
-        Ok(repeat_direction_has_available_space(
-            dx, dy, after, &displays,
-        ))
     }
 
     fn stop_repeat_if_current(
@@ -1596,7 +1543,6 @@ impl MacRuntime {
         // active repeat, and nothing else would ever free it.
         self.release_repeat_keys();
         if stopped {
-            self.pending_repeat_moves.remove(&generation);
             self.app.state::<CursorOverlay>().end_repeat(generation);
             if arm_dwell && was_move {
                 self.app.state::<DwellController>().arm(&self.app);
@@ -1614,14 +1560,10 @@ impl MacRuntime {
         }
     }
 
-    fn stop_repeat_for_device(
-        &mut self,
-        device_id: &str,
-    ) -> Option<crate::mouse_repeat::ActiveRepeat> {
+    fn stop_repeat_for_device(&mut self, device_id: &str) -> Option<ActiveRepeat> {
         let active = self.repeats.stop(device_id);
         self.release_repeat_keys();
         if let Some(active) = active {
-            self.pending_repeat_moves.remove(&active.generation);
             self.app
                 .state::<CursorOverlay>()
                 .end_repeat(active.generation);
@@ -1633,7 +1575,6 @@ impl MacRuntime {
         let stopped = self.repeats.stop_all();
         self.release_repeat_keys();
         for active in stopped {
-            self.pending_repeat_moves.remove(&active.generation);
             self.app
                 .state::<CursorOverlay>()
                 .end_repeat(active.generation);
@@ -1973,39 +1914,6 @@ fn pointer_profile_for_display(
     }
 }
 
-fn repeat_move_made_progress(dx: i32, dy: i32, before: (f64, f64), after: (f64, f64)) -> bool {
-    const POSITION_EPSILON: f64 = 0.01;
-    let axis_progress = |requested: i32, before: f64, after: f64| match requested.cmp(&0) {
-        std::cmp::Ordering::Greater => after > before + POSITION_EPSILON,
-        std::cmp::Ordering::Less => after < before - POSITION_EPSILON,
-        std::cmp::Ordering::Equal => false,
-    };
-    axis_progress(dx, before.0, after.0) || axis_progress(dy, before.1, after.1)
-}
-
-fn repeat_move_is_stationary(command: RepeatCommand) -> bool {
-    matches!(command, RepeatCommand::Move { dx: 0, dy: 0 })
-}
-
-fn repeat_direction_has_available_space(
-    dx: i32,
-    dy: i32,
-    cursor: (f64, f64),
-    displays: &[display_navigation::Display],
-) -> bool {
-    let contains = |point: (f64, f64)| {
-        displays.iter().any(|display| {
-            point.0 >= f64::from(display.x)
-                && point.0 < f64::from(display.x) + f64::from(display.width)
-                && point.1 >= f64::from(display.y)
-                && point.1 < f64::from(display.y) + f64::from(display.height)
-        })
-    };
-    let step = |value: i32| f64::from(value.signum());
-    (dx != 0 && contains((cursor.0 + step(dx), cursor.1)))
-        || (dy != 0 && contains((cursor.0, cursor.1 + step(dy))))
-}
-
 fn expire_pairing(app: &AppHandle, shared: &SharedModel, request_id: &str) -> Result<(), String> {
     with_runtime(|runtime| {
         let response = {
@@ -2262,143 +2170,6 @@ mod tests {
         assert_eq!(status["displayName"], "Owen’s Mac Studio");
         assert_eq!(status["desktopId"], "desktop-1");
         assert_eq!(status["platform"], "macos");
-    }
-
-    #[test]
-    fn repeated_move_stops_when_the_requested_axis_cannot_move() {
-        assert!(!repeat_move_made_progress(
-            12,
-            0,
-            (1919.0, 540.0),
-            (1919.0, 540.0)
-        ));
-        assert!(!repeat_move_made_progress(
-            0,
-            -12,
-            (960.0, 0.0),
-            (960.0, 0.0)
-        ));
-        assert!(!repeat_move_made_progress(
-            12,
-            12,
-            (1919.0, 1079.0),
-            (1919.0, 1079.0)
-        ));
-    }
-
-    #[test]
-    fn repeated_diagonal_move_continues_along_a_free_axis() {
-        assert!(repeat_move_made_progress(
-            12,
-            12,
-            (1919.0, 500.0),
-            (1919.0, 512.0)
-        ));
-        assert!(repeat_move_made_progress(
-            -12,
-            -12,
-            (0.0, 500.0),
-            (0.0, 488.0)
-        ));
-    }
-
-    #[test]
-    fn repeated_move_requires_progress_in_the_requested_direction() {
-        assert!(repeat_move_made_progress(
-            12,
-            0,
-            (100.0, 100.0),
-            (112.0, 100.0)
-        ));
-        assert!(repeat_move_made_progress(
-            0,
-            -12,
-            (100.0, 100.0),
-            (100.0, 88.0)
-        ));
-        assert!(!repeat_move_made_progress(
-            12,
-            0,
-            (100.0, 100.0),
-            (99.0, 100.0)
-        ));
-        assert!(!repeat_move_made_progress(
-            0,
-            0,
-            (100.0, 100.0),
-            (112.0, 112.0)
-        ));
-    }
-
-    fn repeat_display(x: i32, y: i32, width: u32, height: u32) -> display_navigation::Display {
-        display_navigation::Display {
-            name: "test".into(),
-            scale_factor: 1.0,
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-
-    #[test]
-    fn uneven_diagonal_can_continue_on_a_free_minor_axis() {
-        let displays = [repeat_display(0, 0, 1920, 1080)];
-        assert!(repeat_direction_has_available_space(
-            10,
-            1,
-            (1919.0, 500.0),
-            &displays
-        ));
-        assert!(!repeat_direction_has_available_space(
-            10,
-            1,
-            (1919.0, 1079.0),
-            &displays
-        ));
-    }
-
-    #[test]
-    fn repeat_direction_crosses_an_adjacent_monitor_boundary() {
-        let displays = [
-            repeat_display(0, 0, 1920, 1080),
-            repeat_display(1920, 0, 1280, 1024),
-        ];
-        assert!(repeat_direction_has_available_space(
-            1,
-            0,
-            (1919.0, 500.0),
-            &displays
-        ));
-        assert!(!repeat_direction_has_available_space(
-            1,
-            0,
-            (3199.0, 500.0),
-            &displays
-        ));
-    }
-
-    #[test]
-    fn zero_vector_has_no_available_repeat_direction() {
-        let displays = [repeat_display(0, 0, 1920, 1080)];
-        assert!(repeat_move_is_stationary(RepeatCommand::Move {
-            dx: 0,
-            dy: 0
-        }));
-        assert!(!repeat_move_is_stationary(RepeatCommand::Move {
-            dx: 0,
-            dy: 1
-        }));
-        assert!(!repeat_move_is_stationary(RepeatCommand::Scroll {
-            dx: 0,
-            dy: 0
-        }));
-        assert!(!repeat_direction_has_available_space(
-            0,
-            0,
-            (960.0, 540.0),
-            &displays
-        ));
     }
 
     #[test]
