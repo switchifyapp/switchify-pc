@@ -23,7 +23,7 @@ impl Display {
         (self.x, self.y, self.width, self.height) == (other.x, other.y, other.width, other.height)
     }
 
-    fn contains(&self, point: (f64, f64)) -> bool {
+    pub(crate) fn contains(&self, point: (f64, f64)) -> bool {
         point.0 >= f64::from(self.x)
             && point.0 < f64::from(self.x) + f64::from(self.width)
             && point.1 >= f64::from(self.y)
@@ -78,6 +78,64 @@ pub fn cursor_position() -> Result<(f64, f64), NavigationError> {
     unsafe { GetCursorPos(&mut point) }
         .map_err(|_| NavigationError::adapter("The pointer position could not be read."))?;
     Ok((f64::from(point.x), f64::from(point.y)))
+}
+
+/// The monitors' bounds in the same physical coordinates as `cursor_position`.
+/// Asks Windows directly rather than going through the app's event loop, so a
+/// repeat can check them on every tick while the runtime lock is held. Only
+/// the bounds are meaningful; the name and scale are placeholders.
+#[cfg(target_os = "windows")]
+pub fn monitor_bounds() -> Result<Vec<Display>, NavigationError> {
+    use windows_sys::Win32::{
+        Foundation::{LPARAM, RECT},
+        Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+    };
+
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _: HDC,
+        _: *mut RECT,
+        data: LPARAM,
+    ) -> windows_sys::core::BOOL {
+        // SAFETY: `data` is the `Vec<Display>` passed below, alive for the
+        // whole synchronous enumeration.
+        let displays = unsafe { &mut *(data as *mut Vec<Display>) };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            // SAFETY: MONITORINFO is plain data; all-zero is a valid value.
+            ..unsafe { std::mem::zeroed() }
+        };
+        // SAFETY: `monitor` comes from the enumeration and `info` is sized.
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+            let bounds = info.rcMonitor;
+            displays.push(Display {
+                name: "display".into(),
+                scale_factor: 1.0,
+                x: bounds.left,
+                y: bounds.top,
+                width: u32::try_from(bounds.right.saturating_sub(bounds.left)).unwrap_or(0),
+                height: u32::try_from(bounds.bottom.saturating_sub(bounds.top)).unwrap_or(0),
+            });
+        }
+        1
+    }
+
+    let mut displays = Vec::<Display>::new();
+    // SAFETY: the callback only writes into `displays`, which outlives the call.
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect),
+            &mut displays as *mut _ as LPARAM,
+        );
+    }
+    if displays.is_empty() {
+        return Err(NavigationError::adapter(
+            "No connected monitor could be resolved.",
+        ));
+    }
+    Ok(displays)
 }
 
 /// Pointer position in the same coordinates as `displays`, without reading the monitors.

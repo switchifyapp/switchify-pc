@@ -4,6 +4,7 @@ use std::time::Instant;
 use serde_json::Value;
 
 use crate::display_navigation::Display;
+use crate::input::PointerFeedback;
 use crate::state::AppSettings;
 
 pub const INITIAL_SCALE: f64 = 0.25;
@@ -193,24 +194,207 @@ pub fn check_switch_forwarding(
     Ok(())
 }
 
+/// The input and screen access a repeat needs. Each desktop runtime adapts
+/// its own injection to this; tests use a fake that never touches the real
+/// pointer or keyboard.
+pub trait RepeatInput {
+    /// The pointer position, in the same coordinates as `displays`.
+    fn cursor(&mut self) -> Result<(f64, f64), String>;
+    fn displays(&mut self) -> Result<Vec<Display>, String>;
+    /// Moves the pointer by one step and returns where it was before.
+    fn move_pointer(&mut self, dx: i32, dy: i32) -> Result<((f64, f64), PointerFeedback), String>;
+    /// The feedback for a move step that moved less than a pixel.
+    fn move_feedback(&mut self) -> Result<PointerFeedback, String>;
+    fn scroll(&mut self, dx: i32, dy: i32) -> Result<PointerFeedback, String>;
+    fn tap_key(&mut self, key: RepeatKey) -> Result<(), String>;
+    /// Releases any key a failed tap left down.
+    fn release_keys(&mut self);
+}
+
+/// A repeat that has started and made its first move, scroll or tap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StartedRepeat {
+    pub active: ActiveRepeat,
+    /// Pointer feedback for the cursor overlay, or `None` for a key repeat.
+    pub feedback: Option<PointerFeedback>,
+    /// How long to wait before the first tick.
+    pub delay_ms: Option<u64>,
+}
+
+/// Starts a repeat for a device and makes its first step immediately. If the
+/// step fails the repeat is removed again and any key left down is released.
+pub fn start_repeat(
+    controller: &mut MouseRepeatController,
+    device_id: &str,
+    command: RepeatCommand,
+    settings: &AppSettings,
+    now: Instant,
+    input: &mut impl RepeatInput,
+) -> Result<StartedRepeat, String> {
+    let active = controller.start(
+        device_id.to_string(),
+        command,
+        settings.mouse_repeat_acceleration_duration_ms,
+        now,
+    );
+    let generation = active.generation;
+    let initial = match command {
+        RepeatCommand::Move { .. } => {
+            let (dx, dy) = controller
+                .initial_move(device_id, generation)
+                .unwrap_or((0, 0));
+            move_step(controller, device_id, generation, dx, dy, input).map(Some)
+        }
+        RepeatCommand::Scroll { dx, dy } => input.scroll(dx, dy).map(Some),
+        // The first tap fires immediately; the next tick waits the initial
+        // delay. Key repeats produce no pointer feedback.
+        RepeatCommand::Key { .. } => match controller.initial_key(device_id, generation) {
+            Some(key) => input.tap_key(key).map(|()| None),
+            None => Ok(None),
+        },
+    };
+    match initial {
+        Ok(feedback) => Ok(StartedRepeat {
+            active,
+            feedback,
+            delay_ms: controller.next_delay_ms(device_id, generation, settings),
+        }),
+        Err(error) => {
+            controller.stop_if_current(device_id, generation);
+            // A failed initial key tap can still have left the key down.
+            input.release_keys();
+            Err(error)
+        }
+    }
+}
+
+/// Why a repeat ends on a tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepeatStop {
+    /// Repeat was turned off in settings.
+    Disabled,
+    /// The move is pinned at a screen edge.
+    AtEdge,
+    /// Reading the screen or injecting input failed; the activity message.
+    Failed(String),
+}
+
+impl RepeatStop {
+    /// A move that reached the edge ends as if the phone had let go, so
+    /// Click when I stop counts down. A failure or a settings change does not.
+    pub fn arms_dwell(&self) -> bool {
+        matches!(self, Self::AtEdge)
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        match self {
+            Self::Failed(message) => Some(message),
+            Self::Disabled | Self::AtEdge => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TickOutcome {
+    /// Tick again after this many milliseconds.
+    Continue(u64),
+    /// This generation is no longer the device's repeat; nothing to do.
+    Ended,
+    /// Stop the repeat for this reason.
+    Stop(RepeatStop),
+}
+
+/// One tick of a running repeat: checks it is still wanted and still moving,
+/// then makes the next step. The caller owns scheduling and stopping.
+pub fn run_tick(
+    controller: &mut MouseRepeatController,
+    device_id: &str,
+    generation: u64,
+    settings: &AppSettings,
+    now: Instant,
+    input: &mut impl RepeatInput,
+) -> TickOutcome {
+    let Some(active) = controller.current(device_id, generation) else {
+        return TickOutcome::Ended;
+    };
+    let command = active.command;
+    if !command.enabled(settings) {
+        return TickOutcome::Stop(RepeatStop::Disabled);
+    }
+    let origin = controller.take_move_origin(device_id, generation);
+    match move_still_progressing(command, origin, input) {
+        Ok(true) => {}
+        Ok(false) => return TickOutcome::Stop(RepeatStop::AtEdge),
+        Err(error) => {
+            return TickOutcome::Stop(RepeatStop::Failed(command.stopped_message(&error)))
+        }
+    }
+    let result = match command {
+        RepeatCommand::Move { .. } => {
+            let Some((dx, dy)) = controller.advance_move(
+                device_id,
+                generation,
+                now,
+                settings.move_repeat_interval_ms,
+                settings.pointer_scale_percent,
+            ) else {
+                return TickOutcome::Ended;
+            };
+            if dx == 0 && dy == 0 {
+                Ok(())
+            } else {
+                move_step(controller, device_id, generation, dx, dy, input).map(|_| ())
+            }
+        }
+        RepeatCommand::Scroll { dx, dy } => input.scroll(dx, dy).map(|_| ()),
+        RepeatCommand::Key { .. } => match controller.advance_key(device_id, generation) {
+            Some(key) => input.tap_key(key),
+            None => return TickOutcome::Ended,
+        },
+    };
+    if let Err(error) = result {
+        return TickOutcome::Stop(RepeatStop::Failed(command.stopped_message(&error)));
+    }
+    match controller.next_delay_ms(device_id, generation, settings) {
+        Some(delay_ms) => TickOutcome::Continue(delay_ms),
+        None => TickOutcome::Ended,
+    }
+}
+
+/// Moves one step and remembers where the pointer started, so the next tick
+/// can tell whether the move is pinned at a screen edge. A step of less than a
+/// pixel injects nothing and records nothing.
+fn move_step(
+    controller: &mut MouseRepeatController,
+    device_id: &str,
+    generation: u64,
+    dx: i32,
+    dy: i32,
+    input: &mut impl RepeatInput,
+) -> Result<PointerFeedback, String> {
+    if dx == 0 && dy == 0 {
+        return input.move_feedback();
+    }
+    let (before, feedback) = input.move_pointer(dx, dy)?;
+    controller.record_move_origin(device_id, generation, before);
+    Ok(feedback)
+}
+
 /// Whether a repeating move should keep going after its last step.
 ///
 /// `origin` is where the pointer was before the last step, or `None` when no
-/// step was injected (the first tick of a slow start moves less than a pixel).
-/// The cursor and displays are read lazily: the displays only when the pointer
-/// did not move, which is when it may be pinned at a screen edge. A move that
-/// made no progress and has no free space in its direction has reached the
-/// edge, so the caller stops it and arms dwell as if the phone had let go.
-pub fn move_still_progressing<E>(
+/// step was injected. The displays are read only when the pointer did not
+/// move, which is when it may be pinned at a screen edge. A move that made no
+/// progress and has no free space in its direction has reached the edge.
+fn move_still_progressing(
     command: RepeatCommand,
     origin: Option<(f64, f64)>,
-    read_cursor: impl FnOnce() -> Result<(f64, f64), E>,
-    read_displays: impl FnOnce() -> Result<Vec<Display>, E>,
-) -> Result<bool, E> {
+    input: &mut impl RepeatInput,
+) -> Result<bool, String> {
     let (Some(origin), RepeatCommand::Move { dx, dy }) = (origin, command) else {
         return Ok(true);
     };
-    let after = read_cursor()?;
+    let after = input.cursor()?;
     if move_made_progress(dx, dy, origin, after) {
         return Ok(true);
     }
@@ -218,7 +402,7 @@ pub fn move_still_progressing<E>(
         dx,
         dy,
         after,
-        &read_displays()?,
+        &input.displays()?,
     ))
 }
 
@@ -238,14 +422,7 @@ fn direction_has_available_space(
     cursor: (f64, f64),
     displays: &[Display],
 ) -> bool {
-    let contains = |point: (f64, f64)| {
-        displays.iter().any(|display| {
-            point.0 >= f64::from(display.x)
-                && point.0 < f64::from(display.x) + f64::from(display.width)
-                && point.1 >= f64::from(display.y)
-                && point.1 < f64::from(display.y) + f64::from(display.height)
-        })
-    };
+    let contains = |point: (f64, f64)| displays.iter().any(|display| display.contains(point));
     let step = |value: i32| f64::from(value.signum());
     (dx != 0 && contains((cursor.0 + step(dx), cursor.1)))
         || (dy != 0 && contains((cursor.0, cursor.1 + step(dy))))
@@ -751,6 +928,17 @@ impl MouseRepeatController {
             return None;
         }
         active.key.map(|state| state.next_delay_ms(settings))
+    }
+
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "macOS ticks on one thread, so it never races a start"
+        )
+    )]
+    pub fn has_repeat(&self, device_id: &str) -> bool {
+        self.active.contains_key(device_id)
     }
 
     pub fn stop(&mut self, device_id: &str) -> Option<ActiveRepeat> {
@@ -1359,25 +1547,115 @@ mod tests {
         }
     }
 
-    /// Runs the edge check with a fake cursor and fake displays, recording
-    /// whether the displays had to be read.
+    /// Stands in for a desktop's injection. It keeps a pretend pointer that
+    /// the operating system clamps to the displays, and never touches the real
+    /// pointer or keyboard.
+    #[derive(Default)]
+    struct FakeInput {
+        cursor: (f64, f64),
+        displays: Vec<Display>,
+        moves: Vec<(i32, i32)>,
+        scrolls: Vec<(i32, i32)>,
+        taps: Vec<RepeatKey>,
+        releases: usize,
+        display_reads: usize,
+        fail_moves: bool,
+        fail_cursor: bool,
+        fail_displays: bool,
+        fail_taps: bool,
+    }
+
+    impl FakeInput {
+        fn on_screen(cursor: (f64, f64)) -> Self {
+            Self {
+                cursor,
+                displays: vec![test_display(0, 0, 1920, 1080)],
+                ..Self::default()
+            }
+        }
+    }
+
+    impl RepeatInput for FakeInput {
+        fn cursor(&mut self) -> Result<(f64, f64), String> {
+            if self.fail_cursor {
+                return Err("cursor".into());
+            }
+            Ok(self.cursor)
+        }
+
+        fn displays(&mut self) -> Result<Vec<Display>, String> {
+            self.display_reads += 1;
+            if self.fail_displays {
+                return Err("displays".into());
+            }
+            Ok(self.displays.clone())
+        }
+
+        fn move_pointer(
+            &mut self,
+            dx: i32,
+            dy: i32,
+        ) -> Result<((f64, f64), PointerFeedback), String> {
+            if self.fail_moves {
+                return Err("move".into());
+            }
+            let before = self.cursor;
+            let target = (before.0 + f64::from(dx), before.1 + f64::from(dy));
+            if self.displays.iter().any(|display| display.contains(target)) {
+                self.cursor = target;
+            } else if let Some(display) = self
+                .displays
+                .iter()
+                .find(|display| display.contains(before))
+            {
+                let max_x = f64::from(display.x) + f64::from(display.width) - 1.0;
+                let max_y = f64::from(display.y) + f64::from(display.height) - 1.0;
+                self.cursor = (
+                    target.0.clamp(f64::from(display.x), max_x),
+                    target.1.clamp(f64::from(display.y), max_y),
+                );
+            }
+            self.moves.push((dx, dy));
+            Ok((before, PointerFeedback::Move))
+        }
+
+        fn move_feedback(&mut self) -> Result<PointerFeedback, String> {
+            Ok(PointerFeedback::Move)
+        }
+
+        fn scroll(&mut self, dx: i32, dy: i32) -> Result<PointerFeedback, String> {
+            self.scrolls.push((dx, dy));
+            Ok(PointerFeedback::Scroll { dx, dy })
+        }
+
+        fn tap_key(&mut self, key: RepeatKey) -> Result<(), String> {
+            if self.fail_taps {
+                return Err("tap".into());
+            }
+            self.taps.push(key);
+            Ok(())
+        }
+
+        fn release_keys(&mut self) {
+            self.releases += 1;
+        }
+    }
+
+    /// Runs the edge check against a fake pointer that has already moved to
+    /// `after`, reporting whether the displays had to be read.
     fn progressing(
         command: RepeatCommand,
         origin: Option<(f64, f64)>,
         after: (f64, f64),
         displays: &[Display],
     ) -> (Result<bool, String>, bool) {
-        let mut read_displays = false;
-        let result = move_still_progressing(
-            command,
-            origin,
-            || Ok(after),
-            || {
-                read_displays = true;
-                Ok(displays.to_vec())
-            },
-        );
-        (result, read_displays)
+        let mut input = FakeInput {
+            cursor: after,
+            displays: displays.to_vec(),
+            ..FakeInput::default()
+        };
+        let result = move_still_progressing(command, origin, &mut input);
+        (result, input.display_reads > 0)
     }
 
     #[test]
@@ -1678,62 +1956,427 @@ mod tests {
     #[test]
     fn the_edge_check_skips_unmoved_ticks_and_non_moves() {
         let displays = [test_display(0, 0, 1920, 1080)];
-        let read = |command, origin| {
-            let mut read_cursor = false;
-            let result = move_still_progressing(
-                command,
-                origin,
-                || {
-                    read_cursor = true;
-                    Ok::<_, String>((1919.0, 540.0))
-                },
-                || Ok(displays.to_vec()),
-            );
-            (result, read_cursor)
-        };
-        assert_eq!(
-            read(RepeatCommand::Move { dx: 12, dy: 0 }, None),
-            (Ok(true), false)
-        );
-        assert_eq!(
-            read(
+        for (command, origin) in [
+            (RepeatCommand::Move { dx: 12, dy: 0 }, None),
+            (
                 RepeatCommand::Scroll { dx: 0, dy: 1 },
-                Some((1919.0, 540.0))
+                Some((1919.0, 540.0)),
             ),
-            (Ok(true), false)
-        );
-        assert_eq!(
-            read(
+            (
                 RepeatCommand::Key {
-                    key: RepeatKey::Tab
+                    key: RepeatKey::Tab,
                 },
-                Some((1919.0, 540.0))
+                Some((1919.0, 540.0)),
             ),
-            (Ok(true), false)
-        );
+        ] {
+            let mut input = FakeInput {
+                fail_cursor: true,
+                displays: displays.to_vec(),
+                ..FakeInput::default()
+            };
+            assert_eq!(
+                move_still_progressing(command, origin, &mut input),
+                Ok(true)
+            );
+        }
     }
 
     #[test]
     fn edge_check_read_failures_reach_the_caller() {
         let command = RepeatCommand::Move { dx: 12, dy: 0 };
+        let mut input = FakeInput {
+            fail_cursor: true,
+            ..FakeInput::on_screen((0.0, 0.0))
+        };
         assert_eq!(
-            move_still_progressing(
-                command,
-                Some((0.0, 0.0)),
-                || Err("cursor".to_string()),
-                || Ok(Vec::new()),
-            ),
+            move_still_progressing(command, Some((0.0, 0.0)), &mut input),
             Err("cursor".to_string())
         );
+        let mut input = FakeInput {
+            fail_displays: true,
+            ..FakeInput::on_screen((1919.0, 0.0))
+        };
         assert_eq!(
-            move_still_progressing(
-                command,
-                Some((1919.0, 0.0)),
-                || Ok((1919.0, 0.0)),
-                || Err("displays".to_string()),
-            ),
+            move_still_progressing(command, Some((1919.0, 0.0)), &mut input),
             Err("displays".to_string())
         );
+    }
+
+    #[test]
+    fn starting_a_move_injects_its_first_pixel_and_records_where_it_began() {
+        let now = Instant::now();
+        let settings = AppSettings::default();
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((100.0, 100.0));
+        let started = start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Move { dx: 12, dy: 0 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap();
+
+        assert_eq!(input.moves, vec![(1, 0)]);
+        assert_eq!(input.cursor, (101.0, 100.0));
+        assert_eq!(started.feedback, Some(PointerFeedback::Move));
+        assert_eq!(started.delay_ms, Some(MOVE_TICK_INTERVAL_MS));
+        assert_eq!(
+            controller.take_move_origin("device", started.active.generation),
+            Some((100.0, 100.0))
+        );
+    }
+
+    #[test]
+    fn a_tick_that_moves_less_than_a_pixel_injects_and_records_nothing() {
+        let now = Instant::now();
+        let settings = AppSettings::default();
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((100.0, 100.0));
+        let started = start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Move { dx: 12, dy: 0 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap();
+        let generation = started.active.generation;
+
+        // No time has passed, so there is no distance to cover yet.
+        assert_eq!(
+            run_tick(
+                &mut controller,
+                "device",
+                generation,
+                &settings,
+                now,
+                &mut input
+            ),
+            TickOutcome::Continue(MOVE_TICK_INTERVAL_MS)
+        );
+        assert_eq!(input.moves, vec![(1, 0)]);
+        assert_eq!(controller.take_move_origin("device", generation), None);
+        // The pointer moved last time, so the displays were never needed.
+        assert_eq!(input.display_reads, 0);
+    }
+
+    #[test]
+    fn a_move_keeps_ticking_while_the_pointer_travels() {
+        let now = Instant::now();
+        let settings = AppSettings::default();
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((100.0, 100.0));
+        let generation = start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Move { dx: 12, dy: 0 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap()
+        .active
+        .generation;
+        for tick in 1..=50 {
+            assert_eq!(
+                run_tick(
+                    &mut controller,
+                    "device",
+                    generation,
+                    &settings,
+                    now + Duration::from_millis(tick * MOVE_TICK_INTERVAL_MS),
+                    &mut input,
+                ),
+                TickOutcome::Continue(MOVE_TICK_INTERVAL_MS)
+            );
+        }
+        assert!(input.cursor.0 > 101.0);
+        assert_eq!(input.cursor.1, 100.0);
+        assert_eq!(input.display_reads, 0);
+    }
+
+    #[test]
+    fn a_move_pinned_at_the_edge_stops_and_arms_dwell() {
+        let now = Instant::now();
+        let settings = AppSettings::default();
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((1919.0, 540.0));
+        let generation = start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Move { dx: 12, dy: 0 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap()
+        .active
+        .generation;
+        assert_eq!(input.cursor, (1919.0, 540.0));
+
+        let outcome = run_tick(
+            &mut controller,
+            "device",
+            generation,
+            &settings,
+            now + Duration::from_millis(MOVE_TICK_INTERVAL_MS),
+            &mut input,
+        );
+        assert_eq!(outcome, TickOutcome::Stop(RepeatStop::AtEdge));
+        let TickOutcome::Stop(stop) = outcome else {
+            unreachable!()
+        };
+        assert!(stop.arms_dwell());
+        assert_eq!(stop.message(), None);
+        // The edge check happens before the step, so nothing more is injected.
+        assert_eq!(input.moves.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_edge_check_or_step_stops_without_arming_dwell() {
+        let now = Instant::now();
+        let settings = AppSettings::default();
+        let later = now + Duration::from_millis(MOVE_TICK_INTERVAL_MS);
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((1919.0, 540.0));
+        let generation = start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Move { dx: 12, dy: 0 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap()
+        .active
+        .generation;
+        input.fail_displays = true;
+        let outcome = run_tick(
+            &mut controller,
+            "device",
+            generation,
+            &settings,
+            later,
+            &mut input,
+        );
+        let TickOutcome::Stop(stop) = outcome else {
+            panic!("expected a stop, got {outcome:?}");
+        };
+        assert!(!stop.arms_dwell());
+        assert_eq!(stop.message(), Some("Mouse repeat stopped: displays"));
+
+        let mut input = FakeInput::on_screen((100.0, 100.0));
+        let generation = start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Move { dx: 500, dy: 0 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap()
+        .active
+        .generation;
+        input.fail_moves = true;
+        let outcome = run_tick(
+            &mut controller,
+            "device",
+            generation,
+            &settings,
+            now + Duration::from_millis(100),
+            &mut input,
+        );
+        assert_eq!(
+            outcome,
+            TickOutcome::Stop(RepeatStop::Failed("Mouse repeat stopped: move".to_string()))
+        );
+        assert!(!RepeatStop::Failed(String::new()).arms_dwell());
+    }
+
+    #[test]
+    fn turning_repeat_off_stops_it_quietly_without_arming_dwell() {
+        let now = Instant::now();
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((100.0, 100.0));
+        let generation = start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Scroll { dx: 0, dy: 2 },
+            &AppSettings::default(),
+            now,
+            &mut input,
+        )
+        .unwrap()
+        .active
+        .generation;
+        let off = AppSettings {
+            mouse_repeat_enabled: false,
+            ..AppSettings::default()
+        };
+        let outcome = run_tick(&mut controller, "device", generation, &off, now, &mut input);
+        assert_eq!(outcome, TickOutcome::Stop(RepeatStop::Disabled));
+        assert!(!RepeatStop::Disabled.arms_dwell());
+        assert_eq!(RepeatStop::Disabled.message(), None);
+        assert_eq!(input.scrolls, vec![(0, 2)]);
+    }
+
+    #[test]
+    fn scroll_and_key_repeats_step_on_every_tick_at_their_own_cadence() {
+        let now = Instant::now();
+        let settings = AppSettings {
+            scroll_repeat_interval_ms: 150,
+            key_repeat_initial_delay_ms: 500,
+            key_repeat_interval_ms: 50,
+            ..AppSettings::default()
+        };
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((100.0, 100.0));
+
+        let scroll = start_repeat(
+            &mut controller,
+            "scroll",
+            RepeatCommand::Scroll { dx: 0, dy: -3 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap();
+        assert_eq!(
+            scroll.feedback,
+            Some(PointerFeedback::Scroll { dx: 0, dy: -3 })
+        );
+        assert_eq!(scroll.delay_ms, Some(150));
+        assert_eq!(
+            run_tick(
+                &mut controller,
+                "scroll",
+                scroll.active.generation,
+                &settings,
+                now,
+                &mut input
+            ),
+            TickOutcome::Continue(150)
+        );
+        assert_eq!(input.scrolls, vec![(0, -3), (0, -3)]);
+
+        let key = start_repeat(
+            &mut controller,
+            "key",
+            RepeatCommand::Key {
+                key: RepeatKey::Backspace,
+            },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap();
+        assert_eq!(key.feedback, None);
+        assert_eq!(key.delay_ms, Some(500));
+        assert_eq!(
+            run_tick(
+                &mut controller,
+                "key",
+                key.active.generation,
+                &settings,
+                now,
+                &mut input
+            ),
+            TickOutcome::Continue(50)
+        );
+        assert_eq!(input.taps, vec![RepeatKey::Backspace, RepeatKey::Backspace]);
+        assert!(input.moves.is_empty());
+
+        input.fail_taps = true;
+        assert_eq!(
+            run_tick(
+                &mut controller,
+                "key",
+                key.active.generation,
+                &settings,
+                now,
+                &mut input
+            ),
+            TickOutcome::Stop(RepeatStop::Failed("Key repeat stopped: tap".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_failed_first_step_removes_the_repeat_and_releases_keys() {
+        let now = Instant::now();
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput {
+            fail_taps: true,
+            ..FakeInput::on_screen((100.0, 100.0))
+        };
+        let key = RepeatCommand::Key {
+            key: RepeatKey::Delete,
+        };
+        assert_eq!(
+            start_repeat(
+                &mut controller,
+                "device",
+                key,
+                &AppSettings::default(),
+                now,
+                &mut input
+            ),
+            Err("tap".to_string())
+        );
+        assert_eq!(input.releases, 1);
+        assert!(controller.stop_all().is_empty());
+
+        input.fail_moves = true;
+        assert!(start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Move { dx: 0, dy: 5 },
+            &AppSettings::default(),
+            now,
+            &mut input
+        )
+        .is_err());
+        assert!(controller.stop_all().is_empty());
+    }
+
+    #[test]
+    fn a_replaced_repeat_ends_its_old_ticks_without_injecting() {
+        let now = Instant::now();
+        let settings = AppSettings::default();
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((100.0, 100.0));
+        let first = start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Scroll { dx: 0, dy: 1 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap();
+        start_repeat(
+            &mut controller,
+            "device",
+            RepeatCommand::Scroll { dx: 0, dy: -1 },
+            &settings,
+            now,
+            &mut input,
+        )
+        .unwrap();
+        assert_eq!(
+            run_tick(
+                &mut controller,
+                "device",
+                first.active.generation,
+                &settings,
+                now,
+                &mut input
+            ),
+            TickOutcome::Ended
+        );
+        assert_eq!(input.scrolls, vec![(0, 1), (0, -1)]);
     }
 
     #[test]

@@ -23,7 +23,10 @@ use crate::display_navigation::{self, NavigationError};
 use crate::dwell::DwellController;
 use crate::input::{execute_dwell_click, DesktopInput, MobileTypingRoute, PointerFeedback};
 use crate::modifier_overlay::ModifierOverlay;
-use crate::mouse_repeat::{self, ActiveRepeat, MouseRepeatController, RepeatCommand, StartPlan};
+use crate::mouse_repeat::{
+    self, ActiveRepeat, MouseRepeatController, RepeatCommand, RepeatInput, RepeatKey, StartPlan,
+    TickOutcome,
+};
 use crate::overlay::CursorOverlay;
 use crate::protocol::{
     bluetooth_status_payload, pointer_profile_response, DesktopCommand, EngineEvent, MouseButton,
@@ -1293,10 +1296,9 @@ impl MacRuntime {
             }
             if self.input.is_none() && !self.refresh_accessibility(false)? {
                 return Err(if repeat_command.repeat_key().is_some() {
-                    "Accessibility permission is required before input can be controlled."
-                        .to_string()
+                    INPUT_PERMISSION_REQUIRED.to_string()
                 } else {
-                    "Accessibility permission is required before the pointer can move.".to_string()
+                    POINTER_PERMISSION_REQUIRED.to_string()
                 });
             }
             mouse_repeat::check_switch_forwarding(
@@ -1305,57 +1307,20 @@ impl MacRuntime {
                     .as_ref()
                     .is_some_and(|input| input.has_active_switch_session()),
             )?;
-            let active = self.repeats.start(
-                command.device_id.clone(),
+            let started = mouse_repeat::start_repeat(
+                &mut self.repeats,
+                &command.device_id,
                 repeat_command,
-                settings.mouse_repeat_acceleration_duration_ms,
+                &settings,
                 Instant::now(),
-            );
-            let initial = match repeat_command {
-                RepeatCommand::Move { .. } => {
-                    let (dx, dy) = self
-                        .repeats
-                        .initial_move(&command.device_id, active.generation)
-                        .unwrap_or((0, 0));
-                    self.execute_repeat_move(&command.device_id, active.generation, dx, dy)
-                        .map(Some)
-                }
-                RepeatCommand::Scroll { dx, dy } => match self.input.as_mut() {
-                    Some(input) => input.execute_repeat_scroll(dx, dy).map(Some),
-                    None => Err(
-                        "Accessibility permission is required before input can be controlled."
-                            .to_string(),
-                    ),
+                &mut MacRepeatInput {
+                    input: self.input.as_mut(),
+                    app: &self.app,
                 },
-                // The first tap fires immediately; the tick then waits the
-                // initial delay before repeating. Key repeats produce no pointer
-                // feedback, so the cursor overlay is hidden rather than driven.
-                RepeatCommand::Key { .. } => {
-                    match self.repeats.initial_key(&command.device_id, active.generation) {
-                        Some(key) => match self.input.as_mut() {
-                            Some(input) => input.execute_repeat_key(key).map(|()| None),
-                            None => Err(
-                                "Accessibility permission is required before input can be controlled."
-                                    .to_string(),
-                            ),
-                        },
-                        None => Ok(None),
-                    }
-                }
-            };
-            let initial_feedback = match initial {
-                Ok(feedback) => feedback,
-                Err(error) => {
-                    self.repeats
-                        .stop_if_current(&command.device_id, active.generation);
-                    // A failed initial key tap can still have left the key down.
-                    self.release_repeat_keys();
-                    return Err(error);
-                }
-            };
-            match initial_feedback {
+            )?;
+            match started.feedback {
                 Some(feedback) => self.app.state::<CursorOverlay>().begin_repeat(
-                    active.generation,
+                    started.active.generation,
                     repeat_command,
                     settings.mouse_repeat_acceleration_duration_ms > 0,
                     matches!(feedback, PointerFeedback::Drag),
@@ -1363,11 +1328,12 @@ impl MacRuntime {
                 ),
                 None => self.app.state::<CursorOverlay>().hide_for_typing(),
             }
-            if let Some(delay_ms) =
-                self.repeats
-                    .next_delay_ms(&command.device_id, active.generation, &settings)
-            {
-                self.schedule_repeat_tick(command.device_id.clone(), active.generation, delay_ms);
+            if let Some(delay_ms) = started.delay_ms {
+                self.schedule_repeat_tick(
+                    command.device_id.clone(),
+                    started.active.generation,
+                    delay_ms,
+                );
             }
             Ok(())
         });
@@ -1422,110 +1388,31 @@ impl MacRuntime {
 
     fn repeat_tick(&mut self, device_id: String, generation: u64) -> Result<(), String> {
         let settings = self.overlay_settings();
-        let Some(active) = self.repeats.current(&device_id, generation) else {
-            return Ok(());
-        };
-        if !active.command.enabled(&settings) {
-            self.stop_repeat_if_current(&device_id, generation, false);
-            return Ok(());
-        }
-        let origin = self.repeats.take_move_origin(&device_id, generation);
-        let app = &self.app;
-        let progress = mouse_repeat::move_still_progressing(
-            active.command,
-            origin,
-            || display_navigation::cursor_position().map_err(|error| error.message),
-            || {
-                display_navigation::displays(app)
-                    .map(|(_, displays)| displays)
-                    .map_err(|error| error.message)
+        let outcome = mouse_repeat::run_tick(
+            &mut self.repeats,
+            &device_id,
+            generation,
+            &settings,
+            Instant::now(),
+            &mut MacRepeatInput {
+                input: self.input.as_mut(),
+                app: &self.app,
             },
         );
-        match progress {
-            Ok(true) => {}
-            Ok(false) => {
-                // Pinned at a screen edge: stop as if the phone let go.
-                self.stop_repeat_if_current(&device_id, generation, true);
-                return Ok(());
+        match outcome {
+            TickOutcome::Continue(delay_ms) => {
+                self.schedule_repeat_tick(device_id, generation, delay_ms);
             }
-            Err(error) => {
-                if self.stop_repeat_if_current(&device_id, generation, false) {
-                    self.report_error(active.command.stopped_message(&error));
+            TickOutcome::Ended => {}
+            TickOutcome::Stop(stop) => {
+                if self.stop_repeat_if_current(&device_id, generation, stop.arms_dwell()) {
+                    if let Some(message) = stop.message() {
+                        self.report_error(message.to_string());
+                    }
                 }
-                return Ok(());
             }
         }
-        let result = match active.command {
-            RepeatCommand::Move { .. } => match self.repeats.advance_move(
-                &device_id,
-                generation,
-                Instant::now(),
-                settings.move_repeat_interval_ms,
-                settings.pointer_scale_percent,
-            ) {
-                Some((dx, dy)) => self
-                    .execute_repeat_move(&device_id, generation, dx, dy)
-                    .map(|_| ()),
-                None => Ok(()),
-            },
-            RepeatCommand::Scroll { dx, dy } => match self.input.as_mut() {
-                Some(input) => input.execute_repeat_scroll(dx, dy).map(|_| ()),
-                None => Err(
-                    "Accessibility permission is required before input can be controlled."
-                        .to_string(),
-                ),
-            },
-            RepeatCommand::Key { .. } => match self.repeats.advance_key(&device_id, generation) {
-                Some(key) => match self.input.as_mut() {
-                    Some(input) => input.execute_repeat_key(key),
-                    None => Err(
-                        "Accessibility permission is required before input can be controlled."
-                            .to_string(),
-                    ),
-                },
-                None => Ok(()),
-            },
-        };
-        if let Err(error) = result {
-            if self.stop_repeat_if_current(&device_id, generation, false) {
-                self.report_error(active.command.stopped_message(&error));
-            }
-            return Ok(());
-        }
-        let Some(delay_ms) = self
-            .repeats
-            .next_delay_ms(&device_id, generation, &settings)
-        else {
-            return Ok(());
-        };
-        self.schedule_repeat_tick(device_id, generation, delay_ms);
         Ok(())
-    }
-
-    /// Moves the pointer one repeat step, clamped to the displays, and
-    /// remembers where it started so the next tick can tell whether the move
-    /// is pinned at a screen edge.
-    fn execute_repeat_move(
-        &mut self,
-        device_id: &str,
-        generation: u64,
-        dx: i32,
-        dy: i32,
-    ) -> Result<PointerFeedback, String> {
-        let input = self.input.as_mut().ok_or_else(|| {
-            "Accessibility permission is required before the pointer can move.".to_string()
-        })?;
-        if dx == 0 && dy == 0 {
-            return Ok(input.pointer_feedback_for_move());
-        }
-        let (before, displays) =
-            display_navigation::displays(&self.app).map_err(|error| error.message)?;
-        let target = display_navigation::clamped_pointer_target(before, dx, dy, &displays)
-            .ok_or_else(|| "No active display could be resolved.".to_string())?;
-        let feedback = input.move_pointer_pixels_absolute(target.0, target.1)?;
-        self.repeats
-            .record_move_origin(device_id, generation, before);
-        Ok(feedback)
     }
 
     fn stop_repeat_if_current(
@@ -1911,6 +1798,71 @@ fn pointer_profile_for_display(
         large_delta: recommended_delta(0.13),
         display_navigation_supported: true,
         display_count,
+    }
+}
+
+const POINTER_PERMISSION_REQUIRED: &str =
+    "Accessibility permission is required before the pointer can move.";
+const INPUT_PERMISSION_REQUIRED: &str =
+    "Accessibility permission is required before input can be controlled.";
+
+/// Repeat injection on macOS. Without Accessibility permission there is no
+/// input, and each step fails with the message the user needs.
+struct MacRepeatInput<'a> {
+    input: Option<&'a mut DesktopInput<Enigo>>,
+    app: &'a AppHandle,
+}
+
+impl MacRepeatInput<'_> {
+    fn input(&mut self, missing: &str) -> Result<&mut DesktopInput<Enigo>, String> {
+        self.input.as_deref_mut().ok_or_else(|| missing.to_string())
+    }
+}
+
+impl RepeatInput for MacRepeatInput<'_> {
+    fn cursor(&mut self) -> Result<(f64, f64), String> {
+        display_navigation::cursor_position().map_err(|error| error.message)
+    }
+
+    fn displays(&mut self) -> Result<Vec<display_navigation::Display>, String> {
+        display_navigation::displays(self.app)
+            .map(|(_, displays)| displays)
+            .map_err(|error| error.message)
+    }
+
+    /// Moves to the step's target clamped to the displays, so the pointer
+    /// never leaves the desktop.
+    fn move_pointer(&mut self, dx: i32, dy: i32) -> Result<((f64, f64), PointerFeedback), String> {
+        let app = self.app;
+        let input = self.input(POINTER_PERMISSION_REQUIRED)?;
+        let (before, displays) =
+            display_navigation::displays(app).map_err(|error| error.message)?;
+        let target = display_navigation::clamped_pointer_target(before, dx, dy, &displays)
+            .ok_or_else(|| "No active display could be resolved.".to_string())?;
+        let feedback = input.move_pointer_pixels_absolute(target.0, target.1)?;
+        Ok((before, feedback))
+    }
+
+    fn move_feedback(&mut self) -> Result<PointerFeedback, String> {
+        Ok(self
+            .input(POINTER_PERMISSION_REQUIRED)?
+            .pointer_feedback_for_move())
+    }
+
+    fn scroll(&mut self, dx: i32, dy: i32) -> Result<PointerFeedback, String> {
+        self.input(INPUT_PERMISSION_REQUIRED)?
+            .execute_repeat_scroll(dx, dy)
+    }
+
+    fn tap_key(&mut self, key: RepeatKey) -> Result<(), String> {
+        self.input(INPUT_PERMISSION_REQUIRED)?
+            .execute_repeat_key(key)
+    }
+
+    fn release_keys(&mut self) {
+        if let Some(input) = self.input.as_deref_mut() {
+            let _ = input.release_repeat_keys();
+        }
     }
 }
 

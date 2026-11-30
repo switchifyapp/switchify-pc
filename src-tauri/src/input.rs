@@ -483,9 +483,10 @@ impl InputInjector for Enigo {
     fn move_pointer_absolute(&mut self, x: i32, y: i32) -> Result<(), String> {
         #[cfg(target_os = "windows")]
         unsafe {
-            windows::Win32::UI::WindowsAndMessaging::SetCursorPos(x, y).map_err(|_| {
-                "The operating system could not move the pointer to another monitor.".into()
-            })
+            // Repeats and scanning use this as well as monitor navigation,
+            // which replaces the message with its own.
+            windows::Win32::UI::WindowsAndMessaging::SetCursorPos(x, y)
+                .map_err(|_| WINDOWS_POINTER_MOVE_ERROR.into())
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -716,16 +717,12 @@ impl<I: InputInjector> DesktopInput<I> {
     }
     #[cfg_attr(
         target_os = "macos",
-        allow(dead_code, reason = "Windows keeps relative repeat injection")
+        allow(dead_code, reason = "Windows scanning keeps relative injection")
     )]
     pub fn move_pointer_pixels(&mut self, dx: i32, dy: i32) -> Result<PointerFeedback, String> {
         self.injector.move_pointer(dx, dy)?;
         Ok(self.pointer_feedback_for_move())
     }
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "macOS uses bounded absolute pointer injection")
-    )]
     pub fn move_pointer_pixels_absolute(
         &mut self,
         x: i32,
