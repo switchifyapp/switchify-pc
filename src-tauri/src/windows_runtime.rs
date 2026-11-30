@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -34,8 +34,8 @@ use crate::mouse_repeat::{
 use crate::overlay::CursorOverlay;
 use crate::protocol::{
     bluetooth_status_payload, create_notification_frames, pointer_profile_response, DesktopCommand,
-    EngineEvent, MouseClickCommand, MouseMoveCommand, NotificationTarget, PairingCentralRegistry,
-    PointerProfile, TextCommand,
+    EngineEvent, MouseClickCommand, MouseMoveCommand, NotificationTarget, OutboundDelivery,
+    OutboundMessage, OutboundQueue, PairingCentralRegistry, PointerProfile, TextCommand,
 };
 use crate::state::{
     emit_state, set_activity, AccessibilityState, ActivityKind, AppModel, BluetoothState,
@@ -48,25 +48,14 @@ const RX_UUID: GUID = GUID::from_u128(0x7a78f7e9_1d6d_4d92_9ef0_1f89d3db21f4);
 const TX_UUID: GUID = GUID::from_u128(0x7a78f7ea_1d6d_4d92_9ef0_1f89d3db21f4);
 const STATUS_UUID: GUID = GUID::from_u128(0x7a78f7eb_1d6d_4d92_9ef0_1f89d3db21f4);
 const NOTIFICATION_BYTES: usize = 160;
-const MAX_QUEUED_NOTIFICATION_FRAMES: usize = 512;
 const NOTIFICATION_DELIVERY_ERROR: &str = "Bluetooth notification could not be delivered.";
 const ADVERTISEMENT_STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Debug)]
-struct QueuedNotificationMessage {
-    generation: u64,
-    frames: Vec<Vec<u8>>,
-    target: NotificationTarget,
-}
-
 #[derive(Debug, Default)]
 struct NotificationQueueState {
-    generation: u64,
     subscribed: bool,
     subscriber_count: u32,
-    maximum_encoded_bytes: usize,
-    queued_frames: usize,
-    messages: VecDeque<QueuedNotificationMessage>,
+    queue: OutboundQueue,
     shutdown: bool,
 }
 
@@ -82,18 +71,33 @@ struct NotificationDispatcher {
 }
 
 impl NotificationDispatcher {
+    #[cfg(test)]
     fn subscribers_changed(&self, subscriber_count: u32, maximum_encoded_bytes: usize) {
-        self.update_subscribers(subscriber_count, maximum_encoded_bytes, true);
+        self.update_subscribers(
+            subscriber_count,
+            maximum_encoded_bytes,
+            HashMap::new(),
+            true,
+        );
     }
 
+    #[cfg(test)]
     fn subscribers_refreshed(&self, subscriber_count: u32, maximum_encoded_bytes: usize) {
-        self.update_subscribers(subscriber_count, maximum_encoded_bytes, false);
+        self.update_subscribers(
+            subscriber_count,
+            maximum_encoded_bytes,
+            HashMap::new(),
+            false,
+        );
     }
 
+    /// Records the subscribed clients. `centrals` holds the clients whose
+    /// transport identity is known, with each one's notification size.
     fn update_subscribers(
         &self,
         subscriber_count: u32,
         maximum_encoded_bytes: usize,
+        centrals: HashMap<String, usize>,
         subscriber_list_changed: bool,
     ) {
         let mut state = self
@@ -104,19 +108,30 @@ impl NotificationDispatcher {
         if subscriber_count == 0 {
             Self::invalidate_locked(&mut state);
         } else {
-            if !state.subscribed {
-                state.generation = state.generation.wrapping_add(1).max(1);
-                state.subscribed = true;
-            } else if subscriber_list_changed
-                || state.subscriber_count != subscriber_count
-                || state.maximum_encoded_bytes != maximum_encoded_bytes
+            // When a client's identity briefly cannot be read and no client
+            // left, keep the identities already known so a queued reply to
+            // that client, such as a pairing approval, is not discarded. Its
+            // size is unknown too, so it gets no more than the smallest size.
+            let mut centrals = centrals;
+            if (centrals.len() as u64) < u64::from(subscriber_count)
+                && subscriber_count >= state.subscriber_count
             {
-                state.generation = state.generation.wrapping_add(1).max(1);
-                state.queued_frames = 0;
-                state.messages.clear();
+                for (central_id, &size) in state.queue.centrals() {
+                    centrals
+                        .entry(central_id.clone())
+                        .or_insert(size.min(maximum_encoded_bytes));
+                }
             }
+            // A client may have joined even when its identity is unknown:
+            // treat a growing or reshuffled list as a join.
+            let joined = !state.subscribed
+                || subscriber_count > state.subscriber_count
+                || (subscriber_list_changed && subscriber_count == state.subscriber_count);
+            state
+                .queue
+                .update_subscribers(maximum_encoded_bytes, centrals, joined);
+            state.subscribed = true;
             state.subscriber_count = subscriber_count;
-            state.maximum_encoded_bytes = maximum_encoded_bytes;
         }
     }
 
@@ -142,16 +157,13 @@ impl NotificationDispatcher {
     }
 
     fn invalidate_locked(state: &mut NotificationQueueState) {
-        state.generation = state.generation.wrapping_add(1).max(1);
+        state.queue.invalidate();
         state.subscribed = false;
         state.subscriber_count = 0;
-        state.maximum_encoded_bytes = 0;
-        state.queued_frames = 0;
-        state.messages.clear();
     }
 
     fn enqueue(&self, message: &str, target: NotificationTarget) -> Result<(), String> {
-        let (generation, maximum_encoded_bytes) = {
+        let delivery = {
             let state = self
                 .inner
                 .state
@@ -160,10 +172,10 @@ impl NotificationDispatcher {
             if !state.subscribed {
                 return Err("No mobile device is subscribed for notifications.".into());
             }
-            (state.generation, state.maximum_encoded_bytes)
+            state.queue.delivery()
         };
-        let frames = create_notification_frames(message, maximum_encoded_bytes)?;
-        self.enqueue_frames_for(Some((generation, maximum_encoded_bytes)), frames, target)
+        let frames = create_notification_frames(message, delivery.maximum_encoded_bytes)?;
+        self.enqueue_frames_for(Some(delivery), frames, target)
     }
 
     #[cfg(test)]
@@ -173,7 +185,7 @@ impl NotificationDispatcher {
 
     fn enqueue_frames_for(
         &self,
-        expected_delivery: Option<(u64, usize)>,
+        expected_delivery: Option<OutboundDelivery>,
         frames: Vec<Vec<u8>>,
         target: NotificationTarget,
     ) -> Result<(), String> {
@@ -185,31 +197,13 @@ impl NotificationDispatcher {
         if !state.subscribed {
             return Err("No mobile device is subscribed for notifications.".into());
         }
-        if expected_delivery.is_some_and(|(generation, maximum_encoded_bytes)| {
-            state.generation != generation || state.maximum_encoded_bytes != maximum_encoded_bytes
-        }) {
-            return Err("Bluetooth notification subscription changed.".into());
-        }
-        // Keep the normal backlog at 512 frames, but always admit one otherwise-valid
-        // protocol message when the queue is empty. At the 160-byte fallback limit, a
-        // maximum-size protocol message itself can require more than 512 frames.
-        let admission_limit = MAX_QUEUED_NOTIFICATION_FRAMES.max(frames.len());
-        if state.queued_frames + frames.len() > admission_limit {
-            return Err("Bluetooth notification queue is full.".into());
-        }
-        let generation = state.generation;
-        state.queued_frames += frames.len();
-        state.messages.push_back(QueuedNotificationMessage {
-            generation,
-            frames,
-            target,
-        });
+        state.queue.push_frames(expected_delivery, frames, target)?;
         drop(state);
         self.inner.ready.notify_one();
         Ok(())
     }
 
-    async fn next_message(&self) -> Option<QueuedNotificationMessage> {
+    async fn next_message(&self) -> Option<OutboundMessage> {
         loop {
             let notified = self.inner.ready.notified();
             let (message, shutdown) = {
@@ -218,11 +212,7 @@ impl NotificationDispatcher {
                     .state
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let message = state.messages.pop_front();
-                if let Some(message) = message.as_ref() {
-                    state.queued_frames -= message.frames.len();
-                }
-                (message, state.shutdown)
+                (state.queue.pop_message(), state.shutdown)
             };
             if let Some(message) = message {
                 return Some(message);
@@ -234,13 +224,32 @@ impl NotificationDispatcher {
         }
     }
 
-    fn is_current(&self, generation: u64) -> bool {
+    fn is_current(&self, delivery: &OutboundDelivery, target: &NotificationTarget) -> bool {
         let state = self
             .inner
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.subscribed && state.generation == generation
+        state.subscribed && state.queue.is_current(delivery, target)
+    }
+
+    #[cfg(test)]
+    fn delivery(&self) -> OutboundDelivery {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .queue
+            .delivery()
+    }
+
+    fn has_central(&self, central_id: &str) -> bool {
+        let state = self
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.subscribed && state.queue.centrals().contains_key(central_id)
     }
 
     #[cfg(test)]
@@ -249,7 +258,8 @@ impl NotificationDispatcher {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .queued_frames
+            .queue
+            .queued_frames()
     }
 }
 
@@ -258,11 +268,17 @@ fn select_notification_bytes(
 ) -> Option<usize> {
     subscriber_limits
         .into_iter()
-        .map(|limit| match limit {
-            Some(limit) if limit > 0 => usize::from(limit),
-            _ => NOTIFICATION_BYTES,
-        })
+        .map(effective_notification_bytes)
         .min()
+}
+
+/// A client's notification size, falling back to the protocol frame size
+/// when Windows does not report one.
+fn effective_notification_bytes(limit: Option<u16>) -> usize {
+    match limit {
+        Some(limit) if limit > 0 => usize::from(limit),
+        _ => NOTIFICATION_BYTES,
+    }
 }
 
 fn refresh_notification_subscription(
@@ -273,19 +289,24 @@ fn refresh_notification_subscription(
     let clients = tx.SubscribedClients().map_err(|error| error.to_string())?;
     let subscriber_count = clients.Size().map_err(|error| error.to_string())?;
     let mut limits = Vec::with_capacity(subscriber_count as usize);
+    let mut centrals = HashMap::with_capacity(subscriber_count as usize);
     for index in 0..subscriber_count {
-        let limit = clients
-            .GetAt(index)
-            .ok()
+        let client = clients.GetAt(index).ok();
+        let limit = client
+            .as_ref()
             .and_then(|client| client.MaxNotificationSize().ok());
         limits.push(limit);
+        if let Some(central_id) = client.as_ref().and_then(subscribed_client_id) {
+            centrals.insert(central_id, effective_notification_bytes(limit));
+        }
     }
     let maximum_encoded_bytes = select_notification_bytes(limits).unwrap_or(NOTIFICATION_BYTES);
-    if subscriber_list_changed {
-        notifications.subscribers_changed(subscriber_count, maximum_encoded_bytes);
-    } else {
-        notifications.subscribers_refreshed(subscriber_count, maximum_encoded_bytes);
-    }
+    notifications.update_subscribers(
+        subscriber_count,
+        maximum_encoded_bytes,
+        centrals,
+        subscriber_list_changed,
+    );
     Ok(subscriber_count)
 }
 
@@ -299,20 +320,30 @@ async fn run_notification_worker<SendFrame, SendFuture, ReportError>(
     ReportError: FnMut(&str),
 {
     while let Some(message) = dispatcher.next_message().await {
-        if !dispatcher.is_current(message.generation) {
-            continue;
-        }
-        for frame in message.frames {
-            if !dispatcher.is_current(message.generation) {
+        let (delivery, frames, target) = message.into_parts();
+        let frame_count = frames.len();
+        let mut cut_off = false;
+        for (index, frame) in frames.into_iter().enumerate() {
+            if !dispatcher.is_current(&delivery, &target) {
+                cut_off = index > 0;
                 break;
             }
-            let result = send_frame(frame, message.target.clone()).await;
-            if !dispatcher.is_current(message.generation) {
+            let result = send_frame(frame, target.clone()).await;
+            if !dispatcher.is_current(&delivery, &target) {
+                cut_off = index + 1 < frame_count;
                 break;
             }
             if result.is_err() {
                 report_error(NOTIFICATION_DELIVERY_ERROR);
                 break;
+            }
+        }
+        // A message for one phone, such as a pairing approval, that was cut
+        // off mid-send while the phone is still connected is reported. A
+        // phone that left needs no report.
+        if let NotificationTarget::Central(central_id) = &target {
+            if cut_off && dispatcher.has_central(central_id) {
+                report_error(NOTIFICATION_DELIVERY_ERROR);
             }
         }
     }
@@ -2547,17 +2578,18 @@ mod tests {
         pointer_profile_for_display, run_notification_worker, select_notification_bytes,
         should_cancel_pending_pairings, tasklist_has_other_switchify_process,
         validate_notification_statuses, wait_for_advertising_readiness,
-        AdvertisementStartupDecision, NotificationDispatcher, MAX_QUEUED_NOTIFICATION_FRAMES,
-        NOTIFICATION_BYTES, NOTIFICATION_DELIVERY_ERROR,
+        AdvertisementStartupDecision, NotificationDispatcher, NOTIFICATION_BYTES,
+        NOTIFICATION_DELIVERY_ERROR,
     };
     use crate::display_navigation::Display;
     use crate::protocol::{
         create_notification_frames, pointer_profile_response, BluetoothFrame, EngineEvent,
         FrameReassembler, NotificationTarget, PointerProfile, ProtocolEngine,
+        MAX_QUEUED_NOTIFICATION_FRAMES,
     };
     use crate::state::AppSettings;
     use serde_json::json;
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::sync::oneshot;
@@ -2736,14 +2768,14 @@ mod tests {
         dispatcher
             .enqueue(&message, NotificationTarget::AllSubscribers)
             .unwrap();
-        let wide = dispatcher.next_message().await.unwrap().frames;
+        let (_, wide, _) = dispatcher.next_message().await.unwrap().into_parts();
         assert!(wide.iter().all(|frame| frame.len() <= 514));
 
         dispatcher.subscribers_changed(1, 247);
         dispatcher
             .enqueue(&message, NotificationTarget::AllSubscribers)
             .unwrap();
-        let narrow = dispatcher.next_message().await.unwrap().frames;
+        let (_, narrow, _) = dispatcher.next_message().await.unwrap().into_parts();
         assert!(narrow.iter().all(|frame| frame.len() <= 247));
         assert!(narrow.len() > wide.len());
     }
@@ -2752,27 +2784,20 @@ mod tests {
     fn subscriber_change_rejects_frames_built_for_the_previous_limit() {
         let dispatcher = NotificationDispatcher::default();
         dispatcher.subscribers_changed(1, 514);
-        let (generation, maximum_encoded_bytes) = {
-            let state = dispatcher
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (state.generation, state.maximum_encoded_bytes)
-        };
+        let delivery = dispatcher.delivery();
         let frames = create_notification_frames(&"pointer-profile".repeat(80), 514).unwrap();
 
         dispatcher.subscribers_changed(2, 247);
 
         assert_eq!(
             dispatcher.enqueue_frames_for(
-                Some((generation, maximum_encoded_bytes)),
+                Some(delivery),
                 frames,
                 NotificationTarget::AllSubscribers
             ),
             Err("Bluetooth notification subscription changed.".into())
         );
-        assert!(!dispatcher.is_current(generation));
+        assert!(!dispatcher.is_current(&delivery, &NotificationTarget::AllSubscribers));
         assert_eq!(dispatcher.queued_frames(), 0);
     }
 
@@ -2780,16 +2805,229 @@ mod tests {
     fn unchanged_preflight_refresh_preserves_the_current_generation() {
         let dispatcher = NotificationDispatcher::default();
         dispatcher.subscribers_changed(1, 514);
-        let generation = dispatcher
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .generation;
+        let delivery = dispatcher.delivery();
 
         dispatcher.subscribers_refreshed(1, 514);
 
-        assert!(dispatcher.is_current(generation));
+        assert!(dispatcher.is_current(&delivery, &NotificationTarget::AllSubscribers));
+    }
+
+    #[tokio::test]
+    async fn queued_reply_to_one_client_survives_another_client_joining_and_leaving() {
+        let dispatcher = NotificationDispatcher::default();
+        let phone_a = HashMap::from([("central-a".to_string(), NOTIFICATION_BYTES)]);
+        let both = HashMap::from([
+            ("central-a".to_string(), NOTIFICATION_BYTES),
+            ("central-b".to_string(), NOTIFICATION_BYTES),
+        ]);
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, phone_a.clone(), true);
+        dispatcher
+            .enqueue("approved", NotificationTarget::Central("central-a".into()))
+            .unwrap();
+        dispatcher
+            .enqueue("broadcast", NotificationTarget::AllSubscribers)
+            .unwrap();
+        let queued = dispatcher.queued_frames();
+
+        dispatcher.update_subscribers(2, NOTIFICATION_BYTES, both, true);
+        assert_eq!(dispatcher.queued_frames(), queued);
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, phone_a, true);
+        assert_eq!(dispatcher.queued_frames(), queued);
+
+        let (delivery, _, target) = dispatcher.next_message().await.unwrap().into_parts();
+        assert_eq!(target, NotificationTarget::Central("central-a".into()));
+        assert!(dispatcher.is_current(&delivery, &target));
+        let (delivery, _, target) = dispatcher.next_message().await.unwrap().into_parts();
+        assert_eq!(target, NotificationTarget::AllSubscribers);
+        assert!(dispatcher.is_current(&delivery, &target));
+    }
+
+    #[test]
+    fn unreadable_client_identity_keeps_a_queued_reply() {
+        let dispatcher = NotificationDispatcher::default();
+        let phone_a = HashMap::from([("central-a".to_string(), NOTIFICATION_BYTES)]);
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, phone_a.clone(), true);
+        dispatcher
+            .enqueue("approved", NotificationTarget::Central("central-a".into()))
+            .unwrap();
+        let queued = dispatcher.queued_frames();
+
+        // The identity cannot be read during a refresh, but no client left.
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, HashMap::new(), false);
+        assert_eq!(dispatcher.queued_frames(), queued);
+        // A second client joins whose identity cannot be read.
+        dispatcher.update_subscribers(2, NOTIFICATION_BYTES, phone_a, true);
+        assert_eq!(dispatcher.queued_frames(), queued);
+
+        // When a client really leaves, the unreadable ones are not kept.
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, HashMap::new(), true);
+        assert_eq!(dispatcher.queued_frames(), 0);
+    }
+
+    /// Starts sending a reply to central A, applies `change` after its first
+    /// frame, then sends a broadcast and returns the reported errors.
+    async fn errors_after_cutting_off_a_reply(
+        change: impl FnOnce(&NotificationDispatcher),
+    ) -> Vec<String> {
+        let dispatcher = NotificationDispatcher::default();
+        dispatcher.update_subscribers(
+            2,
+            300,
+            HashMap::from([
+                ("central-a".to_string(), 300),
+                ("central-b".to_string(), 300),
+            ]),
+            true,
+        );
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let worker_errors = errors.clone();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let worker_sent = sent.clone();
+        let (sent_tx, sent_rx) = oneshot::channel::<()>();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let gates = Arc::new(Mutex::new(Some((sent_tx, release_rx))));
+        let worker = tokio::spawn(run_notification_worker(
+            dispatcher.clone(),
+            move |_frame, target| {
+                worker_sent
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(target);
+                let gate = gates
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
+                async move {
+                    if let Some((sent, release)) = gate {
+                        let _ = sent.send(());
+                        let _ = release.await;
+                    }
+                    Ok(())
+                }
+            },
+            move |error| {
+                worker_errors
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(error.to_string());
+            },
+        ));
+
+        dispatcher
+            .enqueue(
+                &"token".repeat(100),
+                NotificationTarget::Central("central-a".into()),
+            )
+            .unwrap();
+        sent_rx.await.unwrap();
+        change(&dispatcher);
+        release_tx.send(()).unwrap();
+        dispatcher
+            .enqueue("done", NotificationTarget::AllSubscribers)
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !sent
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(&NotificationTarget::AllSubscribers)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        worker.abort();
+        let errors = errors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        errors
+    }
+
+    #[tokio::test]
+    async fn a_reply_cut_off_while_its_client_stays_reports_a_delivery_error() {
+        // Central A now takes smaller notifications than the reply was cut
+        // for, so the rest of the reply is not sent.
+        let errors = errors_after_cutting_off_a_reply(|dispatcher| {
+            dispatcher.update_subscribers(
+                2,
+                200,
+                HashMap::from([
+                    ("central-a".to_string(), 200),
+                    ("central-b".to_string(), 300),
+                ]),
+                false,
+            );
+        })
+        .await;
+        assert_eq!(errors, [NOTIFICATION_DELIVERY_ERROR.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_a_client_that_left_is_dropped_without_an_error() {
+        let errors = errors_after_cutting_off_a_reply(|dispatcher| {
+            dispatcher.update_subscribers(
+                1,
+                300,
+                HashMap::from([("central-b".to_string(), 300)]),
+                true,
+            );
+        })
+        .await;
+        assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn a_smaller_client_size_drops_a_queued_reply_cut_for_a_larger_one() {
+        let dispatcher = NotificationDispatcher::default();
+        dispatcher.update_subscribers(
+            1,
+            300,
+            HashMap::from([("central-a".to_string(), 300)]),
+            true,
+        );
+        dispatcher
+            .enqueue("approved", NotificationTarget::Central("central-a".into()))
+            .unwrap();
+
+        // Another client joining at a smaller size keeps it: it was cut for
+        // central A, which still takes it.
+        dispatcher.update_subscribers(
+            2,
+            200,
+            HashMap::from([
+                ("central-a".to_string(), 300),
+                ("central-b".to_string(), 200),
+            ]),
+            true,
+        );
+        assert_eq!(dispatcher.queued_frames(), 1);
+
+        // A smaller size for central A itself drops it.
+        dispatcher.update_subscribers(
+            2,
+            200,
+            HashMap::from([
+                ("central-a".to_string(), 200),
+                ("central-b".to_string(), 200),
+            ]),
+            false,
+        );
+        assert_eq!(dispatcher.queued_frames(), 0);
+
+        // So does an unreadable identity whose size fell back to the
+        // smallest one.
+        dispatcher.update_subscribers(
+            1,
+            300,
+            HashMap::from([("central-a".to_string(), 300)]),
+            true,
+        );
+        dispatcher
+            .enqueue("approved", NotificationTarget::Central("central-a".into()))
+            .unwrap();
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, HashMap::new(), false);
+        assert_eq!(dispatcher.queued_frames(), 0);
     }
 
     #[tokio::test]
@@ -3311,7 +3549,15 @@ mod tests {
     #[tokio::test]
     async fn notification_worker_hands_each_frame_its_target() {
         let dispatcher = NotificationDispatcher::default();
-        dispatcher.subscribers_changed(2, NOTIFICATION_BYTES);
+        dispatcher.update_subscribers(
+            2,
+            NOTIFICATION_BYTES,
+            HashMap::from([
+                ("central-a".to_string(), NOTIFICATION_BYTES),
+                ("central-b".to_string(), NOTIFICATION_BYTES),
+            ]),
+            true,
+        );
         let sent = Arc::new(Mutex::new(Vec::new()));
         let worker_sent = sent.clone();
         let worker = tokio::spawn(run_notification_worker(
