@@ -852,18 +852,20 @@ fn platform_stop_mouse_repeat(app: &AppHandle) {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn platform_stop_mouse_repeat(_app: &AppHandle) {}
 
+/// Clicks for a dwell armed in control `session`. macOS runs the dwell tick
+/// and session ends in order on the main thread, so it needs no check.
 #[cfg(target_os = "macos")]
-fn platform_dwell_click(app: &AppHandle) -> Result<(), String> {
+fn platform_dwell_click(app: &AppHandle, _session: u64) -> Result<(), String> {
     macos::dwell_click(app)
 }
 
 #[cfg(target_os = "windows")]
-fn platform_dwell_click(app: &AppHandle) -> Result<(), String> {
-    windows_runtime::dwell_click(app)
+fn platform_dwell_click(app: &AppHandle, session: u64) -> Result<(), String> {
+    windows_runtime::dwell_click(app, session)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn platform_dwell_click(_app: &AppHandle) -> Result<(), String> {
+fn platform_dwell_click(_app: &AppHandle, _session: u64) -> Result<(), String> {
     Err("Dwell click is unavailable on this platform.".into())
 }
 

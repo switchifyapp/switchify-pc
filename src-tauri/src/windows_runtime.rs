@@ -1075,6 +1075,11 @@ async fn start_gatt(
                 return Ok(());
             }
             if let Some(args) = args.cloned() {
+                // The session the phone wrote in. A session end on the
+                // subscription thread can land before this frame reaches the
+                // main thread, and the frame must not start a repeat or arm
+                // dwell for the session after it.
+                let session = crate::control_session::SESSION.current();
                 let deferral = args.GetDeferral()?;
                 let callback_app = write_app.clone();
                 let callback_shared = write_shared.clone();
@@ -1085,6 +1090,7 @@ async fn start_gatt(
                         callback_shared.clone(),
                         callback_lifecycle,
                         generation,
+                        session,
                         args,
                         deferral,
                     )
@@ -1643,6 +1649,7 @@ async fn handle_write(
     shared: SharedModel,
     lifecycle: Arc<Mutex<RecoveryCoordinator>>,
     generation: u64,
+    session: u64,
     args: GattWriteRequestedEventArgs,
     deferral: Deferral,
 ) -> Result<(), String> {
@@ -1702,7 +1709,7 @@ async fn handle_write(
             if guard.is_current(generation) && runtime_generation_is_current(generation) {
                 // Rejected frames and failed replies are reported as activity
                 // by the shared handler.
-                process_frame(&handle, &shared, &bytes, central_id.as_deref());
+                process_frame(&handle, &shared, session, &bytes, central_id.as_deref());
             }
             let _ = tx.send(Ok::<(), String>(()));
         })
@@ -1749,8 +1756,22 @@ async fn handle_status_read(
     result
 }
 
-fn process_frame(app: &AppHandle, shared: &SharedModel, bytes: &[u8], central_id: Option<&str>) {
-    crate::phone_messages::handle_frame(&mut Host { app, shared }, central_id, bytes);
+fn process_frame(
+    app: &AppHandle,
+    shared: &SharedModel,
+    session: u64,
+    bytes: &[u8],
+    central_id: Option<&str>,
+) {
+    crate::phone_messages::handle_frame(
+        &mut Host {
+            app,
+            shared,
+            session,
+        },
+        central_id,
+        bytes,
+    );
 }
 
 fn with_runtime_input<T>(
@@ -1763,6 +1784,20 @@ fn with_runtime_input<T>(
         .as_mut()
         .ok_or_else(|| "Bluetooth runtime is not ready.".to_string())?;
     operation(&mut runtime.input)
+}
+
+/// Runs phone input from `session` under the runtime lock, unless that
+/// session has ended. The session end advances the generation before it
+/// takes this lock to release input, so input either runs before that
+/// release, which then frees whatever it holds, or is refused. A queued
+/// mouse-down or modifier hold can never re-take input after the release.
+fn with_session_input<T>(
+    session: u64,
+    operation: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
+) -> Result<T, String> {
+    with_runtime_input(|input| {
+        crate::control_session::SESSION.start_if_current(session, || operation(input))
+    })
 }
 
 /// The Windows transport and input steps for
@@ -1828,6 +1863,8 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
 
     fn phone_move_pointer(&mut self, dx: i32, dy: i32) -> Result<(), String> {
         let app = self.app;
+        // Before stopping repeats, so a stale frame leaves the next phone's.
+        crate::control_session::SESSION.check(self.session)?;
         stop_all_repeats(app);
         let scale = self
             .shared
@@ -1836,37 +1873,47 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
             .state
             .settings
             .pointer_scale_percent;
-        let feedback = with_runtime_input(|input| {
+        let feedback = with_session_input(self.session, |input| {
             crate::remote_scan::allow_direct(app)?;
             input.set_pointer_scale_percent(scale);
             input.move_pointer(dx, dy)?;
             Ok(input.pointer_feedback_for_move())
         })?;
-        show_overlay(app, self.shared, feedback);
-        app.state::<DwellController>().arm(app);
+        show_session_overlay(app, self.shared, self.session, feedback);
+        arm_dwell_for(app, self.session);
         Ok(())
     }
 
     fn phone_click(&mut self, button: MouseButton, count: u8) -> Result<(), String> {
         let app = self.app;
+        // Before cancelling dwell or stopping repeats, which may be the
+        // next phone's.
+        crate::control_session::SESSION.check(self.session)?;
         app.state::<DwellController>().cancel(app);
         stop_all_repeats(app);
-        with_runtime_input(|input| {
+        with_session_input(self.session, |input| {
             crate::remote_scan::allow_direct(app)?;
             input.click_pointer(button, count)
         })?;
-        show_overlay(app, self.shared, PointerFeedback::Click { button, count });
+        show_session_overlay(
+            app,
+            self.shared,
+            self.session,
+            PointerFeedback::Click { button, count },
+        );
         Ok(())
     }
 
     fn phone_type_text(&mut self, text: &str) -> Result<(), String> {
         let app = self.app;
         let typing_route = MobileTypingRoute::for_text(text);
+        // Before the prepare step cancels dwell and stops repeats.
+        crate::control_session::SESSION.check(self.session)?;
         typing_route.prepare(
             || app.state::<DwellController>().cancel(app),
             || stop_all_repeats(app),
         );
-        let result = with_runtime_input(|input| {
+        let result = with_session_input(self.session, |input| {
             crate::remote_scan::allow_direct(app)?;
             input.type_text(text)
         });
@@ -1879,6 +1926,12 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
     fn phone_desktop_command(&mut self, command: DesktopCommand) -> Dispatched {
         crate::desktop_dispatch::dispatch(self, command)
     }
+
+    /// A frame checked here can still meet an end partway through, so the
+    /// input, repeat and dwell steps check again under their own locks.
+    fn session_ended(&self) -> bool {
+        crate::control_session::SESSION.check(self.session).is_err()
+    }
 }
 
 /// The Windows steps for [`crate::desktop_dispatch::dispatch`] and
@@ -1887,6 +1940,30 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
 struct Host<'a> {
     app: &'a AppHandle,
     shared: &'a SharedModel,
+    /// The control session this host's phone input belongs to. Once it has
+    /// ended, the input neither starts repeats nor arms dwell.
+    session: u64,
+}
+
+impl<'a> Host<'a> {
+    /// A host for work that is not a queued phone frame, such as pairing.
+    fn now(app: &'a AppHandle, shared: &'a SharedModel) -> Self {
+        Self {
+            app,
+            shared,
+            session: crate::control_session::SESSION.current(),
+        }
+    }
+}
+
+/// Arms dwell for phone input from `session`, unless that session ended.
+fn arm_dwell_for(app: &AppHandle, session: u64) {
+    let dwell = app.state::<DwellController>();
+    crate::control_session::SESSION.arm_dwell(
+        session,
+        || dwell.arm(app),
+        |armed| dwell.cancel_if(app, armed),
+    );
 }
 
 impl DesktopHost for Host<'_> {
@@ -1926,30 +2003,49 @@ impl DesktopHost for Host<'_> {
     }
 
     fn start_repeat(&mut self, command: &DesktopCommand) -> Result<(), String> {
-        begin_phone_repeat(self.app, self.shared, command)
+        begin_phone_repeat(self.app, self.shared, self.session, command)
     }
 
     fn stop_repeat(&mut self, command: &DesktopCommand) -> Result<(), String> {
-        end_phone_repeat(self.app, command);
+        end_phone_repeat(self.app, self.session, command);
         Ok(())
     }
 
+    fn arm_dwell(&mut self) {
+        arm_dwell_for(self.app, self.session);
+    }
+
     fn move_to_display(&mut self, direction: &str) -> Result<PointerFeedback, NavigationError> {
-        navigate_display(self.app, direction)
+        navigate_display(self.app, self.session, direction)
     }
 
     fn with_input<T>(
         &mut self,
         operation: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
     ) -> Result<T, String> {
-        with_runtime_input(operation)
+        with_session_input(self.session, operation)
+    }
+
+    fn check_session(&self) -> Result<(), String> {
+        crate::control_session::SESSION.check(self.session)
     }
 }
 
-fn navigate_display(app: &AppHandle, direction: &str) -> Result<PointerFeedback, NavigationError> {
+fn navigate_display(
+    app: &AppHandle,
+    session: u64,
+    direction: &str,
+) -> Result<PointerFeedback, NavigationError> {
     let mut guard = runtime()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Under the runtime lock, as in `with_session_input`.
+    crate::control_session::SESSION
+        .check(session)
+        .map_err(|message| NavigationError {
+            code: "input_failed",
+            message,
+        })?;
     let input = &mut guard
         .as_mut()
         .ok_or_else(|| NavigationError {
@@ -1982,8 +2078,10 @@ fn navigate_display(app: &AppHandle, direction: &str) -> Result<PointerFeedback,
 fn begin_phone_repeat(
     app: &AppHandle,
     shared: &SharedModel,
+    session: u64,
     command: &DesktopCommand,
 ) -> Result<(), String> {
+    crate::control_session::SESSION.check(session)?;
     app.state::<DwellController>().cancel(app);
     let settings = overlay_settings(shared);
     let repeat_command = RepeatCommand::parse(&command.payload);
@@ -2002,20 +2100,25 @@ fn begin_phone_repeat(
             let runtime = guard
                 .as_mut()
                 .ok_or_else(|| "Bluetooth runtime is not ready.".to_string())?;
-            mouse_repeat::check_switch_forwarding(
-                repeat_command,
-                runtime.input.has_active_switch_session(),
-            )?;
-            mouse_repeat::start_repeat(
-                &mut runtime.repeats,
-                &command.device_id,
-                repeat_command,
-                &settings,
-                Instant::now(),
-                &mut WindowsRepeatInput {
-                    input: &mut runtime.input,
-                },
-            )?
+            // Checked under the runtime lock, which the session end takes to
+            // stop repeats after advancing the generation: this start either
+            // runs before that stop, which then ends it, or is refused.
+            crate::control_session::SESSION.start_if_current(session, || {
+                mouse_repeat::check_switch_forwarding(
+                    repeat_command,
+                    runtime.input.has_active_switch_session(),
+                )?;
+                mouse_repeat::start_repeat(
+                    &mut runtime.repeats,
+                    &command.device_id,
+                    repeat_command,
+                    &settings,
+                    Instant::now(),
+                    &mut WindowsRepeatInput {
+                        input: &mut runtime.input,
+                    },
+                )
+            })?
         };
         // The old repeat's loop may have stopped at a screen edge and armed
         // dwell after the cancel above. Cancelling again once this repeat
@@ -2032,12 +2135,27 @@ fn begin_phone_repeat(
             ),
             None => app.state::<CursorOverlay>().hide_for_typing(),
         }
+        // The session may have ended after this repeat started. Its end
+        // either has stopped the repeat and ended the overlay already,
+        // before this overlay was drawn, or is about to. Stop the repeat
+        // here and end the overlay session, not only the repeat.
+        let generation = started.active.generation;
+        crate::control_session::SESSION.keep_started_repeat(
+            session,
+            || {
+                stop_repeat_if_current(app, &command.device_id, generation);
+            },
+            || app.state::<CursorOverlay>().end_session(),
+        )?;
         if let Some(delay_ms) = started.delay_ms {
             spawn_repeat_loop(
                 app.clone(),
                 shared.clone(),
-                command.device_id.clone(),
-                started.active.generation,
+                RepeatOwner {
+                    device_id: command.device_id.clone(),
+                    generation: started.active.generation,
+                    session,
+                },
                 delay_ms,
             );
         }
@@ -2045,11 +2163,18 @@ fn begin_phone_repeat(
     })
 }
 
-fn end_phone_repeat(app: &AppHandle, command: &DesktopCommand) {
+fn end_phone_repeat(app: &AppHandle, session: u64, command: &DesktopCommand) {
     let stopped = stop_repeat_for_device(app, &command.device_id);
     if stopped.is_some_and(|active| matches!(active.command, RepeatCommand::Move { .. })) {
-        app.state::<DwellController>().arm(app);
+        arm_dwell_for(app, session);
     }
+}
+
+/// The repeat a loop drives, and the control session that started it.
+struct RepeatOwner {
+    device_id: String,
+    generation: u64,
+    session: u64,
 }
 
 /// Repeat injection on Windows. Every read goes straight to the system, so a
@@ -2094,14 +2219,10 @@ impl RepeatInput for WindowsRepeatInput<'_> {
     }
 }
 
-fn spawn_repeat_loop(
-    app: AppHandle,
-    shared: SharedModel,
-    device_id: String,
-    generation: u64,
-    first_delay_ms: u64,
-) {
+fn spawn_repeat_loop(app: AppHandle, shared: SharedModel, owner: RepeatOwner, first_delay_ms: u64) {
     tauri::async_runtime::spawn(async move {
+        let device_id = &owner.device_id;
+        let generation = owner.generation;
         let mut delay_ms = first_delay_ms;
         loop {
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
@@ -2115,7 +2236,7 @@ fn spawn_repeat_loop(
                 };
                 mouse_repeat::run_tick(
                     &mut runtime.repeats,
-                    &device_id,
+                    device_id,
                     generation,
                     &settings,
                     Instant::now(),
@@ -2128,7 +2249,7 @@ fn spawn_repeat_loop(
                 TickOutcome::Continue(next_delay_ms) => delay_ms = next_delay_ms,
                 TickOutcome::Ended => return,
                 TickOutcome::Stop(stop) => {
-                    finish_repeat(&app, &shared, &device_id, generation, &stop);
+                    finish_repeat(&app, &shared, &owner, &stop);
                     return;
                 }
             }
@@ -2137,19 +2258,17 @@ fn spawn_repeat_loop(
 }
 
 /// Ends a repeat its own tick decided to stop. Runs without the runtime lock.
-fn finish_repeat(
-    app: &AppHandle,
-    shared: &SharedModel,
-    device_id: &str,
-    generation: u64,
-    stop: &RepeatStop,
-) {
-    if !stop_repeat_if_current(app, device_id, generation) {
+fn finish_repeat(app: &AppHandle, shared: &SharedModel, owner: &RepeatOwner, stop: &RepeatStop) {
+    let device_id = owner.device_id.as_str();
+    if !stop_repeat_if_current(app, device_id, owner.generation) {
         return;
     }
     if stop.arms_dwell() {
         let dwell = app.state::<DwellController>();
-        dwell.arm(app);
+        // A session end that stops this repeat first is caught above; one
+        // that lands after it is caught here, so dwell is not left armed
+        // for whoever controls the PC next.
+        arm_dwell_for(app, owner.session);
         // The phone may have started a new repeat while this one stopped. Its
         // start cancels dwell once the repeat exists; if one exists now, this
         // arm may have come after that cancel, so clear it here.
@@ -2233,12 +2352,16 @@ pub fn stop_mouse_repeat(app: &AppHandle) {
     stop_all_repeats(app);
 }
 
-pub fn dwell_click(app: &AppHandle) -> Result<(), String> {
+/// Clicks for a dwell armed in control `session`. Checks the session before
+/// stopping repeats, which may be the next phone's, and again under the
+/// runtime lock, so the click never goes out after the session's release.
+pub fn dwell_click(app: &AppHandle, session: u64) -> Result<(), String> {
     if !crate::licensing::allowed(app) {
         return Err(crate::licensing::LOCKED.into());
     }
+    crate::control_session::SESSION.check(session)?;
     stop_all_repeats(app);
-    with_runtime_input(execute_dwell_click).map(|_| ())
+    with_session_input(session, execute_dwell_click).map(|_| ())
 }
 
 fn overlay_settings(shared: &SharedModel) -> crate::state::AppSettings {
@@ -2254,6 +2377,21 @@ fn show_overlay(app: &AppHandle, shared: &SharedModel, feedback: PointerFeedback
     let settings = overlay_settings(shared);
     let overlay = app.state::<CursorOverlay>();
     overlay.show(feedback, settings);
+}
+
+/// Shows feedback for phone input from `session`, then takes the overlay
+/// down again if that session ended while it was drawn.
+fn show_session_overlay(
+    app: &AppHandle,
+    shared: &SharedModel,
+    session: u64,
+    feedback: PointerFeedback,
+) {
+    show_overlay(app, shared, feedback);
+    crate::control_session::end_overlay_if_ended(
+        crate::control_session::SESSION.check(session),
+        || app.state::<CursorOverlay>().end_session(),
+    );
 }
 
 fn current_pointer_profile(app: &AppHandle) -> PointerProfile {
@@ -2356,7 +2494,7 @@ pub fn approve_pairing(
     shared: &SharedModel,
     request_id: &str,
 ) -> Result<(), String> {
-    crate::phone_messages::approve_pairing(&mut Host { app, shared }, request_id)
+    crate::phone_messages::approve_pairing(&mut Host::now(app, shared), request_id)
 }
 
 pub fn reject_pairing(
@@ -2364,7 +2502,7 @@ pub fn reject_pairing(
     shared: &SharedModel,
     request_id: &str,
 ) -> Result<(), String> {
-    crate::phone_messages::reject_pairing(&mut Host { app, shared }, request_id)
+    crate::phone_messages::reject_pairing(&mut Host::now(app, shared), request_id)
 }
 
 fn schedule_pairing_expiration(
@@ -2380,10 +2518,7 @@ fn schedule_pairing_expiration(
         let callback_app = app.clone();
         let _ = app.run_on_main_thread(move || {
             let _ = crate::phone_messages::expire_pairing(
-                &mut Host {
-                    app: &callback_app,
-                    shared: &shared,
-                },
+                &mut Host::now(&callback_app, &shared),
                 &request_id,
             );
         });

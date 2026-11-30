@@ -38,6 +38,9 @@ pub trait DesktopHost {
     fn start_repeat(&mut self, command: &DesktopCommand) -> Result<(), String>;
     /// Stops the phone's repeat for `mouse.repeat.stop`.
     fn stop_repeat(&mut self, command: &DesktopCommand) -> Result<(), String>;
+    /// Arms dwell after phone input, unless the phone's control session has
+    /// already ended.
+    fn arm_dwell(&mut self);
     fn move_to_display(&mut self, direction: &str) -> Result<PointerFeedback, NavigationError>;
     /// Runs `operation` against the desktop input, or fails with the
     /// platform's message when input is not available.
@@ -45,6 +48,12 @@ pub trait DesktopHost {
         &mut self,
         operation: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
     ) -> Result<T, String>;
+    /// Fails once the control session this command was queued in has
+    /// ended. Only Windows can end a session while a command waits; see
+    /// [`crate::control_session::Generation`].
+    fn check_session(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// What [`dispatch`] produced for one command.
@@ -87,6 +96,24 @@ fn ends_session(command_type: &str) -> bool {
     command_type == "connection.disconnecting"
 }
 
+/// The reply for `command` once its control session has ended: an
+/// `input_failed` error, except for a disconnect, which is answered as done
+/// because that session is already over. Neither runs anything.
+pub(crate) fn ended_session_reply(
+    model: &crate::state::ModelData,
+    command: &DesktopCommand,
+    error: &str,
+) -> Option<String> {
+    let result = if ends_session(&command.command_type) {
+        Ok(())
+    } else {
+        Err(("input_failed", error))
+    };
+    model
+        .engine
+        .complete_desktop_command_with_error(command, result)
+}
+
 /// The phone is leaving: end its control session in the shared order, then
 /// answer it as before, with an error only if held input stayed held.
 fn end_session<H: DesktopHost>(host: &mut H, command: &DesktopCommand) -> Dispatched {
@@ -106,6 +133,15 @@ fn end_session<H: DesktopHost>(host: &mut H, command: &DesktopCommand) -> Dispat
 }
 
 pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispatched {
+    // Before anything that stops repeats, cancels dwell or starts scanning,
+    // so a command from an ended session cannot touch the next phone's.
+    if let Err(error) = host.check_session() {
+        let model = host
+            .shared()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        return Dispatched::reply(ended_session_reply(&model, &command, &error));
+    }
     let app = host.app().clone();
     if command.command_type == "switch.session.start" {
         host.stop_repeats();
@@ -122,6 +158,7 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
         &command.device_id,
         &command.command_type,
         &command.payload,
+        || host.check_session(),
     ) {
         return Dispatched::reply(complete(
             host.shared(),
@@ -185,7 +222,11 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
             |host, direction| host.move_to_display(direction),
             |host, feedback| {
                 let settings = host.settings();
-                host.app().state::<CursorOverlay>().show(feedback, settings);
+                let overlay = host.app().state::<CursorOverlay>();
+                overlay.show(feedback, settings);
+                crate::control_session::end_overlay_if_ended(host.check_session(), || {
+                    overlay.end_session()
+                });
             },
         ) {
             Ok(feedback) => (
@@ -233,10 +274,15 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
                     overlay.mark_control_active(settings);
                 }
             }
+            // Also after a late `hide_for_typing`, so its typing suppression
+            // does not carry into the next phone's session.
+            crate::control_session::end_overlay_if_ended(host.check_session(), || {
+                overlay.end_session()
+            });
         }
     }
     if moves_display && result.is_ok() {
-        app.state::<DwellController>().arm(&app);
+        host.arm_dwell();
     }
     let response = complete(
         host.shared(),
@@ -278,6 +324,7 @@ mod tests {
         root: std::path::PathBuf,
         release: Result<(), String>,
         calls: Vec<&'static str>,
+        session_ended: bool,
     }
 
     impl FakeHost {
@@ -290,6 +337,7 @@ mod tests {
                 root,
                 release,
                 calls: Vec::new(),
+                session_ended: false,
             }
         }
     }
@@ -331,6 +379,9 @@ mod tests {
         fn stop_repeat(&mut self, _: &DesktopCommand) -> Result<(), String> {
             unreachable!("a disconnect does not stop one repeat")
         }
+        fn arm_dwell(&mut self) {
+            unreachable!("a disconnect does not arm dwell")
+        }
         fn move_to_display(&mut self, _: &str) -> Result<PointerFeedback, NavigationError> {
             unreachable!("a disconnect does not move the pointer")
         }
@@ -339,6 +390,73 @@ mod tests {
             _: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
         ) -> Result<T, String> {
             unreachable!("a disconnect does not run input in an order of its own")
+        }
+        fn check_session(&self) -> Result<(), String> {
+            if self.session_ended {
+                Err(crate::control_session::SESSION_ENDED.into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn a_disconnect_from_an_ended_session_is_acked_without_ending_the_next_one() {
+        let mut host = FakeHost::new(Ok(()));
+        host.session_ended = true;
+
+        let dispatched = dispatch(&mut host, disconnecting());
+
+        assert!(host.calls.is_empty());
+        assert_eq!(dispatched.outcome, None);
+        assert_eq!(
+            parsed(dispatched.response),
+            serde_json::json!({
+                "version": 1,
+                "id": "request-1",
+                "type": "ack",
+                "ok": true,
+                "error": null
+            })
+        );
+    }
+
+    #[test]
+    fn a_command_from_an_ended_session_touches_nothing_and_is_refused() {
+        // A queued switch session start would otherwise stop repeats,
+        // release input and start remote scanning for a phone that is gone.
+        for command_type in [
+            "switch.session.start",
+            "switch.edge",
+            "mouse.repeat.start",
+            "mouse.repeat.stop",
+            "mouse.click",
+        ] {
+            let mut host = FakeHost::new(Ok(()));
+            host.session_ended = true;
+            let command = DesktopCommand {
+                command_type: command_type.into(),
+                ..disconnecting()
+            };
+
+            let dispatched = dispatch(&mut host, command);
+
+            assert!(host.calls.is_empty(), "{command_type}");
+            assert_eq!(dispatched.outcome, None, "{command_type}");
+            assert_eq!(
+                parsed(dispatched.response),
+                serde_json::json!({
+                    "version": 1,
+                    "id": "request-1",
+                    "type": "error",
+                    "ok": false,
+                    "error": {
+                        "code": "input_failed",
+                        "message": crate::control_session::SESSION_ENDED
+                    }
+                }),
+                "{command_type}"
+            );
         }
     }
 

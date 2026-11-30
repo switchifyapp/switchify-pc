@@ -59,6 +59,13 @@ pub trait PhoneHost {
     fn phone_type_text(&mut self, text: &str) -> Result<(), String>;
     /// Runs a desktop command through [`crate::desktop_dispatch::dispatch`].
     fn phone_desktop_command(&mut self, command: DesktopCommand) -> Dispatched;
+    /// Whether the control session this frame was queued in has ended. Its
+    /// input is then refused, while authentication and pairing still run.
+    /// Only Windows can end a session while a frame waits; see
+    /// [`crate::control_session::Generation`].
+    fn session_ended(&self) -> bool {
+        false
+    }
     /// Records the activity line shown in the app.
     fn log_activity(&self, kind: ActivityKind, message: String) {
         set_activity(self.model(), kind, message);
@@ -90,6 +97,13 @@ pub fn handle_frame<H: PhoneHost>(host: &mut H, central_id: Option<&str>, bytes:
 
 /// Handles one complete message from the phone with `central_id`.
 pub fn handle_event<H: PhoneHost>(host: &mut H, central_id: Option<&str>, event: EngineEvent) {
+    if host.session_ended() {
+        let refused = ended_session_reply(&lock(host.model()), &event);
+        if let Some(response) = refused {
+            reply(host, response);
+            return;
+        }
+    }
     match event {
         EngineEvent::PendingPairing {
             request,
@@ -370,6 +384,31 @@ fn reply<H: PhoneHost>(host: &mut H, response: Option<String>) {
         if let Err(error) = host.send_to_phone(&response, NotificationTarget::AllSubscribers) {
             host.log_activity(ActivityKind::Error, error);
         }
+    }
+}
+
+/// The reply for input queued in a control session that has since ended:
+/// an error, except an ok for a disconnect, since that session is over.
+/// `None` for an event that is not input and still runs: authentication,
+/// pairing and pointer-profile replies.
+fn ended_session_reply(model: &ModelData, event: &EngineEvent) -> Option<Option<String>> {
+    let ended = Err(crate::control_session::SESSION_ENDED);
+    let engine = &model.engine;
+    match event {
+        EngineEvent::MouseMove(command) => Some(engine.complete_mouse_move_command(command, ended)),
+        EngineEvent::MouseClick(command) => {
+            Some(engine.complete_mouse_click_command(command, ended))
+        }
+        EngineEvent::Text(command) => Some(engine.complete_text_command(command, ended)),
+        EngineEvent::Desktop(command) => Some(crate::desktop_dispatch::ended_session_reply(
+            model,
+            command,
+            crate::control_session::SESSION_ENDED,
+        )),
+        EngineEvent::PendingPairing { .. }
+        | EngineEvent::Response(_)
+        | EngineEvent::AuthenticatedConnection(_)
+        | EngineEvent::PointerProfile(_) => None,
     }
 }
 

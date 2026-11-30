@@ -1697,6 +1697,53 @@ mod tests {
     }
 
     #[test]
+    fn a_repeat_overlay_that_arrives_after_the_session_end_is_ended_with_the_session() {
+        let now = Instant::now();
+        let settings = AppSettings {
+            cursor_overlay_enabled: true,
+            cursor_overlay_visibility: "whileControlling".into(),
+            ..AppSettings::default()
+        };
+        let late_repeat = |engine: &mut OverlayEngine| {
+            // The session end goes out first; the ended phone's repeat
+            // overlay lands after it.
+            engine.handle(Command::EndSession, now);
+            engine.handle(
+                Command::BeginRepeat(
+                    9,
+                    RepeatCommand::Move { dx: 4, dy: 0 },
+                    false,
+                    false,
+                    settings.clone(),
+                ),
+                now,
+            );
+        };
+
+        // Ending only the repeat redraws the pointer and keeps it drawn.
+        let mut engine = OverlayEngine::new(now);
+        late_repeat(&mut engine);
+        assert!(matches!(
+            engine.handle(Command::EndRepeat(9), now),
+            Update::Render(_)
+        ));
+        assert!(engine.persistent());
+
+        // What `keep_started_repeat` sends: the repeat end, then the
+        // overlay session end. Nothing stays drawn.
+        let mut engine = OverlayEngine::new(now);
+        late_repeat(&mut engine);
+        engine.handle(Command::EndRepeat(9), now);
+        assert!(matches!(
+            engine.handle(Command::EndSession, now),
+            Update::Hide
+        ));
+        assert!(!engine.persistent());
+        assert!(!engine.control_active);
+        assert!(matches!(engine.tick(now + FOLLOW_INTERVAL), Update::None));
+    }
+
+    #[test]
     fn session_cleanup_clears_typing_suppression() {
         let now = Instant::now();
         let settings = AppSettings::default();

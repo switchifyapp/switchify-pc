@@ -422,12 +422,20 @@ pub fn poll(app: &AppHandle) -> Option<(u64, Settings, Vec<Edge>, u64)> {
 }
 /// Called only for authenticated commands. Native input is released by the caller
 /// before a start is routed here; actual scanning runs on the next main-thread tick.
+/// `session` fails once the phone's control session has ended. It is
+/// checked first and again under the controller lock, which the session end
+/// takes to stop remote scanning after it advances the session: a start
+/// either comes before that stop, which then ends it, or is refused.
 pub fn route(
     app: &AppHandle,
     device: &str,
     command: &str,
     payload: &Value,
+    session: impl Fn() -> Result<(), String>,
 ) -> Option<Result<(), String>> {
+    if let Err(error) = session() {
+        return Some(Err(error));
+    }
     if command == "switch.session.start" && crate::switch_practice::active(app) {
         return Some(Err(
             "Exit switch practice before starting forwarding.".into()
@@ -456,7 +464,11 @@ pub fn route(
         {
             return Some(Err("Grant input access before remote scanning.".into()));
         }
-        return Some(c.data.lock().unwrap_or_else(|p| p.into_inner()).start(
+        let mut data = c.data.lock().unwrap_or_else(|p| p.into_inner());
+        if let Err(error) = session() {
+            return Some(Err(error));
+        }
+        return Some(data.start(
             device,
             payload,
             interval,
@@ -477,11 +489,10 @@ pub fn route(
     ) {
         let c = app.state::<Controller>();
         let now = c.clock.elapsed().as_millis() as u64;
-        let result = c
-            .data
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .accept(device, command, payload, now);
+        let result = {
+            let mut data = c.data.lock().unwrap_or_else(|p| p.into_inner());
+            session().and_then(|()| data.accept(device, command, payload, now))
+        };
         if command == "switch.session.stop" && result.is_ok() && !active(app) {
             crate::point_scan_runtime::pause(app);
             let cleanup = crate::scan_executor::cleanup();

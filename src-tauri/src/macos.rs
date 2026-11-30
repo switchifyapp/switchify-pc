@@ -1716,6 +1716,12 @@ impl DesktopHost for MacRuntime {
         Ok(())
     }
 
+    /// Frames and session ends run in arrival order on the main thread, so
+    /// a session cannot end partway through this frame.
+    fn arm_dwell(&mut self) {
+        self.app.state::<DwellController>().arm(&self.app);
+    }
+
     fn move_to_display(&mut self, direction: &str) -> Result<PointerFeedback, NavigationError> {
         self.navigate_display(direction)
     }
