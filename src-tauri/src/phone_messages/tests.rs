@@ -573,15 +573,39 @@ fn input_queued_in_an_ended_session_is_refused_with_an_error_reply() {
 }
 
 #[test]
-fn pairing_and_pointer_profiles_still_run_after_the_session_ended() {
+fn pairing_auth_and_pointer_profiles_still_run_after_the_session_ended() {
     let mut host = FakeHost::new();
     host.session_ended = true;
 
     request_pairing(&mut host, "central-1");
+    // Authentication is never refused: a new phone must be able to sign in
+    // even if its first frame carries the ended session's number.
+    handle_event(
+        &mut host,
+        Some("central-1"),
+        EngineEvent::AuthenticatedConnection(AuthenticatedConnection {
+            id: "auth-1".into(),
+            device_id: "android-1".into(),
+            device_name: None,
+            connected_at: 1,
+            received_order: 1,
+        }),
+    );
+    handle_event(
+        &mut host,
+        Some("central-1"),
+        EngineEvent::Response("{\"id\":\"engine-1\"}".into()),
+    );
     handle_event(&mut host, None, EngineEvent::PointerProfile("p-1".into()));
 
     assert_eq!(host.expirations.borrow().len(), 1);
-    assert!(host.sent.last().unwrap().0.contains("p-1"));
+    let sent: Vec<&str> = host.sent.iter().map(|(sent, _)| sent.as_str()).collect();
+    assert_eq!(sent.len(), 3);
+    let auth: Value = serde_json::from_str(sent[0]).unwrap();
+    assert_eq!(auth["id"], "auth-1");
+    assert_eq!(auth["ok"], true);
+    assert_eq!(sent[1], "{\"id\":\"engine-1\"}");
+    assert!(sent[2].contains("p-1"));
     assert!(!host
         .sent
         .iter()

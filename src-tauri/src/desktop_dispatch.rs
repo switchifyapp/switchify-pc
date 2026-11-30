@@ -48,6 +48,12 @@ pub trait DesktopHost {
         &mut self,
         operation: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
     ) -> Result<T, String>;
+    /// Fails once the control session this command was queued in has
+    /// ended. Only Windows can end a session while a command waits; see
+    /// [`crate::control_session::Generation`].
+    fn check_session(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// What [`dispatch`] produced for one command.
@@ -109,6 +115,15 @@ fn end_session<H: DesktopHost>(host: &mut H, command: &DesktopCommand) -> Dispat
 }
 
 pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispatched {
+    // Before anything that stops repeats, cancels dwell or starts scanning,
+    // so a command from an ended session cannot touch the next phone's.
+    if let Err(error) = host.check_session() {
+        return Dispatched::reply(complete(
+            host.shared(),
+            &command,
+            Err(("input_failed", error.as_str())),
+        ));
+    }
     let app = host.app().clone();
     if command.command_type == "switch.session.start" {
         host.stop_repeats();
@@ -125,6 +140,7 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
         &command.device_id,
         &command.command_type,
         &command.payload,
+        || host.check_session(),
     ) {
         return Dispatched::reply(complete(
             host.shared(),
@@ -281,6 +297,7 @@ mod tests {
         root: std::path::PathBuf,
         release: Result<(), String>,
         calls: Vec<&'static str>,
+        session_ended: bool,
     }
 
     impl FakeHost {
@@ -293,6 +310,7 @@ mod tests {
                 root,
                 release,
                 calls: Vec::new(),
+                session_ended: false,
             }
         }
     }
@@ -345,6 +363,53 @@ mod tests {
             _: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
         ) -> Result<T, String> {
             unreachable!("a disconnect does not run input in an order of its own")
+        }
+        fn check_session(&self) -> Result<(), String> {
+            if self.session_ended {
+                Err(crate::control_session::SESSION_ENDED.into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_from_an_ended_session_touches_nothing_and_is_refused() {
+        // A queued switch session start would otherwise stop repeats,
+        // release input and start remote scanning for a phone that is gone.
+        for command_type in [
+            "switch.session.start",
+            "switch.edge",
+            "mouse.repeat.start",
+            "mouse.repeat.stop",
+            "mouse.click",
+            "connection.disconnecting",
+        ] {
+            let mut host = FakeHost::new(Ok(()));
+            host.session_ended = true;
+            let command = DesktopCommand {
+                command_type: command_type.into(),
+                ..disconnecting()
+            };
+
+            let dispatched = dispatch(&mut host, command);
+
+            assert!(host.calls.is_empty(), "{command_type}");
+            assert_eq!(dispatched.outcome, None, "{command_type}");
+            assert_eq!(
+                parsed(dispatched.response),
+                serde_json::json!({
+                    "version": 1,
+                    "id": "request-1",
+                    "type": "error",
+                    "ok": false,
+                    "error": {
+                        "code": "input_failed",
+                        "message": crate::control_session::SESSION_ENDED
+                    }
+                }),
+                "{command_type}"
+            );
         }
     }
 

@@ -20,6 +20,10 @@ use tauri::{AppHandle, Manager};
 /// not when the phone wrote. A last write from the old phone whose callback
 /// only runs after the end is read as the new session and passes. Tying the
 /// session to the phone that owns it would close that, as a follow-up.
+/// The reverse also holds: a new phone's first write whose callback runs
+/// before the subscription event that ends the old session carries the old
+/// number, so its input is refused with [`SESSION_ENDED`]. Authentication
+/// and pairing still run, and the phone's next write gets through.
 pub(crate) struct Generation(AtomicU64);
 
 pub(crate) const SESSION_ENDED: &str = "The control session has ended.";

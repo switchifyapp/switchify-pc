@@ -1863,6 +1863,8 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
 
     fn phone_move_pointer(&mut self, dx: i32, dy: i32) -> Result<(), String> {
         let app = self.app;
+        // Before stopping repeats, so a stale frame leaves the next phone's.
+        crate::control_session::SESSION.check(self.session)?;
         stop_all_repeats(app);
         let scale = self
             .shared
@@ -1884,6 +1886,9 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
 
     fn phone_click(&mut self, button: MouseButton, count: u8) -> Result<(), String> {
         let app = self.app;
+        // Before cancelling dwell or stopping repeats, which may be the
+        // next phone's.
+        crate::control_session::SESSION.check(self.session)?;
         app.state::<DwellController>().cancel(app);
         stop_all_repeats(app);
         with_session_input(self.session, |input| {
@@ -1897,6 +1902,8 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
     fn phone_type_text(&mut self, text: &str) -> Result<(), String> {
         let app = self.app;
         let typing_route = MobileTypingRoute::for_text(text);
+        // Before the prepare step cancels dwell and stops repeats.
+        crate::control_session::SESSION.check(self.session)?;
         typing_route.prepare(
             || app.state::<DwellController>().cancel(app),
             || stop_all_repeats(app),
@@ -2012,6 +2019,10 @@ impl DesktopHost for Host<'_> {
         operation: impl FnOnce(&mut DesktopInput<Enigo>) -> Result<T, String>,
     ) -> Result<T, String> {
         with_session_input(self.session, operation)
+    }
+
+    fn check_session(&self) -> Result<(), String> {
+        crate::control_session::SESSION.check(self.session)
     }
 }
 
