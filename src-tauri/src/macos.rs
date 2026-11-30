@@ -1689,7 +1689,13 @@ impl MacRuntime {
             .min();
         match maximum_notification_bytes {
             Some(maximum_notification_bytes) => {
-                let centrals = self.subscribers.keys().cloned().collect();
+                let centrals = self
+                    .subscribers
+                    .iter()
+                    .map(|(central_id, subscriber)| {
+                        (central_id.clone(), subscriber.maximum_update_value_length)
+                    })
+                    .collect();
                 self.outbound
                     .update_subscribers(maximum_notification_bytes, centrals, joined);
             }

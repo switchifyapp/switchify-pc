@@ -1539,8 +1539,9 @@ fn outbound_queue_preserves_backpressured_frame() {
     assert_eq!(queue.queued_frames(), 0);
 }
 
-fn centrals(ids: &[&str]) -> HashSet<String> {
-    ids.iter().map(|id| id.to_string()).collect()
+/// Subscribed centrals that each take notifications up to 512 bytes.
+fn centrals(ids: &[&str]) -> HashMap<String, usize> {
+    ids.iter().map(|id| (id.to_string(), 512)).collect()
 }
 
 fn central(id: &str) -> NotificationTarget {
@@ -1761,7 +1762,7 @@ fn outbound_queue_drops_broadcast_frames_only_when_the_size_changes() {
 
     // With no subscribers, nothing queued survives.
     queue
-        .push_notification_message("ack", 514, central("central-a"))
+        .push_notification_message("ack", 512, central("central-a"))
         .unwrap();
     let delivery = queue.delivery();
     queue.invalidate();
@@ -1904,17 +1905,57 @@ fn outbound_queue_treats_a_resubscribed_central_as_leaving_and_joining() {
         [central("central-a"), central("central-b")]
     );
 
-    // A new size drops every message cut for the old one.
+    // A larger size keeps unsent messages; they still fit.
     queue
         .push_notification_message("approved", 185, central("central-a"))
         .unwrap();
+    queue.central_resubscribed("central-a", 247);
+    assert_eq!(queue.queued_frames(), 1);
+
+    // A smaller size drops every message cut for the larger one.
     queue
         .push_notification_message("other", 185, central("central-b"))
         .unwrap();
-    queue.central_resubscribed("central-a", 247);
-    queue.update_subscribers(185, centrals(&["central-a", "central-b"]), true);
+    queue.central_resubscribed("central-a", 182);
+    queue.update_subscribers(182, centrals(&["central-a", "central-b"]), true);
     assert_eq!(drain_targets(&mut queue), [central("central-b")]);
     assert_eq!(queue.queued_frames(), 0);
+}
+
+#[test]
+fn outbound_queue_drops_a_reply_cut_for_more_than_its_central_now_takes() {
+    let mut queue = OutboundQueue::default();
+    let sizes = |a: usize, b: usize| {
+        HashMap::from([("central-a".to_string(), a), ("central-b".to_string(), b)])
+    };
+    queue.update_subscribers(300, sizes(300, 300), true);
+    let delivery = queue.delivery();
+    queue
+        .push_notification_message("approved", 300, central("central-a"))
+        .unwrap();
+
+    // Central B taking smaller notifications does not affect A's reply.
+    queue.update_subscribers(200, sizes(300, 200), false);
+    assert_eq!(queue.queued_frames(), 1);
+
+    // Central A taking smaller notifications drops it, and frames cut for
+    // the larger size are refused.
+    queue.update_subscribers(200, sizes(200, 200), false);
+    assert_eq!(queue.queued_frames(), 0);
+    assert!(!queue.is_current(
+        &OutboundDelivery {
+            maximum_encoded_bytes: 300,
+            ..delivery
+        },
+        &central("central-a")
+    ));
+    assert_eq!(
+        queue.push_notification_message("approved", 300, central("central-a")),
+        Err(NOTIFICATION_SUBSCRIPTION_CHANGED.into())
+    );
+    queue
+        .push_notification_message("approved", 200, central("central-a"))
+        .unwrap();
 }
 
 #[test]
