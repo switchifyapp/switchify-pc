@@ -1,7 +1,79 @@
 //! Ends a phone's control session in one fixed order on every platform:
-//! scanning, dwell, repeats, input, then the overlays. Transport teardown,
-//! which differs by platform, stays with each platform's adapter.
+//! the session generation, scanning, repeats, dwell, input, then the
+//! overlays. Transport teardown, which differs by platform, stays with each
+//! platform's adapter.
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use tauri::{AppHandle, Manager};
+
+/// Counts control sessions so phone input that was queued before a session
+/// ended can tell. [`end`] advances it before anything else, so input
+/// holding an older value must not start a repeat or arm dwell.
+///
+/// Only Windows needs this: it ends sessions on the Bluetooth subscription
+/// thread while phone frames and repeat loops run elsewhere. macOS runs
+/// frames, repeat ticks and session ends as main-thread tasks in the order
+/// they arrived, so an end never falls between a frame's steps.
+pub(crate) struct Generation(AtomicU64);
+
+pub(crate) const SESSION_ENDED: &str = "The control session has ended.";
+
+impl Generation {
+    pub(crate) const fn new() -> Self {
+        Self(AtomicU64::new(0))
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn current(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn advance(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Fails once `session` has ended.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn check(&self, session: u64) -> Result<(), String> {
+        if self.current() == session {
+            Ok(())
+        } else {
+            Err(SESSION_ENDED.into())
+        }
+    }
+
+    /// Runs `start` for input from `session`, unless that session has ended.
+    /// Call it under the lock the session end takes to stop repeats, so the
+    /// start either comes before that stop or is refused.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn start_if_current<T>(
+        &self,
+        session: u64,
+        start: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.check(session)?;
+        start()
+    }
+
+    /// Arms dwell for input from `session`, unless that session has ended.
+    ///
+    /// An end can land between the check and the arm, after its own dwell
+    /// cancel. Because [`end`] advances the generation before it cancels
+    /// dwell, checking again after arming catches that and cancels.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn arm_dwell(&self, session: u64, arm: impl FnOnce(), cancel: impl FnOnce()) {
+        if self.check(session).is_err() {
+            return;
+        }
+        arm();
+        if self.check(session).is_err() {
+            cancel();
+        }
+    }
+}
+
+/// The generation of the phone's control session. Every [`end`] advances it.
+pub(crate) static SESSION: Generation = Generation::new();
 
 /// The parts of ending a session that each platform does its own way.
 pub(crate) trait Session {
@@ -33,20 +105,25 @@ pub(crate) fn end(app: &AppHandle, session: &mut impl Session) -> Result<(), Str
 }
 
 trait Step {
+    fn advance_generation(&mut self);
     fn cancel_scanning(&mut self);
-    fn cancel_dwell(&mut self);
     fn stop_repeats(&mut self);
+    fn cancel_dwell(&mut self);
     fn release_input(&mut self) -> Result<(), String>;
     fn end_overlays(&mut self);
 }
 
-/// The order itself. Scanning and dwell stop first so neither starts new
-/// input while it is released; overlays end last, once nothing is held.
-/// A failed release does not skip the overlays.
+/// The order itself. The generation moves on first, so queued phone input
+/// stops starting repeats or arming dwell. Scanning stops next. Repeats stop
+/// before dwell is cancelled, because a repeat that ends at a screen edge
+/// arms dwell; cancelling dwell afterwards clears any arm a repeat made.
+/// None of these can start new input while it is released. Overlays end
+/// last, once nothing is held. A failed release does not skip the overlays.
 fn run(step: &mut impl Step) -> Result<(), String> {
+    step.advance_generation();
     step.cancel_scanning();
-    step.cancel_dwell();
     step.stop_repeats();
+    step.cancel_dwell();
     let release = step.release_input();
     step.end_overlays();
     release
@@ -58,6 +135,9 @@ struct Steps<'a, S> {
 }
 
 impl<S: Session> Step for Steps<'_, S> {
+    fn advance_generation(&mut self) {
+        SESSION.advance();
+    }
     fn cancel_scanning(&mut self) {
         crate::scanning_runtime::cancel(self.app);
     }
@@ -96,6 +176,9 @@ mod tests {
     }
 
     impl Step for Record {
+        fn advance_generation(&mut self) {
+            self.steps.push("generation");
+        }
         fn cancel_scanning(&mut self) {
             self.steps.push("scanning");
         }
@@ -124,7 +207,14 @@ mod tests {
         assert_eq!(run(&mut record), Ok(()));
         assert_eq!(
             record.steps,
-            ["scanning", "dwell", "repeats", "input", "overlays"]
+            [
+                "generation",
+                "scanning",
+                "repeats",
+                "dwell",
+                "input",
+                "overlays"
+            ]
         );
     }
 
@@ -137,8 +227,89 @@ mod tests {
         assert_eq!(run(&mut record), Err("key stuck".to_string()));
         assert_eq!(
             record.steps,
-            ["scanning", "dwell", "repeats", "input", "overlays"]
+            [
+                "generation",
+                "scanning",
+                "repeats",
+                "dwell",
+                "input",
+                "overlays"
+            ]
         );
+    }
+
+    /// A fake dwell controller that records arms and cancels.
+    #[derive(Default)]
+    struct Dwell {
+        calls: std::cell::RefCell<Vec<&'static str>>,
+    }
+
+    #[test]
+    fn a_frame_from_the_current_session_arms_dwell() {
+        let sessions = Generation::new();
+        let dwell = Dwell::default();
+        let session = sessions.current();
+
+        sessions.arm_dwell(
+            session,
+            || dwell.calls.borrow_mut().push("arm"),
+            || dwell.calls.borrow_mut().push("cancel"),
+        );
+
+        assert_eq!(*dwell.calls.borrow(), ["arm"]);
+        assert_eq!(sessions.check(session), Ok(()));
+    }
+
+    #[test]
+    fn dwell_is_not_armed_after_the_session_ended() {
+        let sessions = Generation::new();
+        let dwell = Dwell::default();
+        let queued = sessions.current();
+        sessions.advance();
+
+        sessions.arm_dwell(
+            queued,
+            || dwell.calls.borrow_mut().push("arm"),
+            || dwell.calls.borrow_mut().push("cancel"),
+        );
+
+        assert!(dwell.calls.borrow().is_empty());
+        assert_eq!(sessions.check(queued), Err(SESSION_ENDED.to_string()));
+    }
+
+    #[test]
+    fn an_end_between_the_check_and_the_arm_cancels_that_arm() {
+        let sessions = Generation::new();
+        let dwell = Dwell::default();
+        let session = sessions.current();
+
+        sessions.arm_dwell(
+            session,
+            || {
+                dwell.calls.borrow_mut().push("arm");
+                // The end advances and cancels dwell before this arm lands.
+                sessions.advance();
+            },
+            || dwell.calls.borrow_mut().push("cancel"),
+        );
+
+        assert_eq!(*dwell.calls.borrow(), ["arm", "cancel"]);
+    }
+
+    #[test]
+    fn an_ended_session_refuses_a_queued_start() {
+        let sessions = Generation::new();
+        let queued = sessions.current();
+        sessions.advance();
+        let mut started = false;
+
+        let result = sessions.start_if_current(queued, || {
+            started = true;
+            Ok(())
+        });
+
+        assert_eq!(result, Err(SESSION_ENDED.to_string()));
+        assert!(!started);
     }
 
     #[test]

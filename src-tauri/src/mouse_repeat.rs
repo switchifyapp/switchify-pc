@@ -2029,6 +2029,53 @@ mod tests {
     }
 
     #[test]
+    fn a_repeat_start_queued_before_the_session_ended_is_refused_afterwards() {
+        let sessions = crate::control_session::Generation::new();
+        let settings = AppSettings::default();
+        let mut controller = MouseRepeatController::default();
+        let mut input = FakeInput::on_screen((100.0, 100.0));
+        // The phone's frame is queued in this session...
+        let queued = sessions.current();
+        // ...and the session ends before the frame runs.
+        sessions.advance();
+
+        let result = sessions.start_if_current(queued, || {
+            start_repeat(
+                &mut controller,
+                "device",
+                RepeatCommand::Scroll { dx: 0, dy: 3 },
+                &settings,
+                Instant::now(),
+                &mut input,
+            )
+        });
+
+        assert_eq!(
+            result.map(|_| ()),
+            Err(crate::control_session::SESSION_ENDED.to_string())
+        );
+        assert!(!controller.has_repeat("device"));
+        assert!(input.scrolls.is_empty());
+
+        // A frame from the session that is current still starts.
+        let current = sessions.current();
+        assert!(sessions
+            .start_if_current(current, || {
+                start_repeat(
+                    &mut controller,
+                    "device",
+                    RepeatCommand::Scroll { dx: 0, dy: 3 },
+                    &settings,
+                    Instant::now(),
+                    &mut input,
+                )
+            })
+            .is_ok());
+        assert!(controller.has_repeat("device"));
+        assert_eq!(input.scrolls, vec![(0, 3)]);
+    }
+
+    #[test]
     fn a_tick_that_moves_less_than_a_pixel_injects_and_records_nothing() {
         let now = Instant::now();
         let settings = AppSettings::default();

@@ -38,6 +38,9 @@ pub trait DesktopHost {
     fn start_repeat(&mut self, command: &DesktopCommand) -> Result<(), String>;
     /// Stops the phone's repeat for `mouse.repeat.stop`.
     fn stop_repeat(&mut self, command: &DesktopCommand) -> Result<(), String>;
+    /// Arms dwell after phone input, unless the phone's control session has
+    /// already ended.
+    fn arm_dwell(&mut self);
     fn move_to_display(&mut self, direction: &str) -> Result<PointerFeedback, NavigationError>;
     /// Runs `operation` against the desktop input, or fails with the
     /// platform's message when input is not available.
@@ -236,7 +239,7 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
         }
     }
     if moves_display && result.is_ok() {
-        app.state::<DwellController>().arm(&app);
+        host.arm_dwell();
     }
     let response = complete(
         host.shared(),
@@ -330,6 +333,9 @@ mod tests {
         }
         fn stop_repeat(&mut self, _: &DesktopCommand) -> Result<(), String> {
             unreachable!("a disconnect does not stop one repeat")
+        }
+        fn arm_dwell(&mut self) {
+            unreachable!("a disconnect does not arm dwell")
         }
         fn move_to_display(&mut self, _: &str) -> Result<PointerFeedback, NavigationError> {
             unreachable!("a disconnect does not move the pointer")
