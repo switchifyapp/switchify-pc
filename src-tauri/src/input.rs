@@ -819,7 +819,6 @@ impl<I: InputInjector> DesktopInput<I> {
                     | "switch.edge"
                     | "switch.sync"
                     | "switch.session.stop"
-                    | "connection.disconnecting"
             )
         {
             return Err("Stop Switch Forwarding before using other PC control commands.".into());

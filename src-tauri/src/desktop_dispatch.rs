@@ -52,8 +52,9 @@ pub struct Dispatched {
     /// The reply to send to the phone, if any.
     pub response: Option<String>,
     /// Whether the command ran. Set only when the command reached a repeat,
-    /// input execution or display navigation, not for routed or early-handled
-    /// ones. Both platforms record it as activity.
+    /// the disconnect's session end, input execution or display navigation,
+    /// not for routed or early-handled ones. Both platforms record it as
+    /// activity.
     pub outcome: Option<Result<(), String>>,
 }
 
@@ -78,6 +79,12 @@ fn cancels_dwell(command_type: &str) -> bool {
             | "mouse.rightClick"
             | "switch.session.start"
     )
+}
+
+/// Commands that end the phone's control session through
+/// [`DesktopHost::end_session`] instead of running as input.
+fn ends_session(command_type: &str) -> bool {
+    command_type == "connection.disconnecting"
 }
 
 /// The phone is leaving: end its control session in the shared order, then
@@ -125,7 +132,7 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
                 .map_err(|e| ("input_failed", e.as_str())),
         ));
     }
-    if command.command_type == "connection.disconnecting" {
+    if ends_session(&command.command_type) {
         return end_session(host, &command);
     }
     if matches!(
@@ -268,6 +275,7 @@ mod tests {
     /// disconnect must not touch panics.
     struct FakeHost {
         shared: SharedModel,
+        root: std::path::PathBuf,
         release: Result<(), String>,
         calls: Vec<&'static str>,
     }
@@ -279,10 +287,21 @@ mod tests {
             let model = AppModel::with_storage_for_test(AppStorage::at(root.join("state.json")));
             Self {
                 shared: model.shared.clone(),
+                root,
                 release,
                 calls: Vec::new(),
             }
         }
+    }
+
+    impl Drop for FakeHost {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn parsed(response: Option<String>) -> serde_json::Value {
+        serde_json::from_str(&response.expect("the phone gets a reply")).unwrap()
     }
 
     impl DesktopHost for FakeHost {
@@ -343,9 +362,28 @@ mod tests {
         assert_eq!(host.calls, ["end_session"]);
         assert_eq!(dispatched.outcome, Some(Ok(())));
         assert_eq!(
-            dispatched.response,
-            complete(&host.shared, &command, Ok(()))
+            parsed(dispatched.response),
+            serde_json::json!({
+                "version": 1,
+                "id": "request-1",
+                "type": "ack",
+                "ok": true,
+                "error": null
+            })
         );
+    }
+
+    #[test]
+    fn only_a_disconnect_ends_the_session_in_dispatch() {
+        assert!(ends_session("connection.disconnecting"));
+        for command in [
+            "switch.session.start",
+            "switch.session.stop",
+            "mouse.repeat.stop",
+            "keyboard.key",
+        ] {
+            assert!(!ends_session(command), "{command}");
+        }
     }
 
     #[test]
@@ -357,13 +395,16 @@ mod tests {
 
         assert_eq!(host.calls, ["end_session"]);
         assert_eq!(dispatched.outcome, Some(Err("Meta is still held.".into())));
-        let expected = complete(
-            &host.shared,
-            &command,
-            Err(("input_failed", "Meta is still held.")),
+        assert_eq!(
+            parsed(dispatched.response),
+            serde_json::json!({
+                "version": 1,
+                "id": "request-1",
+                "type": "error",
+                "ok": false,
+                "error": { "code": "input_failed", "message": "Meta is still held." }
+            })
         );
-        assert!(expected.is_some());
-        assert_eq!(dispatched.response, expected);
     }
 
     #[test]
