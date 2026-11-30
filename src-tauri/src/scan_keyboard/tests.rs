@@ -86,7 +86,6 @@ fn prediction_slots_skip_internal_gaps_in_both_directions() {
                 height: 1080.,
             },
             1.,
-            ScannerColor::default(),
         );
         // Every slot is drawn in its own place: the filled ones with
         // their words, the empty ones as wordless placeholders.
@@ -125,7 +124,7 @@ fn empty_slots_draw_placeholders_and_never_replace_the_scan_prompt() {
     // wordless placeholders so the row reads as slots and the other keys
     // never move.
     let silent = |keyboard: &Keyboard| {
-        let frame = keyboard.frame(screen, 1.0, ScannerColor::default());
+        let frame = keyboard.frame(screen, 1.0);
         assert!(frame.label.is_none());
         assert!(frame
             .tiles
@@ -164,7 +163,7 @@ fn empty_slots_draw_placeholders_and_never_replace_the_scan_prompt() {
         }),
         false,
     );
-    let frame = keyboard.frame(screen, 1.0, ScannerColor::default());
+    let frame = keyboard.frame(screen, 1.0);
     assert!(frame.tiles.iter().any(|tile| tile.text == "water"));
     assert_eq!(
         frame.tiles.len(),
@@ -471,7 +470,7 @@ fn sentence_mark_sets_visible_one_use_shift_until_a_letter() {
         width: 1280.0,
         height: 720.0,
     };
-    let frame = keyboard.frame(screen, 1.0, ScannerColor::default());
+    let frame = keyboard.frame(screen, 1.0);
     assert!(
         frame
             .tiles
@@ -535,7 +534,7 @@ fn typing_continues_from_the_key_where_the_user_chose_to_stay() {
         height: 1080.0,
     };
     let selected = |k: &Keyboard| {
-        let frame = k.frame(screen, 1.0, ScannerColor::default());
+        let frame = k.frame(screen, 1.0);
         let tiles: Vec<_> = frame.tiles.iter().filter(|t| t.selected).collect();
         assert_eq!(tiles.len(), 1);
         tiles[0].text.clone()
@@ -579,11 +578,7 @@ fn typing_continues_from_the_key_where_the_user_chose_to_stay() {
         k.failed();
         k.handle(Action::Select);
         // Nothing floats beside the keyboard while it scans normally.
-        let message = |k: &Keyboard| {
-            k.frame(screen, 1.0, ScannerColor::default())
-                .label
-                .map(|label| label.text)
-        };
+        let message = |k: &Keyboard| k.frame(screen, 1.0).label.map(|label| label.text);
         assert_eq!(message(&k), None);
         // So does a suggestion, whose row is replaced.
         k.predictions(
@@ -690,7 +685,6 @@ fn predictions_and_duplicate_completion_cannot_resume_typing_wait() {
                 height: 800.0,
             },
             1.0,
-            ScannerColor::Blue,
         );
         // The wait shows only as the missing highlight; nothing is written.
         assert!(frame.label.is_none());
@@ -879,7 +873,6 @@ fn rounded_panel_has_clear_corners_and_insets_all_controls() {
             height: 720.0,
         },
         1.0,
-        ScannerColor::default(),
     );
     let panel = &frame.tiles[0];
     assert!(panel.is_panel_background());
@@ -921,7 +914,6 @@ fn everyday_keys_are_unique_and_space_is_wide() {
             height: 680.0,
         },
         1.0,
-        ScannerColor::default(),
     );
     let space = frame.tiles.iter().find(|t| t.text == "Space").unwrap();
     let letter = frame.tiles.iter().find(|t| t.text == "a").unwrap();
@@ -944,7 +936,7 @@ fn row_escape_highlights_its_row_and_modifier_state_is_separate() {
     };
     let mut k = Keyboard::new(false);
     k.choose(Key::Modifier(0));
-    let active = k.frame(screen, 1.0, ScannerColor::default());
+    let active = k.frame(screen, 1.0);
     let shift = active
         .tiles
         .iter()
@@ -953,10 +945,10 @@ fn row_escape_highlights_its_row_and_modifier_state_is_separate() {
     assert!(shift.style.unwrap().active);
     assert!(!shift.selected);
     k.handle(Action::Select);
-    let keys = k.frame(screen, 1.0, ScannerColor::default());
+    let keys = k.frame(screen, 1.0);
     assert_eq!(keys.tiles.iter().filter(|t| t.selected).count(), 1);
     k.handle(Action::Back);
-    let escaping = k.frame(screen, 1.0, ScannerColor::default());
+    let escaping = k.frame(screen, 1.0);
     let selected: Vec<_> = escaping.tiles.iter().filter(|t| t.selected).collect();
     assert_eq!(selected.len(), k.rows[0].len());
     assert!(selected
@@ -996,7 +988,7 @@ fn every_keyboard_page_returns_from_the_highlighted_row_in_both_directions() {
                 Direction::Reverse => Action::Next,
             });
             assert!(keyboard.scan.nav.escaping());
-            let frame = keyboard.frame(screen, 1.0, ScannerColor::default());
+            let frame = keyboard.frame(screen, 1.0);
             let selected: Vec<_> = frame.tiles.iter().filter(|tile| tile.selected).collect();
             assert_eq!(
                 selected.len(),
@@ -1020,7 +1012,7 @@ fn every_keyboard_page_returns_from_the_highlighted_row_in_both_directions() {
     );
     linear.handle(Action::Back);
     assert!(!linear.scan.nav.escaping());
-    let frame = linear.frame(screen, 1.0, ScannerColor::default());
+    let frame = linear.frame(screen, 1.0);
     assert_eq!(frame.tiles.iter().filter(|tile| tile.selected).count(), 1);
     assert!(frame.label.is_none());
 }
@@ -1318,7 +1310,6 @@ fn footer_layout_key_is_reachable_by_switches_and_failure_keeps_keyboard_running
                     height: 720.0
                 },
                 1.0,
-                ScannerColor::default()
             )
             .label
             .map(|label| label.text),
@@ -1392,7 +1383,7 @@ fn layouts_and_predictions_keep_bounds_independent_of_text() {
             keyboard.set_panel_size(size);
             keyboard.enable_predictions(true);
             // Empty slots are not drawn, but the panel keeps its size.
-            let empty = keyboard.frame(screen, 1.0, ScannerColor::default());
+            let empty = keyboard.frame(screen, 1.0);
             keyboard.predictions(
                 Some(crate::prediction::worker::Batch {
                     token: 41,
@@ -1401,7 +1392,7 @@ fn layouts_and_predictions_keep_bounds_independent_of_text() {
                 }),
                 false,
             );
-            let before = keyboard.frame(screen, 1.0, ScannerColor::default());
+            let before = keyboard.frame(screen, 1.0);
             assert_eq!(empty.tiles[0].rect, before.tiles[0].rect);
             // The empty row draws a placeholder in place of each slot, so
             // filling the slots changes no tile count or position.
@@ -1424,7 +1415,7 @@ fn layouts_and_predictions_keep_bounds_independent_of_text() {
                 }),
                 false,
             );
-            let after = keyboard.frame(screen, 1.0, ScannerColor::default());
+            let after = keyboard.frame(screen, 1.0);
             assert_eq!(before.tiles[0].rect, after.tiles[0].rect);
             assert_eq!(
                 before.tiles.iter().map(|t| t.rect).collect::<Vec<_>>(),
@@ -1450,7 +1441,7 @@ fn geometry_fits_work_area_at_every_dock_and_scale() {
                     width: 800.0,
                     height: 600.0,
                 };
-                for tile in k.frame(screen, units, ScannerColor::default()).tiles {
+                for tile in k.frame(screen, units).tiles {
                     assert!(tile.rect.x >= screen.x && tile.rect.y >= screen.y);
                     assert!(tile.rect.x + tile.rect.width <= screen.x + screen.width + 0.01);
                     assert!(tile.rect.y + tile.rect.height <= screen.y + screen.height + 0.01);
@@ -1476,7 +1467,7 @@ fn position_page_replaces_predictions_and_returns_to_the_page() {
         width: 1920.0,
         height: 1080.0,
     };
-    let frame = k.frame(screen, 1.0, ScannerColor::default());
+    let frame = k.frame(screen, 1.0);
     assert!(frame.label.is_none());
     assert_eq!(
         frame.tiles[3].rect.width, 128.0,
@@ -1491,7 +1482,7 @@ fn position_page_replaces_predictions_and_returns_to_the_page() {
     k.choose(Key::Dock);
     k.choose(Key::Position(Dock { column: 0, row: 1 }));
     assert_eq!(k.rows[0][0], Key::Prediction(0));
-    let background = k.frame(screen, 1.0, ScannerColor::default()).tiles[0].rect;
+    let background = k.frame(screen, 1.0).tiles[0].rect;
     assert_eq!(background.x, 0.0);
     assert!(background.y > 0.0 && background.y + background.height < 1080.0);
 }
@@ -1539,7 +1530,7 @@ fn an_empty_suggestion_row_stays_blank() {
     let mut k = Keyboard::new(false);
     k.enable_predictions(true);
     k.predictions(None, false);
-    let frame = k.frame(screen, 1.0, ScannerColor::Blue);
+    let frame = k.frame(screen, 1.0);
     // The row under the menu bar holds only wordless placeholders: no
     // note, no key, and no floating message either.
     let background = frame.tiles[0].rect;
@@ -1572,7 +1563,7 @@ fn an_empty_suggestion_row_stays_blank() {
         }),
         false,
     );
-    let frame = k.frame(screen, 1.0, ScannerColor::Blue);
+    let frame = k.frame(screen, 1.0);
     assert!(!frame.tiles.iter().any(|tile| tile.text == "No suggestions"));
     // With suggestions, the row shows them and nothing counts them.
     k.restart();
@@ -1585,13 +1576,13 @@ fn an_empty_suggestion_row_stays_blank() {
         }),
         false,
     );
-    let frame = k.frame(screen, 1.0, ScannerColor::Blue);
+    let frame = k.frame(screen, 1.0);
     assert!(frame.tiles.iter().any(|tile| tile.text == "hello"));
     assert!(!frame.tiles.iter().any(|tile| tile.text == "1 suggestion"));
     assert!(frame.label.is_none());
     // Without prediction there is no suggestion row to label.
     k.enable_predictions(false);
-    let frame = k.frame(screen, 1.0, ScannerColor::Blue);
+    let frame = k.frame(screen, 1.0);
     assert!(!frame
         .tiles
         .iter()
@@ -1608,10 +1599,10 @@ fn a_pause_writes_nothing_and_a_failure_still_writes_its_message() {
         height: 800.0,
     };
     k.scan.suspended = true;
-    let frame = k.frame(screen, 1.0, ScannerColor::Blue);
+    let frame = k.frame(screen, 1.0);
     assert!(frame.label.is_none(), "a pause is not written out");
     k.failed();
-    let frame = k.frame(screen, 1.0, ScannerColor::Blue);
+    let frame = k.frame(screen, 1.0);
     assert!(frame.label.unwrap().text.contains("Select to try again"));
 }
 #[test]
@@ -1712,7 +1703,6 @@ fn invalid_predictions_wait_for_permitted_movement_and_count_reverse_wraps() {
                         height: 800.0,
                     },
                     1.0,
-                    ScannerColor::Blue,
                 );
                 assert!(!frame.tiles.iter().any(|tile| tile.selected));
                 if manual {
@@ -1749,7 +1739,7 @@ fn row_groups_highlight_a_group_of_keys_and_offer_to_go_back_to_groups() {
     );
     // How many keys are highlighted; going back is never written out.
     let frame = |k: &Keyboard| {
-        let frame = k.frame(screen, 1.0, ScannerColor::default());
+        let frame = k.frame(screen, 1.0);
         assert!(frame.label.is_none());
         frame.tiles.iter().filter(|tile| tile.selected).count()
     };
@@ -1810,9 +1800,14 @@ fn suggestions_span_the_keys_when_columns_are_drawn() {
         k.widest_keys()
     );
     assert!(k.weight(Key::Prediction(0)) > 1.0);
-    assert!(k.row_filler(&k.rows[0]).is_none());
+    // The one column's slot ends each row; a blank before it is the filler.
+    let filled = |row: &[Key]| {
+        let drawn = k.drawn_row(row, None);
+        drawn[drawn.len() - 2].blank
+    };
+    assert!(!filled(&k.rows[0]));
     // Other rows still get a blank where they are narrower than the widest.
-    assert!(k.rows[1..].iter().any(|row| k.row_filler(row).is_some()));
+    assert!(k.rows[1..].iter().any(|row| filled(row)));
 }
 
 #[test]

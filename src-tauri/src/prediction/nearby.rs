@@ -28,7 +28,6 @@ pub fn positions(layout: KeyboardLayout) -> Vec<KeyPosition> {
             height: 10_000.,
         },
         1.,
-        Default::default(),
     );
     let letters: Vec<_> = frame
         .tiles
