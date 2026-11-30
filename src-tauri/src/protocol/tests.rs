@@ -1876,6 +1876,48 @@ fn outbound_queue_drops_the_rest_of_a_message_when_sending_fails() {
 }
 
 #[test]
+fn outbound_queue_treats_a_resubscribed_central_as_leaving_and_joining() {
+    let mut queue = OutboundQueue::default();
+    queue.update_subscribers(185, centrals(&["central-a", "central-b"]), true);
+    queue
+        .push_notification_message(&"token".repeat(100), 185, central("central-a"))
+        .unwrap();
+    queue
+        .push_notification_message("approved", 185, central("central-a"))
+        .unwrap();
+    queue
+        .push_notification_message("other", 185, central("central-b"))
+        .unwrap();
+    let mut sent = 0;
+    queue
+        .flush(|_, _| {
+            sent += 1;
+            Ok(sent < 2)
+        })
+        .unwrap();
+
+    // Same size: only the partly sent message is dropped.
+    queue.central_resubscribed("central-a", 185);
+    queue.update_subscribers(185, centrals(&["central-a", "central-b"]), true);
+    assert_eq!(
+        drain_targets(&mut queue),
+        [central("central-a"), central("central-b")]
+    );
+
+    // A new size drops every message cut for the old one.
+    queue
+        .push_notification_message("approved", 185, central("central-a"))
+        .unwrap();
+    queue
+        .push_notification_message("other", 185, central("central-b"))
+        .unwrap();
+    queue.central_resubscribed("central-a", 247);
+    queue.update_subscribers(185, centrals(&["central-a", "central-b"]), true);
+    assert_eq!(drain_targets(&mut queue), [central("central-b")]);
+    assert_eq!(queue.queued_frames(), 0);
+}
+
+#[test]
 fn pairing_central_registry_cancels_only_the_disconnected_central() {
     let mut registry = PairingCentralRegistry::default();
     registry.associate("pair-a-old".into(), "central-a".into());

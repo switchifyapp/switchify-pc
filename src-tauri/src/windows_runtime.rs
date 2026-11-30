@@ -108,6 +108,15 @@ impl NotificationDispatcher {
         if subscriber_count == 0 {
             Self::invalidate_locked(&mut state);
         } else {
+            // When a client's identity briefly cannot be read and no client
+            // left, keep the identities already known so a queued reply to
+            // that client, such as a pairing approval, is not discarded.
+            let mut centrals = centrals;
+            if (centrals.len() as u64) < u64::from(subscriber_count)
+                && subscriber_count >= state.subscriber_count
+            {
+                centrals.extend(state.queue.centrals().iter().cloned());
+            }
             // A client may have joined even when its identity is unknown:
             // treat a growing or reshuffled list as a join.
             let joined = !state.subscribed
@@ -292,21 +301,27 @@ async fn run_notification_worker<SendFrame, SendFuture, ReportError>(
 {
     while let Some(message) = dispatcher.next_message().await {
         let (delivery, frames, target) = message.into_parts();
-        if !dispatcher.is_current(&delivery, &target) {
-            continue;
-        }
-        for frame in frames {
+        let frame_count = frames.len();
+        let mut cancelled = false;
+        for (index, frame) in frames.into_iter().enumerate() {
             if !dispatcher.is_current(&delivery, &target) {
+                cancelled = true;
                 break;
             }
             let result = send_frame(frame, target.clone()).await;
             if !dispatcher.is_current(&delivery, &target) {
+                cancelled = index + 1 < frame_count || result.is_err();
                 break;
             }
             if result.is_err() {
                 report_error(NOTIFICATION_DELIVERY_ERROR);
                 break;
             }
+        }
+        // A message for one phone, such as a pairing approval, is not
+        // dropped silently.
+        if cancelled && matches!(target, NotificationTarget::Central(_)) {
+            report_error(NOTIFICATION_DELIVERY_ERROR);
         }
     }
 }
@@ -2799,6 +2814,99 @@ mod tests {
         let (delivery, _, target) = dispatcher.next_message().await.unwrap().into_parts();
         assert_eq!(target, NotificationTarget::AllSubscribers);
         assert!(dispatcher.is_current(&delivery, &target));
+    }
+
+    #[test]
+    fn unreadable_client_identity_keeps_a_queued_reply() {
+        let dispatcher = NotificationDispatcher::default();
+        let phone_a = HashSet::from(["central-a".to_string()]);
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, phone_a.clone(), true);
+        dispatcher
+            .enqueue("approved", NotificationTarget::Central("central-a".into()))
+            .unwrap();
+        let queued = dispatcher.queued_frames();
+
+        // The identity cannot be read during a refresh, but no client left.
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, HashSet::new(), false);
+        assert_eq!(dispatcher.queued_frames(), queued);
+        // A second client joins whose identity cannot be read.
+        dispatcher.update_subscribers(2, NOTIFICATION_BYTES, phone_a, true);
+        assert_eq!(dispatcher.queued_frames(), queued);
+
+        // When a client really leaves, the unreadable ones are not kept.
+        dispatcher.update_subscribers(1, NOTIFICATION_BYTES, HashSet::new(), true);
+        assert_eq!(dispatcher.queued_frames(), 0);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_reply_to_one_client_reports_a_delivery_error() {
+        let dispatcher = NotificationDispatcher::default();
+        dispatcher.update_subscribers(
+            2,
+            NOTIFICATION_BYTES,
+            HashSet::from(["central-a".to_string(), "central-b".to_string()]),
+            true,
+        );
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let worker_errors = errors.clone();
+        let (sent_tx, sent_rx) = oneshot::channel::<()>();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let gates = Arc::new(Mutex::new(Some((sent_tx, release_rx))));
+        let worker = tokio::spawn(run_notification_worker(
+            dispatcher.clone(),
+            move |_frame, _target| {
+                let gate = gates
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
+                async move {
+                    if let Some((sent, release)) = gate {
+                        let _ = sent.send(());
+                        let _ = release.await;
+                    }
+                    Ok(())
+                }
+            },
+            move |error| {
+                worker_errors
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(error.to_string());
+            },
+        ));
+
+        dispatcher
+            .enqueue(
+                &"token".repeat(100),
+                NotificationTarget::Central("central-a".into()),
+            )
+            .unwrap();
+        sent_rx.await.unwrap();
+        dispatcher.update_subscribers(
+            1,
+            NOTIFICATION_BYTES,
+            HashSet::from(["central-b".to_string()]),
+            true,
+        );
+        release_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while errors
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_empty()
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            *errors
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            [NOTIFICATION_DELIVERY_ERROR.to_string()]
+        );
+        worker.abort();
     }
 
     #[tokio::test]

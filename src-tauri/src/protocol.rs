@@ -247,9 +247,10 @@ pub enum NotificationTarget {
 /// The normal limit on queued outgoing notification frames. An empty queue
 /// always admits one whole message whatever its frame count: at the 160-byte
 /// fallback notification size, a maximum-size protocol message can itself
-/// need more than this many frames. That one message is still bounded by
-/// `MAX_MESSAGE_BYTES`, so the queue never holds more than one message's
-/// worth of frames beyond this limit.
+/// need more than this many frames. Each message is still bounded by
+/// `MAX_MESSAGE_BYTES`. On Windows the message being sent has already left
+/// the queue, so up to two maximum-size messages can be in memory at once:
+/// the one in flight and one admitted into the then-empty queue.
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub const MAX_QUEUED_NOTIFICATION_FRAMES: usize = 512;
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
@@ -278,6 +279,9 @@ pub struct OutboundMessage {
     frames: VecDeque<Vec<u8>>,
     target: NotificationTarget,
     started: bool,
+    /// The notification size the frames were cut for.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    maximum_encoded_bytes: usize,
 }
 
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
@@ -314,6 +318,12 @@ impl OutboundQueue {
         self.delivery
     }
 
+    /// The centrals known to be subscribed.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn centrals(&self) -> &HashSet<String> {
+        &self.centrals
+    }
+
     /// Whether frames built for `delivery` may still be sent to `target`.
     pub fn is_current(&self, delivery: &OutboundDelivery, target: &NotificationTarget) -> bool {
         if delivery.session != self.delivery.session {
@@ -329,9 +339,10 @@ impl OutboundQueue {
     }
 
     /// Records the subscribed centrals and the notification size for
-    /// messages to all of them. `joined` reports a central joining that the
-    /// caller could not identify by name. Queued messages that are no longer
-    /// valid are dropped; the rest are kept.
+    /// messages to all of them. A central in `centrals` that was not
+    /// subscribed before counts as joining; `joined` forces a join whether
+    /// or not the joining central is identified. Queued messages that are no
+    /// longer valid are dropped; the rest are kept.
     pub fn update_subscribers(
         &mut self,
         maximum_encoded_bytes: usize,
@@ -369,6 +380,24 @@ impl OutboundQueue {
             .sum();
     }
 
+    /// Treats a central that subscribed again under the same identity as
+    /// leaving and joining: its partly sent messages, and any cut for a
+    /// different notification size, are dropped.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn central_resubscribed(&mut self, central_id: &str, maximum_encoded_bytes: usize) {
+        self.messages.retain(|message| match &message.target {
+            NotificationTarget::Central(target_id) if target_id == central_id => {
+                !message.started && message.maximum_encoded_bytes == maximum_encoded_bytes
+            }
+            _ => true,
+        });
+        self.queued_frames = self
+            .messages
+            .iter()
+            .map(|message| message.frames.len())
+            .sum();
+    }
+
     /// Drops every queued frame and starts a new session with no subscribed
     /// central and no notification size.
     pub fn invalidate(&mut self) {
@@ -398,18 +427,30 @@ impl OutboundQueue {
         target: NotificationTarget,
     ) -> Result<(), String> {
         let frames = create_notification_frames(message, maximum_encoded_bytes)?;
-        self.push_frames(None, frames, target)
+        self.push_cut_frames(None, frames, target, maximum_encoded_bytes)
     }
 
     /// Queues one message's frames whole or not at all. With `expected`, the
     /// frames are refused when they were built for a delivery that is no
     /// longer valid for `target`. A message for one central is refused when
     /// that central is not subscribed.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn push_frames(
         &mut self,
         expected: Option<OutboundDelivery>,
         frames: Vec<Vec<u8>>,
         target: NotificationTarget,
+    ) -> Result<(), String> {
+        let maximum_encoded_bytes = expected.unwrap_or(self.delivery).maximum_encoded_bytes;
+        self.push_cut_frames(expected, frames, target, maximum_encoded_bytes)
+    }
+
+    fn push_cut_frames(
+        &mut self,
+        expected: Option<OutboundDelivery>,
+        frames: Vec<Vec<u8>>,
+        target: NotificationTarget,
+        maximum_encoded_bytes: usize,
     ) -> Result<(), String> {
         let delivery = expected.unwrap_or(self.delivery);
         if !self.is_current(&delivery, &target) {
@@ -427,6 +468,7 @@ impl OutboundQueue {
             frames: frames.into(),
             target,
             started: false,
+            maximum_encoded_bytes,
         });
         Ok(())
     }

@@ -905,13 +905,24 @@ impl MacRuntime {
     ) -> Result<(), String> {
         if characteristic.uuid().eq_ignore_ascii_case(TX_UUID) {
             let maximum_notification_bytes = central.maximum_update_value_length();
-            self.subscribers.insert(
-                central.identifier(),
-                Subscriber {
-                    central,
-                    maximum_update_value_length: maximum_notification_bytes,
-                },
-            );
+            let central_id = central.identifier();
+            let resubscribed = self
+                .subscribers
+                .insert(
+                    central_id.clone(),
+                    Subscriber {
+                        central,
+                        maximum_update_value_length: maximum_notification_bytes,
+                    },
+                )
+                .is_some();
+            if resubscribed {
+                // The same central subscribed again: treat it as leaving and
+                // joining so it never receives frames cut for its old size or
+                // the tail of a message it already started receiving.
+                self.outbound
+                    .central_resubscribed(&central_id, maximum_notification_bytes);
+            }
             self.subscribers_changed(true);
             self.set_bluetooth(BluetoothState::Connected);
             set_activity(
