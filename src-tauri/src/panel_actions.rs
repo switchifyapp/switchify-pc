@@ -45,6 +45,19 @@ pub enum ScrollDirection {
     Right,
 }
 
+impl ScrollDirection {
+    /// How far one scroll goes, as wheel steps across and up: every tile
+    /// and the Scroll page's own arrows scroll this far.
+    pub fn delta(self) -> (i32, i32) {
+        match self {
+            Self::Up => (0, 3),
+            Self::Down => (0, -3),
+            Self::Left => (-3, 0),
+            Self::Right => (3, 0),
+        }
+    }
+}
+
 /// What selecting a tile does. The `type` tag and field names are persisted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
