@@ -8,6 +8,8 @@ mod dwell;
 #[cfg(target_os = "windows")]
 mod grid3;
 mod input;
+#[cfg(target_os = "windows")]
+mod layered_window;
 mod licence_activation;
 pub mod licence_key;
 pub mod licence_lease;

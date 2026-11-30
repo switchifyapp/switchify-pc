@@ -1,6 +1,4 @@
-use std::ffi::c_void;
 use std::mem::size_of;
-use std::ptr;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
@@ -8,24 +6,22 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Rect, Transform};
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW, GetDC,
-    GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_QUALITY, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER,
-    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE, FW_BOLD, HDC, HGDIOBJ,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, TRANSPARENT,
+    CreateFontW, DrawTextW, GetMonitorInfoW, MonitorFromPoint, SetBkMode, SetTextColor,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_QUALITY, DT_CALCRECT, DT_CENTER, DT_NOPREFIX,
+    DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE, FW_BOLD, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, TRANSPARENT,
 };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, PeekMessageW,
-    RegisterClassW, ShowWindow, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, MSG,
-    PM_REMOVE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WINDOW_EX_STYLE, WM_QUIT, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    DestroyWindow, GetCursorPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, SW_HIDE, WNDCLASS_STYLES,
 };
 
+use crate::layered_window::{
+    copy_premultiplied_rgba_to_bgra, default_window_proc, pump_messages, validate_pixel_buffer,
+    GdiObject, LayeredClass, SelectedObject, Surface,
+};
 use crate::state::{emit_state, set_activity, ActivityKind, SharedModel};
 
 const PANEL_HEIGHT: f64 = 70.0;
@@ -37,6 +33,12 @@ const MARGIN: f64 = 16.0;
 const FONT_SIZE: f64 = 13.0;
 const PANEL_COLOR: [u8; 3] = [0x1f, 0x1f, 0x23];
 const CHIP_COLOR: [u8; 3] = [0xd3, 0x2f, 0x2f];
+
+static CLASS: LayeredClass = LayeredClass::new(
+    w!("SwitchifyModifierOverlayNative"),
+    WNDCLASS_STYLES(CS_HREDRAW.0 | CS_VREDRAW.0),
+    Some(default_window_proc),
+);
 
 enum Command {
     SetSnapshot { revision: u64, labels: Vec<String> },
@@ -168,36 +170,6 @@ struct NativeHost {
     window: HWND,
 }
 
-struct ScreenDc(HDC);
-
-impl Drop for ScreenDc {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = ReleaseDC(None, self.0);
-        }
-    }
-}
-
-struct MemoryDc(HDC);
-
-impl Drop for MemoryDc {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteDC(self.0);
-        }
-    }
-}
-
-struct GdiObject(HGDIOBJ);
-
-impl Drop for GdiObject {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteObject(self.0);
-        }
-    }
-}
-
 /// The bold Segoe UI label font at `size` pixels, owned by the caller.
 fn bold_font(size: f64) -> Result<GdiObject, String> {
     let font_height = -(size.round() as i32).max(1);
@@ -225,52 +197,11 @@ fn bold_font(size: f64) -> Result<GdiObject, String> {
     Ok(GdiObject(HGDIOBJ(font.0)))
 }
 
-struct SelectedObject {
-    dc: HDC,
-    previous: HGDIOBJ,
-}
-
-impl Drop for SelectedObject {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.dc, self.previous);
-        }
-    }
-}
-
 impl NativeHost {
     fn new() -> Result<Self, String> {
-        unsafe {
-            let instance = GetModuleHandleW(None).map_err(|error| error.to_string())?;
-            let class = w!("SwitchifyModifierOverlayNative");
-            let registration = WNDCLASSW {
-                style: CS_HREDRAW | CS_VREDRAW,
-                lpfnWndProc: Some(window_proc),
-                hInstance: instance.into(),
-                lpszClassName: class,
-                ..Default::default()
-            };
-            if RegisterClassW(&registration) == 0 {
-                // The class can already exist after a development runtime restart.
-            }
-            let styles = native_window_styles();
-            let window = CreateWindowExW(
-                styles,
-                class,
-                w!(""),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                None,
-                None,
-                Some(instance.into()),
-                None,
-            )
-            .map_err(|error| error.to_string())?;
-            Ok(Self { window })
-        }
+        Ok(Self {
+            window: CLASS.create_window()?,
+        })
     }
 }
 
@@ -304,7 +235,7 @@ impl OverlayHost for NativeHost {
     }
 
     fn pump_messages(&mut self) -> bool {
-        pump_window_messages()
+        pump_messages()
     }
 }
 
@@ -314,33 +245,6 @@ impl Drop for NativeHost {
             let _ = DestroyWindow(self.window);
         }
     }
-}
-
-unsafe extern "system" fn window_proc(
-    window: HWND,
-    message: u32,
-    wparam: windows::Win32::Foundation::WPARAM,
-    lparam: windows::Win32::Foundation::LPARAM,
-) -> windows::Win32::Foundation::LRESULT {
-    unsafe { DefWindowProcW(window, message, wparam, lparam) }
-}
-
-fn pump_window_messages() -> bool {
-    unsafe {
-        let mut message = MSG::default();
-        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-            if message.message == WM_QUIT {
-                return false;
-            }
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-    true
-}
-
-fn native_window_styles() -> WINDOW_EX_STYLE {
-    WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -504,50 +408,16 @@ fn present_pixmap_with_text(
     center_wrapped: bool,
     text_rgb: [u8; 3],
 ) -> Result<(), String> {
+    validate_pixel_buffer(layout.width, layout.height, rgba.len())?;
+    let mut surface = Surface::new(layout.width, layout.height)?;
+    copy_premultiplied_rgba_to_bgra(rgba, surface.pixels())?;
+    let dc = surface.dc();
     unsafe {
-        let screen = ScreenDc(GetDC(None));
-        if screen.0.is_invalid() {
-            return Err("the screen drawing context is unavailable".into());
-        }
-        let memory = MemoryDc(CreateCompatibleDC(Some(screen.0)));
-        if memory.0.is_invalid() {
-            return Err("the modifier overlay drawing context is unavailable".into());
-        }
-        let mut bits: *mut c_void = ptr::null_mut();
-        let bitmap_info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: layout.width,
-                biHeight: -layout.height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let bitmap = CreateDIBSection(
-            Some(screen.0),
-            &bitmap_info,
-            DIB_RGB_COLORS,
-            &mut bits,
-            None,
-            0,
-        )
-        .map_err(|error| error.to_string())?;
-        let bitmap = GdiObject(HGDIOBJ(bitmap.0));
-        let _bitmap_selection = SelectedObject {
-            dc: memory.0,
-            previous: SelectObject(memory.0, bitmap.0),
-        };
-        let output = std::slice::from_raw_parts_mut(bits.cast::<u8>(), rgba.len());
-        copy_rgba_to_bgra(rgba, output)?;
-
         let measure = |text: &str| {
             let mut text = text.encode_utf16().collect::<Vec<_>>();
             let mut measured = RECT::default();
             DrawTextW(
-                memory.0,
+                dc,
                 &mut text,
                 &mut measured,
                 DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX,
@@ -559,10 +429,7 @@ fn present_pixmap_with_text(
         // down to a floor; a word still too wide is split with a hyphen
         // instead of running past the key's edge.
         let shrink = if center_wrapped {
-            let _measuring = SelectedObject {
-                dc: memory.0,
-                previous: SelectObject(memory.0, font.0),
-            };
+            let _measuring = SelectedObject::new(dc, font.0);
             let hyphen = measure(crate::scan_tile::HYPHEN);
             labels
                 .iter()
@@ -588,10 +455,7 @@ fn present_pixmap_with_text(
         } else {
             font
         };
-        let _font_selection = SelectedObject {
-            dc: memory.0,
-            previous: SelectObject(memory.0, font.0),
-        };
+        let _font_selection = SelectedObject::new(dc, font.0);
         let labels: Vec<String> = labels
             .iter()
             .zip(&layout.chips)
@@ -607,9 +471,9 @@ fn present_pixmap_with_text(
                 }
             })
             .collect();
-        SetBkMode(memory.0, TRANSPARENT);
+        SetBkMode(dc, TRANSPARENT);
         SetTextColor(
-            memory.0,
+            dc,
             COLORREF(
                 u32::from(text_rgb[0]) | u32::from(text_rgb[1]) << 8 | u32::from(text_rgb[2]) << 16,
             ),
@@ -623,7 +487,7 @@ fn present_pixmap_with_text(
             if center_wrapped {
                 let mut measured = text_rect;
                 let height = DrawTextW(
-                    memory.0,
+                    dc,
                     &mut text,
                     &mut measured,
                     DT_CENTER | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX,
@@ -634,7 +498,7 @@ fn present_pixmap_with_text(
                 text_rect.top += ((text_rect.bottom - text_rect.top - height) / 2).max(0);
             }
             let _ = DrawTextW(
-                memory.0,
+                dc,
                 &mut text,
                 &mut text_rect,
                 if wrap {
@@ -650,6 +514,7 @@ fn present_pixmap_with_text(
         // behind the panel: white text happened to stay white, but dark text
         // on a light panel would vanish over a light window. Text only lands
         // on opaque key faces, so the source alpha is the right alpha.
+        let output = surface.pixels();
         for (pixel, source) in output
             .as_chunks_mut::<4>()
             .0
@@ -662,7 +527,7 @@ fn present_pixmap_with_text(
         #[cfg(test)]
         if PANEL_FIXTURE.with(|fixture| fixture.borrow().is_some()) {
             let mut pixels = vec![0; output.len()];
-            copy_rgba_to_bgra(output, &mut pixels)?;
+            copy_premultiplied_rgba_to_bgra(output, &mut pixels)?;
             let tile = Pixmap::from_vec(
                 pixels,
                 tiny_skia::IntSize::from_wh(layout.width as u32, layout.height as u32).unwrap(),
@@ -680,52 +545,8 @@ fn present_pixmap_with_text(
             });
             return Ok(());
         }
-
-        let destination = POINT {
-            x: layout.x,
-            y: layout.y,
-        };
-        let size = SIZE {
-            cx: layout.width,
-            cy: layout.height,
-        };
-        let source = POINT::default();
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        let result = UpdateLayeredWindow(
-            window,
-            Some(screen.0),
-            Some(&destination),
-            Some(&size),
-            Some(memory.0),
-            Some(&source),
-            COLORREF(0),
-            Some(&blend),
-            ULW_ALPHA,
-        );
-        result.map_err(|error| error.to_string())?;
-        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-        Ok(())
     }
-}
-
-fn copy_rgba_to_bgra(source: &[u8], target: &mut [u8]) -> Result<(), String> {
-    if source.len() != target.len() || !source.len().is_multiple_of(4) {
-        return Err("the modifier overlay pixel buffer has an invalid length".into());
-    }
-    for (source, target) in source
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(target.as_chunks_mut::<4>().0)
-    {
-        target.copy_from_slice(&[source[2], source[1], source[0], source[3]]);
-    }
-    Ok(())
+    surface.present(window, layout.x, layout.y)
 }
 
 pub(crate) fn present_scan_tile(
@@ -821,10 +642,12 @@ mod tests {
         }
     }
     use super::*;
+    use std::ffi::c_void;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SendMessageTimeoutW, GWL_EXSTYLE,
-        SMTO_ABORTIFHUNG, WM_NULL,
+        SMTO_ABORTIFHUNG, WINDOW_EX_STYLE, WM_NULL, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
     #[derive(Default)]
@@ -1181,14 +1004,6 @@ mod tests {
         unsafe {
             assert!(!IsWindowVisible(host.window).as_bool());
         }
-    }
-
-    #[test]
-    fn pixel_conversion_preserves_channels_and_alpha() {
-        let source = [0xd3, 0x2f, 0x2f, 0xff, 0x1f, 0x1f, 0x23, 0xff];
-        let mut target = [0; 8];
-        copy_rgba_to_bgra(&source, &mut target).unwrap();
-        assert_eq!(target, [0x2f, 0x2f, 0xd3, 0xff, 0x23, 0x1f, 0x1f, 0xff]);
     }
 
     #[test]

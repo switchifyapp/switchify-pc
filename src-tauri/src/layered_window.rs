@@ -1,0 +1,490 @@
+//! Shared Windows layered overlay windows: class registration, creation with
+//! the click-through, non-activating styles, a validated per-pixel-alpha
+//! present, and the message pump. The cursor overlay, the modifier overlay
+//! and the scan host all draw through this module.
+
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::ptr;
+use std::sync::atomic::{AtomicPtr, Ordering};
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{
+    GetLastError, COLORREF, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
+    SIZE, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC,
+    SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
+    DIB_RGB_COLORS, HDC, HGDIOBJ,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, PeekMessageW, RegisterClassW, ShowWindow,
+    TranslateMessage, UpdateLayeredWindow, MSG, PM_REMOVE, SW_SHOWNOACTIVATE, ULW_ALPHA,
+    WINDOW_EX_STYLE, WM_QUIT, WNDCLASSW, WNDCLASS_STYLES, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+};
+
+const INVALID_PIXEL_BUFFER: &str = "the overlay pixel buffer has an invalid length";
+
+/// Layered for per-pixel alpha, transparent so clicks pass through, topmost,
+/// kept off the taskbar and Alt+Tab, and never activated.
+pub(crate) const OVERLAY_STYLES: WINDOW_EX_STYLE = WINDOW_EX_STYLE(
+    WS_EX_LAYERED.0
+        | WS_EX_TRANSPARENT.0
+        | WS_EX_TOPMOST.0
+        | WS_EX_TOOLWINDOW.0
+        | WS_EX_NOACTIVATE.0,
+);
+
+/// A window class registered with Windows once per process, the first time
+/// a window of the class is created.
+///
+/// Each class name must belong to exactly one `LayeredClass` and window
+/// procedure: an "already exists" result from Windows counts as success, so a
+/// second `LayeredClass` reusing a name would silently get the first one's
+/// window procedure and class style.
+pub(crate) struct LayeredClass {
+    name: PCWSTR,
+    style: WNDCLASS_STYLES,
+    procedure: WNDPROC,
+    /// The module the class was registered with; null until then.
+    registered: AtomicPtr<c_void>,
+}
+
+// SAFETY: `name` points at a static UTF-16 literal from `w!`, which is never
+// written, and the other fields are plain values or atomics.
+unsafe impl Sync for LayeredClass {}
+
+impl LayeredClass {
+    pub(crate) const fn new(name: PCWSTR, style: WNDCLASS_STYLES, procedure: WNDPROC) -> Self {
+        Self {
+            name,
+            style,
+            procedure,
+            registered: AtomicPtr::new(ptr::null_mut()),
+        }
+    }
+
+    fn register(&self) -> Result<HINSTANCE, String> {
+        let registered = self.registered.load(Ordering::Acquire);
+        if !registered.is_null() {
+            return Ok(HINSTANCE(registered));
+        }
+        let module = unsafe { GetModuleHandleW(None) }.map_err(|error| error.to_string())?;
+        let registration = WNDCLASSW {
+            style: self.style,
+            lpfnWndProc: self.procedure,
+            hInstance: module.into(),
+            lpszClassName: self.name,
+            ..Default::default()
+        };
+        // Another thread may register the same class first, or a development
+        // runtime restart may leave it registered; either is success. That is
+        // only safe because each class name has a single window procedure.
+        if unsafe { RegisterClassW(&registration) } == 0
+            && unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS
+        {
+            return Err(windows::core::Error::from_thread().to_string());
+        }
+        self.registered.store(module.0, Ordering::Release);
+        Ok(module.into())
+    }
+
+    /// Creates a hidden, click-through, non-activating layered popup of this
+    /// class. It appears when a bitmap is presented to it.
+    pub(crate) fn create_window(&self) -> Result<HWND, String> {
+        let instance = self.register()?;
+        unsafe {
+            CreateWindowExW(
+                OVERLAY_STYLES,
+                self.name,
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+        }
+        .map_err(|error| error.to_string())
+    }
+}
+
+/// A window procedure for overlays that handle no messages themselves.
+pub(crate) unsafe extern "system" fn default_window_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// Dispatches every queued message for the calling thread's windows.
+/// Returns false once `WM_QUIT` arrives.
+pub(crate) fn pump_messages() -> bool {
+    unsafe {
+        let mut message = MSG::default();
+        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+            if message.message == WM_QUIT {
+                return false;
+            }
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    true
+}
+
+pub(crate) struct ScreenDc(HDC);
+
+impl Drop for ScreenDc {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ReleaseDC(None, self.0);
+        }
+    }
+}
+
+pub(crate) struct MemoryDc(HDC);
+
+impl Drop for MemoryDc {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteDC(self.0);
+        }
+    }
+}
+
+/// A GDI object (bitmap, font) deleted when dropped.
+pub(crate) struct GdiObject(pub(crate) HGDIOBJ);
+
+impl Drop for GdiObject {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(self.0);
+        }
+    }
+}
+
+/// Selects an object into a DC and restores the previous one when dropped.
+pub(crate) struct SelectedObject {
+    dc: HDC,
+    previous: HGDIOBJ,
+}
+
+impl SelectedObject {
+    pub(crate) fn new(dc: HDC, object: HGDIOBJ) -> Self {
+        Self {
+            dc,
+            previous: unsafe { SelectObject(dc, object) },
+        }
+    }
+}
+
+impl Drop for SelectedObject {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+        }
+    }
+}
+
+/// A top-down 32-bit DIB selected into a memory DC, ready for
+/// `UpdateLayeredWindow`. Fields drop in order: the bitmap is deselected,
+/// then deleted, then both DCs are released, on every path.
+pub(crate) struct Surface {
+    _selection: SelectedObject,
+    _bitmap: GdiObject,
+    memory: MemoryDc,
+    screen: ScreenDc,
+    bits: *mut u8,
+    width: i32,
+    height: i32,
+    len: usize,
+}
+
+impl Surface {
+    pub(crate) fn new(width: i32, height: i32) -> Result<Self, String> {
+        let len = pixel_buffer_len(width, height).ok_or(INVALID_PIXEL_BUFFER)?;
+        if len == 0 {
+            return Err(INVALID_PIXEL_BUFFER.into());
+        }
+        unsafe {
+            let screen = ScreenDc(GetDC(None));
+            if screen.0.is_invalid() {
+                return Err("the screen drawing context is unavailable".into());
+            }
+            let memory = MemoryDc(CreateCompatibleDC(Some(screen.0)));
+            if memory.0.is_invalid() {
+                return Err("the overlay drawing context is unavailable".into());
+            }
+            let mut bits: *mut c_void = ptr::null_mut();
+            let bitmap_info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let bitmap = CreateDIBSection(
+                Some(screen.0),
+                &bitmap_info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                None,
+                0,
+            )
+            .map_err(|error| error.to_string())?;
+            let bitmap = GdiObject(HGDIOBJ(bitmap.0));
+            if bits.is_null() {
+                return Err("the overlay bitmap has no pixels".into());
+            }
+            let selection = SelectedObject::new(memory.0, bitmap.0);
+            Ok(Self {
+                _selection: selection,
+                _bitmap: bitmap,
+                memory,
+                screen,
+                bits: bits.cast(),
+                width,
+                height,
+                len,
+            })
+        }
+    }
+
+    /// The memory DC the bitmap is selected into, for GDI text drawing.
+    pub(crate) fn dc(&self) -> HDC {
+        self.memory.0
+    }
+
+    /// The bitmap's BGRA pixels, exactly `width * height * 4` bytes.
+    ///
+    /// GDI may batch drawing such as `DrawTextW` on this DC, so the batch is
+    /// flushed first; otherwise the CPU could read or write pixels that GDI
+    /// has not finished drawing.
+    pub(crate) fn pixels(&mut self) -> &mut [u8] {
+        unsafe {
+            let _ = GdiFlush();
+        }
+        // SAFETY: CreateDIBSection allocated `len` bytes for a top-down
+        // 32-bit bitmap of this size; the bitmap lives as long as `self`.
+        unsafe { std::slice::from_raw_parts_mut(self.bits, self.len) }
+    }
+
+    /// Moves `window` to `(x, y)`, gives it this bitmap with per-pixel alpha
+    /// and shows it without activating it.
+    pub(crate) fn present(&self, window: HWND, x: i32, y: i32) -> Result<(), String> {
+        let destination = POINT { x, y };
+        let size = SIZE {
+            cx: self.width,
+            cy: self.height,
+        };
+        let source = POINT::default();
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        unsafe {
+            UpdateLayeredWindow(
+                window,
+                Some(self.screen.0),
+                Some(&destination),
+                Some(&size),
+                Some(self.memory.0),
+                Some(&source),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            )
+            .map_err(|error| error.to_string())?;
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        }
+        Ok(())
+    }
+}
+
+/// Shows premultiplied RGBA pixels in `window` at `(x, y)`.
+pub(crate) fn present_rgba(
+    window: HWND,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    rgba: &[u8],
+) -> Result<(), String> {
+    validate_pixel_buffer(width, height, rgba.len())?;
+    let mut surface = Surface::new(width, height)?;
+    copy_premultiplied_rgba_to_bgra(rgba, surface.pixels())?;
+    surface.present(window, x, y)
+}
+
+/// Fills `window` with one colour at a constant alpha.
+pub(crate) fn present_solid(
+    window: HWND,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    color: [u8; 3],
+    alpha: u8,
+) -> Result<(), String> {
+    let (width, height) = (width.max(1), height.max(1));
+    let rgba = solid_rgba(width, height, color, alpha);
+    present_rgba(window, x, y, width, height, &rgba)
+}
+
+/// Premultiplied RGBA pixels of one colour at a constant alpha.
+fn solid_rgba(width: i32, height: i32, color: [u8; 3], alpha: u8) -> Vec<u8> {
+    let pixel_count = (width.max(1) as usize) * (height.max(1) as usize);
+    let premultiply = |channel: u8| ((u16::from(channel) * u16::from(alpha)) / 255) as u8;
+    [
+        premultiply(color[0]),
+        premultiply(color[1]),
+        premultiply(color[2]),
+        alpha,
+    ]
+    .repeat(pixel_count)
+}
+
+fn pixel_buffer_len(width: i32, height: i32) -> Option<usize> {
+    let width = usize::try_from(width).ok()?;
+    let height = usize::try_from(height).ok()?;
+    width.checked_mul(height)?.checked_mul(4)
+}
+
+/// Checks that `byte_len` is exactly a `width` by `height` RGBA buffer.
+pub(crate) fn validate_pixel_buffer(
+    width: i32,
+    height: i32,
+    byte_len: usize,
+) -> Result<(), String> {
+    if pixel_buffer_len(width, height) != Some(byte_len) {
+        return Err(INVALID_PIXEL_BUFFER.into());
+    }
+    Ok(())
+}
+
+/// Swaps red and blue, keeping premultiplied channels and alpha. The swap is
+/// its own inverse, so it also turns BGRA back into RGBA.
+pub(crate) fn copy_premultiplied_rgba_to_bgra(
+    source: &[u8],
+    target: &mut [u8],
+) -> Result<(), String> {
+    if source.len() != target.len() || !source.len().is_multiple_of(4) {
+        return Err(INVALID_PIXEL_BUFFER.into());
+    }
+    for (source, target) in source
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(target.as_chunks_mut::<4>().0)
+    {
+        target.copy_from_slice(&[source[2], source[1], source[0], source[3]]);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversion_preserves_premultiplied_channels_and_alpha() {
+        let source = [106, 24, 0, 128, 211, 47, 47, 255];
+        let mut target = [0; 8];
+        copy_premultiplied_rgba_to_bgra(&source, &mut target).unwrap();
+        assert_eq!(target, [0, 24, 106, 128, 47, 47, 211, 255]);
+        let mut back = [0; 8];
+        copy_premultiplied_rgba_to_bgra(&target, &mut back).unwrap();
+        assert_eq!(back, source);
+    }
+
+    #[test]
+    fn conversion_rejects_mismatched_or_partial_buffers() {
+        assert!(copy_premultiplied_rgba_to_bgra(&[1, 2, 3], &mut [0; 3]).is_err());
+        assert!(copy_premultiplied_rgba_to_bgra(&[1, 2, 3, 4], &mut [0; 8]).is_err());
+    }
+
+    #[test]
+    fn pixel_buffer_must_match_the_size_exactly() {
+        assert!(validate_pixel_buffer(2, 2, 16).is_ok());
+        assert!(validate_pixel_buffer(2, 2, 15).is_err());
+        assert!(validate_pixel_buffer(2, 2, 20).is_err());
+        assert!(validate_pixel_buffer(-1, 2, 8).is_err());
+        assert!(validate_pixel_buffer(2, -1, 8).is_err());
+        assert!(validate_pixel_buffer(i32::MAX, i32::MAX, 0).is_err());
+    }
+
+    #[test]
+    fn empty_and_negative_surfaces_are_refused_before_any_gdi_call() {
+        assert!(Surface::new(0, 4).is_err());
+        assert!(Surface::new(4, 0).is_err());
+        assert!(Surface::new(-4, 4).is_err());
+    }
+
+    #[test]
+    fn present_refuses_a_short_buffer_before_drawing() {
+        let error = present_rgba(HWND::default(), 0, 0, 4, 4, &[0; 60]).unwrap_err();
+        assert_eq!(error, INVALID_PIXEL_BUFFER);
+    }
+
+    #[test]
+    fn solid_fill_is_premultiplied_and_at_least_one_pixel() {
+        assert_eq!(
+            solid_rgba(2, 1, [255, 128, 0], 128),
+            [128, 64, 0, 128].repeat(2)
+        );
+        assert_eq!(solid_rgba(0, -3, [10, 20, 30], 255), [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn a_class_is_registered_once_and_its_windows_stay_hidden() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DestroyWindow, GetWindowLongPtrW, IsWindowVisible, GWL_EXSTYLE,
+        };
+        static CLASS: LayeredClass = LayeredClass::new(
+            w!("SwitchifyLayeredWindowTest"),
+            WNDCLASS_STYLES(0),
+            Some(default_window_proc),
+        );
+        let first = CLASS.create_window().unwrap();
+        assert!(!CLASS.registered.load(Ordering::Acquire).is_null());
+        let second = CLASS.create_window().unwrap();
+        for window in [first, second] {
+            unsafe {
+                assert!(!IsWindowVisible(window).as_bool());
+                let styles = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+                assert_eq!(styles & OVERLAY_STYLES.0, OVERLAY_STYLES.0);
+                let _ = DestroyWindow(window);
+            }
+        }
+    }
+
+    #[test]
+    fn overlay_styles_are_click_through_and_never_activate() {
+        for required in [
+            WS_EX_LAYERED,
+            WS_EX_TRANSPARENT,
+            WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW,
+            WS_EX_NOACTIVATE,
+        ] {
+            assert!(OVERLAY_STYLES.contains(required));
+        }
+    }
+}
