@@ -1528,7 +1528,7 @@ fn ending_control_session_retains_failed_release_for_later_cleanup() {
 }
 
 #[test]
-fn disconnecting_releases_modifiers_and_ends_the_overlay_session() {
+fn disconnecting_is_left_to_the_shared_session_end() {
     let (mut input, overlay) = input_with_modifier_overlay();
     input
         .execute(
@@ -1539,14 +1539,21 @@ fn disconnecting_releases_modifiers_and_ends_the_overlay_session() {
         )
         .unwrap();
 
-    input
+    // Input does not end the session in an order of its own.
+    assert!(input
         .execute(
             "device",
             "connection.disconnecting",
             &serde_json::json!({}),
             &[],
         )
-        .unwrap();
+        .is_err());
+    assert_eq!(input.injector.keys, vec![("Meta".into(), true)]);
+    assert_eq!(*overlay.ended.lock().unwrap(), 0);
+
+    // The platform's release step for `control_session::end`.
+    input.release_all().unwrap();
+    input.end_control_session();
 
     assert_eq!(
         input.injector.keys,

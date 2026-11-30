@@ -819,7 +819,6 @@ impl<I: InputInjector> DesktopInput<I> {
                     | "switch.edge"
                     | "switch.sync"
                     | "switch.session.stop"
-                    | "connection.disconnecting"
             )
         {
             return Err("Stop Switch Forwarding before using other PC control commands.".into());
@@ -1004,9 +1003,7 @@ impl<I: InputInjector> DesktopInput<I> {
                 Ok(())
             }
             "connection.disconnecting" => {
-                let result = self.release_all();
-                self.end_control_session();
-                result
+                Err("Disconnecting is managed by the platform runtime.".into())
             }
             "mouse.repeat.start" | "mouse.repeat.stop" => {
                 Err("Mouse repeat is managed by the platform runtime.".into())
