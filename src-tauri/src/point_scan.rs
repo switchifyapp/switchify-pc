@@ -200,9 +200,8 @@ impl PointSettings {
         if self.speed > 4
             || self.radar_speed > 4
             || !(2..=10).contains(&self.grid_size)
-            || !(100..=10000).contains(&self.block_interval_ms)
-            || !(100..=100_000).contains(&self.auto_select_delay_ms)
-            || !self.auto_select_delay_ms.is_multiple_of(100)
+            || !crate::timing::SCAN_RATE.within(self.block_interval_ms)
+            || !crate::timing::AUTO_SELECT_DELAY.contains_u64(self.auto_select_delay_ms)
         {
             return Err("Point scan speed, grid size, or interval is invalid.".into());
         }

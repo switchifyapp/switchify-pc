@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { AppSettings } from "../types";
 import { OptionGroup, SettingGroup, TimeStepper, Toggle, type SettingsUpdate } from "./controls";
 import { speedLevel, speedLevelLabel, speedPercent } from "./pointerSpeedScale";
-import { mouseBlockIntervalRange, mouseRepeatAccelerationRange, mouseRepeatIntervalRange } from "./timing";
+import { mouseBlockIntervalRange, mouseRepeatAccelerationRange, mouseRepeatIntervalRange, pointerScalePercentRange as speedRange } from "./timing";
 
 const blockSizeOptions: { value: AppSettings["mouseBlockSize"]; label: string }[] = [
   { value: "small", label: "Small" },
@@ -35,10 +35,10 @@ export function PointerSection({ settings, update, children, title = "Movement",
           setSliderLevel(event.target.value);
           changeSpeed(speedPercent(Number(event.target.value)));
         }} onKeyDown={(event) => {
-          const delta = event.key === "ArrowRight" || event.key === "ArrowUp" ? 5 : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -5 : 0;
+          const delta = event.key === "ArrowRight" || event.key === "ArrowUp" ? speedRange.step : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -speedRange.step : 0;
           if (!delta && event.key !== "Home" && event.key !== "End") return;
           event.preventDefault();
-          const next = event.key === "Home" ? 5 : event.key === "End" ? 1350 : Math.min(1350, Math.max(5, percent + delta));
+          const next = event.key === "Home" ? speedRange.min : event.key === "End" ? speedRange.max : Math.min(speedRange.max, Math.max(speedRange.min, percent + delta));
           setSliderLevel(speedLevelLabel(next));
           changeSpeed(next);
         }} />
@@ -47,8 +47,8 @@ export function PointerSection({ settings, update, children, title = "Movement",
           <p>Adjust the speed in small steps.</p>
           <p role="status" aria-live="polite">Fine-tuned level {speedLevel(percent).toFixed(3)} of 10</p>
           <div className="pointer-speed-steps">
-            <Button className="secondary" disabled={percent <= 5} onClick={() => update("pointerScalePercent", percent - 5)}>Slower</Button>
-            <Button className="secondary" disabled={percent >= 1350} onClick={() => update("pointerScalePercent", percent + 5)}>Faster</Button>
+            <Button className="secondary" disabled={percent <= speedRange.min} onClick={() => update("pointerScalePercent", percent - speedRange.step)}>Slower</Button>
+            <Button className="secondary" disabled={percent >= speedRange.max} onClick={() => update("pointerScalePercent", percent + speedRange.step)}>Faster</Button>
           </div>
         </div></MoreOptions>
       </fieldset>

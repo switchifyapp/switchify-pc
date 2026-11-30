@@ -1,0 +1,137 @@
+{
+  "_generated": "Written by src-tauri/src/settings_contract.rs. Do not edit; run the test with UPDATE_SETTINGS_CONTRACT=1 to rewrite it.",
+  "appSettings": {
+    "autoApproveAccountDevices": true,
+    "cursorCrosshairs": false,
+    "cursorOverlayColor": "red",
+    "cursorOverlayEnabled": true,
+    "cursorOverlaySize": "medium",
+    "cursorOverlayVisibility": "whileControlling",
+    "dwellClickDelayMs": 1000,
+    "dwellClickEnabled": false,
+    "keyRepeatEnabled": true,
+    "keyRepeatInitialDelayMs": 500,
+    "keyRepeatIntervalMs": 250,
+    "mouseBlockIntervalMs": 0,
+    "mouseBlockSize": "medium",
+    "mouseMovement": "smooth",
+    "mouseRepeatAccelerationDurationMs": 1000,
+    "mouseRepeatEnabled": true,
+    "moveRepeatIntervalMs": 250,
+    "pointerScalePercent": 100,
+    "scanKeyRepeatEnabled": false,
+    "scrollRepeatIntervalMs": 250,
+    "shareDiagnostics": false,
+    "startWithSystem": false,
+    "syncSwitches": true,
+    "textSizePercent": 0
+  },
+  "pointScan": {
+    "autoSelectDelayMs": 1000,
+    "autoSelectEnabled": false,
+    "automatic": true,
+    "backKey": "Backspace",
+    "blockIntervalMs": 1000,
+    "controlMode": "point",
+    "gridSize": 4,
+    "keyboardLayout": "qwerty",
+    "keyboardWaitAfterTyping": false,
+    "mode": "line",
+    "mouseRepeatStopEdge": "release",
+    "nextKey": "Enter",
+    "panelAvoidsPointer": false,
+    "pauseKey": "F8",
+    "radarSpeed": null,
+    "scannerColor": "blue",
+    "selectKey": "Space",
+    "speed": 2,
+    "startWith": "home",
+    "wordPrediction": true
+  },
+  "ranges": {
+    "autoSelectDelay": {
+      "max": 100000,
+      "min": 100,
+      "step": 100
+    },
+    "dwellClickDelay": {
+      "max": 10000,
+      "min": 100,
+      "step": 100
+    },
+    "firstItem": {
+      "max": 3000,
+      "min": 0,
+      "step": 100
+    },
+    "holdInterval": {
+      "max": 5000,
+      "min": 250,
+      "step": 50
+    },
+    "keyRepeatInitialDelay": {
+      "max": 2000,
+      "min": 0,
+      "step": 50
+    },
+    "keyRepeatInterval": {
+      "max": 1000,
+      "min": 100,
+      "step": 50
+    },
+    "mouseBlockInterval": {
+      "max": 10000,
+      "min": 100,
+      "step": 100
+    },
+    "mouseRepeatAcceleration": {
+      "max": 3000,
+      "min": 0,
+      "step": 100
+    },
+    "mouseRepeatInterval": {
+      "max": 2000,
+      "min": 100,
+      "step": 50
+    },
+    "pointerScalePercent": {
+      "max": 1350,
+      "min": 5,
+      "step": 5
+    },
+    "scanRate": {
+      "max": 10000,
+      "min": 100,
+      "step": 100
+    },
+    "switchAccept": {
+      "max": 2000,
+      "min": 0,
+      "step": 50
+    },
+    "switchIgnoreRepeat": {
+      "max": 3000,
+      "min": 0,
+      "step": 50
+    }
+  },
+  "scanPreferences": {
+    "direction": "forward",
+    "firstItemMs": 0,
+    "groupRatePercent": 100,
+    "nextScan": "standard",
+    "panelColors": true,
+    "panelSize": "medium",
+    "panelTheme": "system",
+    "passLimit": 3,
+    "pattern": "grouped",
+    "rowGroups": false,
+    "startFrom": "standard",
+    "thickness": "standard"
+  },
+  "switches": {
+    "bindings": [],
+    "holdIntervalMs": 1000,
+    "schemaVersion": 1
+  }
+}

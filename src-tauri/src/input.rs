@@ -719,7 +719,8 @@ impl<I: InputInjector> DesktopInput<I> {
         )
     }
     pub fn set_pointer_scale_percent(&mut self, scale_percent: u16) {
-        self.pointer_scale_percent = u32::from(scale_percent.clamp(5, 1350));
+        let speed = crate::timing::POINTER_SCALE_PERCENT;
+        self.pointer_scale_percent = u32::from(scale_percent).clamp(speed.min, speed.max);
     }
     #[cfg_attr(
         target_os = "macos",

@@ -1,6 +1,7 @@
-const minSpeed = 5;
+import { pointerScalePercentRange } from "./timing";
+
+const { min: minSpeed, max: maxSpeed, step } = pointerScalePercentRange;
 const normalSpeed = 100;
-const maxSpeed = 1350;
 
 export function speedLevel(percent: number): number {
   if (percent <= normalSpeed) {
@@ -14,7 +15,7 @@ export function speedPercent(level: number): number {
   const value = bounded <= 5
     ? minSpeed * (normalSpeed / minSpeed) ** ((bounded - 1) / 4)
     : normalSpeed * (maxSpeed / normalSpeed) ** ((bounded - 5) / 5);
-  return Math.min(maxSpeed, Math.max(minSpeed, Math.round(value / 5) * 5));
+  return Math.min(maxSpeed, Math.max(minSpeed, Math.round(value / step) * step));
 }
 
 export function speedLevelLabel(percent: number): string {

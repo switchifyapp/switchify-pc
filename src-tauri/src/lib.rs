@@ -64,6 +64,8 @@ mod scan_tile;
 mod scan_tree;
 mod scanning;
 mod scanning_runtime;
+#[cfg(test)]
+mod settings_contract;
 mod settings_sync;
 mod state;
 mod storage;

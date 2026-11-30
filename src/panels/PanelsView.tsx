@@ -6,7 +6,7 @@ import { Button } from "../ui/controls";
 import { PanelPicture } from "./PanelPicture";
 import { PanelEditor, type BuiltinEditing, type ExtrasEditing } from "./PanelEditor";
 import type { PanelsController } from "./usePanels";
-import type { PanelTheme } from "../scanning/preferences";
+import { scanPreferenceDefaults, type PanelTheme } from "../scanning/preferences";
 import type { BuiltinPanelView, CustomPanel, PanelExtrasView, TileColor } from "../types";
 
 /** A first panel to build on: the two panels people open most, then Back and Close. */
@@ -69,7 +69,7 @@ function sentence(text: string) {
   return text.split(", ").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" · ");
 }
 
-export function PanelsView({ controller, theme, panelColors = true, onDirtyChange, strip, alsoSee }: { controller: PanelsController; theme?: PanelTheme;
+export function PanelsView({ controller, theme, panelColors = scanPreferenceDefaults.panelColors, onDirtyChange, strip, alsoSee }: { controller: PanelsController; theme?: PanelTheme;
   /** Built-in panels wear their own colour; off, a menu as shipped is plain. */
   panelColors?: boolean; onDirtyChange: (dirty: boolean) => void; strip?: ReactNode; alsoSee?: ReactNode }) {
   const { panels, builtins, extras, busy, error, clearError, save, remove, saveBuiltin, resetBuiltin, saveExtras, tryPanel, setEditing } = controller;

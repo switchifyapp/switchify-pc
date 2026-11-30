@@ -1,12 +1,13 @@
 //! The pointer speed level shown to users.
 //!
-//! Settings store the pointer scale as a percentage of the base step (5 to 1350 in steps of 5).
+//! Settings store the pointer scale as a percentage of the base step (`crate::timing::POINTER_SCALE_PERCENT`, 5 to 1350 in steps of 5).
 //! Every surface shows that value as a level from 1 to 10 on a logarithmic scale: level 1 is 5%,
 //! level 5 is 100% and level 10 is 1350%. This mirrors `src/settings/pointerSpeedScale.ts`.
 
-const MIN_PERCENT: f64 = 5.0;
+const MIN_PERCENT: f64 = crate::timing::POINTER_SCALE_PERCENT.min as f64;
 const NORMAL_PERCENT: f64 = 100.0;
-const MAX_PERCENT: f64 = 1350.0;
+const MAX_PERCENT: f64 = crate::timing::POINTER_SCALE_PERCENT.max as f64;
+const STEP_PERCENT: f64 = crate::timing::POINTER_SCALE_PERCENT.step as f64;
 /// How far one Slower or Faster press moves the level.
 const TILE_STEP: f64 = 0.5;
 
@@ -28,7 +29,7 @@ pub fn percent(level: f64) -> u16 {
     } else {
         NORMAL_PERCENT * (MAX_PERCENT / NORMAL_PERCENT).powf((bounded - 5.0) / 5.0)
     };
-    ((value / 5.0).round() * 5.0).clamp(MIN_PERCENT, MAX_PERCENT) as u16
+    ((value / STEP_PERCENT).round() * STEP_PERCENT).clamp(MIN_PERCENT, MAX_PERCENT) as u16
 }
 
 /// The level with one decimal, as Settings shows it.
@@ -60,9 +61,11 @@ pub fn step(current: u16, direction: i8) -> u16 {
     let next = percent(target);
     if next == current {
         if direction > 0 {
-            (current + 5).min(MAX_PERCENT as u16)
+            (current + STEP_PERCENT as u16).min(MAX_PERCENT as u16)
         } else {
-            current.saturating_sub(5).max(MIN_PERCENT as u16)
+            current
+                .saturating_sub(STEP_PERCENT as u16)
+                .max(MIN_PERCENT as u16)
         }
     } else {
         next

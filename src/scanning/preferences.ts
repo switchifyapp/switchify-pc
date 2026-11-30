@@ -38,14 +38,29 @@ export const itemScanningLabels: Record<ItemScanning, string> = {
 export function itemScanning(options: Pick<ScanOptions, 'pattern' | 'rowGroups'>): ItemScanning {
   return options.pattern === 'grouped' && options.rowGroups ? 'rowGroups' : options.pattern;
 }
-export const defaultScanPreferences: ScanPreferences = {
-  panelSize: 'medium', panelTheme: 'system', panelColors: true, direction: 'forward', passLimit: 3, pattern: 'grouped', thickness: 'standard',
+/** Scan preferences with every shared choice present. */
+export type ResolvedScanPreferences = Required<Omit<ScanPreferences, ScanArea>> & Record<ScanArea, Partial<ScanOptions>>;
+/** What each missing shared choice means. The backend's defaults; a test checks them against `settingsContract.json`. */
+export const scanPreferenceDefaults: ResolvedScanPreferences = {
+  panelSize: 'medium', panelTheme: 'system', panelColors: true, direction: 'forward', passLimit: 3, pattern: 'grouped', rowGroups: false, thickness: 'standard',
+  nextScan: 'standard', startFrom: 'standard', firstItemMs: 0, groupRatePercent: 100,
   point: {}, menu: {}, keyboard: {}, mouse: {},
 };
+/** Saved when nothing has been saved yet. */
+export const defaultScanPreferences: ScanPreferences = {
+  panelSize: scanPreferenceDefaults.panelSize, panelTheme: scanPreferenceDefaults.panelTheme, panelColors: scanPreferenceDefaults.panelColors,
+  direction: scanPreferenceDefaults.direction, passLimit: scanPreferenceDefaults.passLimit, pattern: scanPreferenceDefaults.pattern, thickness: scanPreferenceDefaults.thickness,
+  point: {}, menu: {}, keyboard: {}, mouse: {},
+};
+/** The saved scan preferences, with what a missing choice means filled in. Read choices from here; save changes to `config.scanPreferences`. */
+export function resolveScanPreferences(config: Pick<PointScanConfig, 'scanPreferences'>): ResolvedScanPreferences {
+  const saved = Object.entries(config.scanPreferences ?? {}).filter(([, value]) => value != null);
+  return { ...scanPreferenceDefaults, ...Object.fromEntries(saved) };
+}
 /** Wait after typing, saved before the choice existed for every scanner, is still in effect. */
 export function savedKeyboardWait(config: PointScanConfig) {
-  const settings = config.scanPreferences ?? defaultScanPreferences;
-  return config.keyboardWaitAfterTyping && settings.keyboard?.nextScan == null && (settings.nextScan ?? 'standard') === 'standard';
+  const settings = resolveScanPreferences(config);
+  return config.keyboardWaitAfterTyping && settings.keyboard.nextScan == null && settings.nextScan === 'standard';
 }
 /** What a scanner does after a selection when nothing has been chosen for it. */
 export function usualAfterSelection(config: PointScanConfig, area: ScanArea): Pick<ScanOptions, 'nextScan' | 'startFrom'> {
@@ -55,14 +70,14 @@ export function usualAfterSelection(config: PointScanConfig, area: ScanArea): Pi
   };
 }
 export function sharedOptions(config: PointScanConfig): ScanOptions {
-  const settings = config.scanPreferences ?? defaultScanPreferences;
+  const settings = resolveScanPreferences(config);
   return { automatic: config.automatic, intervalMs: config.blockIntervalMs, color: config.scannerColor,
-    direction: settings.direction, passLimit: settings.passLimit, pattern: settings.pattern, rowGroups: settings.rowGroups ?? false, thickness: settings.thickness,
-    nextScan: settings.nextScan ?? 'standard', startFrom: settings.startFrom ?? 'standard' };
+    direction: settings.direction, passLimit: settings.passLimit, pattern: settings.pattern, rowGroups: settings.rowGroups, thickness: settings.thickness,
+    nextScan: settings.nextScan, startFrom: settings.startFrom };
 }
 export function areaOptions(config: PointScanConfig, area: ScanArea): ScanOptions {
   const shared = sharedOptions(config);
-  const overrides = (config.scanPreferences ?? defaultScanPreferences)[area] ?? {};
+  const overrides = resolveScanPreferences(config)[area];
   return { ...shared, ...(area === 'mouse' && overrides.automatic == null ? { automatic: areaOptions(config, 'keyboard').automatic } : {}),
     ...Object.fromEntries(Object.entries(overrides).filter(([, value]) => value != null)),
     // An area's own pattern without row groups, as saved before they existed, has none.
