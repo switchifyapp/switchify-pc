@@ -905,14 +905,6 @@ impl ProtocolEngine {
         complete_input_command(&command.id, command.response_mode, result)
     }
 
-    pub fn complete_desktop_command(
-        &self,
-        command: &DesktopCommand,
-        result: Result<(), &str>,
-    ) -> Option<String> {
-        complete_input_command(&command.id, command.response_mode, result)
-    }
-
     pub fn complete_desktop_command_with_error(
         &self,
         command: &DesktopCommand,

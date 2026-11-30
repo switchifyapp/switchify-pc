@@ -1321,9 +1321,12 @@ fn no_ack_mouse_repeat_commands_are_accepted_without_a_response() {
         };
         assert_eq!(command.command_type, command_type);
         assert_eq!(command.response_mode, ResponseMode::None);
-        assert_eq!(engine.complete_desktop_command(&command, Ok(())), None);
+        assert_eq!(
+            engine.complete_desktop_command_with_error(&command, Ok(())),
+            None
+        );
         assert!(engine
-            .complete_desktop_command(&command, Err("input_failed"))
+            .complete_desktop_command_with_error(&command, Err(("input_failed", "failed")))
             .unwrap()
             .contains("input_failed"));
     }

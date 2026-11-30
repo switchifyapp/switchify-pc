@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 use crate::ble_lifecycle::{RecoveryCoordinator, RECOVERY_DEADLINE, RECOVERY_DELAYS};
-use crate::desktop_dispatch::DesktopHost;
+use crate::desktop_dispatch::{DesktopHost, Dispatched};
 use crate::display_navigation::{self, NavigationError};
 use crate::dwell::DwellController;
 use crate::input::{execute_dwell_click, DesktopInput, MobileTypingRoute, PointerFeedback};
@@ -32,10 +33,11 @@ use crate::mouse_repeat::{
     StartPlan, TickOutcome,
 };
 use crate::overlay::CursorOverlay;
+use crate::phone_messages::SubscriberChange;
 use crate::protocol::{
-    bluetooth_status_payload, create_notification_frames, pointer_profile_response, DesktopCommand,
-    EngineEvent, MouseClickCommand, MouseMoveCommand, NotificationTarget, OutboundDelivery,
-    OutboundMessage, OutboundQueue, PairingCentralRegistry, PointerProfile, TextCommand,
+    bluetooth_status_payload, create_notification_frames, AuthenticatedConnection, DesktopCommand,
+    MouseButton, NotificationTarget, OutboundDelivery, OutboundMessage, OutboundQueue,
+    PairingCentralRegistry, PointerProfile,
 };
 use crate::state::{
     emit_state, set_activity, AccessibilityState, ActivityKind, AppModel, BluetoothState,
@@ -285,7 +287,7 @@ fn refresh_notification_subscription(
     tx: &GattLocalCharacteristic,
     notifications: &NotificationDispatcher,
     subscriber_list_changed: bool,
-) -> Result<u32, String> {
+) -> Result<(u32, usize), String> {
     let clients = tx.SubscribedClients().map_err(|error| error.to_string())?;
     let subscriber_count = clients.Size().map_err(|error| error.to_string())?;
     let mut limits = Vec::with_capacity(subscriber_count as usize);
@@ -307,7 +309,7 @@ fn refresh_notification_subscription(
         centrals,
         subscriber_list_changed,
     );
-    Ok(subscriber_count)
+    Ok((subscriber_count, maximum_encoded_bytes))
 }
 
 async fn run_notification_worker<SendFrame, SendFuture, ReportError>(
@@ -1092,6 +1094,7 @@ async fn start_gatt(
     let subscribe_shared = shared.clone();
     let subscribe_notifications = notifications.clone();
     let subscribe_lifecycle = lifecycle.clone();
+    let subscribe_count = Arc::new(AtomicU32::new(0));
     tx.SubscribedClientsChanged(
         &TypedEventHandler::<GattLocalCharacteristic, IInspectable>::new(move |sender, _| {
             if !generation_is_current(&subscribe_lifecycle, generation)
@@ -1099,16 +1102,25 @@ async fn start_gatt(
             {
                 return Ok(());
             }
-            let subscriber_count = sender.as_ref().and_then(|value| {
+            let subscription = sender.as_ref().and_then(|value| {
                 refresh_notification_subscription(value, &subscribe_notifications, true).ok()
             });
-            let Some(subscriber_count) = subscriber_count else {
+            let Some((subscriber_count, notification_bytes)) = subscription else {
                 eprintln!(
                     "Switchify BLE subscriber count was unavailable; preserving connection state."
                 );
                 return Ok(());
             };
             let connected = subscriber_count > 0;
+            // Windows reports only the new list, so compare it with the last
+            // count this handler saw. A reshuffled list counts as a join, as
+            // it does for the notification queue.
+            let previous_count = subscribe_count.swap(subscriber_count, Ordering::SeqCst);
+            let change = if connected && subscriber_count >= previous_count {
+                SubscriberChange::Joined { notification_bytes }
+            } else {
+                SubscriberChange::Left
+            };
             // A pairing request belongs to the central that sent it; drop it
             // as soon as that central is gone, like the macOS adapter does.
             let orphaned_request_ids = sender
@@ -1140,24 +1152,13 @@ async fn start_gatt(
                 if cancelled > 0 {
                     model.state.pending_pairings = model.engine.pending_pairings();
                 }
-                model.state.bluetooth = if connected {
-                    BluetoothState::Connected
-                } else {
-                    BluetoothState::Advertising
-                };
-                model.state.connected_device_name = connected.then(|| "Bluetooth device".into());
                 cancelled
             };
-            set_activity(
+            crate::phone_messages::subscribers_changed(
                 &subscribe_shared,
-                ActivityKind::Info,
-                if cancelled > 0 {
-                    "Pairing request cancelled."
-                } else if connected {
-                    "Mobile device connected."
-                } else {
-                    "Mobile device disconnected."
-                },
+                change,
+                subscriber_count as usize,
+                cancelled,
             );
             if !connected {
                 let _ = end_control_session(&subscribe_app);
@@ -1565,20 +1566,12 @@ async fn handle_write(
         let handle = app.clone();
         app.run_on_main_thread(move || {
             let guard = lifecycle.lock().unwrap_or_else(|p| p.into_inner());
-            let result =
-                if guard.is_current(generation) && runtime_generation_is_current(generation) {
-                    process_frame(&handle, &shared, &bytes, central_id.as_deref()).and_then(
-                        |response| {
-                            if let Some(response) = response {
-                                notify(response, NotificationTarget::AllSubscribers)?;
-                            }
-                            Ok(())
-                        },
-                    )
-                } else {
-                    Ok(())
-                };
-            let _ = tx.send(result);
+            if guard.is_current(generation) && runtime_generation_is_current(generation) {
+                // Rejected frames and failed replies are reported as activity
+                // by the shared handler.
+                process_frame(&handle, &shared, &bytes, central_id.as_deref());
+            }
+            let _ = tx.send(Ok::<(), String>(()));
         })
         .map_err(|e| e.to_string())?;
         rx.await
@@ -1623,111 +1616,8 @@ async fn handle_status_read(
     result
 }
 
-fn process_frame(
-    app: &AppHandle,
-    shared: &SharedModel,
-    bytes: &[u8],
-    central_id: Option<&str>,
-) -> Result<Option<String>, String> {
-    let event = shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .engine
-        .receive_frame(bytes, crate::state::now_ms())?;
-    let response = match event {
-        None => None,
-        Some(EngineEvent::PendingPairing {
-            request,
-            replaced_response,
-        }) => {
-            let request_id = request.request_id.clone();
-            let delay_ms = request.expires_at.saturating_sub(crate::state::now_ms()) as u64;
-            let pending_request_ids = {
-                let mut model = shared
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                model.state.pending_pairings = model.engine.pending_pairings();
-                model
-                    .state
-                    .pending_pairings
-                    .iter()
-                    .map(|pending| pending.request_id.clone())
-                    .collect::<HashSet<_>>()
-            };
-            {
-                let mut registry = pairing_centrals()
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                registry.retain_pending(&pending_request_ids);
-                if let Some(central_id) = central_id {
-                    registry.associate(request_id.clone(), central_id.to_owned());
-                }
-            }
-            if let (Some(replaced_response), Some(central_id)) = (replaced_response, central_id) {
-                // The replaced request came from the same phone; answer it
-                // there. Without a known central the answer is dropped, never
-                // widened to every subscriber.
-                notify(
-                    replaced_response,
-                    NotificationTarget::Central(central_id.to_owned()),
-                )?;
-            }
-            set_activity(
-                shared,
-                ActivityKind::Info,
-                "Review the pairing code before approving this device.",
-            );
-            schedule_pairing_expiration(app, shared, request_id.clone(), delay_ms);
-            crate::spawn_account_pairing(app, shared, request_id);
-            None
-        }
-        Some(EngineEvent::Response(response)) => Some(response),
-        Some(EngineEvent::AuthenticatedConnection(connection)) => {
-            let response = {
-                let model = app.state::<AppModel>();
-                let saved = model
-                    .record_authenticated_connection(
-                        &connection.device_id,
-                        connection.device_name.as_deref(),
-                        connection.connected_at,
-                        connection.received_order,
-                    )
-                    .unwrap_or(false);
-                if !saved {
-                    set_activity(
-                        shared,
-                        ActivityKind::Error,
-                        "The device connection details could not be saved.",
-                    );
-                }
-                shared
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .engine
-                    .complete_authenticated_connection(&connection, saved)
-            };
-            Some(response)
-        }
-        Some(EngineEvent::PointerProfile(id)) => {
-            let settings = shared
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .state
-                .settings
-                .clone();
-            Some(pointer_profile_response(
-                &id,
-                &current_pointer_profile(app),
-                &settings,
-            ))
-        }
-        Some(EngineEvent::MouseMove(command)) => complete_mouse_move(app, shared, command),
-        Some(EngineEvent::MouseClick(command)) => complete_mouse_click(app, shared, command),
-        Some(EngineEvent::Text(command)) => complete_text(app, shared, command),
-        Some(EngineEvent::Desktop(command)) => complete_desktop(app, shared, command),
-    };
-    emit_state(app, shared);
-    Ok(response)
+fn process_frame(app: &AppHandle, shared: &SharedModel, bytes: &[u8], central_id: Option<&str>) {
+    crate::phone_messages::handle_frame(&mut Host { app, shared }, central_id, bytes);
 }
 
 fn with_runtime_input<T>(
@@ -1742,102 +1632,125 @@ fn with_runtime_input<T>(
     operation(&mut runtime.input)
 }
 
-fn complete_mouse_move(
-    app: &AppHandle,
-    shared: &SharedModel,
-    command: MouseMoveCommand,
-) -> Option<String> {
-    stop_all_repeats(app);
-    let scale = shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .state
-        .settings
-        .pointer_scale_percent;
-    let result = with_runtime_input(|input| {
-        crate::remote_scan::allow_direct(app)?;
-        input.set_pointer_scale_percent(scale);
-        input.move_pointer(command.dx.round() as i32, command.dy.round() as i32)?;
-        Ok(input.pointer_feedback_for_move())
-    });
-    if let Ok(feedback) = &result {
-        show_overlay(app, shared, *feedback);
+/// The Windows transport and input steps for
+/// [`crate::phone_messages::handle_frame`]. Input lives behind the global
+/// runtime lock, which each method takes and releases itself.
+impl crate::phone_messages::PhoneHost for Host<'_> {
+    fn model(&self) -> &SharedModel {
+        self.shared
+    }
+
+    fn publish_state(&self) {
+        emit_state(self.app, self.shared);
+    }
+
+    fn send_to_phone(&mut self, message: &str, target: NotificationTarget) -> Result<(), String> {
+        notify(message.to_owned(), target)
+    }
+
+    fn with_pairing_centrals<T>(
+        &mut self,
+        operation: impl FnOnce(&mut PairingCentralRegistry) -> T,
+    ) -> T {
+        operation(
+            &mut pairing_centrals()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    fn phone_is_subscribed(&mut self, central_id: &str) -> Result<bool, String> {
+        let tx = runtime()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|runtime| runtime._tx.clone())
+            .ok_or_else(|| "Bluetooth runtime is not ready.".to_string())?;
+        Ok(subscribed_client_ids(&tx)?.contains(central_id))
+    }
+
+    fn expire_pairing_after(&self, request_id: String, delay_ms: u64) {
+        schedule_pairing_expiration(self.app, self.shared, request_id, delay_ms);
+    }
+
+    fn begin_account_pairing(&self, request_id: String) {
+        crate::spawn_account_pairing(self.app, self.shared, request_id);
+    }
+
+    fn save_connection(&self, connection: &AuthenticatedConnection) -> bool {
+        self.app
+            .state::<AppModel>()
+            .record_authenticated_connection(
+                &connection.device_id,
+                connection.device_name.as_deref(),
+                connection.connected_at,
+                connection.received_order,
+            )
+            .unwrap_or(false)
+    }
+
+    fn phone_pointer_profile(&mut self) -> PointerProfile {
+        current_pointer_profile(self.app)
+    }
+
+    fn phone_move_pointer(&mut self, dx: i32, dy: i32) -> Result<(), String> {
+        let app = self.app;
+        stop_all_repeats(app);
+        let scale = self
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .state
+            .settings
+            .pointer_scale_percent;
+        let feedback = with_runtime_input(|input| {
+            crate::remote_scan::allow_direct(app)?;
+            input.set_pointer_scale_percent(scale);
+            input.move_pointer(dx, dy)?;
+            Ok(input.pointer_feedback_for_move())
+        })?;
+        show_overlay(app, self.shared, feedback);
         app.state::<DwellController>().arm(app);
+        Ok(())
     }
-    shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .engine
-        .complete_mouse_move_command(
-            &command,
-            result.as_ref().map(|_| ()).map_err(String::as_str),
-        )
-}
-fn complete_mouse_click(
-    app: &AppHandle,
-    shared: &SharedModel,
-    command: MouseClickCommand,
-) -> Option<String> {
-    app.state::<DwellController>().cancel(app);
-    stop_all_repeats(app);
-    let result = with_runtime_input(|input| {
-        crate::remote_scan::allow_direct(app)?;
-        input.click_pointer(command.button, command.click_count)
-    });
-    if result.is_ok() {
-        show_overlay(
-            app,
-            shared,
-            PointerFeedback::Click {
-                button: command.button,
-                count: command.click_count,
-            },
+
+    fn phone_click(&mut self, button: MouseButton, count: u8) -> Result<(), String> {
+        let app = self.app;
+        app.state::<DwellController>().cancel(app);
+        stop_all_repeats(app);
+        with_runtime_input(|input| {
+            crate::remote_scan::allow_direct(app)?;
+            input.click_pointer(button, count)
+        })?;
+        show_overlay(app, self.shared, PointerFeedback::Click { button, count });
+        Ok(())
+    }
+
+    fn phone_type_text(&mut self, text: &str) -> Result<(), String> {
+        let app = self.app;
+        let typing_route = MobileTypingRoute::for_text(text);
+        typing_route.prepare(
+            || app.state::<DwellController>().cancel(app),
+            || stop_all_repeats(app),
         );
+        let result = with_runtime_input(|input| {
+            crate::remote_scan::allow_direct(app)?;
+            input.type_text(text)
+        });
+        typing_route.finish(result.is_ok(), || {
+            app.state::<CursorOverlay>().hide_for_typing()
+        });
+        result
     }
-    shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .engine
-        .complete_mouse_click_command(
-            &command,
-            result.as_ref().map(|_| ()).map_err(String::as_str),
-        )
-}
-fn complete_text(app: &AppHandle, shared: &SharedModel, command: TextCommand) -> Option<String> {
-    let typing_route = MobileTypingRoute::for_text(&command.text);
-    typing_route.prepare(
-        || app.state::<DwellController>().cancel(app),
-        || stop_all_repeats(app),
-    );
-    let result = with_runtime_input(|input| {
-        crate::remote_scan::allow_direct(app)?;
-        input.type_text(&command.text)
-    });
-    typing_route.finish(result.is_ok(), || {
-        app.state::<CursorOverlay>().hide_for_typing()
-    });
-    shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .engine
-        .complete_text_command(
-            &command,
-            result.as_ref().map(|_| ()).map_err(String::as_str),
-        )
-}
-fn complete_desktop(
-    app: &AppHandle,
-    shared: &SharedModel,
-    command: DesktopCommand,
-) -> Option<String> {
-    // Windows does not record activity for desktop commands, so the outcome is
-    // not used here.
-    crate::desktop_dispatch::dispatch(&mut Host { app, shared }, command).response
+
+    fn phone_desktop_command(&mut self, command: DesktopCommand) -> Dispatched {
+        crate::desktop_dispatch::dispatch(self, command)
+    }
 }
 
-/// The Windows steps for [`crate::desktop_dispatch::dispatch`]. Input and
-/// repeats live behind the global runtime lock, which each method takes and
-/// releases itself.
+/// The Windows steps for [`crate::desktop_dispatch::dispatch`] and
+/// [`crate::phone_messages`]. Input and repeats live behind the global runtime
+/// lock, which each method takes and releases itself.
 struct Host<'a> {
     app: &'a AppHandle,
     shared: &'a SharedModel,
@@ -1864,12 +1777,13 @@ impl DesktopHost for Host<'_> {
         with_runtime_input(|input| input.release_all())
     }
 
-    fn start_repeat(&mut self, command: DesktopCommand) -> Option<String> {
-        complete_repeat_start(self.app, self.shared, command)
+    fn start_repeat(&mut self, command: &DesktopCommand) -> Result<(), String> {
+        begin_phone_repeat(self.app, self.shared, command)
     }
 
-    fn stop_repeat(&mut self, command: DesktopCommand) -> Option<String> {
-        complete_repeat_stop(self.app, self.shared, command)
+    fn stop_repeat(&mut self, command: &DesktopCommand) -> Result<(), String> {
+        end_phone_repeat(self.app, command);
+        Ok(())
     }
 
     fn move_to_display(&mut self, direction: &str) -> Result<PointerFeedback, NavigationError> {
@@ -1917,15 +1831,15 @@ fn navigate_display(app: &AppHandle, direction: &str) -> Result<PointerFeedback,
     display_navigation::map_injection(input.move_pointer_absolute(x, y))
 }
 
-fn complete_repeat_start(
+fn begin_phone_repeat(
     app: &AppHandle,
     shared: &SharedModel,
-    command: DesktopCommand,
-) -> Option<String> {
+    command: &DesktopCommand,
+) -> Result<(), String> {
     app.state::<DwellController>().cancel(app);
     let settings = overlay_settings(shared);
     let repeat_command = RepeatCommand::parse(&command.payload);
-    let result = repeat_command.and_then(|repeat_command| {
+    repeat_command.and_then(|repeat_command| {
         let plan = mouse_repeat::start_plan(repeat_command, &settings);
         stop_repeat_for_device(app, &command.device_id);
         match plan {
@@ -1980,31 +1894,14 @@ fn complete_repeat_start(
             );
         }
         Ok(())
-    });
-    shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .engine
-        .complete_desktop_command(
-            &command,
-            result.as_ref().map(|_| ()).map_err(String::as_str),
-        )
+    })
 }
 
-fn complete_repeat_stop(
-    app: &AppHandle,
-    shared: &SharedModel,
-    command: DesktopCommand,
-) -> Option<String> {
+fn end_phone_repeat(app: &AppHandle, command: &DesktopCommand) {
     let stopped = stop_repeat_for_device(app, &command.device_id);
     if stopped.is_some_and(|active| matches!(active.command, RepeatCommand::Move { .. })) {
         app.state::<DwellController>().arm(app);
     }
-    shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .engine
-        .complete_desktop_command(&command, Ok(()))
 }
 
 /// Repeat injection on Windows. Every read goes straight to the system, so a
@@ -2292,25 +2189,6 @@ fn pairing_centrals() -> &'static Mutex<PairingCentralRegistry> {
     PAIRING_CENTRALS.get_or_init(|| Mutex::new(PairingCentralRegistry::default()))
 }
 
-/// The central a pairing response must go to. Pairing responses are never
-/// broadcast: the approval carries the token, and the request is only ever
-/// relevant to the central that sent it.
-fn pairing_target(request_id: &str) -> Result<NotificationTarget, String> {
-    pairing_centrals()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .central_for(request_id)
-        .map(|central_id| NotificationTarget::Central(central_id.to_owned()))
-        .ok_or_else(|| "The device that asked to pair is no longer connected.".to_string())
-}
-
-fn forget_pairing_target(request_id: &str) {
-    pairing_centrals()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(request_id);
-}
-
 pub fn check_accessibility(
     app: &AppHandle,
     shared: &SharedModel,
@@ -2330,35 +2208,7 @@ pub fn approve_pairing(
     shared: &SharedModel,
     request_id: &str,
 ) -> Result<(), String> {
-    let target = pairing_target(request_id)?;
-    // Refuse before a token exists unless the requesting central is still
-    // subscribed, so an approval never persists a pairing the phone cannot
-    // receive. macOS fails the same way inside enqueue_message_to.
-    if let NotificationTarget::Central(central_id) = &target {
-        let tx = runtime()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-            .map(|runtime| runtime._tx.clone())
-            .ok_or_else(|| "Bluetooth runtime is not ready.".to_string())?;
-        if !subscribed_client_ids(&tx)?.contains(central_id) {
-            return Err("The device that asked to pair is no longer connected.".into());
-        }
-    }
-    let response = {
-        let mut model = shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let response = model
-            .engine
-            .approve_pairing(request_id, crate::state::now_ms());
-        model.state.pending_pairings = model.engine.pending_pairings();
-        response
-    }?;
-    forget_pairing_target(request_id);
-    notify(response, target)?;
-    emit_state(app, shared);
-    Ok(())
+    crate::phone_messages::approve_pairing(&mut Host { app, shared }, request_id)
 }
 
 pub fn reject_pairing(
@@ -2366,23 +2216,7 @@ pub fn reject_pairing(
     shared: &SharedModel,
     request_id: &str,
 ) -> Result<(), String> {
-    let response = {
-        let mut model = shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let response = model.engine.reject_pairing(request_id)?;
-        model.state.pending_pairings = model.engine.pending_pairings();
-        response
-    };
-    let target = pairing_target(request_id);
-    forget_pairing_target(request_id);
-    // The request is rejected locally either way; the phone only needs the
-    // answer if it is still connected.
-    if let Ok(target) = target {
-        notify(response, target)?;
-    }
-    emit_state(app, shared);
-    Ok(())
+    crate::phone_messages::reject_pairing(&mut Host { app, shared }, request_id)
 }
 
 fn schedule_pairing_expiration(
@@ -2397,33 +2231,15 @@ fn schedule_pairing_expiration(
         tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
         let callback_app = app.clone();
         let _ = app.run_on_main_thread(move || {
-            let _ = expire_pairing(&callback_app, &shared, &request_id);
+            let _ = crate::phone_messages::expire_pairing(
+                &mut Host {
+                    app: &callback_app,
+                    shared: &shared,
+                },
+                &request_id,
+            );
         });
     });
-}
-
-fn expire_pairing(app: &AppHandle, shared: &SharedModel, request_id: &str) -> Result<(), String> {
-    let response = {
-        let mut model = shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let response = model
-            .engine
-            .expire_pairing(request_id, crate::state::now_ms());
-        model.state.pending_pairings = model.engine.pending_pairings();
-        response
-    };
-    let target = pairing_target(request_id);
-    forget_pairing_target(request_id);
-    let Some(response) = response else {
-        return Ok(());
-    };
-    if let Ok(target) = target {
-        notify(response, target)?;
-    }
-    set_activity(shared, ActivityKind::Info, "Pairing request expired.");
-    emit_state(app, shared);
-    Ok(())
 }
 
 pub fn disconnect_all(app: &AppHandle, shared: &SharedModel) -> Result<(), String> {

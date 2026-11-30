@@ -30,11 +30,10 @@ pub trait DesktopHost {
     fn stop_repeats(&mut self);
     /// Releases held input before a switch session starts.
     fn release_input(&mut self) -> Result<(), String>;
-    /// Handles `mouse.repeat.start`. Returns a reply, or `None` when the host
-    /// sent it itself.
-    fn start_repeat(&mut self, command: DesktopCommand) -> Option<String>;
-    /// Handles `mouse.repeat.stop`, with the same reply rule as `start_repeat`.
-    fn stop_repeat(&mut self, command: DesktopCommand) -> Option<String>;
+    /// Starts the repeat a `mouse.repeat.start` command asks for.
+    fn start_repeat(&mut self, command: &DesktopCommand) -> Result<(), String>;
+    /// Stops the phone's repeat for `mouse.repeat.stop`.
+    fn stop_repeat(&mut self, command: &DesktopCommand) -> Result<(), String>;
     fn move_to_display(&mut self, direction: &str) -> Result<PointerFeedback, NavigationError>;
     /// Runs `operation` against the desktop input, or fails with the
     /// platform's message when input is not available.
@@ -48,10 +47,9 @@ pub trait DesktopHost {
 pub struct Dispatched {
     /// The reply to send to the phone, if any.
     pub response: Option<String>,
-    /// Whether the command ran. Set only when the command reached input
-    /// execution or display navigation, not for routed or early-handled ones.
-    /// Only macOS records it, as activity.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    /// Whether the command ran. Set only when the command reached a repeat,
+    /// input execution or display navigation, not for routed or early-handled
+    /// ones. Both platforms record it as activity.
     pub outcome: Option<Result<(), String>>,
 }
 
@@ -106,11 +104,27 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
                 .map_err(|e| ("input_failed", e.as_str())),
         ));
     }
-    if command.command_type == "mouse.repeat.start" {
-        return Dispatched::reply(host.start_repeat(command));
-    }
-    if command.command_type == "mouse.repeat.stop" {
-        return Dispatched::reply(host.stop_repeat(command));
+    if matches!(
+        command.command_type.as_str(),
+        "mouse.repeat.start" | "mouse.repeat.stop"
+    ) {
+        let result = if command.command_type == "mouse.repeat.start" {
+            host.start_repeat(&command)
+        } else {
+            host.stop_repeat(&command)
+        };
+        let response = complete(
+            host.shared(),
+            &command,
+            result
+                .as_ref()
+                .map(|_| ())
+                .map_err(|error| ("input_failed", error.as_str())),
+        );
+        return Dispatched {
+            response,
+            outcome: Some(result),
+        };
     }
     if cancels_dwell(&command.command_type) {
         app.state::<DwellController>().cancel(&app);
