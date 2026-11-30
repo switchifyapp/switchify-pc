@@ -6,16 +6,17 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    GetLastError, COLORREF, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM,
+    GetLastError, COLORREF, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
+    SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
-    HDC, HGDIOBJ,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC,
+    SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
+    DIB_RGB_COLORS, HDC, HGDIOBJ,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -39,11 +40,17 @@ pub(crate) const OVERLAY_STYLES: WINDOW_EX_STYLE = WINDOW_EX_STYLE(
 
 /// A window class registered with Windows once per process, the first time
 /// a window of the class is created.
+///
+/// Each class name must belong to exactly one `LayeredClass` and window
+/// procedure: an "already exists" result from Windows counts as success, so a
+/// second `LayeredClass` reusing a name would silently get the first one's
+/// window procedure and class style.
 pub(crate) struct LayeredClass {
     name: PCWSTR,
     style: WNDCLASS_STYLES,
     procedure: WNDPROC,
-    registered: AtomicBool,
+    /// The module the class was registered with; null until then.
+    registered: AtomicPtr<c_void>,
 }
 
 // SAFETY: `name` points at a static UTF-16 literal from `w!`, which is never
@@ -56,15 +63,16 @@ impl LayeredClass {
             name,
             style,
             procedure,
-            registered: AtomicBool::new(false),
+            registered: AtomicPtr::new(ptr::null_mut()),
         }
     }
 
-    fn register(&self) -> Result<windows::Win32::Foundation::HINSTANCE, String> {
-        let module = unsafe { GetModuleHandleW(None) }.map_err(|error| error.to_string())?;
-        if self.registered.load(Ordering::Acquire) {
-            return Ok(module.into());
+    fn register(&self) -> Result<HINSTANCE, String> {
+        let registered = self.registered.load(Ordering::Acquire);
+        if !registered.is_null() {
+            return Ok(HINSTANCE(registered));
         }
+        let module = unsafe { GetModuleHandleW(None) }.map_err(|error| error.to_string())?;
         let registration = WNDCLASSW {
             style: self.style,
             lpfnWndProc: self.procedure,
@@ -72,13 +80,15 @@ impl LayeredClass {
             lpszClassName: self.name,
             ..Default::default()
         };
-        // Another thread may register the same class first; that is success.
+        // Another thread may register the same class first, or a development
+        // runtime restart may leave it registered; either is success. That is
+        // only safe because each class name has a single window procedure.
         if unsafe { RegisterClassW(&registration) } == 0
             && unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS
         {
             return Err(windows::core::Error::from_thread().to_string());
         }
-        self.registered.store(true, Ordering::Release);
+        self.registered.store(module.0, Ordering::Release);
         Ok(module.into())
     }
 
@@ -261,7 +271,14 @@ impl Surface {
     }
 
     /// The bitmap's BGRA pixels, exactly `width * height * 4` bytes.
+    ///
+    /// GDI may batch drawing such as `DrawTextW` on this DC, so the batch is
+    /// flushed first; otherwise the CPU could read or write pixels that GDI
+    /// has not finished drawing.
     pub(crate) fn pixels(&mut self) -> &mut [u8] {
+        unsafe {
+            let _ = GdiFlush();
+        }
         // SAFETY: CreateDIBSection allocated `len` bytes for a top-down
         // 32-bit bitmap of this size; the bitmap lives as long as `self`.
         unsafe { std::slice::from_raw_parts_mut(self.bits, self.len) }
@@ -446,7 +463,7 @@ mod tests {
             Some(default_window_proc),
         );
         let first = CLASS.create_window().unwrap();
-        assert!(CLASS.registered.load(Ordering::Acquire));
+        assert!(!CLASS.registered.load(Ordering::Acquire).is_null());
         let second = CLASS.create_window().unwrap();
         for window in [first, second] {
             unsafe {
