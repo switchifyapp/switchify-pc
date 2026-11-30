@@ -32,8 +32,12 @@ export function formatSeconds(ms: number) {
   return `${Number((ms / 1000).toFixed(3))} s`;
 }
 
-/** One step from `ms` in `direction`, kept on the step and inside the range. */
-export function stepTime(ms: number, direction: -1 | 1, range: TimeRange) {
-  const onStep = direction > 0 ? Math.floor(ms / range.step) * range.step : Math.ceil(ms / range.step) * range.step;
+/**
+ * One step from `ms` in `direction`, kept on the step and inside the range.
+ * With `keepOffStep`, a whole step is added to the time as it is, so a saved
+ * time between steps, such as an auto scan rate of 250 ms, stays between them.
+ */
+export function stepTime(ms: number, direction: -1 | 1, range: TimeRange, keepOffStep = false) {
+  const onStep = keepOffStep ? ms : direction > 0 ? Math.floor(ms / range.step) * range.step : Math.ceil(ms / range.step) * range.step;
   return Math.min(range.max, Math.max(range.min, onStep + direction * range.step));
 }

@@ -5,14 +5,18 @@ import type { SettingId } from "../find/index";
 import { formatSeconds, stepTime, type TimeRange } from "./timing";
 
 // With labelledBy, the row's own heading (and optional description) names
-// the switch, which then sits alone at the end of the row.
-type ToggleName = { label: string; labelledBy?: never; describedBy?: never } | { label?: never; labelledBy: string; describedBy?: string };
-export function Toggle({ checked, disabled = false, label, labelledBy, describedBy, onChange }: { checked: boolean; disabled?: boolean; onChange: (next: boolean) => void } & ToggleName) {
-  return <label className={labelledBy ? "toggle-row toggle-bare" : "toggle-row"} data-disabled={disabled}>
+// the switch, which then sits alone at the end of the row. A labelled toggle
+// can carry a `note`, shown after the row and linked to the switch with
+// aria-describedby, so a screen reader reads it with the switch.
+type ToggleName = { label: string; note?: ReactNode; labelledBy?: never; describedBy?: never } | { label?: never; note?: never; labelledBy: string; describedBy?: string };
+export function Toggle({ checked, disabled = false, label, note, labelledBy, describedBy, onChange }: { checked: boolean; disabled?: boolean; onChange: (next: boolean) => void } & ToggleName) {
+  const noteId = useId();
+  const row = <label className={labelledBy ? "toggle-row toggle-bare" : "toggle-row"} data-disabled={disabled}>
     {!labelledBy && <span>{label}</span>}
-    <Input type="checkbox" checked={checked} disabled={disabled} aria-labelledby={labelledBy} aria-describedby={describedBy} onChange={(event) => onChange(event.target.checked)} />
+    <Input type="checkbox" checked={checked} disabled={disabled} aria-labelledby={labelledBy} aria-describedby={note ? noteId : describedBy} onChange={(event) => onChange(event.target.checked)} />
     <span className="toggle" aria-hidden="true" />
   </label>;
+  return note ? <>{row}<p className="setting-note" id={noteId}>{note}</p></> : row;
 }
 
 // `section` names the group for the page strip and Find; `setting` marks it as
@@ -49,8 +53,34 @@ export const overlayVisibilityOptions = [
   { value: "whileControlling", label: "While controlling" },
 ] as const;
 
-export const overlaySizeOptions = (["small", "medium", "large"] as const)
+/** Small, Medium and Large, for the cursor overlay, mouse blocks and panels. */
+export const sizeOptions = (["small", "medium", "large"] as const)
   .map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
+
+/** Line speed's names, from slowest; the saved value is the index. */
+export const lineSpeedNames = ["Very slow", "Slow", "Medium", "Fast", "Very fast"] as const;
+export const lineSpeedOptions = lineSpeedNames.map((label, value) => ({ label, value }));
+
+// A colour chosen from swatches. Each choice shows its name beside the
+// swatch, so it never depends on seeing the colour, and the radio buttons
+// share a name only within this group.
+export function ColourSwatches<T extends string>({ legend, colours, value, onChange, disabled, setting }: {
+  legend: string;
+  colours: readonly T[];
+  value: T;
+  onChange: (next: T) => void;
+  disabled: boolean;
+  setting?: SettingId;
+}) {
+  const name = useId();
+  return <fieldset disabled={disabled} data-setting={setting}><legend>{legend}</legend><div className="color-options">
+    {colours.map((colour) => <label key={colour}>
+      <Input type="radio" name={name} value={colour} checked={value === colour} onChange={() => onChange(colour)} />
+      <span className={`color-swatch ${colour}`} aria-hidden="true" />
+      <span>{colour[0].toUpperCase() + colour.slice(1)}</span>
+    </label>)}
+  </div></fieldset>;
+}
 
 export type SettingsUpdate = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => void;
 
@@ -76,14 +106,16 @@ export function Disclosure({ label, expanded, onToggle, controls, children }: { 
 export type NoteProps = { summary: string; about?: string; detail?: ReactNode };
 
 // A time set a step at a time with − and +, for settings that take any value
-// in a range. `zeroLabel` names a time of 0, such as "Off".
-export function TimeStepper({ label, value, range, onChange, disabled = false, zeroLabel, note, setting }: {
+// in a range. `zeroLabel` names a time of 0, such as "Off". `keepOffStep`
+// moves a saved time between steps by a whole step without rounding it.
+export function TimeStepper({ label, value, range, onChange, disabled = false, zeroLabel, keepOffStep = false, note, setting }: {
   label: string;
   value: number;
   range: TimeRange;
   onChange: (next: number) => void;
   disabled?: boolean;
   zeroLabel?: string;
+  keepOffStep?: boolean;
   note?: NoteProps;
   setting?: SettingId;
 }) {
@@ -94,9 +126,9 @@ export function TimeStepper({ label, value, range, onChange, disabled = false, z
   const stepper = <fieldset className="exact-speed time-stepper" disabled={disabled} data-setting={setting} aria-describedby={note ? noteId : undefined}>
     <legend>{label}</legend>
     <div className="scan-rate-stepper">
-      <Button type="button" aria-label={`Decrease ${label.toLowerCase()} by ${step} seconds`} disabled={value <= range.min} onClick={() => onChange(stepTime(value, -1, range))}>−</Button>
+      <Button type="button" aria-label={`Decrease ${label.toLowerCase()} by ${step} seconds`} disabled={value <= range.min} onClick={() => onChange(stepTime(value, -1, range, keepOffStep))}>−</Button>
       <output aria-label={label} aria-live="polite">{value === 0 && zeroLabel ? zeroLabel : formatSeconds(value)}</output>
-      <Button type="button" aria-label={`Increase ${label.toLowerCase()} by ${step} seconds`} disabled={value >= range.max} onClick={() => onChange(stepTime(value, 1, range))}>+</Button>
+      <Button type="button" aria-label={`Increase ${label.toLowerCase()} by ${step} seconds`} disabled={value >= range.max} onClick={() => onChange(stepTime(value, 1, range, keepOffStep))}>+</Button>
     </div>
   </fieldset>;
   return note ? <div className="option-with-note">{stepper}<SettingNote id={noteId} {...note} /></div> : stepper;

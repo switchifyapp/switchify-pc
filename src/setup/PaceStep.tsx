@@ -5,6 +5,8 @@ import { FeedbackMessage } from "../ui/patterns";
 import { useReducedMotion } from "../help/Demonstration";
 import { validSwitches, type ScanningController } from "../scanning/useScanning";
 import type { ScanArea } from "../scanning/preferences";
+import { lineSpeedNames } from "../settings/controls";
+import { formatSeconds as seconds } from "../settings/timing";
 
 /** A scan rate and line speed chosen together. Medium is the app's default pace. */
 export const paces = [
@@ -14,13 +16,10 @@ export const paces = [
   { id: "fast", label: "Fast", intervalMs: 700, speed: 3 },
 ] as const;
 
-/** Line speed's own names, from slowest. */
-const lineSpeeds = ["Very slow", "Slow", "Medium", "Fast", "Very fast"];
 /** Scanners that can keep their own rate in Scanning, which a pace leaves alone. */
 const areaNames: Record<ScanArea, string> = { menu: "the Home menu", point: "Point scanning", keyboard: "the keyboard", mouse: "the mouse panel" };
 
 const demoItems = 6;
-const seconds = (ms: number) => `${ms / 1000} s`;
 const list = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
 /** Choose how fast scanning moves, watching a highlight move at that pace first. */
@@ -58,7 +57,7 @@ export function PaceStep({ scanning, suspended = false }: { scanning: ScanningCo
     {/* Only an unsaved change can be retried; a failed load has nothing of the person's to save. */}
     {scanning.error && scanning.unsaved && <FeedbackMessage className="switch-error"><span>Your pace was not saved. {scanning.error}</span><Button type="button" className="secondary" disabled={!!scanning.pending || !validSwitches(scanning.config)} onClick={scanning.retry}>Retry save</Button></FeedbackMessage>}
     {scanning.error && !scanning.unsaved && <FeedbackMessage>{scanning.error}</FeedbackMessage>}
-    {supported && !current && <p className="setting-note">Your scanning uses its own pace: {seconds(blockIntervalMs)} on each item, with Line speed {lineSpeeds[speed] ?? speed}. Choose one of these to change it.</p>}
+    {supported && !current && <p className="setting-note">Your scanning uses its own pace: {seconds(blockIntervalMs)} on each item, with Line speed {lineSpeedNames[speed] ?? speed}. Choose one of these to change it.</p>}
     {ownRates.length > 0 && <p className="setting-note">{list(ownRates.map(area => areaNames[area])).replace(/^./, c => c.toUpperCase())} {ownRates.length === 1 ? "keeps its" : "keep their"} own scan rate, which a pace here does not change. Change {ownRates.length === 1 ? "it" : "them"} in Scanning.</p>}
     <div className="setup-pace-demo">
       <div className="setup-pace-demo-head">

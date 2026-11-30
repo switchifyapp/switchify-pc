@@ -58,7 +58,7 @@ A switch can also have an ordered list of **hold actions**. Keep the switch down
 
 To open a panel with a hold, add a hold and pick the panel under **Open a panel**, **Open a menu** or **My panels**. Create and save custom panels on the **Panels** page first. Opening a menu or custom panel starts its scan, including when scanning was waiting or paused. Back returns to Home. If a custom panel is deleted, replace its unavailable assignment in the switch editor.
 
-In the switch editor, hold actions are tiles under **Hold**, in the order holding reaches them. Each tile shows how long to hold and the action, such as *Hold 1s, Open keyboard*. The last tile, **Add a hold for…**, adds another and opens it ready to change.
+In the switch editor, hold actions are tiles under **Hold**, in the order holding reaches them. Each tile shows how long to hold and the action, such as *Hold 1 s, Open keyboard*. The last tile, **Add a hold for…**, adds another and opens it ready to change.
 
 Choose a tile to open its panel. There you can pick a different **Action**, **Move earlier** or **Move later** to change the order, or **Remove** it. **Close** closes the panel.
 

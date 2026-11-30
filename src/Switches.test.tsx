@@ -180,8 +180,8 @@ it("reorders hold actions and reflects the saved order in the summary", async ()
       }),
   );
   // Choosing the second hold opens its panel, which moves it earlier.
-  fireEvent.click(screen.getByRole("button", { name: "Hold 2s: Stop scanning" }));
-  expect(screen.getByRole("button", { name: "Hold 2s: Stop scanning" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Hold 2 s: Stop scanning" }));
+  expect(screen.getByRole("button", { name: "Hold 2 s: Stop scanning" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: "Move later: hold action 2" })).toBeDisabled();
   fireEvent.click(
     screen.getByRole("button", { name: "Move earlier: hold action 2" }),
@@ -209,23 +209,23 @@ it("edits hold actions from a panel opened by choosing their tile", async () => 
   expect(screen.queryByRole("group", { name: /^Hold action \d/ })).toBeNull();
 
   // Choosing a tile opens its panel; choosing it again closes it.
-  const first = screen.getByRole("button", { name: "Hold 1s: Next" });
+  const first = screen.getByRole("button", { name: "Hold 1 s: Next" });
   fireEvent.click(first);
-  const panel = screen.getByRole("group", { name: "Hold action 1: hold 1s" });
-  expect(within(panel).getByText("Hold 1s: Next")).toBeTruthy();
+  const panel = screen.getByRole("group", { name: "Hold action 1: hold 1 s" });
+  expect(within(panel).getByText("Hold 1 s: Next")).toBeTruthy();
   expect(within(panel).getByRole("button", { name: "Move earlier: hold action 1" })).toBeDisabled();
   fireEvent.click(first);
-  expect(screen.queryByRole("group", { name: "Hold action 1: hold 1s" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Hold action 1: hold 1 s" })).toBeNull();
 
   // Close puts focus back on the tile.
   fireEvent.click(first);
-  fireEvent.click(within(screen.getByRole("group", { name: "Hold action 1: hold 1s" })).getByRole("button", { name: "Close" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Hold 1s: Next" })).toHaveFocus());
+  fireEvent.click(within(screen.getByRole("group", { name: "Hold action 1: hold 1 s" })).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Hold 1 s: Next" })).toHaveFocus());
 
   // A new hold opens ready to change.
-  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 3s to Head switch" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 3 s to Head switch" }));
   await waitFor(() => expect(current.settings.bindings[0].holdActions).toEqual(["next", "stop", "next"]));
-  expect(screen.getByRole("group", { name: "Hold action 3: hold 3s" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Hold action 3: hold 3 s" })).toBeTruthy();
   expect(screen.getByLabelText("Hold action 3 for Head switch")).toHaveValue("next");
   await waitFor(() => expect(screen.getByLabelText("Hold action 3 for Head switch")).toHaveFocus());
 
@@ -244,7 +244,7 @@ it("edits hold actions from a panel opened by choosing their tile", async () => 
   fireEvent.click(screen.getByRole("button", { name: "Remove hold action 3" }));
   await waitFor(() => expect(current.settings.bindings[0].holdActions).toEqual(["next", "stop"]));
   expect(screen.queryByRole("group", { name: /^Hold action 3/ })).toBeNull();
-  await waitFor(() => expect(screen.getByRole("button", { name: "Add a hold for 3s to Head switch" })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add a hold for 3 s to Head switch" })).toHaveFocus());
 });
 
 it("keeps the switch demonstrations behind Show me how", async () => {
@@ -266,11 +266,11 @@ it("shows hold timing computed from the interval", async () => {
   open("Head switch");
   const holds = screen.getByRole("list", { name: "Hold" });
   expect(within(holds).getAllByRole("button").map((tile) => tile.getAttribute("aria-label"))).toEqual([
-    "Hold 1s: Next",
-    "Hold 2s: Stop scanning",
-    "Add a hold for 3s to Head switch",
+    "Hold 1 s: Next",
+    "Hold 2 s: Stop scanning",
+    "Add a hold for 3 s to Head switch",
   ]);
-  expect(within(holds).getByRole("button", { name: "Add a hold for 3s to Head switch" })).toHaveTextContent("+ Add a hold for 3s");
+  expect(within(holds).getByRole("button", { name: "Add a hold for 3 s to Head switch" })).toHaveTextContent("+ Add a hold for 3 s");
   fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);
   const interval = screen.getByRole("group", { name: "Hold action interval" });
   expect(within(interval).getByRole("status", { name: "Hold action interval" })).toHaveTextContent("1 s");
@@ -279,9 +279,9 @@ it("shows hold timing computed from the interval", async () => {
     await waitFor(() => expect(current.settings.holdIntervalMs).toBe(1050 + i * 50));
   }
   expect(within(interval).getByRole("status", { name: "Hold action interval" })).toHaveTextContent("2 s");
-  await screen.findByRole("button", { name: "Hold 2s: Next" });
-  expect(screen.getByRole("button", { name: "Hold 4s: Stop scanning" })).toBeTruthy();
-  await screen.findByText(/Holding any switch for 8s resets the scan/);
+  await screen.findByRole("button", { name: "Hold 2 s: Next" });
+  expect(screen.getByRole("button", { name: "Hold 4 s: Stop scanning" })).toBeTruthy();
+  await screen.findByText(/Holding any switch for 8 s resets the scan/);
 });
 it("preserves failed switch edits until a retry succeeds", async () => {
   render(<Shell />);
@@ -446,7 +446,7 @@ it("lists remote switches with local ones and edits them in place", async () => 
   fireEvent.change(screen.getByLabelText("Name for Remote 1"), { target: { value: "Chin" } });
   await waitFor(() => expect(remote.slots[0].name).toBe("Chin"));
   await screen.findByRole("heading", { name: "Chin" });
-  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 1s to Chin" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 1 s to Chin" }));
   await waitFor(() => expect(remote.slots[0].holdActions).toEqual(["next"]));
   expect(mocks.invoke.mock.calls.some(([c]) => c === "save_switches")).toBe(false);
 });
@@ -747,9 +747,9 @@ it("saves press timing, which starts off", async () => {
   expect(within(ignore).getByRole("status", { name: "Ignore presses after a press" })).toHaveTextContent("0.5 s");
   // Hold actions, and the hold that resets the scan, start once a press counts.
   open("Head switch");
-  await screen.findByRole("button", { name: "Hold 1.3s: Next" });
-  expect(screen.getByRole("button", { name: "Hold 2.3s: Stop scanning" })).toBeTruthy();
-  await screen.findByText(/Holding any switch for 4.3s resets the scan/);
+  await screen.findByRole("button", { name: "Hold 1.3 s: Next" });
+  expect(screen.getByRole("button", { name: "Hold 2.3 s: Stop scanning" })).toBeTruthy();
+  await screen.findByText(/Holding any switch for 4.3 s resets the scan/);
 });
 
 it("assigns built-in and custom panels to local presses and holds", async () => {
@@ -759,7 +759,7 @@ it("assigns built-in and custom panels to local presses and holds", async () => 
   await within(press).findByRole("option", { name: "Greetings" });
   fireEvent.change(press, { target: { value: JSON.stringify({ openCustomPanel: "greetings" }) } });
   await waitFor(() => expect(current.settings.bindings[0].pressAction).toEqual({ openCustomPanel: "greetings" }));
-  fireEvent.click(screen.getByRole("button", { name: "Hold 1s: Next" }));
+  fireEvent.click(screen.getByRole("button", { name: "Hold 1 s: Next" }));
   fireEvent.change(screen.getByLabelText("Hold action 1 for Head switch"), { target: { value: JSON.stringify({ openMenu: "editing" }) } });
   await waitFor(() => expect(current.settings.bindings[0].holdActions[0]).toEqual({ openMenu: "editing" }));
   expect(press).toHaveValue(JSON.stringify({ openCustomPanel: "greetings" }));
@@ -829,7 +829,7 @@ it("assigns panel actions to forwarded switch presses and holds", async () => {
   await within(press).findByRole("option", { name: "Greetings" });
   fireEvent.change(press, { target: { value: JSON.stringify({ openMenu: "home" }) } });
   await waitFor(() => expect(remote.slots[0].pressAction).toEqual({ openMenu: "home" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 1s to Remote switch 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 1 s to Remote switch 1" }));
   await waitFor(() => expect(remote.slots[0].holdActions).toHaveLength(1));
   fireEvent.change(screen.getByLabelText("Hold action 1 for Remote switch 1"), { target: { value: JSON.stringify({ openCustomPanel: "greetings" }) } });
   await waitFor(() => expect(remote.slots[0].holdActions[0]).toEqual({ openCustomPanel: "greetings" }));

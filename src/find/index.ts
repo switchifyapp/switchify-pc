@@ -10,6 +10,7 @@ import { lastModeName, selectOpensHome, type PointScanConfig, type PointScanStat
 import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions, type ScanArea } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
+import { formatSeconds as seconds } from "../settings/timing";
 import { needsInputAccess } from "../inputAccess";
 
 /** The pages of the app. Mouse pointer settings live on Scanning and the account on Settings. */
@@ -58,7 +59,6 @@ export type Entry = {
 export type Section = { id: string; label: string; when?: (ctx: FindContext) => boolean };
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const seconds = (ms: number) => `${ms / 1000} s`;
 const auto = (o: { automatic: boolean; intervalMs: number }) => (o.automatic ? `Automatic, every ${seconds(o.intervalMs)}` : "Manual");
 const bluetoothWords: Record<AppState["bluetooth"], string> = {
   initializing: "Starting Bluetooth", advertising: "Waiting for a nearby mobile device", connected: "Mobile device connected", poweredOff: "Bluetooth is off",

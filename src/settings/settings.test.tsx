@@ -354,7 +354,9 @@ describe("Switchify PC settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "On input" }));
     expect(screen.getByRole("button", { name: "On input" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getAllByRole("button", { name: "Medium" }).at(-1)).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("radio", { name: "Red" })).toBeChecked();
+    expect(within(screen.getByRole("group", { name: "Overlay color" })).getByRole("radio", { name: "Red" })).toBeChecked();
+    // Each colour shows its name, not just its swatch.
+    expect(within(screen.getByRole("group", { name: "Overlay color" })).getByText("White")).toBeVisible();
     fireEvent.click(screen.getByRole("checkbox", { name: "Show crosshairs" }));
     expect(screen.getByRole("checkbox", { name: "Show crosshairs" })).toBeChecked();
     fireEvent.click(screen.getByRole("checkbox", { name: "Show cursor overlay" }));
@@ -412,6 +414,7 @@ describe("Switchify PC settings", () => {
     expect(screen.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "https://www.theswitchify.app/privacy");
     // Once recorded, the toggle replaces the buttons.
     expect(screen.getByRole("checkbox", { name: "Share anonymous diagnostic data" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Share anonymous diagnostic data" })).toHaveAccessibleDescription("Opted out. No diagnostic reports are stored or sent. Privacy policy");
     expect(screen.queryByRole("button", { name: "Share diagnostics" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Don't share" })).not.toBeInTheDocument();
 
