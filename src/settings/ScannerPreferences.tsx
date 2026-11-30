@@ -3,11 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ChevronRight } from 'lucide-react';
 import { lastModeName, mouseRepeatStopInstruction, scannerColors, selectOpensHome, type ScanningController, type ScannerColor, type PointScanConfig } from '../scanning/useScanning';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning, type PanelSize, type PanelTheme, type ScanArea, type ScanOptions } from '../scanning/preferences';
-import { SettingGroup, Toggle, OptionGroup, TimeStepper } from './controls';
-import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
+import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
+import { autoSelectDelayRange, firstItemRange, formatSeconds, scanRateRange } from './timing';
 import type { SettingId } from '../find/index';
-
-const speedOptions = ["Very slow", "Slow", "Medium", "Fast", "Very fast"].map((label, value) => ({ label, value }));
 
 // `requestedArea` opens a scanning area (or returns to the shared settings) on
 // behalf of a jump from Find; `pointer` is the Mouse pointer section shown
@@ -120,7 +118,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
         disabled={disabled}
         value={config.radarSpeed ?? config.speed}
         onChange={value => update('radarSpeed', value)}
-        options={speedOptions}
+        options={lineSpeedOptions}
         note={{ summary: 'How fast the beam turns and grows. Areas move at the auto scan rate.' + (config.radarSpeed == null ? ' Follows Line speed in Point scanning until you choose a speed here.' : '') }}
       />
       {config.radarSpeed != null && <Button type="button" className="text-button" disabled={disabled} onClick={event => {
@@ -153,7 +151,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
           disabled={disabled}
           value={config.speed}
           onChange={(value) => update("speed", value)}
-          options={speedOptions}
+          options={lineSpeedOptions}
           note={config.radarSpeed == null ? { summary: "Radar in Mouse scanning follows this speed until it has its own." } : undefined}
         />
 
@@ -213,23 +211,20 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
       <p className="setting-note">The Symbols page shows every symbol on the main keys of a UK keyboard as its own key, and each key types what it shows. The scanning keyboard spaces prose punctuation for you: after a full stop, comma, question mark or exclamation mark on Letters or Symbols it adds a space. Other symbols type exactly as shown, and the full stop on Numbers stays a decimal point. Period, question mark, and exclamation mark capitalize the next letter.</p>
     </>}
     {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup setting="panel-position" title="Panel position" description="The keyboard, the mouse panel, Home and the action menus share one position. Choose it from Position on the keyboard or mouse panel.">
-      <Toggle label="Move away from the pointer" checked={config.panelAvoidsPointer} disabled={disabled} onChange={value => update('panelAvoidsPointer', value)} />
-      <p className="setting-note">While the pointer is over a panel or menu, it moves to the other side of the screen. It returns when the pointer moves away.</p>
+      <Toggle label="Move away from the pointer" checked={config.panelAvoidsPointer} disabled={disabled} onChange={value => update('panelAvoidsPointer', value)}
+        note="While the pointer is over a panel or menu, it moves to the other side of the screen. It returns when the pointer moves away." />
     </SettingGroup>}
     {area === 'keyboard' && <SettingGroup setting="word-prediction" title="Suggestions" description="Show word suggestions while typing with the scanning keyboard.">
-      <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)} />
-      <p className="setting-note">Suggests up to five words as you type and after a space, using the TextSlinger word model on this computer. It loads when scanning starts. If suggestions stop working, a Retry predictions key appears on the keyboard; typing still works. Your typing never leaves this computer.</p>
+      <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
+        note="Suggests up to five words as you type and after a space, using the TextSlinger word model on this computer. It loads when scanning starts. If suggestions stop working, a Retry predictions key appears on the keyboard; typing still works. Your typing never leaves this computer." />
     </SettingGroup>}
     <SettingGroup section="movement" title="Movement" description="">
     {field('automatic', 'Automatic scanning', locked => <Toggle label="Automatic scanning" checked={effective.automatic} disabled={locked} onChange={value => change('automatic', value)} />)}
-    {field('intervalMs', 'Auto scan rate', locked => <>
-      <div className="exact-speed"><span>Auto scan rate</span><div className="scan-rate-stepper">
-        <Button type="button" aria-label="Decrease auto scan interval by 0.1 seconds" disabled={locked || !effective.automatic || effective.intervalMs <= scanRateRange.min} onClick={() => change('intervalMs', Math.max(scanRateRange.min, effective.intervalMs - scanRateRange.step))}>−</Button>
-        <output aria-label="Auto scan rate" aria-live="polite">{effective.intervalMs / 1000} s</output>
-        <Button type="button" aria-label="Increase auto scan interval by 0.1 seconds" disabled={locked || !effective.automatic || effective.intervalMs >= scanRateRange.max} onClick={() => change('intervalMs', Math.min(scanRateRange.max, effective.intervalMs + scanRateRange.step))}>+</Button>
-      </div></div>
-      <p className="setting-note">{effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : 'Used in automatic scanning. Your rate is kept while scanning manually.'}</p>
-    </>)}
+    {field('intervalMs', 'Auto scan rate', locked => <TimeStepper
+      label="Auto scan rate" range={scanRateRange} keepOffStep disabled={locked || !effective.automatic} value={effective.intervalMs}
+      onChange={intervalMs => change('intervalMs', intervalMs)}
+      note={{ summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
+    />)}
     {area === 'shared' && <TimeStepper
       setting="first-item" label="Extra time on the first item" range={firstItemRange} zeroLabel="Off" disabled={disabled} value={resolved.firstItemMs}
       onChange={firstItemMs => update('scanPreferences', { ...settings, firstItemMs })}
@@ -265,7 +260,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
     <SettingGroup section="appearance" title="Appearance" description="Choose a highlight that is easy to see.">
     {area === 'shared' && <OptionGroup<PanelSize>
       setting="panel-size" legend="Panel size" disabled={disabled} value={resolved.panelSize}
-      options={[{ value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }, { value: 'large', label: 'Large' }]}
+      options={sizeOptions}
       onChange={panelSize => update('scanPreferences', { ...settings, panelSize })}
       note={{ summary: 'Sizes the keyboard, the mouse panel, Home and the action menus. Each panel fits its controls and shrinks to fit the screen.' }}
     />}
@@ -276,12 +271,10 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
       note={{ summary: 'Colours the keyboard, the mouse panel, Home and the action menus. Match system follows your computer\'s light or dark setting. On light panels the scanner colour is a deeper shade so it stays easy to see.' }}
     />}
     {area === 'shared' && <div className="scanner-preference" data-setting="panel-colours">
-      <Toggle label="Colour the built-in panels" checked={resolved.panelColors} disabled={disabled} onChange={panelColors => update('scanPreferences', { ...settings, panelColors })} />
-      <p className="setting-note">Each built-in panel shows its own colour on the band along its top, beside its name: the keyboard blue, the mouse panel and the pages after you choose a point green, and each menu its own. Home's tiles share the colour of the panel they open. Off, the bars are plain, and so are Home's tiles unless you rearranged Home; colours saved with a rearranged menu or your own tiles stay.</p>
+      <Toggle label="Colour the built-in panels" checked={resolved.panelColors} disabled={disabled} onChange={panelColors => update('scanPreferences', { ...settings, panelColors })}
+        note="Each built-in panel shows its own colour on the band along its top, beside its name: the keyboard blue, the mouse panel and the pages after you choose a point green, and each menu its own. Home's tiles share the colour of the panel they open. Off, the bars are plain, and so are Home's tiles unless you rearranged Home; colours saved with a rearranged menu or your own tiles stay." />
     </div>}
-    {field('color', 'Scanner colour', locked => <fieldset disabled={locked}><legend>Scanner colour</legend><div className="scanner-colours">
-      {scannerColors.map(colour => <label key={colour}><Input type="radio" name="scanner-colour" value={colour} checked={effective.color === colour} onChange={() => change('color', colour)} /><span className={`color-swatch ${colour}`} aria-hidden="true" /><span>{colour[0].toUpperCase() + colour.slice(1)}</span></label>)}
-    </div></fieldset>)}
+    {field('color', 'Scanner colour', locked => <ColourSwatches<ScannerColor> legend="Scanner colour" colours={scannerColors} disabled={locked} value={effective.color} onChange={colour => change('color', colour)} />)}
     {field('thickness', 'Highlight thickness', locked => <OptionGroup<ScanOptions['thickness']> legend="Highlight thickness" disabled={locked} value={effective.thickness} options={(['thin', 'standard', 'thick'] as const).map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }))} onChange={value => change('thickness', value)} />)}
     <div className={`scanner-sample ${effective.color}${lightPanels(settings.panelTheme) ? ' light' : ''}`} role="img" aria-label={`${effective.color} scanner highlight sample`}>
       <span className={`scanner-sample-selection ${effective.thickness}`}>Selected area</span>
@@ -295,7 +288,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
         const count = Object.entries(resolved[key]).filter(([name, value]) => value != null && name !== 'rowGroups').length;
         return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}>
           <strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
-          <span>{options.automatic ? `Automatic · ${options.intervalMs / 1000}s` : 'Manual'} · {options.direction === 'forward' ? 'Forward' : 'Reverse'}</span>
+          <span>{options.automatic ? `Automatic · ${formatSeconds(options.intervalMs)}` : 'Manual'} · {options.direction === 'forward' ? 'Forward' : 'Reverse'}</span>
           <span>{itemScanningLabels[itemScanning(options)]}</span>
           <span className="scanner-area-appearance"><i className={`color-swatch ${options.color}`} aria-hidden="true" />{options.color} · {options.thickness}</span>
           <span className="scanner-area-badge">{count ? `${count} custom ${count === 1 ? 'setting' : 'settings'}` : 'Using defaults'}</span>

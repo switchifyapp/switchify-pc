@@ -23,3 +23,14 @@ describe("timing steppers", () => {
     expect(formatSeconds(10000)).toBe("10 s");
   });
 });
+
+describe("keeping a time between steps", () => {
+  const range = { min: 100, max: 1000, step: 100 };
+
+  it("moves a whole step without rounding, and stops at the ends", () => {
+    expect(stepTime(250, -1, range, true)).toBe(150);
+    expect(stepTime(250, 1, range, true)).toBe(350);
+    expect(stepTime(150, -1, range, true)).toBe(100);
+    expect(stepTime(950, 1, range, true)).toBe(1000);
+  });
+});

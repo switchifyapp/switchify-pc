@@ -441,22 +441,37 @@ it("offers accessible saved keyboard layouts and keeps the prior choice when sav
   expect(screen.getByRole("button", { name: "Common letters first" })).toHaveAttribute("aria-pressed", "true");
 });
 
+it("names the auto scan rate stepper and describes toggles by their notes", async () => {
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  expect(screen.getByRole("group", { name: "Auto scan rate" })).toHaveAccessibleDescription("Seconds per highlight. Less time means faster scanning.");
+  expect(screen.getByRole("button", { name: "Decrease auto scan rate by 0.1 seconds" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Increase auto scan rate by 0.1 seconds" })).toBeEnabled();
+  expect(screen.getByLabelText("Auto scan rate", { selector: "output" })).toHaveTextContent("1 s");
+  more();
+  expect(screen.getByRole("checkbox", { name: "Colour the built-in panels" })).toHaveAccessibleDescription(/^Each built-in panel shows its own colour/);
+  expect(within(screen.getByRole("group", { name: "Scanner colour" })).getByRole("radio", { name: "Blue" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
+  expect(screen.getByRole("checkbox", { name: "Word prediction" })).toHaveAccessibleDescription(/Your typing never leaves this computer\.$/);
+  expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toHaveAccessibleDescription(/moves to the other side of the screen/);
+});
+
 it("keeps rate values in manual mode and preserves keyboard settings when resetting overrides", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Word prediction" }));
-  fireEvent.click(screen.getByRole("button", { name: "Decrease auto scan interval by 0.1 seconds" }));
+  fireEvent.click(screen.getByRole("button", { name: "Decrease auto scan rate by 0.1 seconds" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Automatic scanning" }));
-  expect(screen.getByRole("button", { name: "Decrease auto scan interval by 0.1 seconds" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Decrease auto scan rate by 0.1 seconds" })).toBeDisabled();
   expect(screen.getByLabelText("Auto scan rate")).toHaveTextContent("0.9 s");
   fireEvent.click(screen.getByRole("button", { name: "Use default for auto scan rate" }));
   await waitFor(() => expect(screen.getByRole("group", { name: "Auto scan rate setting" })).toHaveFocus());
-  expect(screen.getByRole("button", { name: "Decrease auto scan interval by 0.1 seconds" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Decrease auto scan rate by 0.1 seconds" })).toBeDisabled();
   expect(screen.getByLabelText("Auto scan rate")).toHaveTextContent("1 s");
   fireEvent.click(screen.getByRole("button", { name: "Reset scanning overrides" }));
-  expect(screen.getByRole("button", { name: "Decrease auto scan interval by 0.1 seconds" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Decrease auto scan rate by 0.1 seconds" })).toBeEnabled();
   expect(screen.getByLabelText("Auto scan rate")).toHaveTextContent("1 s");
   expect(screen.getByRole("checkbox", { name: "Word prediction" })).not.toBeChecked();
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
@@ -653,8 +668,8 @@ it.each([100, 250, 750, 10000])("adjusts and persists the shared interval from %
     ? { ...initial, config: { ...initial.config, blockIntervalMs: rate } } : { ...initial, ...args });
   render(<PointScan />);
   await screen.findByText(initial.message);
-  const decrease = screen.getByRole("button", { name: "Decrease auto scan interval by 0.1 seconds" });
-  const increase = screen.getByRole("button", { name: "Increase auto scan interval by 0.1 seconds" });
+  const decrease = screen.getByRole("button", { name: "Decrease auto scan rate by 0.1 seconds" });
+  const increase = screen.getByRole("button", { name: "Increase auto scan rate by 0.1 seconds" });
   expect(decrease).toHaveProperty("disabled", rate === 100);
   expect(increase).toHaveProperty("disabled", rate === 10000);
   const next = rate === 100 ? 200 : Math.max(100, rate - 100);

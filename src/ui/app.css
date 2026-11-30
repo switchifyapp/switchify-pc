@@ -606,17 +606,17 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 /* --- Colour pickers ---------------------------------------------------------
    Each colour is a tile holding a swatch; the native radio stays in the tree
    for keyboard and assistive tech but is drawn by its tile. */
-.color-options, .scanner-colours { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.color-options label, .scanner-colours label { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 8px; min-height: 120px; border: 1px solid var(--border); border-radius: var(--radius-card); padding: 16px; background: var(--surface); font-size: 20px; font-weight: 600; cursor: pointer; }
-.color-options label:hover, .scanner-colours label:hover { background: var(--surface-muted); }
-.color-options input, .scanner-colours input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
-.color-options label:has(input:checked), .scanner-colours label:has(input:checked) { background: var(--segment-selected); border-color: var(--border-strong); }
-.color-options label::after, .scanner-colours label::after { content: ""; visibility: hidden; position: absolute; top: 18px; right: 20px; width: 9px; height: 16px; border: solid transparent; border-width: 0 3px 3px 0; transform: rotate(45deg); }
-.color-options label:has(input:checked)::after, .scanner-colours label:has(input:checked)::after { visibility: visible; border-color: currentColor; }
-.color-options label:has(input:focus-visible), .scanner-colours label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+.color-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.color-options label { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 8px; min-height: 120px; border: 1px solid var(--border); border-radius: var(--radius-card); padding: 16px; background: var(--surface); font-size: 20px; font-weight: 600; cursor: pointer; }
+.color-options label:hover { background: var(--surface-muted); }
+.color-options input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.color-options label:has(input:checked) { background: var(--segment-selected); border-color: var(--border-strong); }
+.color-options label::after { content: ""; visibility: hidden; position: absolute; top: 18px; right: 20px; width: 9px; height: 16px; border: solid transparent; border-width: 0 3px 3px 0; transform: rotate(45deg); }
+.color-options label:has(input:checked)::after { visibility: visible; border-color: currentColor; }
+.color-options label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
 /* Inside a disabled group the tiles are inert, so they stop inviting a click. */
-fieldset:disabled :is(.color-options, .scanner-colours) label { cursor: default; }
-fieldset:disabled :is(.color-options, .scanner-colours) label:not(:has(input:checked)):hover { background: var(--surface); }
+fieldset:disabled .color-options label { cursor: default; }
+fieldset:disabled .color-options label:not(:has(input:checked)):hover { background: var(--surface); }
 .color-swatch { flex: none; width: 44px; height: 28px; margin-bottom: auto; border: 1px solid rgba(20, 30, 25, 0.26); border-radius: 6px; }
 .color-swatch.red { background: #d32f2f; }
 .color-swatch.green { background: #84ff91; }
@@ -909,11 +909,11 @@ fieldset:disabled :is(.color-options, .scanner-colours) label:not(:has(input:che
    chosen state with system colours, and let swatches and the highlight
    sample keep their real colours, since the colour is the choice being made. */
 @media (forced-colors: active) {
-  .segmented .btn[aria-pressed="true"], .setup-choices .btn[aria-pressed="true"], .btn.hold-tile[aria-pressed="true"], .color-options label:has(input:checked), .scanner-colours label:has(input:checked) { forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: ButtonText; outline: none; }
+  .segmented .btn[aria-pressed="true"], .setup-choices .btn[aria-pressed="true"], .btn.hold-tile[aria-pressed="true"], .color-options label:has(input:checked) { forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: ButtonText; outline: none; }
   .segmented .btn[aria-pressed="true"]::after, .setup-choices .btn[aria-pressed="true"]::after { border-color: currentColor; }
   .setup-choices .btn[aria-pressed="true"] small, .btn.hold-tile[aria-pressed="true"] .hold-tile-when { color: inherit; }
   .btn.tile-nav[data-active="true"], .toggle-row:has(input:checked), .switch-row[data-open], .tile-find:focus-within, .tile-find.tile-chosen, [data-found] { outline: 3px solid Highlight; outline-offset: -3px; }
-  .segmented .btn:focus-visible, .setup-choices .btn:focus-visible, .btn.hold-tile:focus-visible, .color-options label:has(input:focus-visible), .scanner-colours label:has(input:focus-visible) { outline: 3px solid CanvasText; outline-offset: 3px; }
+  .segmented .btn:focus-visible, .setup-choices .btn:focus-visible, .btn.hold-tile:focus-visible, .color-options label:has(input:focus-visible) { outline: 3px solid CanvasText; outline-offset: 3px; }
   /* Focus must still read as focus on the current page's own button. */
   .btn.tile-nav[data-active="true"]:focus-visible { outline: 3px solid CanvasText; outline-offset: 3px; }
   .toggle { forced-color-adjust: none; color: CanvasText; }

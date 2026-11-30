@@ -8,7 +8,7 @@ import { Demonstration, SwitchDemonstrations } from "../help/Demonstration";
 import type { DemoPlatform } from "../help/demonstrations";
 import { interfaceModeAdvice, keysNotLearned, reservedKeyAdvice, switchKeyLabel, unavailableKeyReason } from "../help/keyAvailability";
 import { SwitchPractice } from "../scanning/SwitchPractice";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { useRemoteSwitches, type RemoteSlot } from "../scanning/useRemoteSwitches";
 import {
@@ -25,14 +25,10 @@ import {
   type SwitchController,
 } from "../scanning/useSwitches";
 import { SettingGroup, SettingNote, TimeStepper } from "./controls";
-import { holdIntervalRange, switchAcceptRange, switchIgnoreRepeatRange } from "./timing";
+import { formatSeconds, holdIntervalRange, switchAcceptRange, switchIgnoreRepeatRange } from "./timing";
 
 const newId = "new";
 
-function seconds(ms: number) {
-  const value = ms / 1000;
-  return `${Number.isInteger(value) ? value : value.toFixed(2).replace(/0$/, "")}s`;
-}
 
 // The emergency exit must outlast the longest hold list, so it grows with the
 // interval. Mirrors the backend rule so the shown number matches behaviour.
@@ -101,6 +97,80 @@ function KeyBadge({ value, unavailable }: { value: string; unavailable: boolean 
   );
 }
 
+// One saved switch in the list, local or forwarded from Switchify Remote: its
+// summary, Edit and Remove, and its editor while open.
+function SwitchRow({
+  binding,
+  name,
+  icon,
+  where,
+  summary,
+  unavailable,
+  open,
+  editorId,
+  editRefs,
+  editDisabled,
+  removeDisabled,
+  onToggle,
+  onRemove,
+  children,
+}: {
+  binding: Binding;
+  name: string;
+  icon: "switches" | "mobile";
+  /** Where the switch is: this computer or a Remote forwarding slot. */
+  where: string;
+  summary: string;
+  unavailable: boolean;
+  open: boolean;
+  editorId: string;
+  editRefs: React.RefObject<Map<string, HTMLButtonElement>>;
+  editDisabled: boolean;
+  removeDisabled: boolean;
+  onToggle: () => void;
+  onRemove: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <article className="switch-row" data-open={open || undefined}>
+      <div className="switch-row-summary">
+        <PageIcon page={icon} size={20} />
+        <div>
+          <h3>{name}</h3>
+          <p>{where}</p>
+          <p>{summary}</p>
+        </div>
+        <KeyBadge value={binding.key} unavailable={unavailable} />
+        <Button
+          type="button"
+          className="secondary"
+          ref={(el) => {
+            if (el) editRefs.current.set(binding.id, el);
+            else editRefs.current.delete(binding.id);
+          }}
+          aria-expanded={open}
+          aria-controls={open ? editorId : undefined}
+          aria-label={`${open ? "Close" : "Edit"} ${name}`}
+          disabled={editDisabled}
+          onClick={onToggle}
+        >
+          {open ? "Close" : "Edit"}
+        </Button>
+        <IconButton
+          type="button"
+          className="danger-icon"
+          label={`Remove ${name}`}
+          disabled={removeDisabled}
+          onClick={onRemove}
+        >
+          <Trash2 size={18} />
+        </IconButton>
+      </div>
+      {open && children}
+    </article>
+  );
+}
+
 function SwitchEditor({
   id,
   panels,
@@ -166,7 +236,7 @@ function SwitchEditor({
   const howId = useId();
   const tilesRef = useRef<HTMLUListElement>(null);
   const holds = binding.holdActions;
-  const holdAt = (index: number) => seconds(acceptMs + holdIntervalMs * (index + 1));
+  const holdAt = (index: number) => formatSeconds(acceptMs + holdIntervalMs * (index + 1));
   const holdName = (index: number) => actionLabel(holds[index], panels);
   // A tile or the add tile takes focus once the list has rendered.
   const focusTile = (index: number) => requestAnimationFrame(() => {
@@ -670,6 +740,20 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
       ? "the new switch"
       : (settings.bindings.find((b) => b.id === target)?.name ?? "this switch");
   const errorFor = (id: string) => (rowError?.id === id ? rowError.message : null);
+  // Shown in the empty state or above the remote rows, never both at once.
+  const addRemoteSwitch = (
+    <div className="switch-list-actions">
+      <Button
+        type="button"
+        className="secondary"
+        ref={addRemoteRef}
+        disabled={!remote.config || !freeSlots.length}
+        onClick={startAddRemote}
+      >
+        Add remote switch
+      </Button>
+    </div>
+  );
   return (
     <>
       {panels.error && <FeedbackMessage>Panel choices could not be loaded: {panels.error}</FeedbackMessage>}
@@ -743,17 +827,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
               things. Automatic scanning needs a Select switch. Manual
               scanning also needs Next and Previous.
             </p>
-            {!compact && <div className="switch-list-actions">
-              <Button
-                type="button"
-                className="secondary"
-                ref={addRemoteRef}
-                disabled={!remote.config || !freeSlots.length}
-                onClick={startAddRemote}
-              >
-                Add remote switch
-              </Button>
-            </div>}
+            {!compact && addRemoteSwitch}
           </div>
         ) : (
           <div className="switch-list" id={listId}>
@@ -762,48 +836,25 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
               const name = binding.name || "Unnamed switch";
               const unavailable = !!state?.unavailableKeys.includes(binding.key);
               return (
-                <article
+                <SwitchRow
                   key={binding.id}
-                  className="switch-row"
-                  data-open={open || undefined}
+                  binding={binding}
+                  name={name}
+                  icon="switches"
+                  where="On this computer"
+                  summary={summary(binding, panels.panels ?? [])}
+                  unavailable={unavailable}
+                  open={open}
+                  editorId={`${listId}-${binding.id}`}
+                  editRefs={editRefs}
+                  editDisabled={disabled || !!draft}
+                  removeDisabled={disabled || !!pending || unsaved}
+                  onToggle={() => {
+                    setRowError(null);
+                    setExpanded(open ? null : binding.id);
+                  }}
+                  onRemove={() => requestRemoval("local", binding)}
                 >
-                  <div className="switch-row-summary">
-                    <PageIcon page="switches" size={20} />
-                    <div>
-                      <h3>{name}</h3>
-                      <p>On this computer</p>
-                      <p>{summary(binding, panels.panels ?? [])}</p>
-                    </div>
-                    <KeyBadge value={binding.key} unavailable={unavailable} />
-                    <Button
-                      type="button"
-                      className="secondary"
-                      ref={(el) => {
-                        if (el) editRefs.current.set(binding.id, el);
-                        else editRefs.current.delete(binding.id);
-                      }}
-                      aria-expanded={open}
-                      aria-controls={open ? `${listId}-${binding.id}` : undefined}
-                      aria-label={`${open ? "Close" : "Edit"} ${name}`}
-                      disabled={disabled || !!draft}
-                      onClick={() => {
-                        setRowError(null);
-                        setExpanded(open ? null : binding.id);
-                      }}
-                    >
-                      {open ? "Close" : "Edit"}
-                    </Button>
-                    <IconButton
-                      type="button"
-                      className="danger-icon"
-                      label={`Remove ${name}`}
-                      disabled={disabled || !!pending || unsaved}
-                      onClick={() => requestRemoval("local", binding)}
-                    >
-                      <Trash2 size={18} />
-                    </IconButton>
-                  </div>
-                  {open && (
                     <SwitchEditor
                   panels={panels.panels ?? []}
                       {...entryProps}
@@ -825,68 +876,32 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                       onRemove={() => requestRemoval("local", binding)}
                       nameRef={nameRef}
                     />
-                  )}
-                </article>
+                </SwitchRow>
               );
             })}
             {!compact && <MoreOptions label="Mobile switches" attention={!!remote.error || remote.unsaved || expanded?.startsWith("remote-") === true}>
-            {!draft && (
-              <div className="switch-list-actions">
-                <Button
-                  type="button"
-                  className="secondary"
-                  ref={addRemoteRef}
-                  disabled={!remote.config || !freeSlots.length}
-                  onClick={startAddRemote}
-                >
-                  Add remote switch
-                </Button>
-              </div>
-            )}
+            {!draft && addRemoteSwitch}
             {remoteRows.map(({ slot, index }) => {
               const binding = remoteBinding(slot, index);
               const open = expanded === binding.id;
               const name = binding.name || `Remote switch ${index + 1}`;
               return (
-                <article
+                <SwitchRow
                   key={binding.id}
-                  className="switch-row"
-                  data-open={open || undefined}
+                  binding={binding}
+                  name={name}
+                  icon="mobile"
+                  where={`Remote forwarding slot ${index + 1}`}
+                  summary={summary(binding, panels.panels ?? [])}
+                  unavailable={false}
+                  open={open}
+                  editorId={`${listId}-${binding.id}`}
+                  editRefs={editRefs}
+                  editDisabled={!!draft}
+                  removeDisabled={!!remote.pending || remote.unsaved}
+                  onToggle={() => setExpanded(open ? null : binding.id)}
+                  onRemove={() => requestRemoval("remote", binding, index)}
                 >
-                  <div className="switch-row-summary">
-                    <PageIcon page="mobile" size={20} />
-                    <div>
-                      <h3>{name}</h3>
-                      <p>Remote forwarding slot {index + 1}</p>
-                      <p>{summary(binding, panels.panels ?? [])}</p>
-                    </div>
-                    <KeyBadge value={binding.key} unavailable={false} />
-                    <Button
-                      type="button"
-                      className="secondary"
-                      ref={(el) => {
-                        if (el) editRefs.current.set(binding.id, el);
-                        else editRefs.current.delete(binding.id);
-                      }}
-                      aria-expanded={open}
-                      aria-controls={open ? `${listId}-${binding.id}` : undefined}
-                      aria-label={`${open ? "Close" : "Edit"} ${name}`}
-                      disabled={!!draft}
-                      onClick={() => setExpanded(open ? null : binding.id)}
-                    >
-                      {open ? "Close" : "Edit"}
-                    </Button>
-                    <IconButton
-                      type="button"
-                      className="danger-icon"
-                      label={`Remove ${name}`}
-                      disabled={!!remote.pending || remote.unsaved}
-                      onClick={() => requestRemoval("remote", binding, index)}
-                    >
-                      <Trash2 size={18} />
-                    </IconButton>
-                  </div>
-                  {open && (
                     <SwitchEditor
                       panels={panels.panels ?? []}
                       {...entryProps}
@@ -907,8 +922,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                       nameRef={nameRef}
                       remote={{ slot: index, free: freeSlots, onSlot: (to) => moveSlot(index, to) }}
                     />
-                  )}
-                </article>
+                </SwitchRow>
               );
             })}
             </MoreOptions>}
@@ -1018,7 +1032,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
             Set from 0.25 to 5 seconds.
             The first action appears after one interval and the next after
             each further interval. The last action stays offered. Holding any
-            switch for {seconds(escapeMs)} resets the scan.
+            switch for {formatSeconds(escapeMs)} resets the scan.
           </p>
         </div>
       </SettingGroup>
@@ -1041,7 +1055,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
         <SettingNote
           about="switches"
           summary="Press and release a switch to run its action. Hold it to step through its hold actions instead."
-          detail={`Movement freezes while a switch is held, and each hold action is offered on screen in turn. Escape resets the scan. Holding any switch for ${seconds(escapeMs)} also resets it. Remote switches are numbered as they appear on the Forwarding screen in Switchify Remote and share the hold timing below.`}
+          detail={`Movement freezes while a switch is held, and each hold action is offered on screen in turn. Escape resets the scan. Holding any switch for ${formatSeconds(escapeMs)} also resets it. Remote switches are numbered as they appear on the Forwarding screen in Switchify Remote and share the hold timing below.`}
         />
 <SwitchDemonstrations /></MoreOptions>
       </MoreOptions>}

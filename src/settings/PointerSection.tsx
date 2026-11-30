@@ -1,15 +1,9 @@
 import { Button, Input, MoreOptions } from "../ui/controls";
 import { useEffect, useState, type ReactNode } from "react";
 import type { AppSettings } from "../types";
-import { OptionGroup, SettingGroup, TimeStepper, Toggle, type SettingsUpdate } from "./controls";
+import { OptionGroup, SettingGroup, TimeStepper, Toggle, sizeOptions, type SettingsUpdate } from "./controls";
 import { speedLevel, speedLevelLabel, speedPercent } from "./pointerSpeedScale";
 import { mouseBlockIntervalRange, mouseRepeatAccelerationRange, mouseRepeatIntervalRange, pointerScalePercentRange as speedRange } from "./timing";
-
-const blockSizeOptions: { value: AppSettings["mouseBlockSize"]; label: string }[] = [
-  { value: "small", label: "Small" },
-  { value: "medium", label: "Medium" },
-  { value: "large", label: "Large" },
-];
 
 // 0 keeps the mouse panel's scan speed; a set time is in mouseBlockIntervalRange.
 const BLOCK_INTERVAL_DEFAULT_MS = 1000;
@@ -53,9 +47,9 @@ export function PointerSection({ settings, update, children, title = "Movement",
         </div></MoreOptions>
       </fieldset>
       <div className="block-movement" data-setting="move-in-blocks">
-        <Toggle label="Move in blocks" checked={settings.mouseMovement === "blocks"} onChange={(value) => update("mouseMovement", value ? "blocks" : "smooth")} />
-        <p className="setting-note">The mouse panel's arrows jump the pointer a block at a time instead of gliding. You can also switch this with the Blocks tile on the panel's Speed and more page, or with a switch set to Move in blocks on / off.</p>
-        <OptionGroup<AppSettings["mouseBlockSize"]> legend="Block size" columns="three" disabled={false} options={blockSizeOptions} value={settings.mouseBlockSize} onChange={(next) => update("mouseBlockSize", next)} />
+        <Toggle label="Move in blocks" checked={settings.mouseMovement === "blocks"} onChange={(value) => update("mouseMovement", value ? "blocks" : "smooth")}
+          note="The mouse panel's arrows jump the pointer a block at a time instead of gliding. You can also switch this with the Blocks tile on the panel's Speed and more page, or with a switch set to Move in blocks on / off." />
+        <OptionGroup<AppSettings["mouseBlockSize"]> legend="Block size" columns="three" disabled={false} options={sizeOptions} value={settings.mouseBlockSize} onChange={(next) => update("mouseBlockSize", next)} />
         <OptionGroup<BlockSpeedChoice> legend="Block speed" columns="three" disabled={!settings.mouseRepeatEnabled} options={blockSpeedOptions} value={blockInterval ? "time" : "scan"}
           onChange={(next) => update("mouseBlockIntervalMs", next === "scan" ? 0 : blockInterval || BLOCK_INTERVAL_DEFAULT_MS)}
           note={{ about: "block speed", summary: settings.mouseRepeatEnabled ? "How long the pointer waits between blocks when it keeps moving." : "Turn on Repeat mouse movement and scrolling to use this.", detail: "Scan speed waits as long as the mouse panel takes to move between tiles, so you have as long to stop the pointer as to choose a tile. Set a time to make blocks move faster or slower than that, from 0.1 to 10 seconds." }} />

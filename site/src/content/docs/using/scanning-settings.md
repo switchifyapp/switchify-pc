@@ -9,7 +9,7 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 
 ## Movement
 
-- **Automatic** scanning moves by itself. The rate can be anything from 0.1 to 10 seconds per step, in 0.1 second steps. It needs one switch set to Select.
+- **Automatic** scanning moves by itself. Set how long each step takes with **Auto scan rate**: use **−** and **+** to change it a tenth of a second at a time, from 0.1 to 10 seconds. It needs one switch set to Select.
 - **Manual** scanning moves only when you press Next or Previous. It needs Select, Next and Previous.
 - **Initial direction** can be forward or reverse.
 - **Pass limit**: stop after 1, 2, 3, 5 passes, or never. The default is 3.
