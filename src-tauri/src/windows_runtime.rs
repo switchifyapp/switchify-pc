@@ -1129,10 +1129,7 @@ async fn start_gatt(
                 );
                 let ends_session =
                     subscriber_change_ends_session(&seen, subscriber_count, connected_ids.as_ref());
-                *seen = SeenSubscribers {
-                    count: subscriber_count,
-                    ids: connected_ids.clone(),
-                };
+                *seen = SeenSubscribers::new(subscriber_count, connected_ids.as_ref());
                 (change, ends_session)
             };
             // A pairing request belongs to the central that sent it; drop it
@@ -1473,20 +1470,48 @@ fn recover_after_advertising_stopped(
 }
 
 /// The subscriber list the last subscription event saw. `ids` is `None` when
-/// Windows could not report the identities.
+/// Windows could not report every identity.
 #[derive(Debug, Default)]
 struct SeenSubscribers {
     count: u32,
     ids: Option<HashSet<String>>,
 }
 
+impl SeenSubscribers {
+    /// Records an event, keeping identities only when every one was read.
+    fn new(count: u32, ids: Option<&HashSet<String>>) -> Self {
+        Self {
+            count,
+            ids: complete_ids(count, ids).cloned(),
+        }
+    }
+}
+
+/// `ids` when it names every subscribed client. Windows leaves out a client
+/// whose identity cannot be read, and a partial list would make a phone that
+/// is still connected look gone.
+fn complete_ids(count: u32, ids: Option<&HashSet<String>>) -> Option<&HashSet<String>> {
+    ids.filter(|ids| ids.len() as u64 == u64::from(count))
+}
+
+/// Both lists' identities, when both are complete.
+fn known_lists<'a>(
+    previous: &'a SeenSubscribers,
+    count: u32,
+    ids: Option<&'a HashSet<String>>,
+) -> Option<(&'a HashSet<String>, &'a HashSet<String>)> {
+    let before = complete_ids(previous.count, previous.ids.as_ref())?;
+    let now = complete_ids(count, ids)?;
+    Some((before, now))
+}
+
 /// Classifies a subscription event. Windows reports only the new list.
 ///
-/// With both lists' identities known: an empty list is `Left`; a known phone
-/// missing while a new one appeared is `Replaced`, whatever the counts; a
-/// known phone missing with none new is `Left`; otherwise it is `Joined`,
-/// including the same set reported again. Without identities, a count that
-/// did not fall is `Joined`, as the notification queue treats it.
+/// An empty list is `Left`. With both lists complete: a known phone missing
+/// while a new one appeared is `Replaced`, whatever the counts; a known phone
+/// missing with none new is `Left`; otherwise it is `Joined`, including the
+/// same set reported again. Otherwise, a count that did not fall is `Joined`,
+/// as the notification queue treats it.
 fn classify_subscriber_change(
     previous: &SeenSubscribers,
     count: u32,
@@ -1496,7 +1521,7 @@ fn classify_subscriber_change(
     if count == 0 {
         return SubscriberChange::Left;
     }
-    if let (Some(before), Some(now)) = (previous.ids.as_ref(), ids) {
+    if let Some((before, now)) = known_lists(previous, count, ids) {
         let one_left = before.iter().any(|id| !now.contains(id));
         let one_joined = now.iter().any(|id| !before.contains(id));
         return match (one_left, one_joined) {
@@ -1514,8 +1539,10 @@ fn classify_subscriber_change(
 
 /// Whether a subscription event ends the phone's control session: the last
 /// phone left, or every known phone was swapped for new ones in one event.
-/// macOS sees a swap as an unsubscribe down to none, which ends the session,
-/// so held drags, modifiers and repeats never carry over to another phone.
+/// Windows can report such a swap as a single change. No known phone is left
+/// to carry the session across, so it ends here, and held drags, modifiers
+/// and repeats never pass to another phone. Without complete lists a swap
+/// cannot be told apart, so only an empty list ends it.
 fn subscriber_change_ends_session(
     previous: &SeenSubscribers,
     count: u32,
@@ -1524,10 +1551,8 @@ fn subscriber_change_ends_session(
     if count == 0 {
         return true;
     }
-    match (previous.ids.as_ref(), ids) {
-        (Some(before), Some(now)) => !before.is_empty() && before.is_disjoint(now),
-        _ => false,
-    }
+    known_lists(previous, count, ids)
+        .is_some_and(|(before, now)| !before.is_empty() && before.is_disjoint(now))
 }
 
 fn should_cancel_pending_pairings(subscriber_count: Option<u32>) -> bool {
@@ -2602,6 +2627,25 @@ mod tests {
         assert!(ends_session(seen(1, Some(&["a"])), 1, Some(&["b"])));
         assert!(ends_session(seen(2, Some(&["a", "b"])), 1, Some(&["c"])));
         assert!(ends_session(seen(1, Some(&["a"])), 2, Some(&["b", "c"])));
+    }
+
+    #[test]
+    fn partial_identity_lists_are_never_treated_as_known() {
+        // Phone a is still connected, but its identity could not be read.
+        assert!(!ends_session(seen(1, Some(&["a"])), 1, Some(&[])));
+        assert_eq!(classify(seen(1, Some(&["a"])), 1, Some(&[])), JOINED);
+        // Two phones, only a readable; then b (already there) and c.
+        assert!(!ends_session(seen(2, Some(&["a"])), 2, Some(&["b", "c"])));
+        assert_eq!(
+            classify(seen(2, Some(&["a"])), 2, Some(&["b", "c"])),
+            JOINED
+        );
+        // A partial list is not stored as known.
+        let stored = super::SeenSubscribers::new(2, Some(&id_set(&["a"])));
+        assert_eq!(stored.count, 2);
+        assert!(stored.ids.is_none());
+        let stored = super::SeenSubscribers::new(1, Some(&id_set(&["a"])));
+        assert_eq!(stored.ids, Some(id_set(&["a"])));
     }
 
     #[test]
