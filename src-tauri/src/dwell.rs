@@ -32,6 +32,9 @@ struct ArmedDwell {
 struct DwellState {
     generation: u64,
     armed: Option<ArmedDwell>,
+    /// The phone control session the latest arm was made in. Its click must
+    /// not go out once that session has ended.
+    session: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,15 +135,21 @@ impl DwellController {
                 return None;
             }
         };
-        let generation = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .arm(
+        let generation = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // An end that lands after this read is caught by the caller's
+            // re-check, which cancels this arm; see
+            // `control_session::Generation::arm_dwell`.
+            state.session = crate::control_session::SESSION.current();
+            state.arm(
                 sample,
                 Instant::now(),
                 Duration::from_millis(u64::from(snapshot.settings.dwell_click_delay_ms)),
-            );
+            )
+        };
         app.state::<CursorOverlay>()
             .show_dwell(0, snapshot.settings);
         schedule_tick(app.clone(), generation);
@@ -187,7 +196,7 @@ impl DwellController {
                 return;
             }
         };
-        let result = tick_and_publish_progress(
+        let (result, session) = tick_and_publish_progress(
             &self.state,
             generation,
             sample,
@@ -203,19 +212,27 @@ impl DwellController {
             }
             TickResult::Cancel => app.state::<CursorOverlay>().end_dwell(),
             TickResult::Click => {
-                app.state::<CursorOverlay>().end_dwell();
-                match crate::platform_dwell_click(app) {
-                    Ok(()) => app.state::<CursorOverlay>().show(
-                        PointerFeedback::Click {
-                            button: MouseButton::Left,
-                            count: 1,
-                        },
-                        snapshot.settings,
-                    ),
-                    Err(_) => self.fail(
+                let overlay = app.state::<CursorOverlay>();
+                overlay.end_dwell();
+                let clicked = click_in_session(
+                    || crate::control_session::SESSION.check(session),
+                    || crate::platform_dwell_click(app, session),
+                    || {
+                        overlay.show(
+                            PointerFeedback::Click {
+                                button: MouseButton::Left,
+                                count: 1,
+                            },
+                            snapshot.settings,
+                        )
+                    },
+                    || overlay.end_session(),
+                );
+                if clicked == DwellClick::Failed {
+                    self.fail(
                         app,
                         "The operating system could not perform the dwell click.",
-                    ),
+                    );
                 }
             }
             TickResult::Stale => {}
@@ -236,15 +253,50 @@ fn tick_and_publish_progress(
     sample: PointerSample,
     now: Instant,
     publish_progress: impl FnOnce(u16),
-) -> TickResult {
+) -> (TickResult, u64) {
     let mut state = state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Read under the same lock as the tick, so a later arm cannot swap in
+    // its session before this dwell's click.
+    let session = state.session;
     let result = state.tick(generation, sample, now);
     if let TickResult::Progress(permille) = result {
         publish_progress(permille);
     }
-    result
+    (result, session)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DwellClick {
+    Clicked,
+    /// The click's session ended first; nothing to report.
+    SessionEnded,
+    Failed,
+}
+
+/// Clicks for a dwell armed in a phone's control session. The click itself
+/// is refused under the input lock once the session has ended. After the
+/// click's feedback is drawn, `session` is checked again: if the session
+/// ended meanwhile, `end_overlay` takes that feedback down.
+fn click_in_session(
+    session: impl Fn() -> Result<(), String>,
+    click: impl FnOnce() -> Result<(), String>,
+    show: impl FnOnce(),
+    end_overlay: impl FnOnce(),
+) -> DwellClick {
+    if session().is_err() {
+        return DwellClick::SessionEnded;
+    }
+    match click() {
+        Ok(()) => {
+            show();
+            crate::control_session::end_overlay_if_ended(session(), end_overlay);
+            DwellClick::Clicked
+        }
+        Err(_) if session().is_err() => DwellClick::SessionEnded,
+        Err(_) => DwellClick::Failed,
+    }
 }
 
 fn schedule_tick(app: AppHandle, generation: u64) {
@@ -300,7 +352,11 @@ fn pointer_button_pressed() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{tick_and_publish_progress, DwellState, PointerSample, TickResult};
+    use super::{
+        click_in_session, tick_and_publish_progress, DwellClick, DwellState, PointerSample,
+        TickResult,
+    };
+    use std::cell::{Cell, RefCell};
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -354,8 +410,100 @@ mod tests {
         assert!(event_rx.recv_timeout(Duration::from_millis(25)).is_err());
         release_tx.send(()).unwrap();
         assert_eq!(event_rx.recv().unwrap(), "cancel");
-        assert_eq!(tick.join().unwrap(), TickResult::Progress(250));
+        assert_eq!(tick.join().unwrap(), (TickResult::Progress(250), 0));
         cancel.join().unwrap();
+    }
+
+    #[test]
+    fn a_click_reports_the_session_its_dwell_was_armed_in() {
+        let now = Instant::now();
+        let state = Mutex::new(DwellState::default());
+        let generation = {
+            let mut state = state.lock().unwrap();
+            state.session = 7;
+            state.arm(sample(0.0, 0.0, 1.0), now, Duration::from_millis(100))
+        };
+        assert_eq!(
+            tick_and_publish_progress(
+                &state,
+                generation,
+                sample(0.0, 0.0, 1.0),
+                now + Duration::from_millis(100),
+                |_| {}
+            ),
+            (TickResult::Click, 7)
+        );
+    }
+
+    /// Runs `click_in_session` with fakes. `ended_before` ends the session
+    /// before the click is due; `end_during_click` ends it as the click runs.
+    fn dwell_click(
+        ended_before: bool,
+        end_during_click: bool,
+        click_fails: bool,
+    ) -> (DwellClick, Vec<&'static str>) {
+        let ended = Cell::new(ended_before);
+        let calls = RefCell::new(Vec::new());
+        let result = click_in_session(
+            || {
+                if ended.get() {
+                    Err("ended".into())
+                } else {
+                    Ok(())
+                }
+            },
+            || {
+                calls.borrow_mut().push("click");
+                if end_during_click {
+                    ended.set(true);
+                }
+                if click_fails {
+                    Err("refused".into())
+                } else {
+                    Ok(())
+                }
+            },
+            || calls.borrow_mut().push("show"),
+            || calls.borrow_mut().push("end_overlay"),
+        );
+        (result, calls.into_inner())
+    }
+
+    #[test]
+    fn a_dwell_from_the_current_session_clicks_and_shows_it() {
+        assert_eq!(
+            dwell_click(false, false, false),
+            (DwellClick::Clicked, vec!["click", "show"])
+        );
+    }
+
+    #[test]
+    fn a_dwell_from_an_ended_session_does_not_click() {
+        assert_eq!(
+            dwell_click(true, false, false),
+            (DwellClick::SessionEnded, vec![])
+        );
+    }
+
+    #[test]
+    fn a_click_whose_session_ends_as_it_is_drawn_has_its_feedback_taken_down() {
+        assert_eq!(
+            dwell_click(false, true, false),
+            (DwellClick::Clicked, vec!["click", "show", "end_overlay"])
+        );
+    }
+
+    #[test]
+    fn a_click_refused_because_its_session_ended_is_not_an_error() {
+        // The platform refuses it under the input lock after the end.
+        assert_eq!(
+            dwell_click(false, true, true),
+            (DwellClick::SessionEnded, vec!["click"])
+        );
+        assert_eq!(
+            dwell_click(false, false, true),
+            (DwellClick::Failed, vec!["click"])
+        );
     }
 
     #[test]

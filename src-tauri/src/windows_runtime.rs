@@ -2136,13 +2136,16 @@ fn begin_phone_repeat(
             None => app.state::<CursorOverlay>().hide_for_typing(),
         }
         // The session may have ended after this repeat started. Its end
-        // either has stopped the repeat already, before this overlay was
-        // drawn, or is about to. Stop it here and take the overlay down.
+        // either has stopped the repeat and ended the overlay already,
+        // before this overlay was drawn, or is about to. Stop the repeat
+        // here and end the overlay session, not only the repeat.
         let generation = started.active.generation;
         crate::control_session::SESSION.keep_started_repeat(
             session,
-            || stop_repeat_if_current(app, &command.device_id, generation),
-            || app.state::<CursorOverlay>().end_repeat(generation),
+            || {
+                stop_repeat_if_current(app, &command.device_id, generation);
+            },
+            || app.state::<CursorOverlay>().end_session(),
         )?;
         if let Some(delay_ms) = started.delay_ms {
             spawn_repeat_loop(
@@ -2349,12 +2352,16 @@ pub fn stop_mouse_repeat(app: &AppHandle) {
     stop_all_repeats(app);
 }
 
-pub fn dwell_click(app: &AppHandle) -> Result<(), String> {
+/// Clicks for a dwell armed in control `session`. Checks the session before
+/// stopping repeats, which may be the next phone's, and again under the
+/// runtime lock, so the click never goes out after the session's release.
+pub fn dwell_click(app: &AppHandle, session: u64) -> Result<(), String> {
     if !crate::licensing::allowed(app) {
         return Err(crate::licensing::LOCKED.into());
     }
+    crate::control_session::SESSION.check(session)?;
     stop_all_repeats(app);
-    with_runtime_input(execute_dwell_click).map(|_| ())
+    with_session_input(session, execute_dwell_click).map(|_| ())
 }
 
 fn overlay_settings(shared: &SharedModel) -> crate::state::AppSettings {

@@ -66,18 +66,21 @@ impl Generation {
     }
 
     /// Checks a repeat from `session` once it has started and its overlay
-    /// is drawn. If the session ended meanwhile, `stop` stops the repeat and
-    /// ends its overlay, returning false when the end had already stopped
-    /// it; then `end_overlay` takes down the overlay drawn after that stop.
+    /// is drawn. If the session ended meanwhile, `stop` stops the repeat if
+    /// the end has not already, and `end_overlay` ends the cursor overlay
+    /// session. Ending only the repeat is not enough: a late repeat overlay
+    /// marks control active, and ending the repeat would redraw the pointer
+    /// with no phone in control.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub(crate) fn keep_started_repeat(
         &self,
         session: u64,
-        stop: impl FnOnce() -> bool,
+        stop: impl FnOnce(),
         end_overlay: impl FnOnce(),
     ) -> Result<(), String> {
         let ended = self.check(session);
-        if ended.is_err() && !stop() {
+        if ended.is_err() {
+            stop();
             end_overlay();
         }
         ended
@@ -361,20 +364,12 @@ mod tests {
         assert_eq!(dwell.armed.get(), None);
     }
 
-    /// Runs `keep_started_repeat` with fake stop and overlay steps, where
-    /// `still_running` says whether the end has not yet stopped the repeat.
-    fn keep(
-        sessions: &Generation,
-        session: u64,
-        still_running: bool,
-    ) -> (Result<(), String>, Vec<&'static str>) {
+    /// Runs `keep_started_repeat` with fake stop and overlay steps.
+    fn keep(sessions: &Generation, session: u64) -> (Result<(), String>, Vec<&'static str>) {
         let calls = std::cell::RefCell::new(Vec::new());
         let result = sessions.keep_started_repeat(
             session,
-            || {
-                calls.borrow_mut().push("stop");
-                still_running
-            },
+            || calls.borrow_mut().push("stop"),
             || calls.borrow_mut().push("end_overlay"),
         );
         (result, calls.into_inner())
@@ -406,30 +401,19 @@ mod tests {
     fn a_started_repeat_from_the_current_session_keeps_running() {
         let sessions = Generation::new();
         let session = sessions.current();
-        let (result, calls) = keep(&sessions, session, true);
+        let (result, calls) = keep(&sessions, session);
         assert_eq!(result, Ok(()));
         assert!(calls.is_empty());
     }
 
     #[test]
-    fn a_repeat_started_just_before_the_end_is_stopped_by_its_start() {
+    fn a_repeat_started_as_the_session_ended_is_stopped_and_its_overlay_ended() {
         let sessions = Generation::new();
         let session = sessions.current();
-        // The end advanced but has not reached its repeat stop yet.
+        // The end advanced, whether or not it has reached its repeat stop
+        // or its overlay end yet.
         sessions.advance();
-        let (result, calls) = keep(&sessions, session, true);
-        assert_eq!(result, Err(SESSION_ENDED.to_string()));
-        // Stopping it also ends its overlay, so nothing more is needed.
-        assert_eq!(calls, ["stop"]);
-    }
-
-    #[test]
-    fn a_repeat_the_end_already_stopped_has_its_late_overlay_removed() {
-        let sessions = Generation::new();
-        let session = sessions.current();
-        // The end stopped the repeat before its overlay was drawn.
-        sessions.advance();
-        let (result, calls) = keep(&sessions, session, false);
+        let (result, calls) = keep(&sessions, session);
         assert_eq!(result, Err(SESSION_ENDED.to_string()));
         assert_eq!(calls, ["stop", "end_overlay"]);
     }

@@ -273,10 +273,12 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
                 } else {
                     overlay.mark_control_active(settings);
                 }
-                crate::control_session::end_overlay_if_ended(host.check_session(), || {
-                    overlay.end_session()
-                });
             }
+            // Also after a late `hide_for_typing`, so its typing suppression
+            // does not carry into the next phone's session.
+            crate::control_session::end_overlay_if_ended(host.check_session(), || {
+                overlay.end_session()
+            });
         }
     }
     if moves_display && result.is_ok() {
