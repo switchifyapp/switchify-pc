@@ -96,6 +96,24 @@ fn ends_session(command_type: &str) -> bool {
     command_type == "connection.disconnecting"
 }
 
+/// The reply for `command` once its control session has ended: an
+/// `input_failed` error, except for a disconnect, which is answered as done
+/// because that session is already over. Neither runs anything.
+pub(crate) fn ended_session_reply(
+    model: &crate::state::ModelData,
+    command: &DesktopCommand,
+    error: &str,
+) -> Option<String> {
+    let result = if ends_session(&command.command_type) {
+        Ok(())
+    } else {
+        Err(("input_failed", error))
+    };
+    model
+        .engine
+        .complete_desktop_command_with_error(command, result)
+}
+
 /// The phone is leaving: end its control session in the shared order, then
 /// answer it as before, with an error only if held input stayed held.
 fn end_session<H: DesktopHost>(host: &mut H, command: &DesktopCommand) -> Dispatched {
@@ -118,11 +136,11 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
     // Before anything that stops repeats, cancels dwell or starts scanning,
     // so a command from an ended session cannot touch the next phone's.
     if let Err(error) = host.check_session() {
-        return Dispatched::reply(complete(
-            host.shared(),
-            &command,
-            Err(("input_failed", error.as_str())),
-        ));
+        let model = host
+            .shared()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        return Dispatched::reply(ended_session_reply(&model, &command, &error));
     }
     let app = host.app().clone();
     if command.command_type == "switch.session.start" {
@@ -204,7 +222,11 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
             |host, direction| host.move_to_display(direction),
             |host, feedback| {
                 let settings = host.settings();
-                host.app().state::<CursorOverlay>().show(feedback, settings);
+                let overlay = host.app().state::<CursorOverlay>();
+                overlay.show(feedback, settings);
+                crate::control_session::end_overlay_if_ended(host.check_session(), || {
+                    overlay.end_session()
+                });
             },
         ) {
             Ok(feedback) => (
@@ -251,6 +273,9 @@ pub fn dispatch<H: DesktopHost>(host: &mut H, command: DesktopCommand) -> Dispat
                 } else {
                     overlay.mark_control_active(settings);
                 }
+                crate::control_session::end_overlay_if_ended(host.check_session(), || {
+                    overlay.end_session()
+                });
             }
         }
     }
@@ -374,6 +399,27 @@ mod tests {
     }
 
     #[test]
+    fn a_disconnect_from_an_ended_session_is_acked_without_ending_the_next_one() {
+        let mut host = FakeHost::new(Ok(()));
+        host.session_ended = true;
+
+        let dispatched = dispatch(&mut host, disconnecting());
+
+        assert!(host.calls.is_empty());
+        assert_eq!(dispatched.outcome, None);
+        assert_eq!(
+            parsed(dispatched.response),
+            serde_json::json!({
+                "version": 1,
+                "id": "request-1",
+                "type": "ack",
+                "ok": true,
+                "error": null
+            })
+        );
+    }
+
+    #[test]
     fn a_command_from_an_ended_session_touches_nothing_and_is_refused() {
         // A queued switch session start would otherwise stop repeats,
         // release input and start remote scanning for a phone that is gone.
@@ -383,7 +429,6 @@ mod tests {
             "mouse.repeat.start",
             "mouse.repeat.stop",
             "mouse.click",
-            "connection.disconnecting",
         ] {
             let mut host = FakeHost::new(Ok(()));
             host.session_ended = true;

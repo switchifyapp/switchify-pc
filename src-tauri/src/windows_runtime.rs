@@ -1879,7 +1879,7 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
             input.move_pointer(dx, dy)?;
             Ok(input.pointer_feedback_for_move())
         })?;
-        show_overlay(app, self.shared, feedback);
+        show_session_overlay(app, self.shared, self.session, feedback);
         arm_dwell_for(app, self.session);
         Ok(())
     }
@@ -1895,7 +1895,12 @@ impl crate::phone_messages::PhoneHost for Host<'_> {
             crate::remote_scan::allow_direct(app)?;
             input.click_pointer(button, count)
         })?;
-        show_overlay(app, self.shared, PointerFeedback::Click { button, count });
+        show_session_overlay(
+            app,
+            self.shared,
+            self.session,
+            PointerFeedback::Click { button, count },
+        );
         Ok(())
     }
 
@@ -2365,6 +2370,21 @@ fn show_overlay(app: &AppHandle, shared: &SharedModel, feedback: PointerFeedback
     let settings = overlay_settings(shared);
     let overlay = app.state::<CursorOverlay>();
     overlay.show(feedback, settings);
+}
+
+/// Shows feedback for phone input from `session`, then takes the overlay
+/// down again if that session ended while it was drawn.
+fn show_session_overlay(
+    app: &AppHandle,
+    shared: &SharedModel,
+    session: u64,
+    feedback: PointerFeedback,
+) {
+    show_overlay(app, shared, feedback);
+    crate::control_session::end_overlay_if_ended(
+        crate::control_session::SESSION.check(session),
+        || app.state::<CursorOverlay>().end_session(),
+    );
 }
 
 fn current_pointer_profile(app: &AppHandle) -> PointerProfile {

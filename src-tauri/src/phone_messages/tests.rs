@@ -538,17 +538,8 @@ fn input_queued_in_an_ended_session_is_refused_with_an_error_reply() {
         // session's release.
         desktop_command("mouse.dragStart"),
         desktop_command("keyboard.modifierDown"),
-        // Nor may a stale disconnect end the next phone's session.
-        desktop_command("connection.disconnecting"),
     ];
-    let ids = [
-        "move-1",
-        "click-1",
-        "text-1",
-        "desktop-1",
-        "desktop-1",
-        "desktop-1",
-    ];
+    let ids = ["move-1", "click-1", "text-1", "desktop-1", "desktop-1"];
     for event in events {
         handle_event(&mut host, Some("central-1"), event);
     }
@@ -570,6 +561,28 @@ fn input_queued_in_an_ended_session_is_refused_with_an_error_reply() {
         );
     }
     host.assert_never_logged(SECRET_TEXT);
+}
+
+#[test]
+fn a_disconnect_from_an_ended_session_is_answered_ok_without_running() {
+    let mut host = FakeHost::new();
+    host.session_ended = true;
+
+    handle_event(
+        &mut host,
+        Some("central-1"),
+        desktop_command("connection.disconnecting"),
+    );
+
+    // It must not end the next phone's session, and the phone has nothing
+    // to report as an error: its session is already over.
+    assert!(host.desktop_commands.is_empty());
+    assert!(host.entries().is_empty());
+    assert_eq!(host.sent.len(), 1);
+    let reply: Value = serde_json::from_str(&host.sent[0].0).unwrap();
+    assert_eq!(reply["id"], "desktop-1");
+    assert_eq!(reply["type"], "ack");
+    assert_eq!(reply["ok"], true);
 }
 
 #[test]

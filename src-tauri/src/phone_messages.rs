@@ -387,9 +387,10 @@ fn reply<H: PhoneHost>(host: &mut H, response: Option<String>) {
     }
 }
 
-/// The error reply for input queued in a control session that has since
-/// ended, or `None` for an event that is not input and still runs:
-/// authentication, pairing and pointer-profile replies.
+/// The reply for input queued in a control session that has since ended:
+/// an error, except an ok for a disconnect, since that session is over.
+/// `None` for an event that is not input and still runs: authentication,
+/// pairing and pointer-profile replies.
 fn ended_session_reply(model: &ModelData, event: &EngineEvent) -> Option<Option<String>> {
     let ended = Err(crate::control_session::SESSION_ENDED);
     let engine = &model.engine;
@@ -399,9 +400,10 @@ fn ended_session_reply(model: &ModelData, event: &EngineEvent) -> Option<Option<
             Some(engine.complete_mouse_click_command(command, ended))
         }
         EngineEvent::Text(command) => Some(engine.complete_text_command(command, ended)),
-        EngineEvent::Desktop(command) => Some(engine.complete_desktop_command_with_error(
+        EngineEvent::Desktop(command) => Some(crate::desktop_dispatch::ended_session_reply(
+            model,
             command,
-            Err(("input_failed", crate::control_session::SESSION_ENDED)),
+            crate::control_session::SESSION_ENDED,
         )),
         EngineEvent::PendingPairing { .. }
         | EngineEvent::Response(_)

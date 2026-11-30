@@ -109,6 +109,22 @@ impl Generation {
     }
 }
 
+/// Call after drawing cursor feedback for phone input, with the session
+/// check made after the drawing. If the session has ended, its end may have
+/// ended the overlay session before this drawing went out, so
+/// `end_overlay` ends it again and nothing stays drawn with no phone in
+/// control. Returns whether it did.
+pub(crate) fn end_overlay_if_ended(
+    session: Result<(), String>,
+    end_overlay: impl FnOnce(),
+) -> bool {
+    let ended = session.is_err();
+    if ended {
+        end_overlay();
+    }
+    ended
+}
+
 /// The generation of the phone's control session. Every [`end`] advances it.
 pub(crate) static SESSION: Generation = Generation::new();
 
@@ -362,6 +378,28 @@ mod tests {
             || calls.borrow_mut().push("end_overlay"),
         );
         (result, calls.into_inner())
+    }
+
+    #[test]
+    fn feedback_drawn_for_the_current_session_stays() {
+        let sessions = Generation::new();
+        let session = sessions.current();
+        let mut ended = 0;
+
+        assert!(!end_overlay_if_ended(sessions.check(session), || ended += 1));
+        assert_eq!(ended, 0);
+    }
+
+    #[test]
+    fn feedback_drawn_after_the_end_is_taken_down() {
+        let sessions = Generation::new();
+        let session = sessions.current();
+        let mut ended = 0;
+        // The end lands, and sends its overlay end, while the frame draws.
+        sessions.advance();
+
+        assert!(end_overlay_if_ended(sessions.check(session), || ended += 1));
+        assert_eq!(ended, 1);
     }
 
     #[test]
