@@ -282,11 +282,21 @@ fn effective_notification_bytes(limit: Option<u16>) -> usize {
     }
 }
 
+/// One read of the subscribed clients.
+struct SubscriptionRead {
+    count: u32,
+    /// The smallest notification size among the clients.
+    notification_bytes: usize,
+    /// The identities that could be read. Partial when Windows could not
+    /// report one; compare its length with `count`.
+    ids: HashSet<String>,
+}
+
 fn refresh_notification_subscription(
     tx: &GattLocalCharacteristic,
     notifications: &NotificationDispatcher,
     subscriber_list_changed: bool,
-) -> Result<(u32, usize), String> {
+) -> Result<SubscriptionRead, String> {
     let clients = tx.SubscribedClients().map_err(|error| error.to_string())?;
     let subscriber_count = clients.Size().map_err(|error| error.to_string())?;
     let mut limits = Vec::with_capacity(subscriber_count as usize);
@@ -302,13 +312,18 @@ fn refresh_notification_subscription(
         }
     }
     let maximum_encoded_bytes = select_notification_bytes(limits).unwrap_or(NOTIFICATION_BYTES);
+    let ids = centrals.keys().cloned().collect();
     notifications.update_subscribers(
         subscriber_count,
         maximum_encoded_bytes,
         centrals,
         subscriber_list_changed,
     );
-    Ok((subscriber_count, maximum_encoded_bytes))
+    Ok(SubscriptionRead {
+        count: subscriber_count,
+        notification_bytes: maximum_encoded_bytes,
+        ids,
+    })
 }
 
 async fn run_notification_worker<SendFrame, SendFuture, ReportError>(
@@ -1104,19 +1119,22 @@ async fn start_gatt(
             let subscription = sender.as_ref().and_then(|value| {
                 refresh_notification_subscription(value, &subscribe_notifications, true).ok()
             });
-            let Some((subscriber_count, notification_bytes)) = subscription else {
+            let Some(SubscriptionRead {
+                count: subscriber_count,
+                notification_bytes,
+                ids,
+            }) = subscription
+            else {
                 eprintln!(
                     "Switchify BLE subscriber count was unavailable; preserving connection state."
                 );
                 return Ok(());
             };
-            // Read the identities before taking the lock, then compare with
-            // and replace the last list this handler saw in one step, so
-            // overlapping events never mix one event's count with another's
-            // identities.
-            let connected_ids = sender
-                .as_ref()
-                .and_then(|value| subscribed_client_ids(value).ok());
+            // The count and identities come from one read, taken before the
+            // lock. Comparing with and replacing the last list this handler
+            // saw happens in one step, so overlapping events never mix one
+            // event's count with another's identities.
+            let connected_ids = Some(ids);
             let (change, ends_session) = {
                 let mut seen = subscribe_seen
                     .lock()
@@ -1134,14 +1152,17 @@ async fn start_gatt(
             };
             // A pairing request belongs to the central that sent it; drop it
             // as soon as that central is gone, like the macOS adapter does.
-            let orphaned_request_ids = connected_ids
-                .map(|connected_ids| {
-                    pairing_centrals()
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .take_disconnected(&connected_ids)
-                })
-                .unwrap_or_default();
+            // Only a complete list can show a central is gone; otherwise the
+            // final-leave clear and expiry end the request.
+            let orphaned_request_ids =
+                ids_for_orphan_sweep(subscriber_count, connected_ids.as_ref())
+                    .map(|connected_ids| {
+                        pairing_centrals()
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .take_disconnected(connected_ids)
+                    })
+                    .unwrap_or_default();
             let cancelled = {
                 let mut model = subscribe_shared
                     .lock()
@@ -1537,12 +1558,26 @@ fn classify_subscriber_change(
     }
 }
 
+/// The identities the pairing orphan sweep may use: only a complete list can
+/// show that a request's central is gone. With a partial list the sweep is
+/// skipped, and the final-leave clear and expiry end the request instead, so
+/// a still-connected phone whose identity could not be read keeps it.
+fn ids_for_orphan_sweep(count: u32, ids: Option<&HashSet<String>>) -> Option<&HashSet<String>> {
+    complete_ids(count, ids)
+}
+
 /// Whether a subscription event ends the phone's control session: the last
-/// phone left, or every known phone was swapped for new ones in one event.
-/// Windows can report such a swap as a single change. No known phone is left
-/// to carry the session across, so it ends here, and held drags, modifiers
-/// and repeats never pass to another phone. Without complete lists a swap
-/// cannot be told apart, so only an empty list ends it.
+/// phone left, or no phone known from the previous complete list can still be
+/// read. Windows can report a swap of phones as a single change, and no known
+/// phone is then left to carry the session across.
+///
+/// This leans towards ending. The current list may be partial, so a known
+/// phone that is still connected but unreadable also ends its session. That
+/// only releases held input, while missing a real swap would hand one phone's
+/// drag, modifiers or repeats to another. Classification, and so the activity
+/// line, still needs both lists complete, so a still-connected phone is never
+/// logged as disconnected. With nothing known before, or no read at all, only
+/// an empty list ends the session.
 fn subscriber_change_ends_session(
     previous: &SeenSubscribers,
     count: u32,
@@ -1551,8 +1586,10 @@ fn subscriber_change_ends_session(
     if count == 0 {
         return true;
     }
-    known_lists(previous, count, ids)
-        .is_some_and(|(before, now)| !before.is_empty() && before.is_disjoint(now))
+    let Some(before) = complete_ids(previous.count, previous.ids.as_ref()) else {
+        return false;
+    };
+    ids.is_some_and(|now| !before.is_empty() && before.is_disjoint(now))
 }
 
 fn should_cancel_pending_pairings(subscriber_count: Option<u32>) -> bool {
@@ -2630,11 +2667,20 @@ mod tests {
     }
 
     #[test]
-    fn partial_identity_lists_are_never_treated_as_known() {
-        // Phone a is still connected, but its identity could not be read.
-        assert!(!ends_session(seen(1, Some(&["a"])), 1, Some(&[])));
+    fn partial_lists_end_the_session_but_never_log_a_disconnect() {
+        // Phone a's identity could no longer be read. Releasing its input is
+        // safer than handing it on, but it is not logged as gone.
+        assert!(ends_session(seen(1, Some(&["a"])), 1, Some(&[])));
         assert_eq!(classify(seen(1, Some(&["a"])), 1, Some(&[])), JOINED);
-        // Two phones, only a readable; then b (already there) and c.
+        // Only b is readable among two phones: a cannot be seen, so the
+        // session ends, while classification falls back to the counts.
+        assert!(ends_session(seen(1, Some(&["a"])), 2, Some(&["b"])));
+        assert_eq!(classify(seen(1, Some(&["a"])), 2, Some(&["b"])), JOINED);
+        // A known phone still readable keeps the session, even in a partial
+        // list.
+        assert!(!ends_session(seen(1, Some(&["a"])), 2, Some(&["a"])));
+        // A partial previous list is not known: two phones, only a readable,
+        // then b (already there) and c.
         assert!(!ends_session(seen(2, Some(&["a"])), 2, Some(&["b", "c"])));
         assert_eq!(
             classify(seen(2, Some(&["a"])), 2, Some(&["b", "c"])),
@@ -2646,6 +2692,21 @@ mod tests {
         assert!(stored.ids.is_none());
         let stored = super::SeenSubscribers::new(1, Some(&id_set(&["a"])));
         assert_eq!(stored.ids, Some(id_set(&["a"])));
+    }
+
+    #[test]
+    fn the_orphan_sweep_runs_only_on_a_complete_list() {
+        let complete = id_set(&["a", "b"]);
+        assert_eq!(
+            super::ids_for_orphan_sweep(2, Some(&complete)),
+            Some(&complete)
+        );
+        // A connected phone whose identity could not be read keeps its
+        // pairing request.
+        let partial = id_set(&["b"]);
+        assert_eq!(super::ids_for_orphan_sweep(2, Some(&partial)), None);
+        assert_eq!(super::ids_for_orphan_sweep(1, Some(&HashSet::new())), None);
+        assert_eq!(super::ids_for_orphan_sweep(1, None), None);
     }
 
     #[test]
