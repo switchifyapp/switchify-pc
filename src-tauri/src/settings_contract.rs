@@ -3,10 +3,17 @@
 //! two cannot drift apart unnoticed.
 //!
 //! The test fails when the checked-in file is out of date. To rewrite it, run
-//! the test with `UPDATE_SETTINGS_CONTRACT=1`:
+//! the test from the repository root with `UPDATE_SETTINGS_CONTRACT` set to
+//! `1`. In a POSIX shell:
 //!
 //! ```text
 //! UPDATE_SETTINGS_CONTRACT=1 cargo test --manifest-path src-tauri/Cargo.toml settings_contract
+//! ```
+//!
+//! In PowerShell:
+//!
+//! ```text
+//! $env:UPDATE_SETTINGS_CONTRACT="1"; cargo test --manifest-path src-tauri/Cargo.toml settings_contract; Remove-Item Env:UPDATE_SETTINGS_CONTRACT
 //! ```
 
 use crate::timing;
@@ -67,7 +74,7 @@ fn contract() -> String {
 fn the_checked_in_settings_contract_matches_the_backend() {
     let path = contract_path();
     let expected = contract();
-    if std::env::var_os(UPDATE_VARIABLE).is_some() {
+    if std::env::var(UPDATE_VARIABLE).as_deref() == Ok("1") {
         std::fs::write(&path, &expected).unwrap();
         return;
     }
@@ -78,7 +85,10 @@ fn the_checked_in_settings_contract_matches_the_backend() {
     assert!(
         checked_in == expected,
         "{} is out of date with the backend's settings defaults or ranges. \
-         Rewrite it with `{UPDATE_VARIABLE}=1 cargo test --manifest-path src-tauri/Cargo.toml settings_contract`, \
+         Rewrite it from the repository root with \
+         `{UPDATE_VARIABLE}=1 cargo test --manifest-path src-tauri/Cargo.toml settings_contract`, \
+         or in PowerShell with \
+         `$env:{UPDATE_VARIABLE}=\"1\"; cargo test --manifest-path src-tauri/Cargo.toml settings_contract; Remove-Item Env:{UPDATE_VARIABLE}`, \
          then check the UI still matches with `npm test`.",
         path.display()
     );

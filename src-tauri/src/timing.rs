@@ -5,6 +5,9 @@
 //! lives here so the backend uses one set of numbers. The settings contract
 //! test writes them to `src/settings/settingsContract.json`, which
 //! `src/settings/timing.ts` reads.
+//!
+//! When you add a range, also list it in `contract()` in
+//! `settings_contract.rs` and export it from `src/settings/timing.ts`.
 
 use serde::Serialize;
 
