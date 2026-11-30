@@ -1539,9 +1539,18 @@ fn outbound_queue_preserves_backpressured_frame() {
     assert_eq!(queue.queued_frames(), 0);
 }
 
+fn centrals(ids: &[&str]) -> HashSet<String> {
+    ids.iter().map(|id| id.to_string()).collect()
+}
+
+fn central(id: &str) -> NotificationTarget {
+    NotificationTarget::Central(id.into())
+}
+
 #[test]
 fn outbound_queue_keeps_each_frame_target() {
     let mut queue = OutboundQueue::default();
+    queue.update_subscribers(FRAME_PAYLOAD_BYTES * 2, centrals(&["central-a"]), true);
     queue
         .push_notification_message(
             "broadcast",
@@ -1553,7 +1562,7 @@ fn outbound_queue_keeps_each_frame_target() {
         .push_notification_message(
             &"x".repeat(400),
             FRAME_PAYLOAD_BYTES * 2,
-            NotificationTarget::Central("central-a".into()),
+            central("central-a"),
         )
         .unwrap();
     let mut targets = Vec::new();
@@ -1567,7 +1576,7 @@ fn outbound_queue_keeps_each_frame_target() {
     assert!(targets.len() > 2);
     assert!(targets[1..]
         .iter()
-        .all(|target| *target == NotificationTarget::Central("central-a".into())));
+        .all(|target| *target == central("central-a")));
 }
 
 fn drain(queue: &mut OutboundQueue) -> Vec<Vec<u8>> {
@@ -1578,6 +1587,18 @@ fn drain(queue: &mut OutboundQueue) -> Vec<Vec<u8>> {
             Ok(true)
         })
         .unwrap();
+    sent
+}
+
+fn drain_targets(queue: &mut OutboundQueue) -> Vec<NotificationTarget> {
+    let mut sent = Vec::new();
+    queue
+        .flush(|_, target| {
+            sent.push(target.clone());
+            Ok(true)
+        })
+        .unwrap();
+    sent.dedup();
     sent
 }
 
@@ -1621,7 +1642,7 @@ fn outbound_queue_sends_frames_byte_for_byte_in_order() {
     let second = create_notification_frames("b", 160).unwrap();
 
     let mut queue = OutboundQueue::default();
-    queue.update_delivery(160, true);
+    queue.update_subscribers(160, centrals(&["central-a"]), true);
     queue
         .push_frames(None, first.clone(), NotificationTarget::AllSubscribers)
         .unwrap();
@@ -1669,7 +1690,7 @@ fn outbound_queue_always_admits_one_maximum_size_message_when_empty() {
     assert!(frames.len() > MAX_QUEUED_NOTIFICATION_FRAMES);
 
     let mut queue = OutboundQueue::default();
-    queue.update_delivery(160, true);
+    queue.update_subscribers(160, centrals(&["central-a"]), true);
     queue
         .push_notification_message(&message, 160, NotificationTarget::AllSubscribers)
         .unwrap();
@@ -1696,9 +1717,9 @@ fn outbound_queue_always_admits_one_maximum_size_message_when_empty() {
 }
 
 #[test]
-fn outbound_queue_drops_frames_built_for_an_earlier_delivery() {
+fn outbound_queue_drops_broadcast_frames_only_when_the_size_changes() {
     let mut queue = OutboundQueue::default();
-    queue.update_delivery(514, true);
+    queue.update_subscribers(514, centrals(&["central-a"]), true);
     let delivery = queue.delivery();
     let frames = create_notification_frames(&"pointer-profile".repeat(80), 514).unwrap();
     queue
@@ -1708,33 +1729,19 @@ fn outbound_queue_drops_frames_built_for_an_earlier_delivery() {
             NotificationTarget::AllSubscribers,
         )
         .unwrap();
+    let queued = queue.queued_frames();
 
-    // A new subscriber set drops queued frames and refuses ones built for
-    // the old one.
-    queue.update_delivery(514, true);
-    assert_eq!(queue.queued_frames(), 0);
-    assert!(!queue.is_current(delivery.generation));
-    assert_eq!(
-        queue.push_frames(
-            Some(delivery),
-            frames.clone(),
-            NotificationTarget::AllSubscribers
-        ),
-        Err(NOTIFICATION_SUBSCRIPTION_CHANGED.into())
-    );
+    // A central joining or leaving at the same size keeps unsent broadcasts.
+    queue.update_subscribers(514, centrals(&["central-a", "central-b"]), true);
+    assert_eq!(queue.queued_frames(), queued);
+    queue.update_subscribers(514, centrals(&["central-a"]), false);
+    assert_eq!(queue.queued_frames(), queued);
 
-    // So does a new notification size for the same subscribers.
+    // A new size drops them and refuses frames built for the old size.
     let delivery = queue.delivery();
-    queue
-        .push_frames(
-            Some(delivery),
-            frames.clone(),
-            NotificationTarget::AllSubscribers,
-        )
-        .unwrap();
-    queue.update_delivery(247, false);
+    queue.update_subscribers(247, centrals(&["central-a", "central-c"]), true);
     assert_eq!(queue.queued_frames(), 0);
-    assert!(!queue.is_current(delivery.generation));
+    assert!(!queue.is_current(&delivery, &NotificationTarget::AllSubscribers));
     assert_eq!(queue.delivery().maximum_encoded_bytes, 247);
     assert_eq!(
         queue.push_frames(
@@ -1745,38 +1752,82 @@ fn outbound_queue_drops_frames_built_for_an_earlier_delivery() {
         Err(NOTIFICATION_SUBSCRIPTION_CHANGED.into())
     );
 
-    // With no subscribers, nothing queued survives.
+    // A size that grows back after a central leaves also drops them.
     queue
         .push_notification_message("ack", 247, NotificationTarget::AllSubscribers)
         .unwrap();
+    queue.update_subscribers(514, centrals(&["central-a"]), false);
+    assert_eq!(queue.queued_frames(), 0);
+
+    // With no subscribers, nothing queued survives.
+    queue
+        .push_notification_message("ack", 514, central("central-a"))
+        .unwrap();
+    let delivery = queue.delivery();
     queue.invalidate();
     assert_eq!(queue.queued_frames(), 0);
     assert!(drain(&mut queue).is_empty());
+    assert!(!queue.is_current(&delivery, &central("central-a")));
     assert_eq!(queue.delivery().maximum_encoded_bytes, 0);
+}
+
+#[test]
+fn outbound_queue_keeps_a_reply_while_its_central_is_subscribed() {
+    let mut queue = OutboundQueue::default();
+    queue.update_subscribers(185, centrals(&["central-a"]), true);
+    let delivery = queue.delivery();
+    queue
+        .push_notification_message(&"token".repeat(100), 185, central("central-a"))
+        .unwrap();
+    let queued = queue.queued_frames();
+
+    // Another central joining with a smaller limit, then leaving, changes
+    // the broadcast size but not central A's reply.
+    queue.update_subscribers(160, centrals(&["central-a", "central-b"]), true);
+    assert_eq!(queue.queued_frames(), queued);
+    queue.update_subscribers(185, centrals(&["central-a"]), false);
+    assert_eq!(queue.queued_frames(), queued);
+    assert!(queue.is_current(&delivery, &central("central-a")));
+    assert_eq!(drain_targets(&mut queue), [central("central-a")]);
+
+    // When central A leaves, its reply goes with it.
+    queue
+        .push_notification_message("approved", 185, central("central-a"))
+        .unwrap();
+    queue.update_subscribers(185, centrals(&["central-b"]), false);
+    assert_eq!(queue.queued_frames(), 0);
+    assert!(!queue.is_current(&delivery, &central("central-a")));
+    assert_eq!(
+        queue.push_notification_message("approved", 185, central("central-a")),
+        Err(NOTIFICATION_SUBSCRIPTION_CHANGED.into())
+    );
 }
 
 #[test]
 fn outbound_queue_keeps_frames_when_the_delivery_is_unchanged() {
     let mut queue = OutboundQueue::default();
-    queue.update_delivery(514, true);
+    queue.update_subscribers(514, centrals(&["central-a"]), true);
     let delivery = queue.delivery();
     queue
         .push_notification_message("ack", 514, NotificationTarget::AllSubscribers)
         .unwrap();
 
-    queue.update_delivery(514, false);
+    queue.update_subscribers(514, centrals(&["central-a"]), false);
 
-    assert!(queue.is_current(delivery.generation));
+    assert!(queue.is_current(&delivery, &NotificationTarget::AllSubscribers));
     assert_eq!(queue.delivery(), delivery);
     assert_eq!(queue.queued_frames(), 1);
 }
 
 #[test]
-fn outbound_queue_drops_the_rest_of_a_partly_sent_message_on_change() {
+fn outbound_queue_stops_a_partly_sent_broadcast_when_a_central_joins() {
     let mut queue = OutboundQueue::default();
-    queue.update_delivery(160, true);
+    queue.update_subscribers(160, centrals(&["central-a"]), true);
     queue
         .push_notification_message(&"x".repeat(400), 160, NotificationTarget::AllSubscribers)
+        .unwrap();
+    queue
+        .push_notification_message("next", 160, NotificationTarget::AllSubscribers)
         .unwrap();
     let mut sent = 0;
     queue
@@ -1785,12 +1836,43 @@ fn outbound_queue_drops_the_rest_of_a_partly_sent_message_on_change() {
             Ok(sent < 3)
         })
         .unwrap();
-    assert_eq!(queue.queued_frames(), 18);
+    assert_eq!(queue.queued_frames(), 19);
 
-    queue.update_delivery(247, true);
+    // The new central must not receive the tail of a message, but the next
+    // whole message is still sent.
+    queue.update_subscribers(160, centrals(&["central-a", "central-b"]), true);
 
+    assert_eq!(queue.queued_frames(), 1);
+    assert_eq!(drain(&mut queue).len(), 1);
+}
+
+#[test]
+fn outbound_queue_drops_the_rest_of_a_message_when_sending_fails() {
+    let mut queue = OutboundQueue::default();
+    queue.update_subscribers(160, centrals(&["central-a"]), true);
+    queue
+        .push_notification_message(&"x".repeat(400), 160, NotificationTarget::AllSubscribers)
+        .unwrap();
+    queue
+        .push_notification_message("next", 160, NotificationTarget::AllSubscribers)
+        .unwrap();
+    let mut sent = 0;
+    assert_eq!(
+        queue.flush(|_, _| {
+            sent += 1;
+            if sent == 2 {
+                Err("transport failed".into())
+            } else {
+                Ok(true)
+            }
+        }),
+        Err("transport failed".into())
+    );
+    assert_eq!(queue.queued_frames(), 1);
+
+    // A permanent failure does not block the messages behind it.
+    assert_eq!(drain(&mut queue).len(), 1);
     assert_eq!(queue.queued_frames(), 0);
-    assert!(drain(&mut queue).is_empty());
 }
 
 #[test]

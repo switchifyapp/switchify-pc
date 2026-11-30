@@ -912,7 +912,7 @@ impl MacRuntime {
                     maximum_update_value_length: maximum_notification_bytes,
                 },
             );
-            self.subscribers_changed();
+            self.subscribers_changed(true);
             self.set_bluetooth(BluetoothState::Connected);
             set_activity(
                 &self.shared,
@@ -935,7 +935,7 @@ impl MacRuntime {
         if characteristic.uuid().eq_ignore_ascii_case(TX_UUID) {
             let central_id = central.identifier();
             self.subscribers.remove(&central_id);
-            self.subscribers_changed();
+            self.subscribers_changed(false);
             let request_ids = self.pairing_centrals.take_for_central(&central_id);
             let cancelled = if request_ids.is_empty() {
                 0
@@ -953,7 +953,6 @@ impl MacRuntime {
             };
             if self.subscribers.is_empty() {
                 let _ = self.end_control_session();
-                self.outbound.invalidate();
                 self.set_bluetooth(BluetoothState::Advertising);
             }
             if cancelled > 0 {
@@ -1668,18 +1667,21 @@ impl MacRuntime {
         self.flush_outbound()
     }
 
-    /// Starts a new outbound delivery for the current subscriber set, so
-    /// frames sized for the previous set or notification size are dropped.
-    fn subscribers_changed(&mut self) {
-        match self
+    /// Tells the outbound queue about the current subscriber set, so it
+    /// drops frames that are no longer valid for it. `joined` is true when a
+    /// central subscribed.
+    fn subscribers_changed(&mut self, joined: bool) {
+        let maximum_notification_bytes = self
             .subscribers
             .values()
             .map(|subscriber| subscriber.maximum_update_value_length)
-            .min()
-        {
-            Some(maximum_notification_bytes) => self
-                .outbound
-                .update_delivery(maximum_notification_bytes, true),
+            .min();
+        match maximum_notification_bytes {
+            Some(maximum_notification_bytes) => {
+                let centrals = self.subscribers.keys().cloned().collect();
+                self.outbound
+                    .update_subscribers(maximum_notification_bytes, centrals, joined);
+            }
             None => self.outbound.invalidate(),
         }
     }

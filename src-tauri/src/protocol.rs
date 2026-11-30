@@ -244,78 +244,140 @@ pub enum NotificationTarget {
     Central(String),
 }
 
-/// The normal limit on queued outgoing notification frames. One whole message
-/// is always admitted into an empty queue even when it needs more frames: at
-/// the 160-byte fallback notification size, a maximum-size protocol message
-/// can itself need more than this many frames.
+/// The normal limit on queued outgoing notification frames. An empty queue
+/// always admits one whole message whatever its frame count: at the 160-byte
+/// fallback notification size, a maximum-size protocol message can itself
+/// need more than this many frames. That one message is still bounded by
+/// `MAX_MESSAGE_BYTES`, so the queue never holds more than one message's
+/// worth of frames beyond this limit.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub const MAX_QUEUED_NOTIFICATION_FRAMES: usize = 512;
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub const NOTIFICATION_QUEUE_FULL: &str = "Bluetooth notification queue is full.";
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub const NOTIFICATION_SUBSCRIPTION_CHANGED: &str = "Bluetooth notification subscription changed.";
 
-/// The subscriber set and notification size that queued frames are built
-/// for. Frames built for an earlier delivery are never queued or sent.
+/// The subscriber set and notification size that frames are built for.
+/// `session` changes only when no central is subscribed any more;
+/// `generation` changes whenever frames for every subscriber stop being
+/// valid: a central joined or the notification size changed.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OutboundDelivery {
+    pub session: u64,
     pub generation: u64,
     pub maximum_encoded_bytes: usize,
 }
 
 /// One protocol message's frames, all sent to the same target.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 #[derive(Debug)]
 pub struct OutboundMessage {
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    generation: u64,
+    delivery: OutboundDelivery,
     frames: VecDeque<Vec<u8>>,
     target: NotificationTarget,
+    started: bool,
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 impl OutboundMessage {
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    pub fn into_parts(self) -> (u64, VecDeque<Vec<u8>>, NotificationTarget) {
-        (self.generation, self.frames, self.target)
+    pub fn into_parts(self) -> (OutboundDelivery, VecDeque<Vec<u8>>, NotificationTarget) {
+        (self.delivery, self.frames, self.target)
     }
 }
 
 /// Outgoing notification frames. The macOS and Windows transports share it
-/// so both apply the same admission and invalidation rules.
+/// so both apply the same admission and invalidation rules:
+/// - a message is queued whole or not at all, within
+///   `MAX_QUEUED_NOTIFICATION_FRAMES` except that an empty queue always
+///   admits one message;
+/// - a message for one central stays valid while that central is
+///   subscribed, because it is sized for that central;
+/// - a message for every subscriber stays valid until the notification size
+///   changes, except that one already partly sent stops when a central joins
+///   so the new central never receives the tail of a message.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 #[derive(Debug, Default)]
 pub struct OutboundQueue {
     delivery: OutboundDelivery,
+    centrals: HashSet<String>,
     queued_frames: usize,
     messages: VecDeque<OutboundMessage>,
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 impl OutboundQueue {
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn delivery(&self) -> OutboundDelivery {
         self.delivery
     }
 
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    pub fn is_current(&self, generation: u64) -> bool {
-        self.delivery.generation == generation
+    /// Whether frames built for `delivery` may still be sent to `target`.
+    pub fn is_current(&self, delivery: &OutboundDelivery, target: &NotificationTarget) -> bool {
+        if delivery.session != self.delivery.session {
+            return false;
+        }
+        match target {
+            NotificationTarget::Central(central_id) => self.centrals.contains(central_id),
+            NotificationTarget::AllSubscribers => {
+                delivery.generation == self.delivery.generation
+                    && delivery.maximum_encoded_bytes == self.delivery.maximum_encoded_bytes
+            }
+        }
     }
 
-    /// Records the subscriber set's notification size. When the subscriber
-    /// set or the size changed, queued frames are dropped and a new
-    /// generation starts, so frames already handed out for the old delivery
-    /// stop being sent.
-    pub fn update_delivery(&mut self, maximum_encoded_bytes: usize, subscribers_changed: bool) {
-        if subscribers_changed || self.delivery.maximum_encoded_bytes != maximum_encoded_bytes {
-            self.start_generation();
+    /// Records the subscribed centrals and the notification size for
+    /// messages to all of them. `joined` reports a central joining that the
+    /// caller could not identify by name. Queued messages that are no longer
+    /// valid are dropped; the rest are kept.
+    pub fn update_subscribers(
+        &mut self,
+        maximum_encoded_bytes: usize,
+        centrals: HashSet<String>,
+        joined: bool,
+    ) {
+        let joined = joined
+            || centrals
+                .iter()
+                .any(|central_id| !self.centrals.contains(central_id));
+        let size_changed = self.delivery.maximum_encoded_bytes != maximum_encoded_bytes;
+        if joined || size_changed {
+            self.delivery.generation = self.delivery.generation.wrapping_add(1).max(1);
         }
         self.delivery.maximum_encoded_bytes = maximum_encoded_bytes;
+        self.centrals = centrals;
+
+        let delivery = self.delivery;
+        let centrals = &self.centrals;
+        self.messages.retain_mut(|message| match &message.target {
+            NotificationTarget::Central(central_id) => centrals.contains(central_id),
+            NotificationTarget::AllSubscribers => {
+                if size_changed || (joined && message.started) {
+                    false
+                } else {
+                    message.delivery = delivery;
+                    true
+                }
+            }
+        });
+        self.queued_frames = self
+            .messages
+            .iter()
+            .map(|message| message.frames.len())
+            .sum();
     }
 
-    /// Drops every queued frame and starts a new generation with no
-    /// notification size, for when no central is subscribed.
+    /// Drops every queued frame and starts a new session with no subscribed
+    /// central and no notification size.
     pub fn invalidate(&mut self) {
-        self.start_generation();
-        self.delivery.maximum_encoded_bytes = 0;
-    }
-
-    fn start_generation(&mut self) {
-        self.delivery.generation = self.delivery.generation.wrapping_add(1).max(1);
+        self.delivery = OutboundDelivery {
+            session: self.delivery.session.wrapping_add(1).max(1),
+            generation: self.delivery.generation.wrapping_add(1).max(1),
+            maximum_encoded_bytes: 0,
+        };
+        self.centrals.clear();
         self.queued_frames = 0;
         self.messages.clear();
     }
@@ -340,25 +402,31 @@ impl OutboundQueue {
     }
 
     /// Queues one message's frames whole or not at all. With `expected`, the
-    /// frames are refused when they were built for an earlier delivery.
+    /// frames are refused when they were built for a delivery that is no
+    /// longer valid for `target`. A message for one central is refused when
+    /// that central is not subscribed.
     pub fn push_frames(
         &mut self,
         expected: Option<OutboundDelivery>,
         frames: Vec<Vec<u8>>,
         target: NotificationTarget,
     ) -> Result<(), String> {
-        if expected.is_some_and(|expected| expected != self.delivery) {
+        let delivery = expected.unwrap_or(self.delivery);
+        if !self.is_current(&delivery, &target) {
             return Err(NOTIFICATION_SUBSCRIPTION_CHANGED.into());
         }
+        // An empty queue admits one message of any frame count; see
+        // `MAX_QUEUED_NOTIFICATION_FRAMES`.
         let admission_limit = MAX_QUEUED_NOTIFICATION_FRAMES.max(frames.len());
         if self.queued_frames + frames.len() > admission_limit {
             return Err(NOTIFICATION_QUEUE_FULL.into());
         }
         self.queued_frames += frames.len();
         self.messages.push_back(OutboundMessage {
-            generation: self.delivery.generation,
+            delivery: self.delivery,
             frames: frames.into(),
             target,
+            started: false,
         });
         Ok(())
     }
@@ -374,7 +442,8 @@ impl OutboundQueue {
 
     /// Sends queued frames in order. `send` returns `Ok(false)` when the
     /// transport cannot take more right now; the frame is kept for the next
-    /// flush.
+    /// flush. When `send` fails, the rest of that message is dropped so a
+    /// permanent failure never blocks the queue, and the error is returned.
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn flush(
         &mut self,
@@ -385,10 +454,18 @@ impl OutboundQueue {
                 self.messages.pop_front();
                 continue;
             };
-            if !send(frame, &message.target)? {
-                break;
+            match send(frame, &message.target) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    if let Some(message) = self.messages.pop_front() {
+                        self.queued_frames -= message.frames.len();
+                    }
+                    return Err(error);
+                }
             }
             message.frames.pop_front();
+            message.started = true;
             self.queued_frames -= 1;
             if message.frames.is_empty() {
                 self.messages.pop_front();
