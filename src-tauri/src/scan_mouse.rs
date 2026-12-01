@@ -153,6 +153,8 @@ impl MousePanel {
         match key {
             Key::Move(..) => Some(Repeat::Moving),
             Key::Scroll(..) => Some(Repeat::Scrolling),
+            // A tile the user added, pressing a key that repeats.
+            Key::Extra(..) | Key::Column(..) => Some(Repeat::Typing),
             _ => None,
         }
     }

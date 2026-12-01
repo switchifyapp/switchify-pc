@@ -359,6 +359,7 @@ impl Workflow {
         match self.stage {
             Stage::Menu if saved != Saved::Extras => {
                 let (suspended, waiting) = (self.menu.suspended(), self.menu.waiting());
+                let repeating = self.key_repeating();
                 match self.menu.page_ref() {
                     PageRef::Custom(_) if saved == Saved::Menus => return,
                     PageRef::Custom(id) => {
@@ -379,6 +380,12 @@ impl Workflow {
                     }
                     PageRef::Kind(_) => return,
                 }
+                // The page was rebuilt or replaced, so the tile a key was
+                // repeating from may have moved or gone. The repeat ends.
+                self.key_repeat = None;
+                if repeating {
+                    self.pending = None;
+                }
                 if suspended {
                     self.menu.suspend();
                 }
@@ -387,10 +394,12 @@ impl Workflow {
                 }
             }
             Stage::Keyboard if saved == Saved::Extras => {
+                self.end_key_repeat();
                 let extras = self.extras_for(ExtraTarget::Keyboard);
                 self.keyboard.set_extras(extras);
             }
             Stage::Mouse if saved == Saved::Extras => {
+                self.end_key_repeat();
                 let extras = self.extras_for(ExtraTarget::Mouse);
                 self.mouse.set_extras(extras);
             }
@@ -1065,9 +1074,6 @@ impl Workflow {
             None => self.open(Kind::Actions),
         }
     }
-    /// After a tile on a page of tiles acts, the page stays open and scans
-    /// on as the user chose. The mouse panel and the keyboard carry on by
-    /// themselves.
     /// Prepares `press` to repeat once it has been pressed, when it can. A
     /// menu or panel marks the tile the scan is on, which is the one chosen.
     fn repeat_press(&mut self, press: &crate::key_press::KeyPress) {
@@ -1089,6 +1095,9 @@ impl Workflow {
             mark,
         ));
     }
+    /// After a tile on a page of tiles acts, the page stays open and scans
+    /// on as the user chose. The mouse panel and the keyboard carry on by
+    /// themselves.
     fn tile_acted(&mut self, origin: TileOrigin) {
         if !matches!(origin, TileOrigin::Added(_)) {
             self.menu.continue_after_selection();
@@ -2251,7 +2260,8 @@ impl Technique for Workflow {
             Stage::Mouse | Stage::MouseMoving | Stage::MouseScrolling => self.mouse.frame(
                 self.mouse_area,
                 self.point.units_per_logical_pixel,
-                matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling),
+                matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling)
+                    || self.key_repeating(),
             ),
             Stage::Countdown => {
                 let scale = self.point.units_per_logical_pixel;

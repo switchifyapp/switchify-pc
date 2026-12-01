@@ -505,12 +505,6 @@ impl Adapter for PointScan {
                     technique.typing_moved();
                     environment.foreground = foreground;
                 }
-                let settings = app.state::<crate::state::AppModel>().snapshot().settings;
-                technique.set_key_repeat_settings(
-                    settings.scan_key_repeat_enabled,
-                    settings.key_repeat_interval_ms,
-                    settings.key_repeat_initial_delay_ms,
-                );
                 environment.panel = true;
                 // The keyboard opens on the display under the pointer, then
                 // moves to fit its display rather than closing. While the
@@ -571,6 +565,14 @@ impl Adapter for PointScan {
                 environment.keyboard_open = false;
                 technique.set_pointer(menu_pointer(technique));
             }
+            // Keys repeat from menus and panels as well as the keyboard, so
+            // their timing follows the settings wherever scanning is.
+            let settings = app.state::<crate::state::AppModel>().snapshot().settings;
+            technique.set_key_repeat_settings(
+                settings.scan_key_repeat_enabled,
+                settings.key_repeat_interval_ms,
+                settings.key_repeat_initial_delay_ms,
+            );
             // Point scanning ignores the work area, but a keyboard or menu it
             // opens fits the one for the Space it is on now.
             if !environment.panel
@@ -810,6 +812,11 @@ mod tests {
         })));
         assert!(keeps(Request::Prediction { token: 1, index: 0 }));
         assert!(keeps(Request::PredictionRetry));
+        // Keys from menus and panels too, so a repeating key does not
+        // make the panels flicker.
+        assert!(keeps(Request::Press(
+            crate::key_press::KeyPress::parse(&["Tab"]).unwrap()
+        )));
         assert!(keeps(Request::Setting(
             crate::scan_menu::Setting::KeyboardLayout(
                 crate::point_scan::KeyboardLayout::CommonLetters,

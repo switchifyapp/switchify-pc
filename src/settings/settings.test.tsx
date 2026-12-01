@@ -264,11 +264,11 @@ describe("Switchify PC settings", () => {
     expect(within(delay).getByRole("status", { name: "Delay before repeating" })).toHaveTextContent("None");
     expect(within(delay).getByRole("button", { name: "Decrease delay before repeating by 0.05 seconds" })).toBeDisabled();
 
-    // Turning the feature off must disable its cadence controls, matching the
-    // mouse repeat and dwell blocks.
+    // The timing stays available with both toggles off: Navigation and key
+    // tiles set to repeat use it whatever they say.
     fireEvent.click(toggle);
-    expect(screen.getByRole("group", { name: "Delay before repeating" })).toBeDisabled();
-    expect(screen.getByRole("group", { name: "Key interval" })).toBeDisabled();
+    expect(screen.getByRole("group", { name: "Delay before repeating" })).not.toBeDisabled();
+    expect(screen.getByRole("group", { name: "Key interval" })).not.toBeDisabled();
 
     // Scanned keyboard repeat is off by default and shares the same timing.
     const scanned = screen.getByRole("checkbox", { name: "Repeat keys on the scanned keyboard" });

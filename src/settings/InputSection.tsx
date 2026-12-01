@@ -4,7 +4,6 @@ import { SettingGroup, TimeStepper, Toggle, type SettingsUpdate } from "./contro
 import { dwellClickDelayRange, keyRepeatInitialDelayRange, keyRepeatIntervalRange } from "./timing";
 
 export function InputSection({ settings, update }: { settings: AppSettings; update: SettingsUpdate }) {
-  const repeating = settings.keyRepeatEnabled || settings.scanKeyRepeatEnabled;
   return <SettingGroup section="input" title="Input" description="Click after Remote pointer movement stops, or repeat navigation keys.">
     <div className="repeat-settings dwell-settings" data-setting="dwell">
       <Toggle label="Click when I stop" checked={settings.dwellClickEnabled} onChange={(value) => update("dwellClickEnabled", value)} />
@@ -20,10 +19,10 @@ export function InputSection({ settings, update }: { settings: AppSettings; upda
     <MoreOptions><div className="repeat-settings">
       <Toggle label="Repeat held keys" checked={settings.keyRepeatEnabled} onChange={(value) => update("keyRepeatEnabled", value)} />
       <div className="repeat-options">
-        <TimeStepper label="Delay before repeating" range={keyRepeatInitialDelayRange} zeroLabel="None" disabled={!repeating} value={settings.keyRepeatInitialDelayMs} onChange={(next) => update("keyRepeatInitialDelayMs", next)}
+        <TimeStepper label="Delay before repeating" range={keyRepeatInitialDelayRange} zeroLabel="None" value={settings.keyRepeatInitialDelayMs} onChange={(next) => update("keyRepeatInitialDelayMs", next)}
           note={{ summary: "How long a key waits before it starts repeating, from none to 2 seconds." }} />
-        <TimeStepper label="Key interval" range={keyRepeatIntervalRange} disabled={!repeating} value={settings.keyRepeatIntervalMs} onChange={(next) => update("keyRepeatIntervalMs", next)}
-          note={{ about: "key repeat", summary: "Held navigation keys repeat, like on a keyboard.", detail: "Applies to the arrow keys, Tab, Backspace, Delete, Page Up, and Page Down. Keys repeating on the scanned keyboard use the same timing." }} />
+        <TimeStepper label="Key interval" range={keyRepeatIntervalRange} value={settings.keyRepeatIntervalMs} onChange={(next) => update("keyRepeatIntervalMs", next)}
+          note={{ about: "key repeat", summary: "Held navigation keys repeat, like on a keyboard.", detail: "Applies to the arrow keys, Tab, Backspace, Delete, Page Up, and Page Down. Keys repeating on the scanned keyboard, Navigation and panel tiles set to repeat use the same timing." }} />
       </div>
     </div></MoreOptions>
   </SettingGroup>;

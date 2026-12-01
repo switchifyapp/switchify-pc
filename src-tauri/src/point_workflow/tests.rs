@@ -1245,6 +1245,57 @@ fn navigation_arrows_and_tab_repeat_until_a_switch_stops_them_but_enter_does_not
 }
 
 #[test]
+fn a_repeat_ends_when_its_page_is_changed_or_deleted() {
+    let panels = || {
+        vec![
+            board(
+                "keys",
+                "Keys",
+                vec![
+                    vec![
+                        (
+                            "Next",
+                            PanelAction::Key {
+                                keys: vec!["Tab".into()],
+                                repeat: true,
+                            },
+                        ),
+                        ("End", PanelAction::Back),
+                        ("Close", PanelAction::Close),
+                    ],
+                    vec![("Back", PanelAction::Back)],
+                ],
+            ),
+            board("other", "Other", vec![vec![("Back", PanelAction::Back)]]),
+        ]
+    };
+    let tab = Some(Request::Press(press(&["Tab"])));
+    for deleted in [false, true] {
+        let mut s = board_session(panels());
+        s.action(Action::Select);
+        assert_eq!(choose_in(&mut s, 3, 1), None);
+        assert_eq!(choose_in(&mut s, 0, 0), None);
+        assert_eq!(choose_in(&mut s, 0, 0), tab);
+        s.technique.execution_succeeded();
+        assert!(s.technique.mouse_repeating());
+        // The panel saved with its tiles moved, or deleted.
+        let mut saved = panels();
+        if deleted {
+            saved.remove(0);
+        } else {
+            saved[0].rows[0].swap(0, 1);
+        }
+        s.technique.set_panels(saved);
+        assert!(!s.technique.mouse_repeating(), "deleted: {deleted}");
+        assert!(repeating_tiles(&s).is_empty(), "deleted: {deleted}");
+        for _ in 0..4 {
+            s.tick(250, false);
+            assert_ne!(s.take_selection(), tab, "deleted: {deleted}");
+        }
+    }
+}
+
+#[test]
 fn a_panel_key_tile_repeats_only_when_set_to_and_ends_with_its_page() {
     let tile = |label, keys: &[&str], repeat| {
         (
