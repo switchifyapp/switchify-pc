@@ -409,6 +409,7 @@ fn execute_command<I: InputInjector>(
         SnapBottomRight => input.injector.place_window(Placement::BottomRight),
         CenterWindow => input.injector.place_window(Placement::Center),
         WindowToNextDisplay => input.injector.place_window(Placement::NextDisplay),
+        Dictation => input.injector.dictation(),
         // Nothing may stay held while the system closes applications, this one included.
         ShutDown | Restart => {
             input.release_all()?;
@@ -543,6 +544,10 @@ mod tests {
         }
         fn power(&mut self, action: crate::power::Action) -> Result<(), String> {
             self.events.push(format!("power {}", action.verb()));
+            Ok(())
+        }
+        fn dictation(&mut self) -> Result<(), String> {
+            self.events.push("dictation".into());
             Ok(())
         }
     }
@@ -1044,6 +1049,34 @@ mod tests {
             ]
         } else {
             &["key Meta true", "key Meta false"]
+        };
+        assert_eq!(input.injector.events, expected);
+    }
+    #[test]
+    fn dictation_presses_windows_h_or_the_dictation_menu_item_on_a_mac() {
+        let command = Command::Dictation;
+        assert_eq!(command.shortcut(false), Some(vec!["Meta", "H"]));
+        assert_eq!(command.shortcut(true), None);
+        assert!(command.stays_open() && !command.at_point() && !command.repeats());
+        let mut input = DesktopInput::new(Fake::default());
+        execute(
+            &mut input,
+            Request::Command {
+                command,
+                point: (0, 0),
+            },
+            true,
+        )
+        .unwrap();
+        let expected: &[&str] = if cfg!(target_os = "macos") {
+            &["dictation"]
+        } else {
+            &[
+                "key Meta true",
+                "key H true",
+                "key H false",
+                "key Meta false",
+            ]
         };
         assert_eq!(input.injector.events, expected);
     }

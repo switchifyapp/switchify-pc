@@ -3,6 +3,7 @@ mod ble_lifecycle;
 mod builtin_panels;
 mod custom_panels;
 mod diagnostics;
+mod dictation;
 mod display_navigation;
 mod dwell;
 #[cfg(target_os = "windows")]
