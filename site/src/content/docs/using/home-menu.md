@@ -14,7 +14,7 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 | **Apps and windows** | Switch app forward or backward, open the app overview, show the desktop, minimise, maximise or restore (toggle full screen on a Mac), [move the window](#move-window), close the window, and **Power**, which leads to shut down and restart. |
 | **Editing** | Copy, cut, paste, select all, undo, redo, save, find. |
 | **Browser** | Back, forward, reload, new tab, close tab, reopen a closed tab, next and previous tab, address bar. |
-| **Media** | Play or pause, next and previous track, volume up and down, mute. **Volume up** and **Volume down** keep changing the volume until you press a switch. |
+| **Media** | Play or pause, next and previous track, volume up and down, mute. **Volume up** and **Volume down** keep changing the volume until a switch stops them, like the [repeating Navigation keys](#navigation). |
 | **Zoom** | Zoom in, zoom out and reset zoom in the app in front, using the Ctrl or Cmd shortcuts with =, - and 0. Browsers, PDF readers, mail apps and many other apps zoom with these keys. Some apps use them for something else; Word, for example, does not zoom. |
 | **Displays** | **Next display** or **Previous display** starts point scanning on another display. On the mouse panel, the Monitor keys under Speed and more move the pointer instead. |
 | **Scanning** | **Open Switchify** to show the Switchify PC window, then pause, reverse direction, change the scan speed and line speed, and switch between line-only and grid-then-line point scanning. Home stays open; the next point scan uses the method you chose. |

@@ -1370,9 +1370,29 @@ fn volume_up_and_down_keep_stepping_until_a_switch_stops_them_but_mute_does_not(
     assert_eq!(choose_in(&mut s, 0, 0), down);
     s.technique.execution_succeeded();
     assert!(s.technique.mouse_repeating());
+    assert_eq!(repeating_tiles(&s), ["Quieter\nRepeating"]);
     s.tick(250, false);
     s.tick(250, false);
     assert_eq!(s.take_selection(), down);
+    s.technique.execution_succeeded();
+    assert!(s.technique.stop_mouse_repeat());
+    assert!(repeating_tiles(&s).is_empty());
+    assert_eq!(s.technique.menu.custom_id.as_deref(), Some("sound"));
+
+    // Mute acts once.
+    assert_eq!(
+        choose_in(&mut s, 0, 1),
+        Some(Request::Command {
+            command: Command::Mute,
+            point: (0, 0),
+        })
+    );
+    s.technique.execution_succeeded();
+    assert!(!s.technique.mouse_repeating());
+    for _ in 0..4 {
+        s.tick(250, false);
+        assert_eq!(s.take_selection(), None);
+    }
 }
 
 #[test]

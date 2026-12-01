@@ -820,6 +820,14 @@ mod tests {
         assert!(keeps(Request::Press(
             crate::key_press::KeyPress::parse(&["Tab"]).unwrap()
         )));
+        // Volume steps keep them too; other commands still hide them.
+        let command = |command| Request::Command {
+            command,
+            point: (0, 0),
+        };
+        assert!(keeps(command(crate::scan_menu::Command::VolumeUp)));
+        assert!(keeps(command(crate::scan_menu::Command::VolumeDown)));
+        assert!(!keeps(command(crate::scan_menu::Command::Mute)));
         assert!(keeps(Request::Setting(
             crate::scan_menu::Setting::KeyboardLayout(
                 crate::point_scan::KeyboardLayout::CommonLetters,
