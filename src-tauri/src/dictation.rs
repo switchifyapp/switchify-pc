@@ -78,8 +78,9 @@ impl Entry {
     pub fn is_paste(&self) -> bool {
         self.key.as_deref() == Some("V") && self.modifiers == Some(COMMAND)
     }
-    /// Emoji & Symbols, Control+Command+Space, which AppKit puts right after
-    /// Start Dictation.
+    /// Emoji & Symbols, which AppKit puts right after Start Dictation, when
+    /// it shows Control+Command+Space. Where it shows Globe+E instead, which
+    /// Accessibility can't tell apart, only the title words find the item.
     fn is_emoji(&self) -> bool {
         self.key.as_deref() == Some(" ") && self.modifiers == Some(CONTROL_COMMAND)
     }
@@ -301,13 +302,16 @@ mod platform {
             return Ok(result);
         }
         // An app may add the item only when its Edit menu opens: open it and
-        // look again. Close it unless the item was pressed, which closes it,
-        // even when opening reported an error: the menu may have opened late.
-        let opened = press(&edit, "AXPress");
-        let result = match opened {
-            Ok(()) => items(&edit).map(|now| choose(&now)),
-            Err(error) => Ok(Some(Err(error))),
-        };
+        // look again. Pressing a menu bar item often answers only once the
+        // menu closes, so a timeout here still looks: the menu may be open.
+        // Close it unless the item was pressed, which closes it.
+        let open = CFString::new("AXPress");
+        let opened =
+            unsafe { AXUIElementPerformAction(edit.as_CFTypeRef(), open.as_concrete_TypeRef()) };
+        if opened == API_DISABLED {
+            return Err(Stop(opened));
+        }
+        let result = items(&edit).map(|now| choose(&now));
         let pressed = matches!(result, Ok(Some(Ok(()))));
         if !pressed {
             close(&edit);
