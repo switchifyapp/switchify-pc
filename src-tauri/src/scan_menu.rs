@@ -542,6 +542,11 @@ impl Command {
     pub fn stays_open(self) -> bool {
         self.spec().stays_open
     }
+    /// Keeps acting until a switch stops it, like a repeating key: the
+    /// volume steps up or down for as long as it runs.
+    pub fn repeats(self) -> bool {
+        matches!(self, Self::VolumeUp | Self::VolumeDown)
+    }
 }
 
 /// Stands for Command on macOS and Ctrl elsewhere in a shortcut.

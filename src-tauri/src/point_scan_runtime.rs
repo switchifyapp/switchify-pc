@@ -144,6 +144,9 @@ pub fn interrupt(app: &AppHandle) {
 fn keeps_visuals(request: &Request, over_menu_bar: bool) -> bool {
     match request {
         Request::MouseClick { .. } | Request::PointerClick => !over_menu_bar,
+        // Volume steps again and again while it repeats; nothing needs the
+        // panels out of the way for it.
+        Request::Command { command, .. } if command.repeats() => true,
         request => matches!(
             request,
             Request::Keyboard(_)
@@ -817,6 +820,14 @@ mod tests {
         assert!(keeps(Request::Press(
             crate::key_press::KeyPress::parse(&["Tab"]).unwrap()
         )));
+        // Volume steps keep them too; other commands still hide them.
+        let command = |command| Request::Command {
+            command,
+            point: (0, 0),
+        };
+        assert!(keeps(command(crate::scan_menu::Command::VolumeUp)));
+        assert!(keeps(command(crate::scan_menu::Command::VolumeDown)));
+        assert!(!keeps(command(crate::scan_menu::Command::Mute)));
         assert!(keeps(Request::Setting(
             crate::scan_menu::Setting::KeyboardLayout(
                 crate::point_scan::KeyboardLayout::CommonLetters,
