@@ -1,4 +1,4 @@
-import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell } from "../types";
+import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelChoice } from "../types";
 
 export const maxLabelChars = 40;
 export const maxTextChars = 200;
@@ -77,18 +77,33 @@ export function actionProblem(action: PanelAction, panels: CustomPanel[], self: 
   }
 }
 
+/** The built-in panels and menus a tile can open, as the backend lists them. */
+export function panelChoices(catalogue: PanelActionEntry[]): PanelChoice[] {
+  for (const entry of catalogue) if (entry.parameter?.kind === "panel") return entry.parameter.choices;
+  return [];
+}
+
+/** Whether the action opens a panel: a built-in one or one of the user's. */
+export function opensPanel(action: PanelAction): action is Extract<PanelAction, { type: "openPanel" | "openCustomPanel" }> {
+  return action.type === "openPanel" || action.type === "openCustomPanel";
+}
+
+/** The name of the panel an action opens, or null when it opens none or one
+ *  that no longer exists. */
+export function openedPanelName(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string | null {
+  if (action.type === "openCustomPanel") return panels.find((panel) => panel.id === action.id)?.name ?? null;
+  if (action.type === "openPanel") return panelChoices(catalogue).find((choice) => sameAction(choice.action, action))?.name ?? null;
+  return null;
+}
+
 /** The default tile label for an action, as the backend names it: short,
  *  since the library's names say more than fits on a tile. */
 export function defaultLabel(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string {
   switch (action.type) {
     case "key": return action.keys.join("+");
     case "text": return action.text.replace(/\s/g, " ").slice(0, 12);
-    case "openCustomPanel": return panels.find((panel) => panel.id === action.id)?.name ?? "Panel";
-    case "openPanel": {
-      if (typeof action.panel === "string") return { keyboard: "Keyboard", mouse: "Mouse", point: "Point", switchify: "Switchify" }[action.panel];
-      const entry = catalogue.find((candidate) => sameAction(candidate.action, action));
-      return entry ? entry.name.replace(/^Open /, "").replace(/ menu$/, "") : "Menu";
-    }
+    case "openCustomPanel":
+    case "openPanel": return openedPanelName(action, catalogue, panels) ?? "Panel";
     case "close": return "Close";
     case "myPanels": return "My panels";
     case "setting": {
@@ -108,9 +123,10 @@ export function describeAction(action: PanelAction, catalogue: PanelActionEntry[
   switch (action.type) {
     case "key": return action.keys.length ? `Press ${action.keys.map(friendlyKey).join(" + ")}` : "Press keys (none chosen yet)";
     case "text": return action.text ? `Type "${action.text}"` : "Type text (none yet)";
-    case "openCustomPanel": {
-      const panel = panels.find((candidate) => candidate.id === action.id);
-      return panel ? `Open ${panel.name}` : "Open one of my panels (none chosen yet)";
+    case "openCustomPanel":
+    case "openPanel": {
+      const name = openedPanelName(action, catalogue, panels);
+      return name ? `Open ${name}` : "Open a panel (none chosen yet)";
     }
     default: return defaultLabel(action, catalogue, panels);
   }

@@ -9,7 +9,7 @@ const catalogue: PanelActionEntry[] = [
   { id: "text", name: "Type text", category: "typing", categoryLabel: "Typing", keywords: ["phrase"], action: { type: "text", text: "" }, parameter: { kind: "text", maxChars: 200 }, needsPoint: false },
   { id: "command.copy", name: "Copy", category: "editing", categoryLabel: "Editing", keywords: ["clipboard"], action: { type: "command", command: "copy" }, needsPoint: false },
   { id: "click.left", name: "Left click", category: "mouse", categoryLabel: "Mouse", keywords: ["tap"], action: { type: "click", button: "left", count: 1 }, needsPoint: true },
-  { id: "panel.custom", name: "Open one of my panels", category: "panels", categoryLabel: "Panels and menus", keywords: ["link"], action: { type: "openCustomPanel", id: "" }, parameter: { kind: "panelId" }, needsPoint: false },
+  { id: "panel.open", name: "Open a panel", category: "panels", categoryLabel: "Panels and menus", keywords: ["link", "Keyboard", "Editing"], action: { type: "openCustomPanel", id: "" }, parameter: { kind: "panel", choices: [{ id: "panel.keyboard", name: "Keyboard", action: { type: "openPanel", panel: "keyboard" } }, { id: "panel.mouse", name: "Mouse", action: { type: "openPanel", panel: "mouse" } }, { id: "menu.editing", name: "Editing", action: { type: "openPanel", panel: { menu: "editing" } } }] }, needsPoint: false },
   { id: "back", name: "Back", category: "panels", categoryLabel: "Panels and menus", keywords: [], action: { type: "back" }, needsPoint: false },
 ];
 
@@ -85,11 +85,26 @@ describe("PanelEditor", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Text to type" }), { target: { value: "Good morning everyone" } });
     expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Good morning");
 
-    fireEvent.click(screen.getByRole("button", { name: "Open one of my panels" }));
-    expect(screen.getByText("Choose the panel this tile opens.")).toBeInTheDocument();
-    const target = screen.getByRole("combobox", { name: "Panel to open" });
-    expect(within(target).queryByRole("option", { name: "Greetings" })).not.toBeInTheDocument();
-    fireEvent.change(target, { target: { value: "board" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open a panel" }));
+    let chooser = screen.getByRole("dialog", { name: "Open a panel" });
+    // Built-in panels come from the catalogue; the user's own panels, except this one, follow.
+    expect(within(within(chooser).getByRole("group", { name: "Built in" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Keyboard", "Mouse", "Editing"]);
+    expect(within(within(chooser).getByRole("group", { name: "My panels" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Board"]);
+    // Cancel leaves the tile as it was.
+    fireEvent.click(within(chooser).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Good morning");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open a panel" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Open a panel" })).getByRole("button", { name: "Editing" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Editing");
+    expect(screen.getByText("Open Editing", { selector: ".tile-action-current" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Panel to open: Editing. Change" }));
+    chooser = screen.getByRole("dialog", { name: "Open a panel" });
+    expect(within(chooser).getByRole("button", { name: "Editing" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(chooser).getByRole("button", { name: "Board" }));
     expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Board");
     fireEvent.click(screen.getByRole("button", { name: "Save panel" }));
     await waitFor(() => expect(onSave).toHaveBeenCalled());

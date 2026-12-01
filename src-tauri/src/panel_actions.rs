@@ -340,8 +340,52 @@ pub enum Parameter {
     Keys { min: usize, max: usize },
     /// Free text up to `max_chars`.
     Text { max_chars: usize },
-    /// The id of another custom panel.
-    PanelId,
+    /// A panel to open: one of `choices`, which are the built-in panels and
+    /// menus, or one of the user's own panels.
+    Panel { choices: Vec<PanelChoice> },
+}
+
+/// A built-in panel or menu a tile can open. `name` is also the tile's
+/// default label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelChoice {
+    pub id: String,
+    pub name: String,
+    pub action: PanelAction,
+}
+
+/// Every built-in panel and menu a tile can open, in the order the editor
+/// lists them. The editor reads them from here and nowhere else.
+pub fn openable_panels() -> Vec<PanelChoice> {
+    let mut choices: Vec<PanelChoice> = [
+        ("panel.keyboard", BuiltInPanel::Keyboard),
+        ("panel.mouse", BuiltInPanel::Mouse),
+        ("panel.point", BuiltInPanel::Point),
+        ("panel.switchify", BuiltInPanel::Switchify),
+    ]
+    .into_iter()
+    .map(|(id, panel)| {
+        let action = PanelAction::OpenPanel { panel };
+        PanelChoice {
+            id: id.into(),
+            name: action.label(),
+            action,
+        }
+    })
+    .collect();
+    for kind in openable_menus() {
+        let json = serde_json::to_value(kind).expect("kinds serialise");
+        let action = PanelAction::OpenPanel {
+            panel: BuiltInPanel::Menu(*kind),
+        };
+        choices.push(PanelChoice {
+            id: format!("menu.{}", json.as_str().expect("kind is a string")),
+            name: action.label(),
+            action,
+        });
+    }
+    choices
 }
 
 /// One row of the picker: a ready-made action, or a template that needs a
@@ -530,59 +574,29 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
         row.needs_point = true;
         entries.push(row);
     }
-    for (id, name, panel, keywords) in [
-        (
-            "panel.keyboard",
-            "Open keyboard",
-            BuiltInPanel::Keyboard,
-            &["type", "letters"][..],
-        ),
-        (
-            "panel.mouse",
-            "Open mouse panel",
-            BuiltInPanel::Mouse,
-            &["pointer", "move"],
-        ),
-        (
-            "panel.point",
-            "Open point scanning",
-            BuiltInPanel::Point,
-            &["crosshair", "click anywhere"],
-        ),
-        (
-            "panel.switchify",
-            "Show Switchify window",
-            BuiltInPanel::Switchify,
-            &["settings", "app"],
-        ),
-    ] {
-        entries.push(entry(
-            id,
-            name,
-            Category::Panels,
-            keywords,
-            PanelAction::OpenPanel { panel },
-        ));
-    }
-    for kind in openable_menus() {
-        let json = serde_json::to_value(kind).expect("kinds serialise");
-        entries.push(entry(
-            &format!("menu.{}", json.as_str().expect("kind is a string")),
-            format!("Open {} menu", kind.label()),
-            Category::Panels,
-            &["menu", "built in"],
-            PanelAction::OpenPanel {
-                panel: BuiltInPanel::Menu(*kind),
-            },
-        ));
-    }
+    // One entry opens any panel: the editor asks which, from these choices
+    // and the user's own panels. Searching for a panel's name finds it.
+    let mut keywords = vec![
+        "menu",
+        "built in",
+        "link",
+        "go to",
+        "jump",
+        "my panels",
+        "settings",
+        "app",
+    ];
+    keywords.extend(["Keyboard", "Mouse", "Point", "Switchify"]);
+    keywords.extend(openable_menus().iter().map(|kind| kind.label()));
     entries.push(CatalogueEntry {
-        parameter: Some(Parameter::PanelId),
+        parameter: Some(Parameter::Panel {
+            choices: openable_panels(),
+        }),
         ..entry(
-            "panel.custom",
-            "Open one of my panels",
+            "panel.open",
+            "Open a panel",
             Category::Panels,
-            &["link", "go to", "jump"],
+            &keywords,
             PanelAction::OpenCustomPanel { id: String::new() },
         )
     });
@@ -759,8 +773,22 @@ mod tests {
                 "{setting:?} missing"
             );
         }
+        let open = entries
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.action,
+                    PanelAction::OpenPanel { .. } | PanelAction::OpenCustomPanel { .. }
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(open.len(), 1, "one entry opens every panel");
+        let Some(Parameter::Panel { choices }) = &open[0].parameter else {
+            panic!("Open a panel asks which panel");
+        };
+        assert_eq!(choices, &openable_panels());
         for kind in openable_menus() {
-            assert!(entries.iter().any(|entry| entry.action
+            assert!(choices.iter().any(|choice| choice.action
                 == PanelAction::OpenPanel {
                     panel: BuiltInPanel::Menu(*kind)
                 }));
@@ -866,9 +894,25 @@ mod tests {
         assert!(ids("CLIPBOARD").contains(&"command.copy".to_string()));
         assert!(ids("alt tab").contains(&"command.switchNext".to_string()));
         assert!(ids("media").contains(&"command.mute".to_string()));
-        assert!(ids("menu editing").contains(&"menu.editing".to_string()));
+        assert!(ids("editing").contains(&"panel.open".to_string()));
+        assert!(ids("keyboard").contains(&"panel.open".to_string()));
         assert_eq!(ids("zzzz-nothing"), Vec::<String>::new());
         assert_eq!(search("").len(), catalogue().len());
+    }
+
+    #[test]
+    fn every_panel_choice_is_valid_unique_and_named_by_its_label() {
+        let choices = openable_panels();
+        let ids: HashSet<_> = choices.iter().map(|choice| choice.id.as_str()).collect();
+        assert_eq!(ids.len(), choices.len(), "choice ids clash");
+        for choice in &choices {
+            assert_eq!(choice.action.validate(), Ok(()), "{} is invalid", choice.id);
+            assert_eq!(choice.name, choice.action.label());
+        }
+        assert_eq!(
+            serde_json::to_value(&choices[0]).unwrap(),
+            serde_json::json!({"id": "panel.keyboard", "name": "Keyboard", "action": {"type": "openPanel", "panel": "keyboard"}})
+        );
     }
 
     #[test]
