@@ -238,7 +238,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
     />}
     {area === 'shared' && <div className="scanner-preference" data-setting="scan-sound">
       <Toggle label="Sound while scanning" checked={resolved.scanSound} disabled={disabled} onChange={scanSound => update('scanPreferences', { ...settings, scanSound })}
-        note="Plays a short tick each time the highlight moves to another item, row, group or grid block, whether it moves by itself or when you press Next or Previous. Point scanning's sweeping lines and the radar make no sound. The tick plays at your computer's volume." />
+        note="Plays a short tick each time the highlight moves to another item, row, group or grid block, whether it moves by itself or when you press Next or Previous. The radar ticks as it chooses an area. Point scanning's sweeping lines and the radar's turning beam make no sound. The tick plays at your computer's volume." />
     </div>}
     </SettingGroup>
     <MoreOptions>

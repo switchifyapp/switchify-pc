@@ -2,14 +2,16 @@
 //! turned on Sound while scanning.
 use crate::scanning::{Frame, Rect};
 
-/// Where the highlight is: point scanning's grid block, and which panel or
-/// keyboard keys are highlighted. Smoothly moving lines are left out, so they
-/// never tick. Keys are counted by position rather than by place on screen,
-/// so a panel that moves aside without the highlight moving stays quiet.
+/// Where the highlight is: point scanning's grid block or the radar's area,
+/// and which panel or keyboard keys are highlighted. Smoothly moving lines
+/// are left out, so they never tick. Keys are told apart by their position
+/// and what they show rather than by place on screen, so a panel that moves
+/// aside without the highlight moving stays quiet, while another panel
+/// opening on its first key ticks.
 #[derive(Debug, Default, Clone, PartialEq)]
 struct Highlight {
     fills: Vec<Rect>,
-    keys: Vec<usize>,
+    keys: Vec<(usize, String)>,
 }
 impl Highlight {
     fn of(frame: &Frame) -> Self {
@@ -20,7 +22,7 @@ impl Highlight {
                 .iter()
                 .enumerate()
                 .filter(|(_, tile)| tile.selected)
-                .map(|(index, _)| index)
+                .map(|(index, tile)| (index, tile.text.clone()))
                 .collect(),
         }
     }
@@ -36,12 +38,16 @@ pub struct Follower {
 }
 impl Follower {
     /// Takes the frame about to be drawn and says whether to tick: only when
-    /// a highlight is shown somewhere it was not on the last frame.
+    /// a highlight is shown somewhere other than where it was last shown. A
+    /// highlight hidden for a moment, as while paused or repeating a key,
+    /// returns to the same place without a tick.
     pub fn moved(&mut self, frame: &Frame) -> bool {
         let next = Highlight::of(frame);
-        let moved = next.shown() && next != self.last;
+        if !next.shown() || next == self.last {
+            return false;
+        }
         self.last = next;
-        moved
+        true
     }
     /// Forgets the highlight, as when scanning stops, so the next one ticks.
     pub fn clear(&mut self) {
@@ -135,9 +141,15 @@ mod tests {
         }
     }
     fn panel(selected: &[usize], x: f64) -> Frame {
+        named_panel("abcd", selected, x)
+    }
+    fn named_panel(keys: &str, selected: &[usize], x: f64) -> Frame {
         Frame {
-            tiles: (0..4)
-                .map(|index| FrameTile {
+            tiles: keys
+                .chars()
+                .enumerate()
+                .map(|(index, key)| FrameTile {
+                    text: key.to_string(),
                     rect: rect(x + index as f64 * 20.0),
                     selected: selected.contains(&index),
                     ..FrameTile::panel_background(
@@ -162,9 +174,19 @@ mod tests {
         // The panel moving aside is not the highlight moving.
         assert!(!follower.moved(&panel(&[0, 1, 2, 3], 300.0)));
         assert!(!follower.moved(&panel(&[], 300.0)), "nothing highlighted");
-        assert!(follower.moved(&panel(&[2], 300.0)));
+        // Back where it was, as after a pause or a repeat.
+        assert!(!follower.moved(&panel(&[0, 1, 2, 3], 300.0)));
+        assert!(!follower.moved(&panel(&[], 300.0)));
+        assert!(follower.moved(&panel(&[2], 300.0)), "somewhere new");
         follower.clear();
         assert!(follower.moved(&panel(&[2], 300.0)), "after scanning stops");
+    }
+
+    #[test]
+    fn another_panel_opening_on_the_same_key_position_ticks() {
+        let mut follower = Follower::default();
+        assert!(follower.moved(&named_panel("abcd", &[1], 0.0)));
+        assert!(follower.moved(&named_panel("wxyz", &[1], 0.0)));
     }
 
     #[test]
