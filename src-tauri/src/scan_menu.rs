@@ -1014,6 +1014,23 @@ mod tests {
     use super::*;
     use crate::scanning::FrameTile;
 
+    #[test]
+    fn every_built_in_key_item_is_a_key_press() {
+        let mut found = 0;
+        for kind in ALL_MENU_KINDS {
+            for item in kind.rows().into_iter().flatten() {
+                if let Item::Key { label, keys } = item {
+                    found += 1;
+                    assert!(
+                        crate::key_press::KeyPress::parse(keys).is_ok(),
+                        "{label} in {kind:?}"
+                    );
+                }
+            }
+        }
+        assert!(found > 0);
+    }
+
     /// Fails to compile when a `Command` is added, as a reminder to give it a
     /// row in `COMMANDS`.
     fn command_count() -> usize {

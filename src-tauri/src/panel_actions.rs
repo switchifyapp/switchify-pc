@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// Longest text a single tile may type.
 pub const MAX_TEXT_CHARS: usize = 200;
 /// Most keys in one chord, matching switch shortcut bindings.
-pub const MAX_CHORD_KEYS: usize = 4;
+pub const MAX_CHORD_KEYS: usize = crate::key_press::MAX_KEYS;
 /// Longest id of a custom panel a tile may link to.
 pub const MAX_PANEL_ID_LEN: usize = 64;
 
@@ -149,7 +149,7 @@ impl PanelAction {
     /// in the error.
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Key { keys } => validate_chord(keys),
+            Self::Key { keys } => crate::key_press::KeyPress::parse(keys).map(|_| ()),
             Self::Text { text } => {
                 if text.is_empty() {
                     return Err("Type some text for the tile to type.".into());
@@ -186,65 +186,6 @@ impl PanelAction {
             _ => Ok(()),
         }
     }
-}
-
-/// Keys a chord or switch binding may name: the named keys the injector
-/// knows plus any single ASCII letter or digit.
-pub fn valid_key(key: &str) -> bool {
-    matches!(
-        key,
-        "Space"
-            | "Enter"
-            | "Escape"
-            | "Tab"
-            | "Backspace"
-            | "Delete"
-            | "ArrowUp"
-            | "ArrowDown"
-            | "ArrowLeft"
-            | "ArrowRight"
-            | "Home"
-            | "End"
-            | "PageUp"
-            | "PageDown"
-            | "Ctrl"
-            | "Alt"
-            | "Shift"
-            | "Meta"
-            | "F1"
-            | "F2"
-            | "F3"
-            | "F4"
-            | "F5"
-            | "F6"
-            | "F7"
-            | "F8"
-            | "F9"
-            | "F10"
-            | "F11"
-            | "F12"
-    ) || (key.len() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric()))
-}
-
-pub fn is_modifier(key: &str) -> bool {
-    matches!(key, "Ctrl" | "Alt" | "Shift" | "Meta")
-}
-
-/// One to four distinct known keys, at least one of which is not a modifier.
-pub fn validate_chord(keys: &[String]) -> Result<(), String> {
-    if keys.is_empty() || keys.len() > MAX_CHORD_KEYS {
-        return Err(format!("A key press uses 1 to {MAX_CHORD_KEYS} keys."));
-    }
-    if keys.iter().any(|key| !valid_key(key)) {
-        return Err("One of the keys is not a key the app can press.".into());
-    }
-    if keys.iter().all(|key| is_modifier(key)) {
-        return Err("Add a key to press with the modifiers.".into());
-    }
-    if keys.iter().collect::<std::collections::HashSet<_>>().len() != keys.len() {
-        return Err("Each key may appear once in a key press.".into());
-    }
-    Ok(())
 }
 
 /// Custom panel ids are lower-case slugs or UUIDs: safe in file names and sync.

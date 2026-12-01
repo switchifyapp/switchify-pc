@@ -62,27 +62,10 @@ pub fn execute<I: InputInjector>(
             if let Some(character) = stroke.character().filter(|_| !stroke.shortcut()) {
                 return input.type_text(&character.to_string());
             }
-            let mut modifiers = stroke.modifiers;
-            let name = match stroke.key {
-                crate::scan_keyboard::Key::Character(symbol, _)
-                    if shifted_symbol_key(symbol).is_some() =>
-                {
-                    modifiers[0] = true;
-                    shifted_symbol_key(symbol).unwrap().to_string()
-                }
-                crate::scan_keyboard::Key::Character(base, _) => {
-                    base.to_ascii_uppercase().to_string()
-                }
-                crate::scan_keyboard::Key::Named(name) => name.into(),
-                _ => return Err("Invalid keyboard action.".into()),
-            };
-            let mut keys: Vec<&str> = ["Shift", "Ctrl", "Alt", "Meta"]
-                .into_iter()
-                .zip(modifiers)
-                .filter_map(|(key, on)| on.then_some(key))
-                .collect();
-            keys.push(&name);
-            input.scan_chord(&keys, None)
+            let press = stroke
+                .key_press()
+                .ok_or_else(|| "Invalid keyboard action.".to_string())?;
+            press_keys(input, &press)
         }
         Request::KeyboardPunctuation(punctuation) => {
             if input.has_active_drag() {
@@ -94,13 +77,12 @@ pub fn execute<I: InputInjector>(
             }
             input.type_text(&format!("{} ", punctuation.mark))
         }
-        Request::Chord(keys) => {
+        Request::Press(press) => {
             if input.has_active_drag() {
                 return Err("End the active drag before pressing keys.".into());
             }
             input.release_all()?;
-            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-            input.scan_chord(&keys, None)
+            press_keys(input, &press)
         }
         Request::Text(text) => {
             if input.has_active_drag() {
@@ -145,12 +127,21 @@ pub fn execute<I: InputInjector>(
         }
     }
 }
+/// Presses a chord's keys in order and releases them in reverse.
+fn press_keys<I: InputInjector>(
+    input: &mut DesktopInput<I>,
+    press: &crate::key_press::KeyPress,
+) -> Result<(), String> {
+    let names = press.names();
+    let keys: Vec<&str> = names.iter().map(String::as_str).collect();
+    input.scan_chord(&keys, None)
+}
 thread_local! { static INPUT:std::cell::RefCell<Option<DesktopInput<enigo::Enigo>>>=const{std::cell::RefCell::new(None)}; }
 /// The key a symbol shares with Shift on both UK and US keyboards. A
 /// shortcut presses Shift and this key, since the symbol is not a key of its
 /// own. Symbols whose key differs between the two layouts are sent as they are.
 /// Windows finds the key on the user's own layout when it presses the symbol.
-fn shifted_symbol_key(symbol: char) -> Option<char> {
+pub(crate) fn shifted_symbol_key(symbol: char) -> Option<char> {
     if cfg!(target_os = "windows") {
         return None;
     }
@@ -1031,7 +1022,7 @@ mod tests {
         let mut input = DesktopInput::new(Fake::default());
         execute(
             &mut input,
-            Request::Chord(vec!["Ctrl".into(), "S".into()]),
+            Request::Press(crate::key_press::KeyPress::parse(&["Ctrl", "S"]).unwrap()),
             true,
         )
         .unwrap();
@@ -1050,7 +1041,12 @@ mod tests {
         input.injector.events.clear();
         execute(&mut input, Request::DragStart((10, 20)), true).unwrap();
         assert!(execute(&mut input, Request::Text("x".into()), true).is_err());
-        assert!(execute(&mut input, Request::Chord(vec!["A".into()]), true).is_err());
+        assert!(execute(
+            &mut input,
+            Request::Press(crate::key_press::KeyPress::parse(&["A"]).unwrap()),
+            true
+        )
+        .is_err());
         assert!(!input
             .injector
             .events
