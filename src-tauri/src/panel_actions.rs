@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TEXT_CHARS: usize = 200;
 /// Most keys in one chord, matching switch shortcut bindings.
 pub const MAX_CHORD_KEYS: usize = crate::key_press::MAX_KEYS;
+/// Why a key tile cannot repeat. The editor offers repeating only for these.
+pub const REPEAT_PROBLEM: &str = "Only an arrow, Tab, Backspace, Delete, Page Up or Page Down can repeat, and not with Alt or the Windows or Command key.";
 /// Longest id of a custom panel a tile may link to.
 pub const MAX_PANEL_ID_LEN: usize = 64;
 
@@ -62,8 +64,14 @@ impl ScrollDirection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PanelAction {
-    /// Press a key chord such as Ctrl and S.
-    Key { keys: Vec<String> },
+    /// Press a key chord such as Ctrl and S. With `repeat`, a key that can
+    /// repeat keeps being pressed until a switch stops it. It is left out of
+    /// the saved tile when off, so tiles that do not repeat save as before.
+    Key {
+        keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        repeat: bool,
+    },
     /// Type text. Never logged.
     Text { text: String },
     /// A command from the built-in menus (editing, windows, browser, media, power).
@@ -96,7 +104,7 @@ impl PanelAction {
     /// Short default label for a tile, which the editor lets people change.
     pub fn label(&self) -> String {
         match self {
-            Self::Key { keys } => keys.join("+"),
+            Self::Key { keys, .. } => keys.join("+"),
             Self::Text { text } => text
                 .chars()
                 .map(|c| if c.is_whitespace() { ' ' } else { c })
@@ -149,7 +157,13 @@ impl PanelAction {
     /// in the error.
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Key { keys } => crate::key_press::KeyPress::parse(keys).map(|_| ()),
+            Self::Key { keys, repeat } => {
+                let press = crate::key_press::KeyPress::parse(keys)?;
+                if *repeat && press.repeat_key().is_none() {
+                    return Err(REPEAT_PROBLEM.into());
+                }
+                Ok(())
+            }
             Self::Text { text } => {
                 if text.is_empty() {
                     return Err("Type some text for the tile to type.".into());
@@ -427,7 +441,10 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
                 "Press keys",
                 Category::Typing,
                 &["shortcut", "chord", "keyboard", "hotkey"],
-                PanelAction::Key { keys: vec![] },
+                PanelAction::Key {
+                    keys: vec![],
+                    repeat: false,
+                },
             )
         },
         CatalogueEntry {
@@ -468,6 +485,7 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
             keywords,
             PanelAction::Key {
                 keys: vec![keys.into()],
+                repeat: false,
             },
         ));
     }
@@ -769,6 +787,7 @@ mod tests {
     fn actions_round_trip_through_json_with_stable_tags() {
         let action = PanelAction::Key {
             keys: vec!["Ctrl".into(), "S".into()],
+            repeat: false,
         };
         let json = serde_json::to_string(&action).unwrap();
         assert_eq!(json, r#"{"type":"key","keys":["Ctrl","S"]}"#);
@@ -806,6 +825,7 @@ mod tests {
     fn validation_rejects_bad_chords_text_slots_and_ids() {
         let key = |keys: &[&str]| PanelAction::Key {
             keys: keys.iter().map(|k| k.to_string()).collect(),
+            repeat: false,
         };
         assert!(key(&[]).validate().is_err());
         assert!(key(&["Ctrl", "Shift"]).validate().is_err());
@@ -894,10 +914,48 @@ mod tests {
     }
 
     #[test]
+    fn a_key_tile_saves_repeat_only_when_it_is_on_and_only_for_keys_that_repeat() {
+        let tile = |keys: &[&str], repeat| PanelAction::Key {
+            keys: keys.iter().map(|key| (*key).into()).collect(),
+            repeat,
+        };
+        // A tile that does not repeat saves exactly as before.
+        let once = serde_json::json!({ "type": "key", "keys": ["Ctrl", "S"] });
+        assert_eq!(
+            serde_json::to_value(tile(&["Ctrl", "S"], false)).unwrap(),
+            once
+        );
+        assert_eq!(
+            serde_json::from_value::<PanelAction>(once).unwrap(),
+            tile(&["Ctrl", "S"], false)
+        );
+        let repeating =
+            serde_json::json!({ "type": "key", "keys": ["Shift", "Tab"], "repeat": true });
+        assert_eq!(
+            serde_json::to_value(tile(&["Shift", "Tab"], true)).unwrap(),
+            repeating
+        );
+        assert_eq!(
+            serde_json::from_value::<PanelAction>(repeating).unwrap(),
+            tile(&["Shift", "Tab"], true)
+        );
+        assert_eq!(tile(&["ArrowDown"], true).validate(), Ok(()));
+        for keys in [&["Enter"][..], &["Ctrl", "S"], &["Alt", "Tab"]] {
+            assert_eq!(
+                tile(keys, true).validate(),
+                Err(REPEAT_PROBLEM.into()),
+                "{keys:?}"
+            );
+            assert_eq!(tile(keys, false).validate(), Ok(()));
+        }
+    }
+
+    #[test]
     fn default_labels_fit_a_tile() {
         assert_eq!(
             PanelAction::Key {
-                keys: vec!["Ctrl".into(), "S".into()]
+                keys: vec!["Ctrl".into(), "S".into()],
+                repeat: false,
             }
             .label(),
             "Ctrl+S"

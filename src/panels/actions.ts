@@ -29,6 +29,23 @@ export const maxTilesPerRow = 8;
 export const maxSpan = 4;
 
 const modifierKeys = ["Ctrl", "Alt", "Shift", "Meta"];
+const repeatingKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Backspace", "Delete", "PageUp", "PageDown"];
+export const repeatProblem = "Only an arrow, Tab, Backspace, Delete, Page Up or Page Down can repeat, and not with Alt or the Windows or Command key.";
+
+/** Whether a key tile with these keys can repeat: one arrow, Tab, Backspace,
+ *  Delete, Page Up or Page Down, with Shift or Ctrl at most. Mirrors
+ *  `KeyPress::repeat_key`. */
+export function keysRepeat(keys: string[]) {
+  if (keys.includes("Alt") || keys.includes("Meta")) return false;
+  const pressed = keys.filter((key) => !modifierKeys.includes(key));
+  return pressed.length === 1 && repeatingKeys.includes(pressed[0]);
+}
+
+/** A key action for `keys`, keeping `repeat` only while the keys can repeat.
+ *  A tile that does not repeat leaves the field out, as the backend saves it. */
+export function keyAction(keys: string[], repeat: boolean): PanelAction {
+  return repeat && keysRepeat(keys) ? { type: "key", keys, repeat: true } : { type: "key", keys };
+}
 const namedKeys = new Set(["Space", "Enter", "Escape", "Tab", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", ...modifierKeys, ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)]);
 const friendlyKeys: Record<string, string> = { ArrowUp: "Up Arrow", ArrowDown: "Down Arrow", ArrowLeft: "Left Arrow", ArrowRight: "Right Arrow", Meta: "Command / Windows" };
 
@@ -62,6 +79,7 @@ export function actionProblem(action: PanelAction, panels: CustomPanel[], self: 
     case "key":
       if (action.keys.length === 0) return "Press the keys this tile should press.";
       if (action.keys.every((key) => modifierKeys.includes(key))) return "Add a key to press with the modifiers.";
+      if (action.repeat && !keysRepeat(action.keys)) return repeatProblem;
       return null;
     case "text":
       if (action.text.trim() === "") return "Type the text this tile should type.";
@@ -126,7 +144,7 @@ export function defaultLabel(action: PanelAction, catalogue: PanelActionEntry[],
 /** What a tile does, in words, for the inspector and screen readers. */
 export function describeAction(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string {
   switch (action.type) {
-    case "key": return action.keys.length ? `Press ${action.keys.map(friendlyKey).join(" + ")}` : "Press keys (none chosen yet)";
+    case "key": return action.keys.length ? `Press ${action.keys.map(friendlyKey).join(" + ")}${action.repeat ? ", repeating until a switch is pressed" : ""}` : "Press keys (none chosen yet)";
     case "text": return action.text ? `Type "${action.text}"` : "Type text (none yet)";
     case "openCustomPanel":
     case "openPanel": {

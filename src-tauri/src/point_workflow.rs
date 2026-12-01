@@ -147,7 +147,7 @@ pub enum WorkflowPhase {
     DragConfirmation,
     Executing,
 }
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Keyboard,
     KeyboardOpening,
@@ -169,12 +169,35 @@ enum Saved {
     Menus,
     Extras,
 }
-/// A navigation key chosen on the scanned keyboard. It repeats once choosing
-/// it has typed it, until a switch stops it.
+/// A key that keeps being pressed: a navigation key chosen on the scanned
+/// keyboard, or a key tile set to repeat. It repeats once the first press has
+/// succeeded, until a switch stops it, and only while what it was chosen on
+/// stays open.
 struct KeyRepeat {
-    stroke: crate::scan_keyboard::Stroke,
+    request: Request,
+    stage: Stage,
+    mark: RepeatMark,
     timer: crate::mouse_repeat::ScanKeyRepeat,
     running: bool,
+}
+/// The key drawn as repeating.
+#[derive(Clone, Copy)]
+enum RepeatMark {
+    Keyboard(crate::scan_keyboard::Key),
+    /// A menu or panel tile by its row and place in the row.
+    Menu(usize, usize),
+    None,
+}
+impl KeyRepeat {
+    fn new(request: Request, stage: Stage, mark: RepeatMark) -> Self {
+        Self {
+            request,
+            stage,
+            mark,
+            timer: crate::mouse_repeat::ScanKeyRepeat::new(),
+            running: false,
+        }
+    }
 }
 pub struct Workflow {
     keyboard: crate::scan_keyboard::Keyboard,
@@ -336,6 +359,7 @@ impl Workflow {
         match self.stage {
             Stage::Menu if saved != Saved::Extras => {
                 let (suspended, waiting) = (self.menu.suspended(), self.menu.waiting());
+                let repeating = self.key_repeating();
                 match self.menu.page_ref() {
                     PageRef::Custom(_) if saved == Saved::Menus => return,
                     PageRef::Custom(id) => {
@@ -356,6 +380,12 @@ impl Workflow {
                     }
                     PageRef::Kind(_) => return,
                 }
+                // The page was rebuilt or replaced, so the tile a key was
+                // repeating from may have moved or gone. The repeat ends.
+                self.key_repeat = None;
+                if repeating {
+                    self.pending = None;
+                }
                 if suspended {
                     self.menu.suspend();
                 }
@@ -364,10 +394,12 @@ impl Workflow {
                 }
             }
             Stage::Keyboard if saved == Saved::Extras => {
+                self.end_key_repeat();
                 let extras = self.extras_for(ExtraTarget::Keyboard);
                 self.keyboard.set_extras(extras);
             }
             Stage::Mouse if saved == Saved::Extras => {
+                self.end_key_repeat();
                 let extras = self.extras_for(ExtraTarget::Mouse);
                 self.mouse.set_extras(extras);
             }
@@ -699,11 +731,16 @@ impl Workflow {
         }
     }
     fn key_repeating(&self) -> bool {
-        self.stage == Stage::Keyboard
-            && self
-                .key_repeat
-                .as_ref()
-                .is_some_and(|repeat| repeat.running)
+        self.key_repeat
+            .as_ref()
+            .is_some_and(|repeat| repeat.running && repeat.stage == self.stage)
+    }
+    /// The key drawn as repeating, while one is.
+    fn repeat_mark(&self) -> RepeatMark {
+        match &self.key_repeat {
+            Some(repeat) if self.key_repeating() => repeat.mark,
+            _ => RepeatMark::None,
+        }
     }
     /// Ends a key repeat, returning whether one was running. Each press was
     /// released as it was typed, so nothing is left held down.
@@ -712,7 +749,11 @@ impl Workflow {
         self.key_repeat = None;
         if running {
             self.pending = None;
-            self.keyboard.repeat_stopped();
+            match self.stage {
+                Stage::Keyboard => self.keyboard.repeat_stopped(),
+                Stage::Mouse => self.mouse.repeat_stopped(),
+                _ => self.menu.continue_after_selection(),
+            }
         }
         running
     }
@@ -802,11 +843,15 @@ impl Workflow {
             .unwrap_or(screen)
     }
     fn menu_frame(&self) -> Frame {
-        self.menu.frame(
+        self.menu.frame_repeating(
             self.menu_area(),
             self.point.units_per_logical_pixel,
             self.dock,
             self.error.is_some(),
+            match self.repeat_mark() {
+                RepeatMark::Menu(row, column) => Some((row, column)),
+                _ => None,
+            },
         )
     }
     /// Why the open menu's action failed, in a prompt in the space the menu panel
@@ -1029,6 +1074,27 @@ impl Workflow {
             None => self.open(Kind::Actions),
         }
     }
+    /// Prepares `press` to repeat once it has been pressed, when it can. A
+    /// menu or panel marks the tile the scan is on, which is the one chosen.
+    fn repeat_press(&mut self, press: &crate::key_press::KeyPress) {
+        if press.repeat_key().is_none() {
+            return;
+        }
+        let mark = match self.stage {
+            Stage::Menu => self
+                .menu
+                .chosen()
+                .map_or(RepeatMark::None, |(row, column)| {
+                    RepeatMark::Menu(row, column)
+                }),
+            _ => RepeatMark::None,
+        };
+        self.key_repeat = Some(KeyRepeat::new(
+            Request::Press(press.clone()),
+            self.stage,
+            mark,
+        ));
+    }
     /// After a tile on a page of tiles acts, the page stays open and scans
     /// on as the user chose. The mouse panel and the keyboard carry on by
     /// themselves.
@@ -1064,9 +1130,12 @@ impl Workflow {
     fn panel_action(&mut self, action: PanelAction, origin: TileOrigin) -> Option<Request> {
         let builtin = origin == TileOrigin::BuiltInMenu;
         match action {
-            PanelAction::Key { keys } => {
+            PanelAction::Key { keys, repeat } => {
                 // Saved tiles were checked when they loaded.
                 let press = crate::key_press::KeyPress::parse(&keys).ok()?;
+                if repeat {
+                    self.repeat_press(&press);
+                }
                 self.tile_acted(origin);
                 Some(Request::Press(press))
             }
@@ -1476,11 +1545,11 @@ impl Workflow {
         match output {
             Some(crate::scan_keyboard::Output::Stroke(stroke)) => {
                 if self.scan_key_repeat_enabled && repeatable(stroke) {
-                    self.key_repeat = Some(KeyRepeat {
-                        stroke,
-                        timer: crate::mouse_repeat::ScanKeyRepeat::new(),
-                        running: false,
-                    });
+                    self.key_repeat = Some(KeyRepeat::new(
+                        Request::Keyboard(stroke),
+                        Stage::Keyboard,
+                        RepeatMark::Keyboard(stroke.key),
+                    ));
                 }
                 Some(Request::Keyboard(stroke))
             }
@@ -1504,6 +1573,9 @@ impl Workflow {
             Some(crate::scan_keyboard::Output::Tile(key)) => {
                 let action = self.keyboard.cell(key)?.action.clone();
                 let request = self.panel_action(action, TileOrigin::Added(ExtraTarget::Keyboard));
+                if let Some(repeat) = self.key_repeat.as_mut() {
+                    repeat.mark = RepeatMark::Keyboard(key);
+                }
                 // Nothing to wait for: the keyboard scans on.
                 if request.is_none() && self.stage == Stage::Keyboard {
                     self.keyboard.cancel_activation();
@@ -1637,12 +1709,14 @@ impl Workflow {
                 });
             }
             Item::Setting(setting) => return Some(Request::Setting(setting)),
-            Item::Key { keys, .. } => {
-                self.menu.continue_after_selection();
+            Item::Key { keys, repeat, .. } => {
                 // Every built-in key item parses; a test checks them all.
-                return crate::key_press::KeyPress::parse(keys)
-                    .ok()
-                    .map(Request::Press);
+                let press = crate::key_press::KeyPress::parse(keys).ok()?;
+                if repeat {
+                    self.repeat_press(&press);
+                }
+                self.menu.continue_after_selection();
+                return Some(Request::Press(press));
             }
             Item::Display(next) if self.mouse_actions_open => {
                 self.return_to_mouse_panel();
@@ -1741,8 +1815,8 @@ impl Technique for Workflow {
     type Selection = Request;
     type Phase = Phase;
     fn execution_failed(&mut self, message: String) {
+        self.key_repeat = None;
         if self.stage == Stage::Keyboard {
-            self.key_repeat = None;
             self.pending = None;
             if self.keyboard_layout_pending {
                 self.keyboard_layout_pending = false;
@@ -1825,6 +1899,14 @@ impl Technique for Workflow {
                     Some(repeat) if typed => repeat.running = true,
                     _ => self.key_repeat = None,
                 }
+            }
+        } else if let Some(repeat) = self.key_repeat.as_mut() {
+            // A tile's key repeats once it has been pressed, while its page
+            // is still open.
+            if repeat.stage == self.stage {
+                repeat.running = true;
+            } else {
+                self.key_repeat = None;
             }
         }
     }
@@ -2055,7 +2137,7 @@ impl Technique for Workflow {
             );
             if let Some(repeat) = self.key_repeat.as_mut() {
                 if repeat.timer.advance(ms, delay, interval) {
-                    self.pending = Some(Request::Keyboard(repeat.stroke));
+                    self.pending = Some(repeat.request.clone());
                 }
             }
             return;
@@ -2128,6 +2210,9 @@ impl Technique for Workflow {
     fn phase(&self) -> Phase {
         match self.stage {
             Stage::KeyboardOpening => Phase::Workflow(WorkflowPhase::KeyboardOpening),
+            Stage::Mouse | Stage::Menu if self.key_repeating() => {
+                Phase::Workflow(WorkflowPhase::KeyboardRepeating)
+            }
             Stage::Mouse => Phase::Workflow(if self.mouse.suspended() {
                 WorkflowPhase::MouseSuspended
             } else {
@@ -2167,15 +2252,16 @@ impl Technique for Workflow {
             Stage::Keyboard => self.keyboard.frame_repeating(
                 self.keyboard_area,
                 self.point.units_per_logical_pixel,
-                self.key_repeat
-                    .as_ref()
-                    .filter(|_| self.key_repeating())
-                    .map(|repeat| repeat.stroke.key),
+                match self.repeat_mark() {
+                    RepeatMark::Keyboard(key) => Some(key),
+                    _ => None,
+                },
             ),
             Stage::Mouse | Stage::MouseMoving | Stage::MouseScrolling => self.mouse.frame(
                 self.mouse_area,
                 self.point.units_per_logical_pixel,
-                matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling),
+                matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling)
+                    || self.key_repeating(),
             ),
             Stage::Countdown => {
                 let scale = self.point.units_per_logical_pixel;

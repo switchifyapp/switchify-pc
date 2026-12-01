@@ -561,6 +561,7 @@ fn panel_tiles_press_keys_click_scroll_link_and_close() {
                         "Save",
                         PanelAction::Key {
                             keys: vec!["Ctrl".into(), "S".into()],
+                            repeat: false,
                         },
                     ),
                     (
@@ -1176,6 +1177,203 @@ fn navigation_presses_its_keys_and_stays_open_for_the_next_one() {
     );
     assert_eq!(s.technique.menu.kind, Kind::Navigation);
     assert!(s.active());
+}
+
+/// The tiles drawn as repeating.
+fn repeating_tiles(s: &Session<Workflow>) -> Vec<String> {
+    s.frame()
+        .tiles
+        .into_iter()
+        .filter(|tile| tile.text.ends_with("\nRepeating"))
+        .map(|tile| tile.text)
+        .collect()
+}
+
+#[test]
+fn navigation_arrows_and_tab_repeat_until_a_switch_stops_them_but_enter_does_not() {
+    use crate::point_scan::MouseRepeatStopEdge::{Press, Release};
+    for edge in [Press, Release] {
+        let mut s = home_session();
+        s.technique.point.config.mouse_repeat_stop_edge = edge;
+        s.action(Action::Select);
+        assert_eq!(choose_in(&mut s, 0, 3), None);
+        assert_eq!(s.technique.menu.kind, Kind::Navigation);
+        let down = Some(Request::Press(press(&["ArrowDown"])));
+        assert_eq!(choose_in(&mut s, 2, 1), down);
+        // Nothing repeats until the first press has gone through.
+        assert!(!s.technique.mouse_repeating());
+        s.technique.execution_succeeded();
+        assert!(s.technique.mouse_repeating());
+        assert_eq!(s.technique.mouse_repeat_stop_edge(), edge);
+        assert_eq!(
+            s.technique.phase(),
+            Phase::Workflow(WorkflowPhase::KeyboardRepeating)
+        );
+        assert_eq!(repeating_tiles(&s), ["Down\nRepeating"]);
+        assert!(s.frame().tiles.iter().all(|tile| !tile.selected));
+
+        s.tick(250, false);
+        s.tick(249, false);
+        assert_eq!(s.take_selection(), None);
+        s.tick(1, false);
+        assert_eq!(s.take_selection(), down);
+        s.technique.execution_succeeded();
+        s.tick(250, false);
+        assert_eq!(s.take_selection(), down);
+        s.technique.execution_succeeded();
+
+        assert!(s.technique.stop_mouse_repeat());
+        assert!(!s.technique.mouse_repeating());
+        assert!(repeating_tiles(&s).is_empty());
+        assert_eq!(s.technique.phase(), Phase::Workflow(WorkflowPhase::Menu));
+        assert_eq!(s.technique.menu.kind, Kind::Navigation);
+        for _ in 0..4 {
+            s.tick(250, false);
+            assert_eq!(s.take_selection(), None);
+        }
+    }
+    // Enter presses once.
+    let mut s = home_session();
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 0, 3), None);
+    assert_eq!(
+        choose_in(&mut s, 1, 1),
+        Some(Request::Press(press(&["Enter"])))
+    );
+    s.technique.execution_succeeded();
+    assert!(!s.technique.mouse_repeating());
+}
+
+#[test]
+fn a_repeat_ends_when_its_page_is_changed_or_deleted() {
+    let panels = || {
+        vec![
+            board(
+                "keys",
+                "Keys",
+                vec![
+                    vec![
+                        (
+                            "Next",
+                            PanelAction::Key {
+                                keys: vec!["Tab".into()],
+                                repeat: true,
+                            },
+                        ),
+                        ("End", PanelAction::Back),
+                        ("Close", PanelAction::Close),
+                    ],
+                    vec![("Back", PanelAction::Back)],
+                ],
+            ),
+            board("other", "Other", vec![vec![("Back", PanelAction::Back)]]),
+        ]
+    };
+    let tab = Some(Request::Press(press(&["Tab"])));
+    for deleted in [false, true] {
+        let mut s = board_session(panels());
+        s.action(Action::Select);
+        assert_eq!(choose_in(&mut s, 3, 1), None);
+        assert_eq!(choose_in(&mut s, 0, 0), None);
+        assert_eq!(choose_in(&mut s, 0, 0), tab);
+        s.technique.execution_succeeded();
+        assert!(s.technique.mouse_repeating());
+        // The panel saved with its tiles moved, or deleted.
+        let mut saved = panels();
+        if deleted {
+            saved.remove(0);
+        } else {
+            saved[0].rows[0].swap(0, 1);
+        }
+        s.technique.set_panels(saved);
+        assert!(!s.technique.mouse_repeating(), "deleted: {deleted}");
+        assert!(repeating_tiles(&s).is_empty(), "deleted: {deleted}");
+        for _ in 0..4 {
+            s.tick(250, false);
+            assert_ne!(s.take_selection(), tab, "deleted: {deleted}");
+        }
+    }
+}
+
+#[test]
+fn a_panel_key_tile_repeats_only_when_set_to_and_ends_with_its_page() {
+    let tile = |label, keys: &[&str], repeat| {
+        (
+            label,
+            PanelAction::Key {
+                keys: keys.iter().map(|key| (*key).into()).collect(),
+                repeat,
+            },
+        )
+    };
+    let mut s = board_session(vec![
+        board(
+            "keys",
+            "Keys",
+            vec![
+                vec![
+                    tile("Next", &["Tab"], true),
+                    tile("Once", &["Tab"], false),
+                    tile("End", &["End"], false),
+                ],
+                vec![
+                    tile("Up", &["ArrowUp"], false),
+                    tile("Down", &["ArrowDown"], false),
+                    tile("Left", &["ArrowLeft"], false),
+                ],
+                vec![("Close", PanelAction::Close)],
+            ],
+        ),
+        // A second panel, so the list of panels scans by rows as Home does.
+        board("other", "Other", vec![vec![("Back", PanelAction::Back)]]),
+    ]);
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 3, 1), None);
+    assert_eq!(choose_in(&mut s, 0, 0), None);
+    assert_eq!(s.technique.menu.custom_id.as_deref(), Some("keys"));
+    let tab = Some(Request::Press(press(&["Tab"])));
+    assert_eq!(choose_in(&mut s, 0, 0), tab);
+    s.technique.execution_succeeded();
+    assert!(s.technique.mouse_repeating());
+    assert_eq!(repeating_tiles(&s), ["Next\nRepeating"]);
+    s.tick(250, false);
+    s.tick(250, false);
+    assert_eq!(s.take_selection(), tab);
+    // A failed press ends the repeat.
+    s.execution_failed("Input failed.".into());
+    assert!(!s.technique.mouse_repeating());
+    for _ in 0..4 {
+        s.tick(250, false);
+        assert_ne!(s.take_selection(), tab);
+    }
+
+    let mut s = board_session(vec![
+        board(
+            "keys",
+            "Keys",
+            vec![
+                vec![
+                    tile("Once", &["Tab"], false),
+                    tile("Next", &["Tab"], true),
+                    tile("End", &["End"], false),
+                ],
+                vec![
+                    tile("Up", &["ArrowUp"], false),
+                    tile("Down", &["ArrowDown"], false),
+                    tile("Left", &["ArrowLeft"], false),
+                ],
+                vec![("Close", PanelAction::Close)],
+            ],
+        ),
+        // A second panel, so the list of panels scans by rows as Home does.
+        board("other", "Other", vec![vec![("Back", PanelAction::Back)]]),
+    ]);
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 3, 1), None);
+    assert_eq!(choose_in(&mut s, 0, 0), None);
+    assert_eq!(choose_in(&mut s, 0, 0), tab);
+    s.technique.execution_succeeded();
+    assert!(!s.technique.mouse_repeating());
 }
 
 #[test]

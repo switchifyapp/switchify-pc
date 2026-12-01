@@ -1526,6 +1526,32 @@ fn version_twenty_four_documents_read_with_sound_while_scanning_off() {
 }
 
 #[test]
+fn version_twenty_five_documents_climb_unchanged_and_repeating_keys_sync_as_newer() {
+    let cloud = local();
+    let version_twenty_five = written_by(serde_json::to_value(cloud.document()).unwrap(), 25);
+    let parsed = parse(version_twenty_five.clone(), 25).unwrap();
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    assert_eq!(parsed.switches, cloud.switches);
+    assert!(matches!(
+        parse(version_twenty_five, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    // A key tile set to repeat syncs in the current version, which a
+    // version 25 install reads as newer rather than invalid.
+    let mut value = serde_json::to_value(cloud.document()).unwrap();
+    value["panels"] = json!([{
+        "id": "p1", "version": 1, "name": "Keys", "description": "",
+        "rows": [[{ "label": "Down", "action": { "type": "key", "keys": ["ArrowDown"], "repeat": true }, "span": 1 },
+                  { "label": "Close", "action": { "type": "close" }, "span": 1 }]]
+    }]);
+    assert!(parse(value, SCHEMA_VERSION).is_ok());
+    assert!(matches!(
+        parse(json!({ "schemaVersion": SCHEMA_VERSION }), 25),
+        Err(ParseError::Invalid(_))
+    ));
+}
+
+#[test]
 fn version_twenty_one_documents_read_with_built_in_panel_colours_on() {
     let mut local = local();
     local.point_scan.scan_preferences.panel_colors = false;
