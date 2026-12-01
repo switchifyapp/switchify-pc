@@ -741,6 +741,7 @@ fn synced_scan_preferences_are_deliberate() {
             "pattern",
             "point",
             "rowGroups",
+            "scanSound",
             "startFrom",
             "thickness",
         ]
@@ -1490,6 +1491,38 @@ fn version_twenty_two_documents_climb_unchanged_and_newer_ones_ask_for_an_update
         parse(json!({}), SCHEMA_VERSION + 1),
         Err(ParseError::Newer(_))
     ));
+}
+
+#[test]
+fn version_twenty_four_documents_read_with_sound_while_scanning_off() {
+    let mut local = local();
+    local.point_scan.scan_preferences.scan_sound = true;
+    let cloud = local.clone();
+    let version_twenty_four = written_by(serde_json::to_value(cloud.document()).unwrap(), 24);
+    assert!(version_twenty_four
+        .pointer("/pointScan/scanPreferences/scanSound")
+        .is_none());
+    let parsed = parse(version_twenty_four.clone(), 24).unwrap();
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    // Version 24 had no sound, so its computers scanned silently.
+    assert!(!parsed.point_scan.scan_preferences.scan_sound);
+    let mut early = version_twenty_four.clone();
+    early["pointScan"]["scanPreferences"]["scanSound"] = json!(true);
+    assert!(matches!(parse(early, 24), Err(ParseError::Invalid(_))));
+    let mut missing = version_twenty_four;
+    missing["schemaVersion"] = json!(SCHEMA_VERSION);
+    assert!(matches!(
+        parse(missing, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    // The choice syncs in the current version.
+    let value = serde_json::to_value(local.document()).unwrap();
+    assert_eq!(
+        value["pointScan"]["scanPreferences"]["scanSound"],
+        json!(true)
+    );
+    let parsed = parse(value, SCHEMA_VERSION).unwrap();
+    assert!(parsed.point_scan.scan_preferences.scan_sound);
 }
 
 #[test]

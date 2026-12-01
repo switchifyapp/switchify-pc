@@ -120,6 +120,9 @@ pub struct Preferences {
     /// How long each step inside a group takes, as a percentage of the scan
     /// rate. 100 is the same rate.
     pub group_rate_percent: u16,
+    /// Plays a short tick each time the scan highlight moves. Shared by
+    /// every scanner; missing means off.
+    pub scan_sound: bool,
     pub point: Overrides,
     pub menu: Overrides,
     pub keyboard: Overrides,
@@ -143,6 +146,7 @@ impl Default for Preferences {
             start_from: StartFrom::Standard,
             first_item_ms: 0,
             group_rate_percent: 100,
+            scan_sound: false,
             point: Default::default(),
             menu: Default::default(),
             keyboard: Default::default(),
@@ -497,6 +501,7 @@ mod tests {
             start_from: StartFrom::Beginning,
             first_item_ms: 1500,
             group_rate_percent: 200,
+            scan_sound: true,
             point: override_all,
             menu: override_all,
             keyboard: override_all,

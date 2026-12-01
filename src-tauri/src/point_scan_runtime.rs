@@ -166,6 +166,9 @@ impl Adapter for PointScan {
     type Environment = Environment;
     const EVENT: &'static str = "point-scan-changed";
     const FILE: &'static str = "point-scan.json";
+    fn scan_sound(config: &Config) -> bool {
+        config.scan_preferences.scan_sound
+    }
     fn sync_mode(config: &mut Config, technique: &Workflow) -> bool {
         let next = technique.control_mode();
         if config.control_mode == next {
