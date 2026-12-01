@@ -23,6 +23,7 @@ use licensing::{
 mod control_session;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod desktop_dispatch;
+mod key_press;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -1142,16 +1143,12 @@ fn valid_binding(binding: &state::SwitchBinding) -> bool {
     let value = binding.value.as_deref().unwrap_or("");
     match binding.binding_type.as_str() {
         "none" => true,
-        "key" => valid_key(value),
+        "key" => key_press::Key::parse(value).is_some(),
         "mouseButton" => matches!(value, "left" | "right" | "middle"),
-        "shortcut" => binding.keys.as_ref().is_some_and(|keys| {
-            (1..=4).contains(&keys.len())
-                && keys.iter().all(|key| valid_key(key))
-                && keys
-                    .iter()
-                    .any(|key| !matches!(key.as_str(), "Ctrl" | "Alt" | "Shift" | "Meta"))
-                && keys.iter().collect::<std::collections::HashSet<_>>().len() == keys.len()
-        }),
+        "shortcut" => binding
+            .keys
+            .as_ref()
+            .is_some_and(|keys| key_press::KeyPress::parse(keys).is_ok()),
         "mouseClick" => {
             matches!(value, "left" | "right" | "middle")
                 && matches!(binding.click_count.unwrap_or(1), 1 | 2)
@@ -1163,10 +1160,6 @@ fn valid_binding(binding: &state::SwitchBinding) -> bool {
         ),
         _ => false,
     }
-}
-
-fn valid_key(key: &str) -> bool {
-    panel_actions::valid_key(key)
 }
 
 #[tauri::command]

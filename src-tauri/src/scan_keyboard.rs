@@ -97,6 +97,25 @@ impl Stroke {
     pub fn shortcut(self) -> bool {
         self.modifiers[1..].iter().any(|m| *m)
     }
+    /// The keys this stroke presses when it does not type its character: a
+    /// named key, or a character's key in a shortcut, with the modifiers that
+    /// are on. A symbol that shares a key with Shift presses Shift and that key.
+    pub fn key_press(self) -> Option<crate::key_press::KeyPress> {
+        use crate::key_press::{Key as Pressed, KeyPress};
+        let mut modifiers = self.modifiers;
+        let key = match self.key {
+            Key::Character(symbol, _) => match crate::scan_executor::shifted_symbol_key(symbol) {
+                Some(key) => {
+                    modifiers[0] = true;
+                    Pressed::Character(key)
+                }
+                None => Pressed::Character(symbol.to_ascii_uppercase()),
+            },
+            Key::Named(name) => Pressed::Named(name),
+            _ => return None,
+        };
+        Some(KeyPress::with_modifiers(modifiers, key))
+    }
 }
 /// Where Close keyboard returns to, shown on the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -75,8 +75,8 @@ pub enum Request {
     },
     Setting(crate::scan_menu::Setting),
     Display(bool),
-    /// A key chord chosen on one of the user's panels.
-    Chord(Vec<String>),
+    /// Keys pressed from a panel tile or a built-in menu.
+    Press(crate::key_press::KeyPress),
     /// Text chosen on one of the user's panels. Never logged.
     Text(String),
     DragStart(Point),
@@ -100,17 +100,12 @@ pub fn default_click(point: Point) -> Request {
         count: 1,
     }
 }
-/// Only navigation keys repeat, never text, Space, Enter or a modifier.
-/// Shift and Ctrl may come along (selecting, deleting words), but not Alt or
-/// the Windows/Command key, whose shortcuts switch and move windows.
+/// Whether a key chosen on the scanned keyboard can repeat, by the rule
+/// [`crate::key_press::KeyPress::repeat_key`] gives every key press.
 fn repeatable(stroke: crate::scan_keyboard::Stroke) -> bool {
-    !stroke.modifiers[2]
-        && !stroke.modifiers[3]
-        && matches!(
-            stroke.key,
-            crate::scan_keyboard::Key::Named(name)
-                if crate::mouse_repeat::RepeatKey::parse(name).is_some()
-        )
+    stroke
+        .key_press()
+        .is_some_and(|press| press.repeat_key().is_some())
 }
 fn selection_policy(
     point: Point,
@@ -1070,8 +1065,10 @@ impl Workflow {
         let builtin = origin == TileOrigin::BuiltInMenu;
         match action {
             PanelAction::Key { keys } => {
+                // Saved tiles were checked when they loaded.
+                let press = crate::key_press::KeyPress::parse(&keys).ok()?;
                 self.tile_acted(origin);
-                Some(Request::Chord(keys))
+                Some(Request::Press(press))
             }
             PanelAction::Text { text } => {
                 self.tile_acted(origin);
@@ -1642,9 +1639,10 @@ impl Workflow {
             Item::Setting(setting) => return Some(Request::Setting(setting)),
             Item::Key { keys, .. } => {
                 self.menu.continue_after_selection();
-                return Some(Request::Chord(
-                    keys.iter().map(|key| (*key).into()).collect(),
-                ));
+                // Every built-in key item parses; a test checks them all.
+                return crate::key_press::KeyPress::parse(keys)
+                    .ok()
+                    .map(Request::Press);
             }
             Item::Display(next) if self.mouse_actions_open => {
                 self.return_to_mouse_panel();

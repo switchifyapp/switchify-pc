@@ -1,6 +1,11 @@
 use super::*;
 use crate::{panel_extras::PanelExtras, point_scan::Config, scanning::Session};
 
+/// The key press a panel tile with these keys makes.
+fn press(keys: &[&str]) -> crate::key_press::KeyPress {
+    crate::key_press::KeyPress::parse(keys).unwrap()
+}
+
 /// The 1280x720 display most of these scans run on.
 const SCREEN: Rect = Rect {
     x: 0.0,
@@ -603,7 +608,7 @@ fn panel_tiles_press_keys_click_scroll_link_and_close() {
     assert_eq!(s.technique.menu.custom_id.as_deref(), Some("first"));
     assert_eq!(
         choose_in(&mut s, 0, 0),
-        Some(Request::Chord(vec!["Ctrl".into(), "S".into()]))
+        Some(Request::Press(press(&["Ctrl", "S"])))
     );
     s.technique.execution_succeeded();
     // Clicks and scrolls land where the pointer is, since no point was chosen.
@@ -1152,7 +1157,7 @@ fn navigation_presses_its_keys_and_stays_open_for_the_next_one() {
     s.action(Action::Select);
     assert_eq!(choose_in(&mut s, 0, 3), None);
     assert_eq!(s.technique.menu.kind, Kind::Navigation);
-    let down = Some(Request::Chord(vec!["ArrowDown".into()]));
+    let down = Some(Request::Press(press(&["ArrowDown"])));
     assert_eq!(choose_in(&mut s, 2, 1), down);
     // The highlight stays on Down, so each Select moves down once more.
     for _ in 0..3 {
