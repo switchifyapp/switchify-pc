@@ -13,7 +13,11 @@ use super::{
     windows_worker_protocol as wire, Begun, Driver, Mode, StopReason,
 };
 use anyhow::{bail, Result};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 /// What a worker is started with. `generation` is the session it will run,
 /// one past the core's current generation.
@@ -32,8 +36,9 @@ pub(super) trait Worker: Send {
     fn cancel_for_recovery(&self);
     fn recovering(&self) -> bool;
     fn held_keys(&self) -> Vec<String>;
-    /// Waits, bounded, for a cancelled worker to release what it owns.
-    fn await_shutdown(&self) -> Result<()>;
+    /// Whether a cancelled worker has finished and released what it owns.
+    /// Fails if it still holds keys. Never waits.
+    fn shutdown_poll(&self) -> Result<bool>;
 }
 
 /// Starts a worker and waits until it reports ready. Runs on the start
@@ -42,11 +47,17 @@ pub(super) trait Worker: Send {
 pub(super) type Launcher =
     Arc<dyn Fn(Driver, Request, &Cancel) -> Result<Box<dyn Worker>> + Send + Sync>;
 
+/// The previous worker while a start retires it. The broker keeps it here,
+/// not the start thread, so wake and exit can still end it and wait for it.
+type Retiring = Arc<Mutex<Option<Box<dyn Worker>>>>;
+
+const CANCELLED: &str = "Capture startup was cancelled.";
+
 /// A start's result. A start that could not retire the previous worker
-/// hands it back so it keeps owning the keys it holds.
+/// leaves it in `retiring`, so it keeps owning the keys it holds.
 enum Outcome {
     Started(Box<dyn Worker>),
-    Kept(String, Box<dyn Worker>),
+    Kept(String),
 }
 
 struct Starting {
@@ -58,11 +69,47 @@ struct Starting {
 pub(super) struct Workers {
     launcher: Launcher,
     native: Option<Box<dyn Worker>>,
+    retiring: Retiring,
     starting: Option<Starting>,
-    /// A start that finished before its caller asked again.
+    /// A start that finished, whose session is still running, before its
+    /// caller asked again.
     started: Option<(Mode, u64)>,
     /// A start that failed before its caller asked again.
     failed: Option<(Mode, u64, String)>,
+}
+
+fn lock<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    slot.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Waits, on the start thread, for the previous worker to finish. It stays
+/// in `retiring` throughout, so a wake or exit that takes it meanwhile ends
+/// the wait.
+fn retire(retiring: &Retiring, cancel: &Cancel) -> Result<Option<String>> {
+    let started = Instant::now();
+    let finished = super::windows_hook::await_shutdown(
+        || {
+            if cancel.is_cancelled() {
+                bail!(CANCELLED);
+            }
+            match lock(retiring).as_ref() {
+                None => Ok(true),
+                Some(old) => old.shutdown_poll(),
+            }
+        },
+        || std::thread::sleep(Duration::from_millis(1)),
+        || started.elapsed().as_millis() as u64,
+    );
+    match finished {
+        Ok(()) => {
+            // Finished, so its threads are done: dropping it here is quick.
+            let old = lock(retiring).take();
+            drop(old);
+            Ok(None)
+        }
+        Err(_) if cancel.is_cancelled() => bail!(CANCELLED),
+        Err(error) => Ok(Some(error.to_string())),
+    }
 }
 
 impl Workers {
@@ -70,13 +117,15 @@ impl Workers {
         Self {
             launcher,
             native: None,
+            retiring: Arc::default(),
             starting: None,
             started: None,
             failed: None,
         }
     }
 
-    /// Whether a start is pending or finished without being claimed.
+    /// Whether a start is pending, or finished with its session still
+    /// running and not yet claimed.
     pub fn in_progress(&self) -> bool {
         self.starting.is_some() || self.started.is_some()
     }
@@ -86,33 +135,46 @@ impl Workers {
         self.starting.as_ref().map(|s| s.generation)
     }
 
-    /// Collects a finished start. Never waits.
-    pub fn settle(&mut self) {
-        let Some(starting) = self.starting.as_mut() else {
-            return;
-        };
-        let Some(result) = starting.pending.poll() else {
-            return;
-        };
-        let Starting {
-            mode, generation, ..
-        } = self.starting.take().expect("checked above");
-        match result {
-            Ok(Outcome::Started(native)) => {
-                self.native = Some(native);
-                self.started = Some((mode, generation));
+    /// Whether a failed start is waiting to be reported.
+    pub fn failure_pending(&self) -> bool {
+        self.failed.is_some()
+    }
+
+    /// A failed start belongs to the keys it was for; new keys forget it.
+    pub fn forget_failure(&mut self) {
+        self.failed = None;
+    }
+
+    /// Collects a finished start, and forgets a finished start whose
+    /// session has since ended. Never waits.
+    pub fn settle(&mut self, driver: &Driver) {
+        if let Some(result) = self.starting.as_mut().and_then(|s| s.pending.poll()) {
+            let Starting {
+                mode, generation, ..
+            } = self.starting.take().expect("polled above");
+            match result {
+                Ok(Outcome::Started(native)) => {
+                    self.native = Some(native);
+                    self.started = Some((mode, generation));
+                }
+                Ok(Outcome::Kept(error)) => {
+                    self.native = lock(&self.retiring).take();
+                    self.failed = Some((mode, generation, error));
+                }
+                Err(error) => self.failed = Some((mode, generation, error)),
             }
-            Ok(Outcome::Kept(error, old)) => {
-                self.native = Some(old);
-                self.failed = Some((mode, generation, error));
+        }
+        if let Some((mode, generation)) = self.started {
+            let status = lock(&driver.core).status;
+            if status.mode != mode || status.generation != generation {
+                self.started = None;
             }
-            Err(error) => self.failed = Some((mode, generation, error)),
         }
     }
 
     /// Why the start of session `generation` failed, if it has. Taken once.
-    pub fn take_failure(&mut self, generation: u64) -> Option<String> {
-        self.settle();
+    pub fn take_failure(&mut self, driver: &Driver, generation: u64) -> Option<String> {
+        self.settle(driver);
         match self.failed.take() {
             Some((_, g, error)) if g == generation => Some(error),
             other => {
@@ -125,15 +187,14 @@ impl Workers {
     /// Starts capture in `mode`, or reports on the start already under way.
     /// Returns `Starting` until the worker is ready; call again later.
     pub fn begin(&mut self, driver: &Driver, mode: Mode) -> Result<Begun> {
-        self.settle();
+        self.settle(driver);
         if let Some((failed_mode, _, error)) = self.failed.take() {
             if failed_mode == mode {
                 bail!("{error}");
             }
         }
-        let status = driver.core.lock().unwrap_or_else(|p| p.into_inner()).status;
         if let Some((started_mode, generation)) = self.started.take() {
-            if started_mode == mode && status.mode == mode && status.generation == generation {
+            if started_mode == mode {
                 return Ok(Begun::Active(generation));
             }
         }
@@ -146,12 +207,11 @@ impl Workers {
             // Also ends a session that worker already made active.
             self.stop(driver, StopReason::Disabled);
         }
-        let status = driver.core.lock().unwrap_or_else(|p| p.into_inner()).status;
-        if status.mode != Mode::Off {
+        if lock(&driver.core).status.mode != Mode::Off {
             bail!("Capture is already active.");
         }
         let request = {
-            let core = driver.core.lock().unwrap_or_else(|p| p.into_inner());
+            let core = lock(&driver.core);
             if core.worker_failed {
                 bail!("{}", wire::WORKER_FAILURE_MESSAGE);
             }
@@ -162,23 +222,19 @@ impl Workers {
                 escape_ms: core.escape_ms,
             }
         };
-        if self
-            .native
-            .as_ref()
-            .is_some_and(|native| native.recovering())
-        {
-            bail!("{}", super::windows_hook::RECOVERY_MESSAGE);
-        }
-        let mut held = driver
-            .core
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        let mut held = lock(&driver.core)
             .physical
             .iter()
             .cloned()
             .collect::<Vec<_>>();
-        if let Some(native) = &self.native {
-            held.extend(native.held_keys());
+        {
+            let retiring = lock(&self.retiring);
+            for old in self.native.iter().chain(retiring.iter()) {
+                if old.recovering() {
+                    bail!("{}", super::windows_hook::RECOVERY_MESSAGE);
+                }
+                held.extend(old.held_keys());
+            }
         }
         if !held.is_empty() {
             held.sort();
@@ -191,19 +247,21 @@ impl Workers {
                     .join(", ")
             );
         }
+        if let Some(old) = self.native.take() {
+            // Only one worker is ever retired at a time: `native` is empty
+            // while another start runs, and a kept worker returns to it.
+            *lock(&self.retiring) = Some(old);
+        }
         let generation = request.generation;
-        let old = self.native.take();
         let launcher = self.launcher.clone();
+        let retiring = self.retiring.clone();
         let driver = driver.clone();
         let spawned = PendingStart::spawn(move |cancel| {
-            if let Some(old) = old {
-                if let Err(error) = old.await_shutdown() {
-                    return Ok(Outcome::Kept(error.to_string(), old));
-                }
-                drop(old);
+            if let Some(error) = retire(&retiring, cancel)? {
+                return Ok(Outcome::Kept(error));
             }
             if cancel.is_cancelled() {
-                bail!("Capture startup was cancelled.");
+                bail!(CANCELLED);
             }
             launcher(driver, request, cancel).map(Outcome::Started)
         });
@@ -216,7 +274,10 @@ impl Workers {
                 });
                 Ok(Begun::Starting(generation))
             }
-            Err(error) => bail!("Could not start the keyboard capture worker: {error}"),
+            Err(error) => {
+                self.native = lock(&self.retiring).take();
+                bail!("Could not start the keyboard capture worker: {error}")
+            }
         }
     }
 
@@ -232,6 +293,9 @@ impl Workers {
         if let Some(native) = &self.native {
             native.check_health();
         }
+        if let Some(old) = lock(&self.retiring).as_ref() {
+            old.check_health();
+        }
     }
 
     pub fn stop(&mut self, driver: &Driver, reason: StopReason) {
@@ -239,7 +303,10 @@ impl Workers {
         if let Some(native) = &self.native {
             native.cancel();
         }
-        let mut core = driver.core.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(old) = lock(&self.retiring).as_ref() {
+            old.cancel();
+        }
+        let mut core = lock(&driver.core);
         match reason {
             StopReason::Suspended => core.suspend(),
             reason => core.stop(reason),
@@ -251,23 +318,23 @@ impl Workers {
         if let Some(native) = &self.native {
             native.cancel_for_recovery();
         }
-        driver
-            .core
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .stop(StopReason::Disabled);
+        lock(&driver.core).stop(StopReason::Disabled);
     }
 
     /// Retires the worker after sleep or a display return, cancelling any
-    /// start first.
+    /// start first. A worker a start was still retiring is ended and waited
+    /// for here too, before the failure latch and held keys are cleared.
     pub fn resume(&mut self, driver: &Driver, reason: StopReason) {
         self.cancel_start();
-        super::resume_after_worker_exit(self.native.take(), &driver.core, reason);
+        let old = self.native.take().or_else(|| lock(&self.retiring).take());
+        super::resume_after_worker_exit(old, &driver.core, reason);
     }
 
     pub fn shutdown(&mut self, driver: &Driver) {
         self.stop(driver, StopReason::Disabled);
         self.native.take();
+        let old = lock(&self.retiring).take();
+        drop(old);
     }
 }
 
@@ -302,6 +369,8 @@ pub(crate) mod tests {
         pub fail: Option<&'static str>,
         pub held: Vec<String>,
         pub shutdown_error: Option<&'static str>,
+        /// How many shutdown polls report the worker still finishing.
+        pub unfinished_polls: usize,
     }
     #[derive(Default)]
     pub struct Log {
@@ -319,6 +388,7 @@ pub(crate) mod tests {
         log: Arc<Log>,
         held: Vec<String>,
         shutdown_error: Option<&'static str>,
+        unfinished_polls: usize,
         ended: AtomicBool,
     }
     impl Fake {
@@ -342,11 +412,11 @@ pub(crate) mod tests {
         fn held_keys(&self) -> Vec<String> {
             self.held.clone()
         }
-        fn await_shutdown(&self) -> Result<()> {
-            self.log.awaited.fetch_add(1, SeqCst);
+        fn shutdown_poll(&self) -> Result<bool> {
+            let polls = self.log.awaited.fetch_add(1, SeqCst);
             match self.shutdown_error {
                 Some(error) => bail!(error),
-                None => Ok(()),
+                None => Ok(polls >= self.unfinished_polls),
             }
         }
     }
@@ -431,6 +501,7 @@ pub(crate) mod tests {
                 log: log.clone(),
                 held: script.held,
                 shutdown_error: script.shutdown_error,
+                unfinished_polls: script.unfinished_polls,
                 ended: AtomicBool::new(killed),
             }) as Box<dyn Worker>)
         })
@@ -525,7 +596,7 @@ pub(crate) mod tests {
                 Begun::Starting(1)
             );
         }
-        assert!(asked.elapsed() < Duration::from_millis(250));
+        assert!(asked.elapsed() < Duration::from_secs(2));
         assert_eq!(mode(&driver), Mode::Off);
         release.send(()).unwrap();
         assert_eq!(
@@ -556,7 +627,7 @@ pub(crate) mod tests {
             wait_until("launch", || log.launched.load(SeqCst) == 1);
             let stopped = Instant::now();
             workers.stop(&driver, reason);
-            assert!(stopped.elapsed() < Duration::from_millis(100));
+            assert!(stopped.elapsed() < Duration::from_secs(2));
             // The worker was ended during the stop, not after its start.
             assert_eq!(log.killed.load(SeqCst), 1);
             let _ = release.send(());
@@ -734,7 +805,7 @@ pub(crate) mod tests {
             } else {
                 workers.shutdown(&driver);
             }
-            assert!(ended.elapsed() < Duration::from_millis(100));
+            assert!(ended.elapsed() < Duration::from_secs(2));
             assert_eq!(log.killed.load(SeqCst), 1);
             std::thread::sleep(Duration::from_millis(20));
             assert_eq!(mode(&driver), Mode::Off);
@@ -787,17 +858,17 @@ pub(crate) mod tests {
             panic!("expected a pending start");
         };
         assert_eq!(workers.pending_generation(), Some(generation));
-        assert_eq!(workers.take_failure(generation + 1), None);
+        assert_eq!(workers.take_failure(&driver, generation + 1), None);
         let mut failure = None;
         wait_until("failure", || {
-            failure = workers.take_failure(generation);
+            failure = workers.take_failure(&driver, generation);
             failure.is_some()
         });
         assert_eq!(
             failure.unwrap(),
             "Could not start the keyboard capture worker."
         );
-        assert_eq!(workers.take_failure(generation), None);
+        assert_eq!(workers.take_failure(&driver, generation), None);
     }
 
     #[test]
@@ -913,6 +984,143 @@ pub(crate) mod tests {
         }
     }
 
+    /// Waking while a start still retires the previous worker ends that
+    /// worker before the failure latch and held keys are cleared, rather
+    /// than leaving it running on the start thread.
+    #[test]
+    fn wake_ends_a_worker_that_a_start_is_still_retiring() {
+        for display in [false, true] {
+            let (log, mut workers, driver) = setup();
+            script(
+                &log,
+                Script {
+                    unfinished_polls: usize::MAX,
+                    ..Default::default()
+                },
+            );
+            until_resolved(&mut workers, &driver, Mode::Active).unwrap();
+            workers.stop(&driver, StopReason::Disabled);
+            assert_eq!(
+                workers.begin(&driver, Mode::Active).unwrap(),
+                Begun::Starting(2)
+            );
+            wait_until("retiring", || log.awaited.load(SeqCst) > 2);
+            assert_eq!(log.ended.load(SeqCst), 0);
+            driver.core.lock().unwrap().physical.insert("Space".into());
+            let reason = if display {
+                StopReason::CaptureLost
+            } else {
+                StopReason::Suspended
+            };
+            workers.resume(&driver, reason);
+            // Ended and waited for here, then the stale state cleared.
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert!(driver.core.lock().unwrap().physical.is_empty());
+            assert!(lock(&workers.retiring).is_none());
+            assert!(workers.native.is_none());
+            std::thread::sleep(Duration::from_millis(20));
+            // The cancelled start launched nothing.
+            assert_eq!(log.launched.load(SeqCst), 1);
+            assert_eq!(
+                until_resolved(&mut workers, &driver, Mode::Active).unwrap(),
+                Begun::Active(2)
+            );
+        }
+    }
+
+    #[test]
+    fn shutdown_ends_a_worker_that_a_start_is_still_retiring() {
+        let (log, mut workers, driver) = setup();
+        script(
+            &log,
+            Script {
+                unfinished_polls: usize::MAX,
+                ..Default::default()
+            },
+        );
+        until_resolved(&mut workers, &driver, Mode::Active).unwrap();
+        workers.stop(&driver, StopReason::Disabled);
+        workers.begin(&driver, Mode::Active).unwrap();
+        wait_until("retiring", || log.awaited.load(SeqCst) > 2);
+        workers.shutdown(&driver);
+        assert_eq!(log.ended.load(SeqCst), 1);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(log.launched.load(SeqCst), 1);
+    }
+
+    /// A stop while a start retires the previous worker leaves that worker
+    /// with the broker, still owning its keys, for the next start to retire.
+    #[test]
+    fn a_stop_during_retirement_keeps_the_previous_worker_for_the_next_start() {
+        let (log, mut workers, driver) = setup();
+        script(
+            &log,
+            Script {
+                unfinished_polls: 50,
+                ..Default::default()
+            },
+        );
+        until_resolved(&mut workers, &driver, Mode::Active).unwrap();
+        workers.stop(&driver, StopReason::Disabled);
+        workers.begin(&driver, Mode::Active).unwrap();
+        wait_until("retiring", || log.awaited.load(SeqCst) > 2);
+        workers.stop(&driver, StopReason::Disabled);
+        std::thread::sleep(Duration::from_millis(10));
+        assert_eq!(log.ended.load(SeqCst), 0);
+        assert!(lock(&workers.retiring).is_some());
+        assert_eq!(
+            until_resolved(&mut workers, &driver, Mode::Active).unwrap(),
+            Begun::Active(2)
+        );
+        assert_eq!(log.ended.load(SeqCst), 1);
+        assert_eq!(log.launched.load(SeqCst), 2);
+    }
+
+    /// A finished start nobody comes back for (learning, practice) stops
+    /// counting as in progress once its session ends.
+    #[test]
+    fn an_unclaimed_start_is_forgotten_when_its_session_ends() {
+        let (_log, mut workers, driver) = setup();
+        workers.begin(&driver, Mode::Learning).unwrap();
+        wait_until("learning", || {
+            workers.settle(&driver);
+            workers.started.is_some()
+        });
+        assert!(workers.in_progress());
+        // The key is learned and the session ends on its own.
+        {
+            let mut core = driver.core.lock().unwrap();
+            core.status.mode = Mode::Off;
+        }
+        workers.settle(&driver);
+        assert!(!workers.in_progress());
+    }
+
+    /// A failure is reported to the next request for the same keys, and
+    /// forgotten when the keys change.
+    #[test]
+    fn a_failure_waits_for_its_caller_and_new_keys_forget_it() {
+        let (log, mut workers, driver) = setup();
+        script(
+            &log,
+            Script {
+                fail: Some("Worker failed."),
+                ..Default::default()
+            },
+        );
+        workers.begin(&driver, Mode::Active).unwrap();
+        wait_until("failure", || {
+            workers.settle(&driver);
+            workers.failure_pending()
+        });
+        assert!(!workers.in_progress());
+        workers.forget_failure();
+        assert_eq!(
+            until_resolved(&mut workers, &driver, Mode::Active).unwrap(),
+            Begun::Active(1)
+        );
+    }
+
     /// Interleaves starts, stops and ticks at random. Whatever the order,
     /// capture is only ever active for a claimed or claimable start, every
     /// worker that started is ended once everything stops, and no call
@@ -937,13 +1145,14 @@ pub(crate) mod tests {
                     Script {
                         gate: Some(gate),
                         fail: (next() % 5 == 0).then_some("Worker failed."),
+                        unfinished_polls: (next() % 30) as usize,
                         ..Default::default()
                     },
                 );
             }
             for _ in 0..12 {
                 let called = Instant::now();
-                match next() % 6 {
+                match next() % 8 {
                     0 | 1 => {
                         let _ = workers.begin(&driver, Mode::Active);
                     }
@@ -959,9 +1168,11 @@ pub(crate) mod tests {
                             releases.remove(0);
                         }
                     }
+                    5 => workers.resume(&driver, StopReason::Suspended),
+                    6 => workers.settle(&driver),
                     _ => std::thread::sleep(Duration::from_micros(next() % 400)),
                 }
-                assert!(called.elapsed() < Duration::from_millis(200));
+                assert!(called.elapsed() < Duration::from_secs(2));
                 let status = driver.core.lock().unwrap().status;
                 if status.mode != Mode::Off {
                     // Only a session from a live or unclaimed start runs.

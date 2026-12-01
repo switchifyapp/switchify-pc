@@ -1,8 +1,6 @@
 use super::{
     pending_start::Cancel,
-    windows,
-    windows_hook::await_shutdown,
-    windows_worker_protocol as wire,
+    windows, windows_worker_protocol as wire,
     workers::{Request, Worker},
     Core, Driver, Mode,
 };
@@ -314,26 +312,21 @@ impl Capture {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
-    pub fn await_shutdown(&self) -> Result<()> {
-        let started = Instant::now();
-        await_shutdown(
-            || {
-                self.check_health();
-                let held = self.held_keys();
-                if !held.is_empty() {
-                    bail!(
-                        "Release held keys before starting capture: {}.",
-                        held.iter()
-                            .map(|k| super::keys::display_name(k))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
-                }
-                Ok(self.shared.finished.load(Acquire))
-            },
-            || std::thread::sleep(Duration::from_millis(1)),
-            || started.elapsed().as_millis() as u64,
-        )
+    /// One non-blocking check of a cancelled worker: finished, still
+    /// finishing, or holding keys. The broker's start thread repeats it.
+    pub fn shutdown_poll(&self) -> Result<bool> {
+        self.check_health();
+        let held = self.held_keys();
+        if !held.is_empty() {
+            bail!(
+                "Release held keys before starting capture: {}.",
+                held.iter()
+                    .map(|k| super::keys::display_name(k))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        Ok(self.shared.finished.load(Acquire))
     }
 }
 impl Worker for Capture {
@@ -352,8 +345,8 @@ impl Worker for Capture {
     fn held_keys(&self) -> Vec<String> {
         Capture::held_keys(self)
     }
-    fn await_shutdown(&self) -> Result<()> {
-        Capture::await_shutdown(self)
+    fn shutdown_poll(&self) -> Result<bool> {
+        Capture::shutdown_poll(self)
     }
 }
 impl Drop for Capture {

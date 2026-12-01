@@ -494,7 +494,10 @@ fn wanted<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<(), String>
 /// main thread never waits for the worker.
 fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<Armed, String> {
     let switches = app.state::<switch_runtime::Controller>();
-    if !switches.starting() {
+    // Prepared before the first attempt, or once the worker that attempt
+    // started is ready, but never each tick while it starts.
+    let prepared = !switches.starting();
+    if prepared {
         A::prepare(app)?;
     }
     HOST.with(|slot| {
@@ -507,11 +510,11 @@ fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<Armed, String>
         switch_runtime::Begun::Starting(_) => return Ok(Armed::Starting),
         switch_runtime::Begun::Active(generation) => generation,
     };
-    // Prepared again now the keys are captured, as a start that waited for
-    // the worker may have spanned other input.
-    if let Err(error) = A::prepare(app) {
-        switches.stop();
-        return Err(error);
+    if !prepared {
+        if let Err(error) = A::prepare(app) {
+            switches.stop();
+            return Err(error);
+        }
     }
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());

@@ -426,14 +426,14 @@ impl Capture {
     /// Collects a worker start that has finished. Never waits.
     pub fn settle(&mut self) {
         #[cfg(target_os = "windows")]
-        self.workers.settle();
+        self.workers.settle(&self.driver);
     }
     /// Why the start of session `generation` failed, if it did. Taken once.
     /// Also collects a start that has finished. Never waits.
     pub fn take_start_failure(&mut self, generation: u64) -> Option<String> {
         #[cfg(target_os = "windows")]
         {
-            self.workers.take_failure(generation)
+            self.workers.take_failure(&self.driver, generation)
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -446,6 +446,15 @@ impl Capture {
         #[cfg(target_os = "windows")]
         {
             self.workers.in_progress()
+        }
+        #[cfg(not(target_os = "windows"))]
+        false
+    }
+    /// Whether a failed worker start is waiting for its caller to ask again.
+    pub fn start_failed(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            self.workers.failure_pending()
         }
         #[cfg(not(target_os = "windows"))]
         false
@@ -483,15 +492,21 @@ impl Capture {
                 bail!("Each physical key can be mapped only once.");
             }
         }
+        let same = {
+            let core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
+            core.mappings == keys && core.escape_ms == escape_ms
+        };
         if self.starting() {
-            let same = {
-                let core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
-                core.mappings == keys && core.escape_ms == escape_ms
-            };
             if same {
                 return Ok(());
             }
             self.stop();
+        }
+        // A failed start is reported to whoever asks again for the same
+        // keys. Different keys are a different request.
+        #[cfg(target_os = "windows")]
+        if !same {
+            self.workers.forget_failure();
         }
         if self.status().mode != Mode::Off {
             bail!("Disable capture before changing mappings.");

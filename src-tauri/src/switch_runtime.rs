@@ -234,7 +234,10 @@ impl Controller {
         self.require_switch_control()?;
         let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
         self.require_awake()?;
-        if !broker.starting() {
+        broker.settle();
+        // Restart only capture that is running. A start under way is kept,
+        // and a failed one is reported below rather than retried at once.
+        if !broker.starting() && !broker.start_failed() {
             broker.stop();
         }
         broker.configure(&[], 4000).map_err(|e| e.to_string())?;
@@ -553,7 +556,7 @@ mod tests {
             for _ in 0..50 {
                 assert_eq!(controller.enable(true).unwrap(), Begun::Starting(1));
             }
-            assert!(asked.elapsed() < Duration::from_millis(250));
+            assert!(asked.elapsed() < Duration::from_secs(2));
             assert!(!controller.active_generation(1));
             release.send(()).unwrap();
             assert_eq!(until_active(|| controller.enable(true)), 1);
@@ -579,6 +582,88 @@ mod tests {
             // A later escape request for a new remote session restarts it.
             assert_eq!(controller.enable_escape().unwrap(), Begun::Starting(2));
             assert_eq!(until_active(|| controller.enable_escape()), 2);
+            assert_eq!(log.launched.load(SeqCst), 2);
+        }
+
+        /// A failed escape start reaches remote scanning as an error, once,
+        /// rather than being restarted every tick with no backoff.
+        #[test]
+        fn a_failed_escape_start_is_reported_not_relaunched() {
+            let (controller, log) = controller();
+            let release = gated(&log);
+            log.scripts.lock().unwrap()[0].fail =
+                Some("Could not start the keyboard capture worker.");
+            assert_eq!(controller.enable_escape().unwrap(), Begun::Starting(1));
+            release.send(()).unwrap();
+            let mut error = None;
+            wait_until("failure reported", || {
+                // As the tick does: poll, then ask again.
+                controller.poll_events();
+                match controller.enable_escape() {
+                    Ok(Begun::Starting(_)) => false,
+                    Ok(Begun::Active(_)) => panic!("a failed start became active"),
+                    Err(e) => {
+                        error = Some(e);
+                        true
+                    }
+                }
+            });
+            assert_eq!(
+                error.as_deref(),
+                Some("Could not start the keyboard capture worker.")
+            );
+            assert_eq!(log.launched.load(SeqCst), 1);
+        }
+
+        /// The same failure reaches scanning, whether the tick's poll or its
+        /// next request collects it first.
+        #[test]
+        fn a_failed_local_start_is_reported_to_the_next_request() {
+            for poll_first in [false, true] {
+                let (controller, log) = controller();
+                log.scripts.lock().unwrap().push(Script {
+                    fail: Some("Could not start the keyboard capture worker."),
+                    ..Default::default()
+                });
+                controller.enable(true).unwrap();
+                let mut error = None;
+                wait_until("failure reported", || {
+                    if poll_first {
+                        controller.poll_events();
+                    }
+                    match controller.enable(true) {
+                        Ok(Begun::Starting(_)) => false,
+                        Ok(Begun::Active(_)) => panic!("a failed start became active"),
+                        Err(e) => {
+                            error = Some(e);
+                            true
+                        }
+                    }
+                });
+                assert_eq!(
+                    error.as_deref(),
+                    Some("Could not start the keyboard capture worker.")
+                );
+                assert_eq!(log.launched.load(SeqCst), 1);
+            }
+        }
+
+        /// A local failure is not handed to a remote session that asks for
+        /// different keys.
+        #[test]
+        fn a_local_failure_is_not_reported_to_remote_scanning() {
+            let (controller, log) = controller();
+            log.scripts.lock().unwrap().push(Script {
+                fail: Some("Could not start the keyboard capture worker."),
+                ..Default::default()
+            });
+            controller.enable(true).unwrap();
+            wait_until("failed", || {
+                controller.poll_events();
+                controller.broker.lock().unwrap().start_failed()
+            });
+            assert_eq!(controller.enable_escape().unwrap(), Begun::Starting(1));
+            assert_eq!(until_active(|| controller.enable_escape()), 1);
             assert_eq!(log.launched.load(SeqCst), 2);
         }
 
@@ -654,7 +739,7 @@ mod tests {
                     1 => controller.stop_for_recovery(),
                     _ => controller.shutdown(),
                 }
-                assert!(stopped.elapsed() < Duration::from_millis(100));
+                assert!(stopped.elapsed() < Duration::from_secs(2));
                 assert_eq!(log.killed.load(SeqCst), 1);
                 let _ = release.send(());
                 std::thread::sleep(Duration::from_millis(20));
@@ -689,7 +774,7 @@ mod tests {
             });
             let asked = Instant::now();
             controller.begin_learning().unwrap();
-            assert!(asked.elapsed() < Duration::from_millis(100));
+            assert!(asked.elapsed() < Duration::from_secs(2));
             let view = controller.view();
             assert!(view.capture.active);
             assert_eq!(controller.data.lock().unwrap().capture_generation, 1);

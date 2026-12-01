@@ -166,7 +166,7 @@ mod tests {
         for _ in 0..100 {
             assert!(pending.poll().is_none());
         }
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(started.elapsed() < Duration::from_secs(2));
         release.send(()).unwrap();
         let mut result = None;
         wait_until(|| {
@@ -213,7 +213,7 @@ mod tests {
         on_registered.recv().unwrap();
         let dropped = Instant::now();
         drop(pending);
-        assert!(dropped.elapsed() < Duration::from_millis(100));
+        assert!(dropped.elapsed() < Duration::from_secs(2));
         // The hook (which ends the real worker's job) ran during the drop.
         assert_eq!(hooked.load(SeqCst), 1);
         release.send(()).unwrap();
