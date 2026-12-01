@@ -187,6 +187,8 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   /** Gives the tile a new action. A label the user wrote stays; one that
    *  only echoed the old action follows the new one. */
   const chooseAction = (selection: Selection, cell: PanelCell, action: PanelAction) => {
+    // Until the library loads, labels cannot be told apart from defaults, so the tile's label stays.
+    if (catalogue.length === 0) { setCell(selection, { ...cell, action }); return; }
     const own = cell.label.trim() !== "" && cell.label !== defaultLabel(cell.action, catalogue, panels);
     const label = own ? cell.label : defaultLabel(action, catalogue, panels).slice(0, maxLabelChars);
     setCell(selection, { ...cell, action, label });
@@ -329,7 +331,7 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
       {cell.action.type === "myPanels" && <p className="capability-note">Shown once you have made a panel.</p>}
       {cell.action.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={cell.action.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}
       {cell.action.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} maxLength={maxTextChars} value={cell.action.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
-      {opensPanel(cell.action) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} aria-label={`Panel to open: ${openedPanelName(cell.action, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(cell.action, catalogue, panels) ?? "Choose a panel"}</Button></div>}
+      {opensPanel(cell.action) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} disabled={catalogue.length === 0} aria-label={`Panel to open: ${openedPanelName(cell.action, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(cell.action, catalogue, panels) ?? "Choose a panel"}</Button></div>}
       {choosing && <PanelChooser choices={panelChoices(catalogue)} panels={panels} self={self} current={cell.action} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}
       {parameterProblem && <p id={`${ids}-parameter-error`} className="field-error">{parameterProblem}</p>}
       <label className="field"><span>Change action</span><Input type="search" placeholder="Search actions, for example copy or volume" value={query} onChange={(event) => setQuery(event.target.value)} /></label>

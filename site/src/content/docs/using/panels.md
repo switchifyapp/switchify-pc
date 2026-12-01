@@ -47,11 +47,11 @@ If something stops the panel saving, such as a tile with no label or a link to a
 - **Browser**: back, forward, reload, tabs, address bar, zoom.
 - **Media**: play or pause, next and previous track, volume, mute.
 - **Mouse**: left, double and right click, or scroll, where the pointer is. Shift-click and the other More clicks act there too. A panel opened from the page after you choose a point acts at that point instead.
-- **Panels and menus**: **Open a panel**, the list of your panels, Back and Close. **Open a panel** opens a list of everything a tile can open: under **Built in**, the keyboard, the mouse panel, point scanning, the Switchify window and the built-in menus such as Editing; under **My panels**, your other panels. Choose one and the tile opens it. To change it later, choose the panel's name under **Panel to open**. Searching for a panel's name, for example "editing", finds **Open a panel**.
-
-![The Open a panel window: under Built in, a grid of buttons for Keyboard, Mouse, Point, Switchify and the built-in menus from Home to Power; under My panels, Writing, marked as the current choice; and a Cancel button.](../../../assets/screenshots/panel-chooser.png)
+- **Panels and menus**: **Open a panel**, the list of your panels, Back and Close. **Open a panel** opens a list of everything a tile can open: under **Built in**, the keyboard, the mouse panel, point scanning, the Switchify window and the built-in menus such as Editing; under **My panels**, your other panels. Choose one and the tile opens it. To change it later, choose the panel's name under **Panel to open**. Searching for the name of a built-in panel or menu, for example "editing", finds **Open a panel**.
 - **Scanning**: pause, reverse direction, faster or slower scanning, point scanning mode, keyboard layout, next or previous display.
 - **Power**: shut down or restart the computer. A power tile acts as soon as it is chosen, so give it a row of its own or put it behind a link; open apps may still ask you to save.
+
+![The Open a panel window: under Built in, a grid of buttons for Keyboard, Mouse, Point, Switchify and the built-in menus from Home to Power; under My panels, Writing, marked as the current choice; and a Cancel button.](../../../assets/screenshots/panel-chooser.png)
 
 Actions act on the window in front, as Home does. A tile that opens a panel you have since deleted says so when chosen.
 

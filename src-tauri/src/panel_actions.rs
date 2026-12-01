@@ -353,7 +353,15 @@ pub struct PanelChoice {
     pub id: String,
     pub name: String,
     pub action: PanelAction,
+    /// Saved actions that open the same panel, such as a tile from when
+    /// More actions was a page of its own, which now opens Home.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<PanelAction>,
 }
+
+/// Menus a saved tile may still name though they are no longer pages of
+/// their own. Each opens the menu it resolves to.
+const RETIRED_MENUS: [Kind; 1] = [Kind::More];
 
 /// Every built-in panel and menu a tile can open, in the order the editor
 /// lists them. The editor reads them from here and nowhere else.
@@ -371,6 +379,7 @@ pub fn openable_panels() -> Vec<PanelChoice> {
             id: id.into(),
             name: action.label(),
             action,
+            aliases: Vec::new(),
         }
     })
     .collect();
@@ -383,6 +392,13 @@ pub fn openable_panels() -> Vec<PanelChoice> {
             id: format!("menu.{}", json.as_str().expect("kind is a string")),
             name: action.label(),
             action,
+            aliases: RETIRED_MENUS
+                .iter()
+                .filter(|retired| retired.resolved() == *kind)
+                .map(|retired| PanelAction::OpenPanel {
+                    panel: BuiltInPanel::Menu(*retired),
+                })
+                .collect(),
         });
     }
     choices
@@ -585,6 +601,13 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
         "my panels",
         "settings",
         "app",
+        "window",
+        "type",
+        "letters",
+        "pointer",
+        "move",
+        "crosshair",
+        "click anywhere",
     ];
     keywords.extend(["Keyboard", "Mouse", "Point", "Switchify"]);
     keywords.extend(openable_menus().iter().map(|kind| kind.label()));
@@ -909,6 +932,20 @@ mod tests {
             assert_eq!(choice.action.validate(), Ok(()), "{} is invalid", choice.id);
             assert_eq!(choice.name, choice.action.label());
         }
+        // A tile saved when More actions was a page opens Home, and says so.
+        let home = choices
+            .iter()
+            .find(|choice| choice.id == "menu.home")
+            .unwrap();
+        let more = PanelAction::OpenPanel {
+            panel: BuiltInPanel::Menu(Kind::More),
+        };
+        assert_eq!(home.aliases, vec![more.clone()]);
+        assert_eq!(more.validate(), Ok(()));
+        assert_eq!(
+            serde_json::to_value(home).unwrap()["aliases"],
+            serde_json::json!([{"type": "openPanel", "panel": {"menu": "more"}}])
+        );
         assert_eq!(
             serde_json::to_value(&choices[0]).unwrap(),
             serde_json::json!({"id": "panel.keyboard", "name": "Keyboard", "action": {"type": "openPanel", "panel": "keyboard"}})

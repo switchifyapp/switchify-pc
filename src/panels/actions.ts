@@ -83,6 +83,11 @@ export function panelChoices(catalogue: PanelActionEntry[]): PanelChoice[] {
   return [];
 }
 
+/** Whether the action opens this choice: its own action or a saved alias of it. */
+export function choiceOpens(choice: PanelChoice, action: PanelAction) {
+  return sameAction(choice.action, action) || (choice.aliases ?? []).some((alias) => sameAction(alias, action));
+}
+
 /** Whether the action opens a panel: a built-in one or one of the user's. */
 export function opensPanel(action: PanelAction): action is Extract<PanelAction, { type: "openPanel" | "openCustomPanel" }> {
   return action.type === "openPanel" || action.type === "openCustomPanel";
@@ -92,7 +97,7 @@ export function opensPanel(action: PanelAction): action is Extract<PanelAction, 
  *  that no longer exists. */
 export function openedPanelName(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string | null {
   if (action.type === "openCustomPanel") return panels.find((panel) => panel.id === action.id)?.name ?? null;
-  if (action.type === "openPanel") return panelChoices(catalogue).find((choice) => sameAction(choice.action, action))?.name ?? null;
+  if (action.type === "openPanel") return panelChoices(catalogue).find((choice) => choiceOpens(choice, action))?.name ?? null;
   return null;
 }
 

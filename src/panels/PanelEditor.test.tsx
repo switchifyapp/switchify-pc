@@ -111,6 +111,13 @@ describe("PanelEditor", () => {
     expect(onSave.mock.calls[0][0].rows[1][1].action).toEqual({ type: "openCustomPanel", id: "board" });
   });
 
+  it("waits for the library before a panel can be chosen", async () => {
+    vi.spyOn(api, "panelActions").mockReturnValue(new Promise(() => undefined));
+    render(<PanelEditor panel={starter()} panels={[starter(), other]} theme="dark" busy={false} error={null} onClose={vi.fn()} onSave={vi.fn(async () => undefined)} onDelete={vi.fn(async () => undefined)} onDirtyChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Row 1, tile 1: Keyboard/ }));
+    expect(screen.getByRole("button", { name: "Panel to open: none chosen. Change" })).toBeDisabled();
+  });
+
   it("adds, moves and removes tiles and rows within the limits", async () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Add tile to row 1" }));

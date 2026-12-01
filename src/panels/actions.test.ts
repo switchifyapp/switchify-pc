@@ -49,6 +49,9 @@ describe("panel action helpers", () => {
     const open: PanelActionEntry[] = [{ id: "panel.open", name: "Open a panel", category: "panels", categoryLabel: "Panels and menus", keywords: [], action: { type: "openCustomPanel", id: "" }, parameter: { kind: "panel", choices: [{ id: "menu.editing", name: "Editing", action: { type: "openPanel", panel: { menu: "editing" } } }] }, needsPoint: false }];
     expect(defaultLabel({ type: "openPanel", panel: { menu: "editing" } }, open, panels)).toBe("Editing");
     expect(describeAction({ type: "openPanel", panel: { menu: "editing" } }, open, panels)).toBe("Open Editing");
+    // A saved alias names the panel it opens.
+    const home: PanelActionEntry[] = [{ ...open[0], parameter: { kind: "panel", choices: [{ id: "menu.home", name: "Home", action: { type: "openPanel", panel: { menu: "home" } }, aliases: [{ type: "openPanel", panel: { menu: "more" } }] }] } }];
+    expect(defaultLabel({ type: "openPanel", panel: { menu: "more" } }, home, panels)).toBe("Home");
     // Names come from the catalogue alone; without it the tile is just a panel.
     expect(defaultLabel({ type: "openPanel", panel: { menu: "editing" } }, [], panels)).toBe("Panel");
     expect(describeAction({ type: "key", keys: ["Ctrl", "ArrowUp"] }, catalogue, panels)).toBe("Press Ctrl + Up Arrow");
