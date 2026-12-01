@@ -1,5 +1,10 @@
 use super::{
-    windows, windows_hook::await_shutdown, windows_worker_protocol as wire, Core, Driver, Mode,
+    pending_start::Cancel,
+    windows,
+    windows_hook::await_shutdown,
+    windows_worker_protocol as wire,
+    workers::{Request, Worker},
+    Core, Driver, Mode,
 };
 use crate::windows_worker_launch::{connect_from_args, launch, Pipes, WorkerPipes};
 use anyhow::{bail, Context, Result};
@@ -76,33 +81,60 @@ pub(super) struct Capture {
 }
 
 impl Capture {
-    pub fn start(driver: Driver, mode: Mode) -> Result<Self> {
-        let request = {
-            let core = driver.core.lock().unwrap_or_else(|p| p.into_inner());
-            if core.worker_failed {
-                bail!(wire::WORKER_FAILURE_MESSAGE);
-            }
-            wire::Start {
-                version: wire::VERSION,
-                generation: core.status.generation,
-                mode,
-                mappings: core.mappings.clone(),
-                escape_ms: core.escape_ms,
-                parent_ms: driver.now(),
-                sent_ticks: unsafe { GetTickCount64() },
-            }
+    /// Starts the worker and waits for it to report ready. Slow: the Shell
+    /// can take seconds to create a UIAccess process, so this runs on the
+    /// broker's start thread, never the main thread.
+    pub fn start(driver: Driver, start: Request, cancel: &Cancel) -> Result<Self> {
+        let Request {
+            generation,
+            mode,
+            mappings,
+            escape_ms,
+        } = start;
+        if driver
+            .core
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .worker_failed
+        {
+            bail!(wire::WORKER_FAILURE_MESSAGE);
+        }
+        let request = wire::Start {
+            version: wire::VERSION,
+            generation: generation.wrapping_sub(1),
+            mode,
+            mappings,
+            escape_ms,
+            parent_ms: driver.now(),
+            sent_ticks: unsafe { GetTickCount64() },
         };
-        let generation = request.generation.wrapping_add(1);
         let job =
             Arc::new(Job::new().context("Could not create the keyboard capture worker job.")?);
+        {
+            let job = job.clone();
+            cancel.on_cancel(move || job.terminate());
+        }
         // Through the Shell, so the worker gets UIAccess without elevation.
         let (child, pipes) = launch(&[ARGUMENT.into()], |process| {
+            if cancel.is_cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Capture startup was cancelled.",
+                ));
+            }
             if unsafe { AssignProcessToJobObject(job.0, process) } == 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
         })
         .context("Could not start the keyboard capture worker.")?;
+        // A cancel that landed before the worker joined the job could not
+        // end it, so end it here.
+        if cancel.is_cancelled() {
+            job.terminate();
+            let _ = child.wait();
+            bail!("Capture startup was cancelled.");
+        }
         let shared = Arc::new(Shared {
             disposing: AtomicBool::new(false),
             cancellation: AtomicU8::new(0),
@@ -116,6 +148,7 @@ impl Capture {
         let running = shared.clone();
         let events = driver.clone();
         let contained = job.clone();
+        let startup = cancel.clone();
         let thread = std::thread::Builder::new()
             .name("switchify-capture-worker-io".into())
             .spawn(move || {
@@ -136,7 +169,14 @@ impl Capture {
                     };
                     {
                         let mut core = events.core.lock().unwrap_or_else(|p| p.into_inner());
-                        wire::ready(&mut core, &snapshot, generation, mode, events.now())?;
+                        wire::ready(
+                            &mut core,
+                            &snapshot,
+                            generation,
+                            mode,
+                            events.now(),
+                            startup.is_cancelled(),
+                        )?;
                     }
                     running.response_ms.store(events.now(), Release);
                     tx.send(Ok(()))
@@ -181,7 +221,7 @@ impl Capture {
                 let healthy = outcome.is_ok();
                 if let Err(error) = outcome {
                     let _ = tx.try_send(Err(error.to_string()));
-                    if !rejected && !running.disposing.load(Acquire) {
+                    if !rejected && !running.disposing.load(Acquire) && !startup.is_cancelled() {
                         wire::worker_failed(
                             &mut events.core.lock().unwrap_or_else(|p| p.into_inner()),
                         );
@@ -219,7 +259,14 @@ impl Capture {
                 if let Some(thread) = capture.thread.take() {
                     let _ = thread.join();
                 }
-                capture.driver.lost();
+                {
+                    let mut core = capture
+                        .driver
+                        .core
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    wire::start_failed(&mut core, cancel.is_cancelled());
+                }
                 match result {
                     Ok(Err(error)) => bail!(error),
                     _ => bail!("Keyboard capture worker did not acknowledge startup."),
@@ -287,6 +334,26 @@ impl Capture {
             || std::thread::sleep(Duration::from_millis(1)),
             || started.elapsed().as_millis() as u64,
         )
+    }
+}
+impl Worker for Capture {
+    fn check_health(&self) {
+        Capture::check_health(self)
+    }
+    fn cancel(&self) {
+        Capture::cancel(self)
+    }
+    fn cancel_for_recovery(&self) {
+        Capture::cancel_for_recovery(self)
+    }
+    fn recovering(&self) -> bool {
+        Capture::recovering(self)
+    }
+    fn held_keys(&self) -> Vec<String> {
+        Capture::held_keys(self)
+    }
+    fn await_shutdown(&self) -> Result<()> {
+        Capture::await_shutdown(self)
     }
 }
 impl Drop for Capture {

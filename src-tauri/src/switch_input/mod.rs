@@ -7,6 +7,9 @@ mod keys;
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_gamepad;
+#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod pending_start;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(any(target_os = "windows", test))]
@@ -17,8 +20,14 @@ mod windows_worker;
 #[cfg(any(target_os = "windows", test))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 mod windows_worker_protocol;
+#[cfg(any(target_os = "windows", test))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod workers;
 use anyhow::{bail, Result};
 pub use keys::{gamepad_button, gamepad_name, normalize as normalize_key, GAMEPAD_BUTTONS};
+/// Fake capture workers, for tests that drive the broker on Windows.
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) use workers::tests as fake_workers;
 pub fn prediction_key_code(name: &str) -> Option<u32> {
     #[cfg(target_os = "windows")]
     {
@@ -90,6 +99,15 @@ pub enum Mode {
     Off,
     Learning,
     Active,
+}
+/// Where a request to capture stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Begun {
+    /// Capturing as session `generation`.
+    Active(u64),
+    /// The capture worker is still starting and will run session
+    /// `generation`. Ask again on a later tick; nothing waited for it.
+    Starting(u64),
 }
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Status {
@@ -358,7 +376,7 @@ impl Driver {
 pub struct Capture {
     driver: Driver,
     #[cfg(target_os = "windows")]
-    native: Option<windows_worker::Capture>,
+    workers: workers::Workers,
     #[cfg(target_os = "macos")]
     native: Option<macos::Capture>,
 }
@@ -374,9 +392,21 @@ impl Capture {
                 core: Arc::new(Mutex::new(Core::default())),
                 started: Instant::now(),
             },
-            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            #[cfg(target_os = "windows")]
+            workers: workers::Workers::new(Arc::new(|driver, request, cancel| {
+                windows_worker::Capture::start(driver, request, cancel)
+                    .map(|w| Box::new(w) as Box<dyn workers::Worker>)
+            })),
+            #[cfg(target_os = "macos")]
             native: None,
         }
+    }
+    /// A broker whose worker starts are faked, for tests.
+    #[cfg(all(test, target_os = "windows"))]
+    pub(crate) fn with_test_launcher(log: Arc<fake_workers::Log>) -> Self {
+        let mut capture = Self::new();
+        capture.workers = workers::Workers::new(workers::tests::launcher(log));
+        capture
     }
     pub fn status(&self) -> Status {
         self.driver
@@ -385,11 +415,44 @@ impl Capture {
             .unwrap_or_else(|p| p.into_inner())
             .status
     }
+    /// The generation of the session that is running or starting.
+    pub fn session_generation(&self) -> u64 {
+        #[cfg(target_os = "windows")]
+        if let Some(generation) = self.workers.pending_generation() {
+            return generation;
+        }
+        self.status().generation
+    }
+    /// Collects a worker start that has finished. Never waits.
+    pub fn settle(&mut self) {
+        #[cfg(target_os = "windows")]
+        self.workers.settle();
+    }
+    /// Why the start of session `generation` failed, if it did. Taken once.
+    /// Also collects a start that has finished. Never waits.
+    pub fn take_start_failure(&mut self, generation: u64) -> Option<String> {
+        #[cfg(target_os = "windows")]
+        {
+            self.workers.take_failure(generation)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = generation;
+            None
+        }
+    }
+    /// Whether a worker start is pending or finished but not yet claimed.
+    pub fn starting(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            self.workers.in_progress()
+        }
+        #[cfg(not(target_os = "windows"))]
+        false
+    }
     pub fn heartbeat(&self) {
         #[cfg(target_os = "windows")]
-        if let Some(native) = &self.native {
-            native.check_health();
-        }
+        self.workers.heartbeat();
         let mut core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
         core.last_heartbeat = self.driver.now();
     }
@@ -398,10 +461,9 @@ impl Capture {
         core.tick(self.driver.now());
         core.events.drain(..).collect()
     }
+    /// Sets the keys to capture. While a start is under way, the same keys
+    /// keep it, and different keys end it so the next start uses them.
     pub fn configure(&mut self, mappings: &[Mapping], escape_ms: u64) -> Result<()> {
-        if self.status().mode != Mode::Off {
-            bail!("Disable capture before changing mappings.");
-        }
         if mappings.len() > 128 || escape_ms < 4000 {
             bail!("Invalid local mapping count or escape duration.");
         }
@@ -421,6 +483,19 @@ impl Capture {
                 bail!("Each physical key can be mapped only once.");
             }
         }
+        if self.starting() {
+            let same = {
+                let core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
+                core.mappings == keys && core.escape_ms == escape_ms
+            };
+            if same {
+                return Ok(());
+            }
+            self.stop();
+        }
+        if self.status().mode != Mode::Off {
+            bail!("Disable capture before changing mappings.");
+        }
         let mut core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
         core.mappings = keys;
         core.escape_ms = escape_ms;
@@ -428,82 +503,37 @@ impl Capture {
     }
     #[cfg(not(target_os = "windows"))]
     fn ensure_native(&mut self) -> Result<()> {
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        if self
-            .driver
-            .core
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .native_lost
-        {
-            self.native.take();
-        }
         #[cfg(target_os = "macos")]
         {
+            if self
+                .driver
+                .core
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .native_lost
+            {
+                self.native.take();
+            }
             if self.native.is_none() {
                 self.native = Some(macos::Capture::start(self.driver.clone())?);
             }
             Ok(())
         }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        #[cfg(not(target_os = "macos"))]
         {
             bail!("Local keyboard capture is supported on Windows and macOS.");
         }
     }
-    fn begin(&mut self, mode: Mode) -> Result<u64> {
-        if self.status().mode != Mode::Off {
-            bail!("Capture is already active.");
-        }
+    fn begin(&mut self, mode: Mode) -> Result<Begun> {
         #[cfg(target_os = "windows")]
         {
-            if self
-                .driver
-                .core
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .worker_failed
-            {
-                bail!("{}", windows_worker_protocol::WORKER_FAILURE_MESSAGE);
-            }
-            if self
-                .native
-                .as_ref()
-                .is_some_and(windows_worker::Capture::recovering)
-            {
-                bail!("{}", windows_hook::RECOVERY_MESSAGE);
-            }
-            let mut held = self
-                .driver
-                .core
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .physical
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>();
-            if let Some(native) = &self.native {
-                held.extend(native.held_keys());
-            }
-            if !held.is_empty() {
-                held.sort();
-                held.dedup();
-                bail!(
-                    "Release held keys before starting capture: {}.",
-                    held.iter()
-                        .map(|k| keys::display_name(k))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-            }
-            if let Some(native) = &self.native {
-                native.await_shutdown()?;
-            }
-            self.native.take();
-            self.native = Some(windows_worker::Capture::start(self.driver.clone(), mode)?);
-            Ok(self.status().generation)
+            self.workers.begin(&self.driver, mode)
         }
         #[cfg(not(target_os = "windows"))]
         {
+            if self.status().mode != Mode::Off {
+                bail!("Capture is already active.");
+            }
             self.ensure_native()?;
             let mut core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
             #[cfg(target_os = "macos")]
@@ -519,20 +549,26 @@ impl Capture {
                     .cloned(),
             );
             core.begin_with_pressed_keys(mode, self.driver.now(), down)
+                .map(Begun::Active)
         }
     }
-    pub fn enable(&mut self) -> Result<u64> {
+    /// Starts capturing the configured switches. On Windows the worker may
+    /// still be starting: ask again on a later tick until it is `Active`.
+    pub fn enable(&mut self) -> Result<Begun> {
         self.begin(Mode::Active)
     }
-    pub fn learn(&mut self) -> Result<u64> {
+    pub fn learn(&mut self) -> Result<Begun> {
         self.begin(Mode::Learning)
     }
     pub fn monotonic_ms(&self) -> u64 {
         self.driver.now()
     }
     pub fn shutdown(&mut self) {
+        #[cfg(target_os = "windows")]
+        self.workers.shutdown(&self.driver);
+        #[cfg(not(target_os = "windows"))]
         self.stop();
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         {
             self.native.take();
         }
@@ -540,11 +576,11 @@ impl Capture {
         core.physical.clear();
         core.down.clear();
     }
+    /// Ends capture, cancelling a worker that is still starting.
     pub fn stop(&mut self) {
         #[cfg(target_os = "windows")]
-        if let Some(native) = &self.native {
-            native.cancel();
-        }
+        self.workers.stop(&self.driver, StopReason::Disabled);
+        #[cfg(not(target_os = "windows"))]
         self.driver
             .core
             .lock()
@@ -553,22 +589,16 @@ impl Capture {
     }
     pub fn stop_for_recovery(&mut self) {
         #[cfg(target_os = "windows")]
-        if let Some(native) = &self.native {
-            native.cancel_for_recovery();
-        }
-        self.driver
-            .core
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .stop(StopReason::Disabled);
+        self.workers.stop_for_recovery(&self.driver);
+        #[cfg(not(target_os = "windows"))]
+        self.stop();
     }
     /// The computer is going to sleep. Releases every switch key now so a
     /// held switch cannot stay suppressed across the sleep.
     pub fn suspend(&mut self) {
         #[cfg(target_os = "windows")]
-        if let Some(native) = &self.native {
-            native.cancel();
-        }
+        self.workers.stop(&self.driver, StopReason::Suspended);
+        #[cfg(not(target_os = "windows"))]
         self.driver
             .core
             .lock()
@@ -578,9 +608,7 @@ impl Capture {
     /// The computer woke. Scanning re-arms capture on its next tick.
     pub fn resume(&mut self) {
         #[cfg(target_os = "windows")]
-        {
-            resume_after_worker_exit(self.native.take(), &self.driver.core, StopReason::Suspended);
-        }
+        self.workers.resume(&self.driver, StopReason::Suspended);
         #[cfg(not(target_os = "windows"))]
         self.driver
             .core
@@ -592,11 +620,7 @@ impl Capture {
     /// screen power cycle as a system sleep that ends remote scanning.
     #[cfg(target_os = "windows")]
     pub fn display_returned(&mut self) {
-        resume_after_worker_exit(
-            self.native.take(),
-            &self.driver.core,
-            StopReason::CaptureLost,
-        );
+        self.workers.resume(&self.driver, StopReason::CaptureLost);
     }
 }
 
@@ -617,8 +641,11 @@ fn resume_after_worker_exit<T>(worker: Option<T>, core: &Mutex<Core>, reason: St
 }
 impl Drop for Capture {
     fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        self.workers.shutdown(&self.driver);
+        #[cfg(not(target_os = "windows"))]
         self.stop();
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         {
             self.native.take();
         }
@@ -806,8 +833,15 @@ mod tests {
             events: vec![],
         };
         let generation = snapshot.status.generation;
-        windows_worker_protocol::ready(&mut core, &snapshot, generation, Mode::Active, 60_000)
-            .unwrap();
+        windows_worker_protocol::ready(
+            &mut core,
+            &snapshot,
+            generation,
+            Mode::Active,
+            60_000,
+            false,
+        )
+        .unwrap();
         assert!(core.key("Space", true, 60_001));
         assert!(core.key("Space", false, 60_002));
         assert_eq!(core.events.len(), 2);

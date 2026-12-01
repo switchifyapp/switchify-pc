@@ -1,4 +1,5 @@
 //! App-owned switch settings and local keyboard capture.
+pub use crate::switch_input::Begun;
 use crate::switch_input::{Capture, Event, Mode, StopReason};
 use crate::switches::Settings;
 use serde::Serialize;
@@ -167,16 +168,14 @@ impl Controller {
     pub fn settings(&self) -> Settings {
         self.view().settings
     }
+    /// Capture is running, or its worker is still starting.
+    fn capture_busy(&self) -> bool {
+        let broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
+        broker.status().mode != Mode::Off || broker.starting()
+    }
     pub fn save(&self, app: &AppHandle, settings: Settings) -> Result<View, String> {
         settings.validate()?;
-        if self
-            .broker
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .status()
-            .mode
-            != Mode::Off
-        {
+        if self.capture_busy() {
             return Err("Finish learning the switch before changing switches.".into());
         }
         {
@@ -228,16 +227,22 @@ impl Controller {
         }
         Ok(())
     }
-    pub fn enable_escape(&self) -> Result<(), String> {
+    /// Captures only Escape, for remote scanning. Returns `Starting` while
+    /// the capture worker starts; call again on a later tick. A call that
+    /// finds its own start under way keeps it rather than restarting it.
+    pub fn enable_escape(&self) -> Result<Begun, String> {
         self.require_switch_control()?;
         let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
         self.require_awake()?;
-        broker.stop();
+        if !broker.starting() {
+            broker.stop();
+        }
         broker.configure(&[], 4000).map_err(|e| e.to_string())?;
-        broker.enable().map_err(|e| e.to_string())?;
-        Ok(())
+        broker.enable().map_err(|e| e.to_string())
     }
-    pub fn enable(&self, automatic: bool) -> Result<(), String> {
+    /// Captures the saved switches. Returns `Starting` while the capture
+    /// worker starts; call again on a later tick.
+    pub fn enable(&self, automatic: bool) -> Result<Begun, String> {
         self.require_switch_control()?;
         let view = self.view();
         if let Some(e) = view.error {
@@ -258,47 +263,90 @@ impl Controller {
         broker
             .configure(&mappings, view.settings.escape_ms())
             .map_err(|e| e.to_string())?;
-        broker.enable().map_err(|e| e.to_string())?;
-        Ok(())
+        broker.enable().map_err(|e| e.to_string())
     }
     pub fn begin_capture(&self, app: &AppHandle) -> Result<View, String> {
+        self.begin_learning()?;
+        self.publish(app);
+        Ok(self.view())
+    }
+    /// Starts learning without waiting for the capture worker. Learning
+    /// shows as active at once; a worker that fails to start is reported
+    /// by `poll` as the learning error.
+    fn begin_learning(&self) -> Result<(), String> {
         self.require_switch_control()?;
         if let Some(e) = self.view().error {
             return Err(e);
         }
-        let generation = self
+        let generation = match self
             .broker
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .learn()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+        {
+            Begun::Active(generation) | Begun::Starting(generation) => generation,
+        };
         let mut d = self.data.lock().unwrap_or_else(|p| p.into_inner());
         d.capture = CaptureState {
             active: true,
             ..CaptureState::default()
         };
         d.capture_generation = generation;
-        drop(d);
-        self.publish(app);
-        Ok(self.view())
+        Ok(())
     }
     pub fn cancel_capture(&self, app: &AppHandle) {
+        if self.end_learning() {
+            self.publish(app);
+        }
+    }
+    fn end_learning(&self) -> bool {
         let mut d = self.data.lock().unwrap_or_else(|p| p.into_inner());
         if !d.capture.active && !(cfg!(target_os = "windows") && d.capture.error.is_some()) {
-            return;
+            return false;
         }
         let generation = d.capture_generation;
         d.capture = CaptureState::default();
         drop(d);
         let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
-        if broker.status().generation == generation {
+        // Also ends a learning worker that is still starting.
+        if broker.session_generation() == generation {
             broker.stop();
         }
-        drop(broker);
-        self.publish(app);
+        true
     }
     pub fn stop(&self) {
         self.broker.lock().unwrap_or_else(|p| p.into_inner()).stop();
+    }
+    /// Whether a capture worker is starting, or started and not yet claimed.
+    pub fn starting(&self) -> bool {
+        self.broker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .starting()
+    }
+    /// Why the capture worker for session `generation` failed to start, if
+    /// it did. Taken once.
+    pub fn take_start_failure(&self, generation: u64) -> Option<String> {
+        self.broker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take_start_failure(generation)
+    }
+    /// Scanning stopped wanting capture while its worker was starting (a
+    /// licence lock, a release of the switch keys): end that start. A
+    /// learning start belongs to learning and is left alone.
+    pub fn abandon_start(&self) {
+        let learning = self
+            .data
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .capture
+            .active;
+        let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
+        if !learning && broker.starting() {
+            broker.stop();
+        }
     }
     pub fn stop_for_recovery(&self) {
         self.broker
@@ -313,13 +361,39 @@ impl Controller {
             .shutdown();
     }
     pub fn poll(&self, app: &AppHandle) -> (Vec<Event>, u64, u64) {
-        let broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
+        let (events, now, generation, changed) = self.poll_events();
+        if changed {
+            self.publish(app);
+        }
+        (events, now, generation)
+    }
+    /// Drains capture events and applies them to learning. Never waits for
+    /// a worker that is still starting.
+    fn poll_events(&self) -> (Vec<Event>, u64, u64, bool) {
+        let learning = {
+            let d = self.data.lock().unwrap_or_else(|p| p.into_inner());
+            d.capture.active.then_some(d.capture_generation)
+        };
+        let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
+        // Collect a finished start so its worker is health-checked from now.
+        broker.settle();
+        let failure = learning.and_then(|generation| broker.take_start_failure(generation));
         let events = broker.drain();
         let now = broker.monotonic_ms();
         let generation = broker.status().generation;
         drop(broker);
         let mut d = self.data.lock().unwrap_or_else(|p| p.into_inner());
         let mut changed = false;
+        if let Some(error) = failure {
+            if d.capture.active && Some(d.capture_generation) == learning {
+                d.capture = CaptureState {
+                    active: false,
+                    key: None,
+                    error: Some(error),
+                };
+                changed = true;
+            }
+        }
         for event in &events {
             match event {
                 Event::Learned { generation, code }
@@ -346,10 +420,7 @@ impl Controller {
             }
         }
         drop(d);
-        if changed {
-            self.publish(app);
-        }
-        (events, now, generation)
+        (events, now, generation, changed)
     }
     fn publish(&self, app: &AppHandle) {
         let _ = app.emit("switches-changed", self.view());
@@ -419,6 +490,271 @@ mod tests {
         );
         controller.resume();
         assert!(!controller.suspended());
+    }
+    /// The controller on Windows with faked capture workers, so these tests
+    /// never start a real worker or touch this computer's keyboard.
+    #[cfg(target_os = "windows")]
+    mod pending_start {
+        use super::*;
+        use crate::switch_input::fake_workers::{gate, wait_until, Log, Script};
+        use std::sync::{atomic::Ordering::SeqCst, Arc};
+        use std::time::{Duration, Instant};
+
+        fn controller() -> (Controller, Arc<Log>) {
+            let log = Arc::new(Log::default());
+            let settings = Settings {
+                bindings: vec![crate::switches::Binding {
+                    id: "one".into(),
+                    name: "Blue".into(),
+                    key: "Space".into(),
+                    press_action: crate::scanning::Action::Select,
+                    hold_actions: vec![],
+                }],
+                ..Default::default()
+            };
+            let controller = Controller {
+                data: Mutex::new(Data {
+                    settings,
+                    capture: CaptureState::default(),
+                    capture_generation: 0,
+                    keyboard_entry: false,
+                    error: None,
+                }),
+                broker: Mutex::new(Capture::with_test_launcher(log.clone())),
+                suspended: AtomicBool::new(false),
+            };
+            (controller, log)
+        }
+        fn gated(log: &Log) -> std::sync::mpsc::Sender<()> {
+            let (release, gate) = gate();
+            log.scripts.lock().unwrap().push(Script {
+                gate: Some(gate),
+                ..Default::default()
+            });
+            release
+        }
+        fn until_active(mut ask: impl FnMut() -> Result<Begun, String>) -> u64 {
+            let mut generation = None;
+            wait_until("capture active", || match ask().unwrap() {
+                Begun::Active(g) => {
+                    generation = Some(g);
+                    true
+                }
+                Begun::Starting(_) => false,
+            });
+            generation.unwrap()
+        }
+
+        #[test]
+        fn enable_returns_at_once_and_is_asked_again_until_active() {
+            let (controller, log) = controller();
+            let release = gated(&log);
+            let asked = Instant::now();
+            for _ in 0..50 {
+                assert_eq!(controller.enable(true).unwrap(), Begun::Starting(1));
+            }
+            assert!(asked.elapsed() < Duration::from_millis(250));
+            assert!(!controller.active_generation(1));
+            release.send(()).unwrap();
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            assert!(controller.active_generation(1));
+            assert_eq!(controller.generation(), 1);
+            assert_eq!(log.launched.load(SeqCst), 1);
+            assert_eq!(log.requests.lock().unwrap()[0].2, 1);
+        }
+
+        #[test]
+        fn repeated_escape_requests_keep_their_start() {
+            let (controller, log) = controller();
+            let release = gated(&log);
+            for _ in 0..50 {
+                assert_eq!(controller.enable_escape().unwrap(), Begun::Starting(1));
+            }
+            release.send(()).unwrap();
+            assert_eq!(until_active(|| controller.enable_escape()), 1);
+            assert_eq!(log.launched.load(SeqCst), 1);
+            assert_eq!(log.killed.load(SeqCst), 0);
+            // Escape-only capture: no switch keys.
+            assert_eq!(log.requests.lock().unwrap()[0].2, 0);
+            // A later escape request for a new remote session restarts it.
+            assert_eq!(controller.enable_escape().unwrap(), Begun::Starting(2));
+            assert_eq!(until_active(|| controller.enable_escape()), 2);
+            assert_eq!(log.launched.load(SeqCst), 2);
+        }
+
+        #[test]
+        fn escape_replaces_a_local_start_and_local_replaces_escape() {
+            let (controller, log) = controller();
+            let _hold = gated(&log);
+            let _hold_too = gated(&log);
+            controller.enable(true).unwrap();
+            wait_until("local launch", || log.launched.load(SeqCst) == 1);
+            controller.enable_escape().unwrap();
+            assert_eq!(log.killed.load(SeqCst), 1);
+            wait_until("escape launch", || log.launched.load(SeqCst) == 2);
+            controller.enable(true).unwrap();
+            assert_eq!(log.killed.load(SeqCst), 2);
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            let requests = log.requests.lock().unwrap();
+            assert_eq!(
+                requests.iter().map(|r| r.2).collect::<Vec<_>>(),
+                vec![1, 0, 1]
+            );
+        }
+
+        #[test]
+        fn suspend_ends_a_pending_start_and_holds_capture_off_until_resume() {
+            let (controller, log) = controller();
+            let _hold = gated(&log);
+            controller.enable(true).unwrap();
+            wait_until("launch", || log.launched.load(SeqCst) == 1);
+            controller.suspend();
+            assert_eq!(log.killed.load(SeqCst), 1);
+            assert_eq!(
+                controller.enable(true).unwrap_err(),
+                stop_message(StopReason::Suspended)
+            );
+            assert_eq!(log.launched.load(SeqCst), 1);
+            controller.resume();
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+        }
+
+        #[test]
+        fn display_return_ends_a_pending_start() {
+            let (controller, log) = controller();
+            let _hold = gated(&log);
+            controller.enable(true).unwrap();
+            wait_until("launch", || log.launched.load(SeqCst) == 1);
+            controller.display_returned();
+            assert_eq!(log.killed.load(SeqCst), 1);
+            assert!(!controller.starting());
+        }
+
+        #[test]
+        fn typing_with_the_keyboard_ends_a_pending_start() {
+            let (controller, log) = controller();
+            let _hold = gated(&log);
+            controller.enable(true).unwrap();
+            wait_until("launch", || log.launched.load(SeqCst) == 1);
+            controller.set_keyboard_entry(true).unwrap();
+            assert_eq!(log.killed.load(SeqCst), 1);
+            assert!(!controller.starting());
+        }
+
+        #[test]
+        fn stop_recovery_stop_and_shutdown_end_a_pending_start() {
+            for how in 0..3 {
+                let (controller, log) = controller();
+                let release = gated(&log);
+                controller.enable(true).unwrap();
+                wait_until("launch", || log.launched.load(SeqCst) == 1);
+                let stopped = Instant::now();
+                match how {
+                    0 => controller.stop(),
+                    1 => controller.stop_for_recovery(),
+                    _ => controller.shutdown(),
+                }
+                assert!(stopped.elapsed() < Duration::from_millis(100));
+                assert_eq!(log.killed.load(SeqCst), 1);
+                let _ = release.send(());
+                std::thread::sleep(Duration::from_millis(20));
+                assert!(!controller.active_generation(1));
+                assert!(!controller.starting());
+            }
+        }
+
+        #[test]
+        fn abandoning_ends_a_scanning_start_but_not_a_learning_one() {
+            let (controller, log) = controller();
+            let _hold = gated(&log);
+            let _hold_too = gated(&log);
+            controller.enable(true).unwrap();
+            wait_until("launch", || log.launched.load(SeqCst) == 1);
+            controller.abandon_start();
+            assert_eq!(log.killed.load(SeqCst), 1);
+            assert!(!controller.starting());
+            controller.begin_learning().unwrap();
+            wait_until("learning launch", || log.launched.load(SeqCst) == 2);
+            controller.abandon_start();
+            assert_eq!(log.killed.load(SeqCst), 1);
+            assert!(controller.starting());
+        }
+
+        #[test]
+        fn learning_shows_at_once_and_a_failed_worker_is_its_error() {
+            let (controller, log) = controller();
+            log.scripts.lock().unwrap().push(Script {
+                fail: Some("Could not start the keyboard capture worker."),
+                ..Default::default()
+            });
+            let asked = Instant::now();
+            controller.begin_learning().unwrap();
+            assert!(asked.elapsed() < Duration::from_millis(100));
+            let view = controller.view();
+            assert!(view.capture.active);
+            assert_eq!(controller.data.lock().unwrap().capture_generation, 1);
+            wait_until("learning error", || {
+                controller.poll_events();
+                controller.view().capture.error.is_some()
+            });
+            let view = controller.view();
+            assert!(!view.capture.active);
+            assert_eq!(
+                view.capture.error.as_deref(),
+                Some("Could not start the keyboard capture worker.")
+            );
+        }
+
+        #[test]
+        fn cancelling_learning_ends_its_pending_worker() {
+            let (controller, log) = controller();
+            let _hold = gated(&log);
+            controller.begin_learning().unwrap();
+            wait_until("launch", || log.launched.load(SeqCst) == 1);
+            assert!(controller.end_learning());
+            assert_eq!(log.killed.load(SeqCst), 1);
+            assert!(!controller.view().capture.active);
+            assert!(!controller.starting());
+        }
+
+        /// Scanning stops before learning starts. That stop is still queued
+        /// while the learning worker starts and must not end learning.
+        #[test]
+        fn the_stop_that_made_way_for_learning_does_not_end_it() {
+            let (controller, log) = controller();
+            let release = gated(&log);
+            controller.stop();
+            controller.begin_learning().unwrap();
+            let (events, _, _, _) = controller.poll_events();
+            assert!(events
+                .iter()
+                .any(|e| matches!(e, Event::Stopped { generation: 0, .. })));
+            assert!(controller.view().capture.active);
+            release.send(()).unwrap();
+            wait_until("learning active", || {
+                controller.poll_events();
+                controller.broker.lock().unwrap().status().mode == Mode::Learning
+            });
+            assert!(controller.view().capture.active);
+            assert!(controller.view().capture.error.is_none());
+        }
+
+        #[test]
+        fn switches_cannot_change_while_a_learning_worker_starts() {
+            let (controller, log) = controller();
+            assert!(!controller.capture_busy());
+            let release = gated(&log);
+            controller.begin_learning().unwrap();
+            assert!(controller.capture_busy());
+            release.send(()).unwrap();
+            wait_until("learning active", || {
+                controller.poll_events();
+                controller.broker.lock().unwrap().status().mode == Mode::Learning
+            });
+            assert!(controller.capture_busy());
+            controller.end_learning();
+            assert!(!controller.capture_busy());
+        }
     }
     #[test]
     fn keyboard_entry_excludes_capture_without_changing_bindings() {
