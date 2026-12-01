@@ -187,8 +187,8 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   /** Gives the tile a new action. A label the user wrote stays; one that
    *  only echoed the old action follows the new one. */
   const chooseAction = (selection: Selection, cell: PanelCell, action: PanelAction) => {
-    // Until the library loads, labels cannot be told apart from defaults, so the tile's label stays.
-    if (catalogue.length === 0) { setCell(selection, { ...cell, action }); return; }
+    // Until the library loads, a panel's default label is unknown, so the tile's label stays.
+    if (catalogue.length === 0 && (opensPanel(action) || opensPanel(cell.action))) { setCell(selection, { ...cell, action }); return; }
     const own = cell.label.trim() !== "" && cell.label !== defaultLabel(cell.action, catalogue, panels);
     const label = own ? cell.label : defaultLabel(action, catalogue, panels).slice(0, maxLabelChars);
     setCell(selection, { ...cell, action, label });
