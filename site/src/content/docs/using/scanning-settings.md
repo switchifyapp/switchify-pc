@@ -1,6 +1,6 @@
 ---
 title: Scanning settings
-description: Automatic or manual movement, scan rate, first-item and in-group timing, pass limit, item scanning pattern, what happens after a selection, and how the highlight looks.
+description: Automatic or manual movement, scan rate, first-item and in-group timing, sound while scanning, pass limit, item scanning pattern, what happens after a selection, and how the highlight looks.
 ---
 
 These settings are on the **Scanning** page. They save as you change them and apply straight away. The row of tiles at the top of the page shows what each section is set to; choose one to go to it, or type what you are looking for in **Find a setting**.
@@ -17,6 +17,10 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 - **Inside a row or group**: the same rate, 1.5 times as long, or twice as long. Items inside a row or group stay highlighted for this long compared with the scan rate. Rows and groups themselves move at the scan rate.
 
 The last two are shared by menus, the keyboard and the mouse panel, and only change automatic scanning. Point scanning keeps its own line speed.
+
+## Sound
+
+**Sound while scanning** is off unless you turn it on. When it is on, a short tick plays each time the highlight moves to another item, row, group or grid block. It ticks when the highlight moves by itself and when you press Next or Previous, so you can follow the scan by ear as well as by sight. A tick also plays when another menu or panel opens. The [radar](/using/mouse-panel/#radar) ticks as it chooses an area. Point scanning's sweeping lines and the radar's turning beam move smoothly, so they make no sound. The tick plays at your computer's volume. It is shared by every scanner and follows you to other computers when you sign in.
 
 ## Item scanning
 

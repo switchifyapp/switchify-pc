@@ -126,6 +126,7 @@
     "passLimit": 3,
     "pattern": "grouped",
     "rowGroups": false,
+    "scanSound": false,
     "startFrom": "standard",
     "thickness": "standard"
   },

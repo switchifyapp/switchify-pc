@@ -29,7 +29,9 @@ export type ScanPreferences = Pick<ScanOptions, 'direction' | 'passLimit' | 'pat
     /** Extra time on the first item after scanning starts or enters a group. Shared by every scanner; missing means off. */
     firstItemMs?: number;
     /** Each step inside a group, as a percentage of the scan rate. Missing means 100, the same rate. */
-    groupRatePercent?: number } & Partial<Pick<ScanOptions, 'nextScan' | 'startFrom' | 'rowGroups'>> & Record<ScanArea, Partial<ScanOptions>>;
+    groupRatePercent?: number;
+    /** A short tick each time the highlight moves. Shared by every scanner; missing means off. */
+    scanSound?: boolean } &Partial<Pick<ScanOptions, 'nextScan' | 'startFrom' | 'rowGroups'>> & Record<ScanArea, Partial<ScanOptions>>;
 /** The Item scanning choice, made of `pattern` and `rowGroups`. */
 export type ItemScanning = 'grouped' | 'rowGroups' | 'linear';
 export const itemScanningLabels: Record<ItemScanning, string> = {
@@ -43,7 +45,7 @@ export type ResolvedScanPreferences = Required<Omit<ScanPreferences, ScanArea>> 
 /** What each missing shared choice means. The backend's defaults; a test checks them against `settingsContract.json`. */
 export const scanPreferenceDefaults: ResolvedScanPreferences = {
   panelSize: 'medium', panelTheme: 'system', panelColors: true, direction: 'forward', passLimit: 3, pattern: 'grouped', rowGroups: false, thickness: 'standard',
-  nextScan: 'standard', startFrom: 'standard', firstItemMs: 0, groupRatePercent: 100,
+  nextScan: 'standard', startFrom: 'standard', firstItemMs: 0, groupRatePercent: 100, scanSound: false,
   point: {}, menu: {}, keyboard: {}, mouse: {},
 };
 /** Saved when nothing has been saved yet. */

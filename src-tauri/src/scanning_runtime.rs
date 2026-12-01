@@ -57,6 +57,10 @@ pub trait Adapter: Send + Sync + 'static {
         None
     }
     fn poll(_app: &AppHandle, _technique: &mut Self::Technique, _captured_keys: &[String]) {}
+    /// Whether a tick plays each time the scan highlight moves.
+    fn scan_sound(_config: &Self::Config) -> bool {
+        false
+    }
     fn cleanup(app: &AppHandle) -> Result<(), String>;
     fn validate(config: &Self::Config) -> Result<(), String>;
     fn switches(config: &Self::Config) -> SwitchSettings;
@@ -192,6 +196,7 @@ struct Data<A: Adapter> {
     remote: bool,
     remote_hold_started: Option<u64>,
     last_tick: Instant,
+    sound: crate::scan_sound::Follower,
     message: String,
     next_attempt: Option<Instant>,
 }
@@ -231,6 +236,7 @@ impl<A: Adapter> Controller<A> {
                 remote: false,
                 remote_hold_started: None,
                 last_tick: Instant::now(),
+                sound: Default::default(),
                 message: "Starting switch scanning...".into(),
                 next_attempt: None,
             }),
@@ -1086,6 +1092,7 @@ fn render<A: Adapter>(
     let active = d.engine.as_ref().is_some_and(Session::active) || prompt.is_some();
     if !active {
         hide_scan_visuals();
+        d.sound.clear();
         if let Some((token, _)) = d.cursor_suppression.take() {
             cursor.end_scan_mouse(token);
             cursor.release_scan(token);
@@ -1131,6 +1138,9 @@ fn render<A: Adapter>(
         .engine
         .as_ref()
         .map_or_else(Default::default, Session::frame);
+    if d.sound.moved(&frame) && A::scan_sound(&d.config) {
+        crate::scan_sound::play();
+    }
     let rectangles = frame.rectangles();
     HOST.with(|host| {
         if let Some(host) = host.borrow_mut().as_mut() {
