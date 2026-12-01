@@ -107,6 +107,8 @@ pub enum Begun {
     Active(u64),
     /// The capture worker is still starting and will run session
     /// `generation`. Ask again on a later tick; nothing waited for it.
+    /// Only Windows starts capture in a separate process.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Starting(u64),
 }
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
