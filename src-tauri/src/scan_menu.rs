@@ -21,6 +21,8 @@ pub enum Item {
     Key {
         label: &'static str,
         keys: &'static [&'static str],
+        /// Keeps pressing until a switch stops it.
+        repeat: bool,
     },
     Display(bool),
     Pause,
@@ -379,21 +381,49 @@ impl Menu {
     /// waiting, pausing and going back show through the highlight alone, and
     /// while an action has `failed`, nothing is highlighted and the workflow
     /// shows the error itself, with what went wrong, beside the panel.
+    #[cfg(test)]
     pub fn frame(&self, screen: Rect, units: f64, dock: Dock, failed: bool) -> Frame {
+        self.frame_repeating(screen, units, dock, failed, None)
+    }
+    /// The item the scan is on, by row and place in the row, when it is on
+    /// a single item.
+    pub fn chosen(&self) -> Option<(usize, usize)> {
+        let (row, column) = self.scan.position(&self.rows);
+        column.map(|column| (row, column))
+    }
+    /// The menu while the item at `repeating` keeps pressing its key: that
+    /// item is marked and nothing is highlighted until a switch stops it.
+    pub fn frame_repeating(
+        &self,
+        screen: Rect,
+        units: f64,
+        dock: Dock,
+        failed: bool,
+        repeating: Option<(usize, usize)>,
+    ) -> Frame {
         Panel {
             key_width: 176.0,
             rows: self
                 .rows
                 .iter()
-                .map(|row| {
+                .enumerate()
+                .map(|(r, row)| {
                     row.iter()
-                        .map(|item| PanelKey {
-                            text: self.item_label(*item),
-                            weight: self.item_weight(*item),
-                            role: self.item_role(*item),
-                            active: false,
-                            blank: false,
-                            hidden: false,
+                        .enumerate()
+                        .map(|(c, item)| {
+                            let key = PanelKey {
+                                text: self.item_label(*item),
+                                weight: self.item_weight(*item),
+                                role: self.item_role(*item),
+                                active: false,
+                                blank: false,
+                                hidden: false,
+                            };
+                            if repeating == Some((r, c)) {
+                                key.repeating(crate::scan_panel::Repeat::Typing)
+                            } else {
+                                key
+                            }
                         })
                         .collect()
                 })
@@ -402,8 +432,9 @@ impl Menu {
             ..Panel::from_scanner(
                 &self.scan,
                 &self.rows,
-                // Nothing can be chosen while an error or pause waits for Select.
-                !failed && !self.suspended(),
+                // Nothing can be chosen while an error or pause waits for
+                // Select, or while a key repeats.
+                !failed && !self.suspended() && repeating.is_none(),
                 self.title.as_deref().unwrap_or(self.kind.label()),
                 crate::builtin_panels::menu_color(self.kind),
             )
@@ -937,22 +968,35 @@ impl Kind {
             // the menu open, so a list or a form can be walked one key at a time.
             Self::Navigation => {
                 const fn key(label: &'static str, keys: &'static [&'static str]) -> Item {
-                    Key { label, keys }
+                    Key {
+                        label,
+                        keys,
+                        repeat: false,
+                    }
+                }
+                // Moving through a list or a form one step at a time keeps
+                // going until a switch stops it.
+                const fn repeating(label: &'static str, keys: &'static [&'static str]) -> Item {
+                    Key {
+                        label,
+                        keys,
+                        repeat: true,
+                    }
                 }
                 return vec![
                     vec![
-                        key("Shift+Tab", &["Shift", "Tab"]),
-                        key("Up", &["ArrowUp"]),
-                        key("Tab", &["Tab"]),
+                        repeating("Shift+Tab", &["Shift", "Tab"]),
+                        repeating("Up", &["ArrowUp"]),
+                        repeating("Tab", &["Tab"]),
                     ],
                     vec![
-                        key("Left", &["ArrowLeft"]),
+                        repeating("Left", &["ArrowLeft"]),
                         key("Enter", &["Enter"]),
-                        key("Right", &["ArrowRight"]),
+                        repeating("Right", &["ArrowRight"]),
                     ],
                     vec![
                         key("Escape", &["Escape"]),
-                        key("Down", &["ArrowDown"]),
+                        repeating("Down", &["ArrowDown"]),
                         Command(C::Start),
                     ],
                     vec![Back, Cancel],
@@ -1019,12 +1063,18 @@ mod tests {
         let mut found = 0;
         for kind in ALL_MENU_KINDS {
             for item in kind.rows().into_iter().flatten() {
-                if let Item::Key { label, keys } = item {
+                if let Item::Key {
+                    label,
+                    keys,
+                    repeat,
+                } = item
+                {
                     found += 1;
-                    assert!(
-                        crate::key_press::KeyPress::parse(keys).is_ok(),
-                        "{label} in {kind:?}"
-                    );
+                    let press = crate::key_press::KeyPress::parse(keys);
+                    assert!(press.is_ok(), "{label} in {kind:?}");
+                    if repeat {
+                        assert!(press.unwrap().repeat_key().is_some(), "{label}");
+                    }
                 }
             }
         }

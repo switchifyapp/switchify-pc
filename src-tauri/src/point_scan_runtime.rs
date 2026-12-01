@@ -147,6 +147,7 @@ fn keeps_visuals(request: &Request, over_menu_bar: bool) -> bool {
         request => matches!(
             request,
             Request::Keyboard(_)
+                | Request::Press(_)
                 | Request::Prediction { .. }
                 | Request::PredictionRetry
                 | Request::MouseMove { .. }

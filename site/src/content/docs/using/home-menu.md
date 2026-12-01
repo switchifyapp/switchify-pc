@@ -35,7 +35,11 @@ Home and the menus it opens can be rearranged in the [Panels](/using/panels/) se
 
 The last row holds **Back** and **Close menu**. **Tab** moves to the next field or button and **Shift+Tab** to the one before. **Escape** closes a menu or dialog. **Start** opens the Start menu on Windows; on a Mac, where there is no Start menu, the tile is called **Spotlight** and opens Spotlight search.
 
-The keys go to the app in front, as if you pressed them on a keyboard. Navigation stays open after each key. As it comes, scanning starts again from the key you chose, so you can press Select on it again before the highlight moves on, for example to move down a list one item at a time. How it carries on follows **After a selection** in [Scanning settings](/using/scanning-settings/#after-a-selection): if it waits for Select, press Select once to carry on scanning, then again to press the key; if **Start again from** is set to the beginning, the scan starts again from the first row.
+The keys go to the app in front, as if you pressed them on a keyboard. The arrows, **Tab** and **Shift+Tab** keep pressing after you choose them, for example to move down a list, until you press a switch. While a key repeats, its tile shows **Repeating**. Choose whether a switch press or release stops it under **Scanning**, **Mouse pointer**, **Stop repeating**. How fast it repeats follows the key repeat timing in **Settings**, **Input**, **More options**. **Enter** and **Escape** press once.
+
+Navigation stays open after each key. As it comes, scanning starts again from the key you chose, so you can press Select on it again before the highlight moves on. How it carries on follows **After a selection** in [Scanning settings](/using/scanning-settings/#after-a-selection): if it waits for Select, press Select once to carry on scanning, then again to press the key; if **Start again from** is set to the beginning, the scan starts again from the first row.
+
+To make a key press once instead, rearrange Navigation in [Panels](/using/panels/) and turn off **Repeat this key** on its tile.
 
 If you rearranged Home before Navigation was added, your Home does not have a Navigation tile. Add one in [Panels](/using/panels/): give a tile the action that opens the Navigation menu, or choose **Reset to default** on Home. You can also set a switch to open Navigation under **Open a menu**.
 

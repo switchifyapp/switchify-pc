@@ -49,7 +49,7 @@ Scanning stays where it was after the click while this panel, the keyboard, or H
 The click switch doesn't click:
 
 - while a drag is held. The drag carries on. On this panel, the message above the panel says the action failed; press Select to carry on.
-- while the pointer is moving or scrolling, or a keyboard key is repeating, until you stop it. The press stops it, as any switch does.
+- while the pointer is moving or scrolling, or a key is repeating, until you stop it. The press stops it, as any switch does.
 - during an Auto select countdown. It opens the action menu, as other switches do.
 
 ## Settings bar

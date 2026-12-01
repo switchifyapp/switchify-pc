@@ -76,8 +76,9 @@ fn cell(item: Item) -> Option<Cell> {
         },
         Item::Command(command) => PanelAction::Command { command },
         Item::Setting(setting) => PanelAction::Setting { setting },
-        Item::Key { keys, .. } => PanelAction::Key {
+        Item::Key { keys, repeat, .. } => PanelAction::Key {
             keys: keys.iter().map(|key| (*key).into()).collect(),
+            repeat,
         },
         Item::Display(next) => PanelAction::Display { next },
         Item::Pause => PanelAction::Pause,
@@ -298,25 +299,29 @@ mod tests {
                     .collect()
             })
             .collect();
-        let key = |keys: &[&str]| PanelAction::Key {
+        let press = |keys: &[&str], repeat| PanelAction::Key {
             keys: keys.iter().map(|key| (*key).into()).collect(),
+            repeat,
         };
+        // Enter and Escape press once; moving keys repeat.
+        let key = |keys: &[&str]| press(keys, false);
+        let repeating = |keys: &[&str]| press(keys, true);
         assert_eq!(
             tiles,
             [
                 vec![
-                    ("Shift+Tab", key(&["Shift", "Tab"])),
-                    ("Up", key(&["ArrowUp"])),
-                    ("Tab", key(&["Tab"])),
+                    ("Shift+Tab", repeating(&["Shift", "Tab"])),
+                    ("Up", repeating(&["ArrowUp"])),
+                    ("Tab", repeating(&["Tab"])),
                 ],
                 vec![
-                    ("Left", key(&["ArrowLeft"])),
+                    ("Left", repeating(&["ArrowLeft"])),
                     ("Enter", key(&["Enter"])),
-                    ("Right", key(&["ArrowRight"])),
+                    ("Right", repeating(&["ArrowRight"])),
                 ],
                 vec![
                     ("Escape", key(&["Escape"])),
-                    ("Down", key(&["ArrowDown"])),
+                    ("Down", repeating(&["ArrowDown"])),
                     (
                         crate::scan_menu::Command::Start.label(),
                         PanelAction::Command {

@@ -46,6 +46,8 @@ Turn on **Repeat keys on the scanned keyboard** under **Settings**, **Input** to
 
 Use a switch to stop repeating. Choose whether repetition stops on switch press or release under **Scanning**, **Mouse pointer**, **Stop repeating**. The stop gesture does not run the switch's assigned action.
 
+This setting is for the scanned keyboard. Key tiles on your [panels](/using/panels/) and in the [Navigation](/using/home-menu/#navigation) menu repeat by their own **Repeat this key** choice, with the same timing.
+
 ## Where it sits
 
 The keyboard opens on the display the pointer is on and stays on that display while it is open. Opening it again with a switch action places it on the display the pointer is on then. Dock it to any of nine positions on the display. It keeps working when you switch apps, and it refits itself if the taskbar or Dock changes.

@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 25;
+pub const SCHEMA_VERSION: u32 = 26;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -263,7 +263,8 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             21 => upgrade_v21(value)?,
             22 => upgrade_v22(value)?,
             23 => upgrade_v23(value)?,
-            _ => upgrade_v24(value)?,
+            24 => upgrade_v24(value)?,
+            _ => upgrade_v25(value)?,
         };
     }
     let document: Document = serde_json::from_value(value.clone())
@@ -718,6 +719,18 @@ fn upgrade_v24(mut value: Value) -> Result<Value, ParseError> {
         .filter(|preferences| !preferences.contains_key("scanSound"))
         .ok_or_else(|| ParseError::Invalid("it does not match version 24 settings".into()))?
         .insert("scanSound".into(), Value::Bool(false));
+    value["schemaVersion"] = Value::from(25);
+    Ok(value)
+}
+
+/// Version 25 documents have the same shape, but a version 25 install
+/// rejects a key tile set to repeat on panels and rearranged menus. The bump
+/// makes such an install report that it must update instead of refusing the
+/// synced settings.
+fn upgrade_v25(mut value: Value) -> Result<Value, ParseError> {
+    if value.get("schemaVersion") != Some(&Value::from(25)) {
+        return Err(ParseError::Invalid("version mismatch".into()));
+    }
     value["schemaVersion"] = Value::from(SCHEMA_VERSION);
     Ok(value)
 }

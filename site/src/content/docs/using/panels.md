@@ -55,6 +55,8 @@ If something stops the panel saving, such as a tile with no label or a link to a
 
 Actions act on the window in front, as Home does. A tile that opens a panel you have since deleted says so when chosen.
 
+A tile that presses an arrow, Tab, Backspace, Delete, Page Up or Page Down, on its own or with Shift or Ctrl, has a **Repeat this key** switch. Turn it on and the key keeps pressing after the tile is chosen, until you press a switch. The tile shows **Repeating** while it does. It uses the key repeat timing in **Settings**, **Input**, **More options**, and the **Stop repeating** choice under **Scanning**, **Mouse pointer**.
+
 Your panels are saved on this computer. If you sign in to your account, they go to your other computers with your settings. Keep Switchify PC up to date on all of them. A computer on a version from before tile colours stops syncing settings until you update it.
 
 ## Rearrange the built-in menus

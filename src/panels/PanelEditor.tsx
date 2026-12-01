@@ -6,7 +6,8 @@ import { Textarea, IconButton, Button, Input, Select } from "../ui/controls";
 import { api } from "../api";
 import { PanelPicture, tileColors, toolbarAction, type TilePlace } from "./PanelPicture";
 import { PanelChooser } from "./PanelChooser";
-import { actionProblem, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
+import { Toggle } from "../settings/controls";
+import { actionProblem, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
 import type { PanelTheme } from "../scanning/preferences";
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PictureCell, TileColor } from "../types";
 
@@ -308,7 +309,7 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
     if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) return;
     event.preventDefault();
     const keys = chordFromEvent(event);
-    if (keys) onAction({ type: "key", keys });
+    if (keys) onAction(keyAction(keys, cell.action.type === "key" && cell.action.repeat === true));
   };
   return <div className="tile-inspector">
     <h2>{selection.column ? "Column" : "Row"} {selection.row + 1}, tile {selection.cell + 1}</h2>
@@ -330,6 +331,8 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
       <p className="tile-action-current" aria-live="polite">{describeAction(cell.action, catalogue, panels)}</p>
       {cell.action.type === "myPanels" && <p className="capability-note">Shown once you have made a panel.</p>}
       {cell.action.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={cell.action.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}
+      {cell.action.type === "key" && keysRepeat(cell.action.keys) && <Toggle label="Repeat this key" checked={cell.action.repeat === true} onChange={(repeat) => { if (cell.action.type === "key") onAction(keyAction(cell.action.keys, repeat)); }}
+        note="Keeps pressing the key until you press a switch. It uses the key repeat timing in Settings, Input, and the Stop repeating setting in Scanning, Mouse pointer." />}
       {cell.action.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} maxLength={maxTextChars} value={cell.action.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
       {opensPanel(cell.action) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} disabled={catalogue.length === 0} aria-label={`Panel to open: ${openedPanelName(cell.action, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(cell.action, catalogue, panels) ?? "Choose a panel"}</Button></div>}
       {choosing && <PanelChooser choices={panelChoices(catalogue)} panels={panels} self={self} current={cell.action} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}

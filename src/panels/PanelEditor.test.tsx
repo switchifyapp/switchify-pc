@@ -61,6 +61,32 @@ describe("PanelEditor", () => {
     expect(saved.rows[1]).toHaveLength(2);
   });
 
+  it("offers repeating only for keys that can repeat and saves it on the tile", async () => {
+    const { onSave } = mount();
+    fireEvent.click(screen.getByRole("button", { name: /Row 2, tile 2: Close/ }));
+    await screen.findByRole("button", { name: "Press keys" });
+    fireEvent.click(screen.getByRole("button", { name: "Press keys" }));
+    const recorder = screen.getByRole("textbox", { name: "Keys" });
+    fireEvent.keyDown(recorder, { key: "s", ctrlKey: true });
+    expect(screen.queryByRole("checkbox", { name: "Repeat this key" })).not.toBeInTheDocument();
+    fireEvent.keyDown(recorder, { key: "ArrowDown" });
+    const repeat = screen.getByRole("checkbox", { name: "Repeat this key" });
+    expect(repeat).not.toBeChecked();
+    fireEvent.click(repeat);
+    expect(screen.getByRole("checkbox", { name: "Repeat this key" })).toBeChecked();
+    expect(screen.getByText("Press Down Arrow, repeating until a switch is pressed")).toBeInTheDocument();
+    // Recording another key that can repeat keeps the choice.
+    fireEvent.keyDown(recorder, { key: "ArrowUp", shiftKey: true });
+    expect(screen.getByRole("checkbox", { name: "Repeat this key" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Save panel" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].rows[1][1].action).toEqual({ type: "key", keys: ["Shift", "ArrowUp"], repeat: true });
+    // A key that cannot repeat drops the choice.
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Keys" }), { key: "Enter" });
+    expect(screen.queryByRole("checkbox", { name: "Repeat this key" })).not.toBeInTheDocument();
+    expect(screen.getByText("Press Enter")).toBeInTheDocument();
+  });
+
   it("fills in key, text and panel parameters and blocks saving until they are complete", async () => {
     const { onSave } = mount();
     fireEvent.click(screen.getByRole("button", { name: /Row 2, tile 2: Close/ }));
