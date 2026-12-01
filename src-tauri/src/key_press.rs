@@ -49,8 +49,8 @@ const NAMED: [&str; 30] = [
 pub enum Key {
     /// A key known by its name, a modifier among them.
     Named(&'static str),
-    /// The key that types this character. Letters are upper case, as the
-    /// injector names them.
+    /// The key that types this character. The scanned keyboard names letters
+    /// in upper case; a saved chord keeps the case it was saved with.
     Character(char),
 }
 
@@ -112,15 +112,17 @@ impl KeyPress {
         }
         Ok(Self { keys })
     }
-    /// The modifiers that are on, in [`MODIFIERS`] order, then `key`.
-    pub fn with_modifiers(modifiers: [bool; 4], key: Key) -> Result<Self, String> {
+    /// The modifiers that are on, in [`MODIFIERS`] order, then `key`, as the
+    /// scanned keyboard presses a stroke. The keyboard can latch all four
+    /// modifiers, so this is not held to the [`MAX_KEYS`] a saved chord is.
+    pub fn with_modifiers(modifiers: [bool; 4], key: Key) -> Self {
         let keys = MODIFIERS
             .into_iter()
             .zip(modifiers)
             .filter_map(|(name, on)| on.then_some(Key::Named(name)))
             .chain([key])
             .collect();
-        Self::new(keys)
+        Self { keys }
     }
     /// The keys by the names the injector presses them by, in order.
     pub fn names(&self) -> Vec<String> {
@@ -178,9 +180,12 @@ mod tests {
 
     #[test]
     fn modifiers_come_first_in_keyboard_order() {
-        let press =
-            KeyPress::with_modifiers([true, true, false, false], Key::Character(';')).unwrap();
+        let press = KeyPress::with_modifiers([true, true, false, false], Key::Character(';'));
         assert_eq!(press.names(), ["Shift", "Ctrl", ";"]);
+        // The keyboard can hold every modifier at once.
+        let press = KeyPress::with_modifiers([true; 4], Key::Character('F'));
+        assert_eq!(press.names(), ["Shift", "Ctrl", "Alt", "Meta", "F"]);
+        assert_eq!(press.repeat_key(), None);
     }
 
     #[test]

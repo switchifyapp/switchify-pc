@@ -114,7 +114,7 @@ impl Stroke {
             Key::Named(name) => Pressed::Named(name),
             _ => return None,
         };
-        KeyPress::with_modifiers(modifiers, key).ok()
+        Some(KeyPress::with_modifiers(modifiers, key))
     }
 }
 /// Where Close keyboard returns to, shown on the key.

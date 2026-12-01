@@ -831,6 +831,36 @@ mod tests {
         assert!(!input.has_active_drag());
     }
     #[test]
+    fn the_keyboard_presses_a_key_with_every_modifier_latched() {
+        use crate::scan_keyboard::{Key, Stroke};
+        let mut input = DesktopInput::new(Fake::default());
+        execute(
+            &mut input,
+            Request::Keyboard(Stroke {
+                key: Key::Named("F5"),
+                modifiers: [true; 4],
+                caps: false,
+            }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            input.injector.events,
+            [
+                "key Shift true",
+                "key Ctrl true",
+                "key Alt true",
+                "key Meta true",
+                "key F5 true",
+                "key F5 false",
+                "key Meta false",
+                "key Alt false",
+                "key Ctrl false",
+                "key Shift false"
+            ]
+        );
+    }
+    #[test]
     fn keyboard_text_chords_and_current_focus_use_fake_input() {
         use crate::scan_keyboard::{Key, Stroke};
         let mut input = DesktopInput::new(Fake::default());
