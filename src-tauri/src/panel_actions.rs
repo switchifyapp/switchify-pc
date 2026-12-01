@@ -278,6 +278,7 @@ pub fn openable_menus() -> &'static [Kind] {
         Kind::Media,
         Kind::Displays,
         Kind::Scanning,
+        Kind::Navigation,
         Kind::ShutDown,
         Kind::Restart,
         Kind::Power,

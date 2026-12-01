@@ -47,7 +47,7 @@ function extrasPanel(view: PanelExtrasView): CustomPanel {
  * the menu that opens it. Home lists every app menu; More clicks follows a
  * point and is also on the mouse panel's Speed and more page; Tabs sits inside Browser.
  */
-const HOME_MENUS = ["windows", "editing", "browser", "media", "zoom", "displays", "scanning"];
+const HOME_MENUS = ["navigation", "windows", "editing", "browser", "media", "zoom", "displays", "scanning"];
 const POINT_MENUS = ["mouse"];
 const INSIDE: Record<string, string> = { tabs: "browser", moveWindow: "windows" };
 const ALSO: Record<string, string> = { mouse: "also on the mouse panel" };

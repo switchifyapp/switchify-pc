@@ -67,7 +67,7 @@ const bridge = (platform) => {
   // A few of the built-in menus, unchanged, enough to show the Home and After choosing a point groups.
   const builtins = [
     { kind: "home", name: "Home", override: null, default: { id: "builtin-home", version: 1, name: "Home", description: "", rows: [
-      [tile("Point", { type: "openPanel", panel: "point" }), tile("Mouse", { type: "openPanel", panel: "mouse" }), tile("Keyboard", { type: "openPanel", panel: "keyboard" })],
+      [tile("Point", { type: "openPanel", panel: "point" }), tile("Mouse", { type: "openPanel", panel: "mouse" }), tile("Keyboard", { type: "openPanel", panel: "keyboard" }), tile("Navigation", { type: "openPanel", panel: { menu: "navigation" } })],
       [tile("Apps and windows", { type: "openPanel", panel: { menu: "windows" } }), tile("Editing", { type: "openPanel", panel: { menu: "editing" } }), tile("Browser", { type: "openPanel", panel: { menu: "browser" } })],
       [tile("Media", { type: "openPanel", panel: { menu: "media" } }), tile("Zoom", { type: "openPanel", panel: { menu: "zoom" } }), tile("Displays", { type: "openPanel", panel: { menu: "displays" } })],
       [tile("Scanning", { type: "openPanel", panel: { menu: "scanning" } }), tile("My panels", { type: "myPanels" }), tile("Close menu", { type: "close" })],
@@ -99,7 +99,7 @@ const bridge = (platform) => {
     ] } },
   ];
   // Each built-in panel's colour, as the app sends it; Home's tiles wear the colour of what they open.
-  const menuColors = { mouse: "green", editing: "orange", windows: "purple", browser: "pink", tabs: "pink", media: "red", zoom: "yellow", displays: "yellow", scanning: "grey" };
+  const menuColors = { navigation: "blue", mouse: "green", editing: "orange", windows: "purple", browser: "pink", tabs: "pink", media: "red", zoom: "yellow", displays: "yellow", scanning: "grey" };
   const opening = (action) => action.type !== "openPanel" ? undefined
     : action.panel === "keyboard" ? "blue" : action.panel === "mouse" || action.panel === "point" ? "green"
     : typeof action.panel === "object" ? menuColors[action.panel.menu] : undefined;

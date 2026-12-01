@@ -10,6 +10,7 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 | **Point** | Start [point scanning](/using/point-scanning/) to choose a spot on screen. |
 | **Mouse** | Open the [mouse panel](/using/mouse-panel/) to move the pointer step by step. |
 | **Keyboard** | Open the scanning [keyboard](/using/keyboard/). |
+| **Navigation** | Press the [navigation keys](#navigation) in the app in front: the arrows, Enter, Tab, Shift+Tab, Escape and Start. |
 | **Apps and windows** | Switch app forward or backward, open the app overview, show the desktop, minimise, maximise or restore (toggle full screen on a Mac), [move the window](#move-window), close the window, and **Power**, which leads to shut down and restart. |
 | **Editing** | Copy, cut, paste, select all, undo, redo, save, find. |
 | **Browser** | Back, forward, reload, new tab, close tab, reopen a closed tab, next and previous tab, address bar. |
@@ -21,6 +22,22 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 | **Close menu** | Close Home and stop scanning. **Close menu** does the same on every menu. |
 
 Home and the menus it opens can be rearranged in the [Panels](/using/panels/) section of the Switchify PC window, and put back the way they came. The table above describes them before any change.
+
+## Navigation
+
+**Navigation** sits beside **Keyboard** on Home. It presses the keys you use to move around an app without a mouse: through a list, a menu, a form or a dialog. The arrows sit where they point, around **Enter**:
+
+| | | |
+| --- | --- | --- |
+| **Shift+Tab** | **Up** | **Tab** |
+| **Left** | **Enter** | **Right** |
+| **Escape** | **Down** | **Start** |
+
+The last row holds **Back** and **Close menu**. **Tab** moves to the next field or button and **Shift+Tab** to the one before. **Escape** closes a menu or dialog. **Start** opens the Start menu on Windows; on a Mac, where there is no Start menu, the tile is called **Spotlight** and opens Spotlight search.
+
+The keys go to the app in front, as if you pressed them on a keyboard. Navigation stays open after each key. As it comes, scanning starts again from the key you chose, so you can press Select on it again before the highlight moves on, for example to move down a list one item at a time. How it carries on follows **After a selection** in [Scanning settings](/using/scanning-settings/#after-a-selection): if it waits for Select, press Select once to carry on scanning, then again to press the key; if **Start again from** is set to the beginning, the scan starts again from the first row.
+
+If you rearranged Home before Navigation was added, your Home does not have a Navigation tile. Add one in [Panels](/using/panels/): give a tile the action that opens the Navigation menu, or choose **Reset to default** on Home. You can also set a switch to open Navigation under **Open a menu**.
 
 ## Move window
 
@@ -52,7 +69,7 @@ Home and the menus it opens have a slim bar along their top, with the menu's nam
 
 Each built-in panel has a colour, and the bar along its top shows it beside the panel's name. Home's tiles share the colour of the panel they open, so the colour you choose on Home is the colour you see when the panel opens.
 
-- Blue: the keyboard.
+- Blue: the keyboard and Navigation.
 - Green: the mouse panel, More clicks and the pages after you choose a point. Home's **Point** tile is green too.
 - Purple: Apps and windows, with Move window, Power, Shut down and Restart.
 - Orange: Editing.

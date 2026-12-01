@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 23;
+pub const SCHEMA_VERSION: u32 = 24;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -261,7 +261,8 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             19 => upgrade_v19(value)?,
             20 => upgrade_v20(value)?,
             21 => upgrade_v21(value)?,
-            _ => upgrade_v22(value)?,
+            22 => upgrade_v22(value)?,
+            _ => upgrade_v23(value)?,
         };
     }
     let document: Document = serde_json::from_value(value.clone())
@@ -686,6 +687,18 @@ fn upgrade_v21(mut value: Value) -> Result<Value, ParseError> {
 /// report that it must update instead of refusing the synced settings.
 fn upgrade_v22(mut value: Value) -> Result<Value, ParseError> {
     if value.get("schemaVersion") != Some(&Value::from(22)) {
+        return Err(ParseError::Invalid("version mismatch".into()));
+    }
+    value["schemaVersion"] = Value::from(23);
+    Ok(value)
+}
+
+/// Version 23 documents have the same shape, but a version 23 install
+/// rejects the Navigation menu and the Start command on panels, rearranged
+/// menus and switches. The bump makes such an install report that it must
+/// update instead of refusing the synced settings.
+fn upgrade_v23(mut value: Value) -> Result<Value, ParseError> {
+    if value.get("schemaVersion") != Some(&Value::from(23)) {
         return Err(ParseError::Invalid("version mismatch".into()));
     }
     value["schemaVersion"] = Value::from(SCHEMA_VERSION);

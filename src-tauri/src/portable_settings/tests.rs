@@ -1436,6 +1436,33 @@ fn synced_point_scan_fields_are_deliberate() {
 }
 
 #[test]
+fn version_twenty_three_documents_climb_unchanged_and_navigation_syncs_as_newer() {
+    let cloud = local();
+    let version_twenty_three = written_by(serde_json::to_value(cloud.document()).unwrap(), 23);
+    let parsed = parse(version_twenty_three.clone(), 23).unwrap();
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    assert_eq!(parsed.switches, cloud.switches);
+    assert!(matches!(
+        parse(version_twenty_three, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    // A tile that opens Navigation or presses Start syncs in the current
+    // version, which a version 23 install reads as newer rather than invalid.
+    let mut value = serde_json::to_value(cloud.document()).unwrap();
+    value["panels"] = json!([{
+        "id": "p1", "version": 1, "name": "Keys", "description": "",
+        "rows": [[{ "label": "Navigation", "action": { "type": "openPanel", "panel": { "menu": "navigation" } }, "span": 1 },
+                  { "label": "Start", "action": { "type": "command", "command": "start" }, "span": 1 },
+                  { "label": "Close", "action": { "type": "close" }, "span": 1 }]]
+    }]);
+    assert!(parse(value, SCHEMA_VERSION).is_ok());
+    assert!(matches!(
+        parse(json!({ "schemaVersion": SCHEMA_VERSION }), 23),
+        Err(ParseError::Invalid(_))
+    ));
+}
+
+#[test]
 fn version_twenty_two_documents_climb_unchanged_and_newer_ones_ask_for_an_update() {
     let cloud = local();
     let version_twenty_two = written_by(serde_json::to_value(cloud.document()).unwrap(), 22);

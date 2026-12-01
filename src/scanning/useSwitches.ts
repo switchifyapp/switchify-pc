@@ -17,7 +17,7 @@ export const actions = {
 } as const;
 export type SwitchAction = keyof typeof actions | { openMenu: import("../types").MenuKind } | { openCustomPanel: string };
 export const panelMenus = {
-  home: "Home", mouse: "More clicks", editing: "Editing", windows: "Apps and windows", moveWindow: "Move window",
+  home: "Home", navigation: "Navigation", mouse: "More clicks", editing: "Editing", windows: "Apps and windows", moveWindow: "Move window",
   browser: "Browser", tabs: "Tabs", zoom: "Zoom", media: "Media", displays: "Displays", scanning: "Scanning",
 } as const;
 /** The switch action picker's groups. Names under a heading drop the "Open" the heading already says. */

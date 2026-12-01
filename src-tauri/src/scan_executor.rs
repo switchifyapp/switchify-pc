@@ -999,6 +999,34 @@ mod tests {
         }
     }
     #[test]
+    fn start_presses_the_windows_key_alone_or_opens_spotlight_on_a_mac() {
+        let command = Command::Start;
+        assert_eq!(command.shortcut(false), Some(vec!["Meta"]));
+        assert_eq!(command.shortcut(true), Some(vec!["Meta", "Space"]));
+        assert!(command.stays_open() && !command.at_point());
+        let mut input = DesktopInput::new(Fake::default());
+        execute(
+            &mut input,
+            Request::Command {
+                command,
+                point: (0, 0),
+            },
+            true,
+        )
+        .unwrap();
+        let expected: &[&str] = if cfg!(target_os = "macos") {
+            &[
+                "key Meta true",
+                "key Space true",
+                "key Space false",
+                "key Meta false",
+            ]
+        } else {
+            &["key Meta true", "key Meta false"]
+        };
+        assert_eq!(input.injector.events, expected);
+    }
+    #[test]
     fn panel_chords_and_text_use_fake_input_and_wait_for_a_drag_to_end() {
         let mut input = DesktopInput::new(Fake::default());
         execute(
