@@ -43,7 +43,7 @@ If something stops the panel saving, such as a tile with no label or a link to a
 
 - **Typing**: press keys such as Enter, Tab or an arrow, press a shortcut such as Ctrl and S, or type a phrase.
 - **Editing**: copy, cut, paste, select all, undo, redo, save, find.
-- **Apps and windows**: switch app forward or backward, app overview, show desktop, minimise, maximise or restore, close window, and move the window in front to a half, a corner, the centre or the next display.
+- **Apps and windows**: switch app forward or backward, app overview, show desktop, minimise, maximise or restore, close window, move the window in front to a half, a corner, the centre or the next display, and **Start**, which opens the Start menu on Windows (called **Spotlight** on a Mac, where it opens Spotlight search).
 - **Browser**: back, forward, reload, tabs, address bar, zoom.
 - **Media**: play or pause, next and previous track, volume, mute.
 - **Mouse**: left, double and right click, or scroll, where the pointer is. Shift-click and the other More clicks act there too. A panel opened from the page after you choose a point acts at that point instead.

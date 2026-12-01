@@ -35,7 +35,7 @@ Home and the menus it opens can be rearranged in the [Panels](/using/panels/) se
 
 The last row holds **Back** and **Close menu**. **Tab** moves to the next field or button and **Shift+Tab** to the one before. **Escape** closes a menu or dialog. **Start** opens the Start menu on Windows; on a Mac, where there is no Start menu, the tile is called **Spotlight** and opens Spotlight search.
 
-The keys go to the app in front, as if you pressed them on a keyboard. Navigation stays open after each key. As it comes, the highlight stays on the key you chose, so pressing Select again presses it again: press Select three times on **Down** to move down three times. If **Start again from** in [Scanning settings](/using/scanning-settings/#after-a-selection) is set to the beginning, the scan starts again from the first row instead.
+The keys go to the app in front, as if you pressed them on a keyboard. Navigation stays open after each key. As it comes, scanning starts again from the key you chose, so you can press Select on it again before the highlight moves on, for example to move down a list one item at a time. How it carries on follows **After a selection** in [Scanning settings](/using/scanning-settings/#after-a-selection): if it waits for Select, press Select once to carry on scanning, then again to press the key; if **Start again from** is set to the beginning, the scan starts again from the first row.
 
 If you rearranged Home before Navigation was added, your Home does not have a Navigation tile. Add one in [Panels](/using/panels/): give a tile the action that opens the Navigation menu, or choose **Reset to default** on Home. You can also set a switch to open Navigation under **Open a menu**.
 
