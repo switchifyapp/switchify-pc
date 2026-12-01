@@ -133,7 +133,7 @@ mod platform {
     const API_DISABLED: i32 = -25211;
     /// How long each request waits for the app. This runs on the thread
     /// that scans, so a hung app gives up after a second instead of the
-    /// system's six, and the first request it fails ends the search.
+    /// system's six, and the first read it fails ends the search.
     const TIMEOUT: f32 = 1.0;
 
     #[link(name = "ApplicationServices", kind = "framework")]
