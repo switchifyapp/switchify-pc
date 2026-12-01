@@ -43,12 +43,17 @@ describe("panel action helpers", () => {
     expect(defaultLabel({ type: "text", text: "Good morning everyone" }, catalogue, panels)).toBe("Good morning");
     expect(defaultLabel({ type: "command", command: "copy" }, catalogue, panels)).toBe("Copy");
     expect(defaultLabel({ type: "openCustomPanel", id: "b" }, catalogue, panels)).toBe("Board");
-    expect(defaultLabel({ type: "openPanel", panel: "keyboard" }, catalogue, panels)).toBe("Keyboard");
     expect(defaultLabel({ type: "close" }, catalogue, panels)).toBe("Close");
     expect(defaultLabel({ type: "myPanels" }, catalogue, panels)).toBe("My panels");
     expect(defaultLabel({ type: "setting", setting: { keyboardLayout: "simpleQwerty" } }, catalogue, panels)).toBe("Simple QWERTY");
-    const menus: PanelActionEntry[] = [{ id: "menu.editing", name: "Open Editing menu", category: "panels", categoryLabel: "Panels and menus", keywords: [], action: { type: "openPanel", panel: { menu: "editing" } }, needsPoint: false }];
-    expect(defaultLabel({ type: "openPanel", panel: { menu: "editing" } }, menus, panels)).toBe("Editing");
+    const open: PanelActionEntry[] = [{ id: "panel.open", name: "Open a panel", category: "panels", categoryLabel: "Panels and menus", keywords: [], action: { type: "openCustomPanel", id: "" }, parameter: { kind: "panel", choices: [{ id: "menu.editing", name: "Editing", action: { type: "openPanel", panel: { menu: "editing" } } }] }, needsPoint: false }];
+    expect(defaultLabel({ type: "openPanel", panel: { menu: "editing" } }, open, panels)).toBe("Editing");
+    expect(describeAction({ type: "openPanel", panel: { menu: "editing" } }, open, panels)).toBe("Open Editing");
+    // A saved alias names the panel it opens.
+    const home: PanelActionEntry[] = [{ ...open[0], parameter: { kind: "panel", choices: [{ id: "menu.home", name: "Home", action: { type: "openPanel", panel: { menu: "home" } }, aliases: [{ type: "openPanel", panel: { menu: "more" } }] }] } }];
+    expect(defaultLabel({ type: "openPanel", panel: { menu: "more" } }, home, panels)).toBe("Home");
+    // Names come from the catalogue alone; without it the tile is just a panel.
+    expect(defaultLabel({ type: "openPanel", panel: { menu: "editing" } }, [], panels)).toBe("Panel");
     expect(describeAction({ type: "key", keys: ["Ctrl", "ArrowUp"] }, catalogue, panels)).toBe("Press Ctrl + Up Arrow");
     expect(describeAction({ type: "text", text: "Hi" }, catalogue, panels)).toBe('Type "Hi"');
     expect(describeAction({ type: "openCustomPanel", id: "b" }, catalogue, panels)).toBe("Open Board");

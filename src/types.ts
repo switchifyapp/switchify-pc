@@ -128,7 +128,10 @@ export type PanelActionCategory =
 export type PanelActionParameter =
   | { kind: "keys"; min: number; max: number }
   | { kind: "text"; maxChars: number }
-  | { kind: "panelId" };
+  | { kind: "panel"; choices: PanelChoice[] };
+
+/** A built-in panel or menu a tile can open. `name` is also the tile's default label. Matches `panel_actions::PanelChoice`. */
+export type PanelChoice = { id: string; name: string; action: PanelAction; aliases?: PanelAction[] };
 
 /** One row of the action library. `parameter` is set when the action needs a value first. */
 export type PanelActionEntry = {

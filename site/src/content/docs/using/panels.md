@@ -27,7 +27,7 @@ The editor draws the panel as it will scan. Wide pictures scroll sideways while 
 - **Label** is the word or two written on the tile. Keep it short so it fits.
 - **Width** makes a tile two, three or four times as wide as a normal tile. The tiles in a row share the row's width between them.
 - **Colour** gives the tile a colour so tiles that belong together are easy to find, for example green for greetings or red for anything to do with power. Choose Red, Orange, Yellow, Green, Blue, Purple, Pink or Grey, or **Default** for the usual tile. Each colour has a deep shade for dark panels and a pale one for light panels, so the label stays easy to read in both. The picture shows the colour as you choose it. When the scan reaches a coloured tile, the tile keeps its colour and gets a border in your scan colour with a thin line inside it.
-- **Action** is what the tile does. Search the list by what you want, for example "copy", "volume" or "new tab", and choose an action. Some actions need a little more: **Press keys** asks you to press the keys on your keyboard, **Type text** asks for the text, and **Open one of my panels** asks which panel.
+- **Action** is what the tile does. Search the list by what you want, for example "copy", "volume" or "new tab", and choose an action. Some actions need a little more: **Press keys** asks you to press the keys on your keyboard, **Type text** asks for the text, and **Open a panel** asks which panel.
 
 A dashed **+** shows each place a new tile can go: at the end of every row with room for another tile, and **Add row** under the last row. Choose one to add a tile there; the new tile is chosen, ready to change on the right. A row holds up to eight tiles and a panel up to twelve rows; once there is no room, the **+** is not shown. Beside each row are its tools: move it up or down, or remove it. Column tools sit below the picture, labelled **Column 1**, **Column 2**, and so on. With a tile chosen, the arrows move it along its row, **Row** moves it to the end of another row or a new one, and **Remove tile** takes it away. Nothing changes on the scanned panel until you choose **Save panel**; if you leave with unsaved changes, Switchify PC asks first.
 
@@ -47,9 +47,11 @@ If something stops the panel saving, such as a tile with no label or a link to a
 - **Browser**: back, forward, reload, tabs, address bar, zoom.
 - **Media**: play or pause, next and previous track, volume, mute.
 - **Mouse**: left, double and right click, or scroll, where the pointer is. Shift-click and the other More clicks act there too. A panel opened from the page after you choose a point acts at that point instead.
-- **Panels and menus**: open the keyboard, the mouse panel, point scanning, the Switchify window, a built-in menu such as Editing, the list of your panels, or another panel of yours; Back; Close.
+- **Panels and menus**: **Open a panel**, the list of your panels, Back and Close. **Open a panel** opens a list of everything a tile can open: under **Built in**, the keyboard, the mouse panel, point scanning, the Switchify window and the built-in menus such as Editing; under **My panels**, your other panels. Choose one and the tile opens it. To change it later, choose the panel's name under **Panel to open**. Searching for the name of a built-in panel or menu, for example "editing", finds **Open a panel**.
 - **Scanning**: pause, reverse direction, faster or slower scanning, point scanning mode, keyboard layout, next or previous display.
 - **Power**: shut down or restart the computer. A power tile acts as soon as it is chosen, so give it a row of its own or put it behind a link; open apps may still ask you to save.
+
+![The Open a panel window: under Built in, a grid of buttons for Keyboard, Mouse, Point, Switchify and the built-in menus from Home to Power; under My panels, Writing, marked as the current choice; and a Cancel button.](../../../assets/screenshots/panel-chooser.png)
 
 Actions act on the window in front, as Home does. A tile that opens a panel you have since deleted says so when chosen.
 

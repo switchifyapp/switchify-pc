@@ -5,7 +5,8 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, Play, Plus, Rot
 import { Textarea, IconButton, Button, Input, Select } from "../ui/controls";
 import { api } from "../api";
 import { PanelPicture, tileColors, toolbarAction, type TilePlace } from "./PanelPicture";
-import { actionProblem, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, panelProblems, sameAction, searchActions } from "./actions";
+import { PanelChooser } from "./PanelChooser";
+import { actionProblem, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
 import type { PanelTheme } from "../scanning/preferences";
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PictureCell, TileColor } from "../types";
 
@@ -186,6 +187,8 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   /** Gives the tile a new action. A label the user wrote stays; one that
    *  only echoed the old action follows the new one. */
   const chooseAction = (selection: Selection, cell: PanelCell, action: PanelAction) => {
+    // Until the library loads, a panel's default label is unknown, so the tile's label stays.
+    if (catalogue.length === 0 && (opensPanel(action) || opensPanel(cell.action))) { setCell(selection, { ...cell, action }); return; }
     const own = cell.label.trim() !== "" && cell.label !== defaultLabel(cell.action, catalogue, panels);
     const label = own ? cell.label : defaultLabel(action, catalogue, panels).slice(0, maxLabelChars);
     setCell(selection, { ...cell, action, label });
@@ -286,17 +289,18 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
   const rowLength = lines[selection.row].length;
   const lineNoun = selection.column ? "column" : "row";
   const [query, setQuery] = useState("");
+  // The button that opened the panel chooser, which focus returns to; null while it is closed.
+  const [choosing, setChoosing] = useState<HTMLElement | null>(null);
   const ids = useId();
   // A newly chosen tile starts with an empty search; the inspector itself stays mounted so focus does.
-  useEffect(() => setQuery(""), [pick]);
-  const others = useMemo(() => panels.filter((candidate) => candidate.id !== self), [panels, self]);
+  useEffect(() => { setQuery(""); setChoosing(null); }, [pick]);
   const results = useMemo(() => searchActions(catalogue, query), [catalogue, query]);
   const grouped = useMemo(() => {
     const groups = new Map<string, PanelActionEntry[]>();
     for (const entry of results) groups.set(entry.categoryLabel, [...(groups.get(entry.categoryLabel) ?? []), entry]);
     return [...groups.entries()];
   }, [results]);
-  const chosenEntry = catalogue.find((entry) => entry.parameter ? entry.action.type === cell.action.type : sameAction(entry.action, cell.action));
+  const chosenEntry = catalogue.find((entry) => entry.parameter?.kind === "panel" ? opensPanel(cell.action) : entry.parameter ? entry.action.type === cell.action.type : sameAction(entry.action, cell.action));
   const parameterProblem = actionProblem(cell.action, panels, self);
   const labelProblem = problem && !parameterProblem ? problem : null;
   const recordKeys = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -327,13 +331,14 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
       {cell.action.type === "myPanels" && <p className="capability-note">Shown once you have made a panel.</p>}
       {cell.action.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={cell.action.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}
       {cell.action.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} maxLength={maxTextChars} value={cell.action.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
-      {cell.action.type === "openCustomPanel" && <label className="field"><span>Panel to open</span><Select value={cell.action.id} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "openCustomPanel", id: event.target.value })}><option value="">Choose a panel</option>{others.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}</Select></label>}
+      {opensPanel(cell.action) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} disabled={catalogue.length === 0} aria-label={`Panel to open: ${openedPanelName(cell.action, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(cell.action, catalogue, panels) ?? "Choose a panel"}</Button></div>}
+      {choosing && <PanelChooser choices={panelChoices(catalogue)} panels={panels} self={self} current={cell.action} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}
       {parameterProblem && <p id={`${ids}-parameter-error`} className="field-error">{parameterProblem}</p>}
       <label className="field"><span>Change action</span><Input type="search" placeholder="Search actions, for example copy or volume" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <div className="action-list" aria-label="Actions">
         {grouped.length === 0 && <p className="capability-note">{catalogue.length === 0 ? "The action library is loading." : "No actions match. Try another word."}</p>}
         {grouped.map(([category, entries]) => <div className="action-group" role="group" aria-label={category} key={category}><h4>{category}</h4>
-          {entries.map((entry) => <Button key={entry.id} className="action-option" aria-pressed={chosenEntry?.id === entry.id} onClick={() => onAction(entry.parameter && entry.action.type === cell.action.type ? cell.action : entry.action)}>{entry.name}{entry.needsPoint && <small>at the pointer</small>}</Button>)}
+          {entries.map((entry) => <Button key={entry.id} className="action-option" aria-pressed={chosenEntry?.id === entry.id} onClick={(event) => { if (entry.parameter?.kind === "panel") setChoosing(event.currentTarget); else onAction(entry.parameter && entry.action.type === cell.action.type ? cell.action : entry.action); }}>{entry.name}{entry.needsPoint && <small>at the pointer</small>}</Button>)}
         </div>)}
       </div>
     </section>

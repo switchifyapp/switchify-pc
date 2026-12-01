@@ -15,7 +15,7 @@ const chrome = process.env.CHROME_PATH ?? {
 }[process.platform] ?? "/usr/bin/google-chrome";
 // Only the screenshots the docs use are written.
 const keep = new Set(process.env.ONLY ? process.env.ONLY.split(",") : ["setup-input-access-macos", "setup-connect", "setup-connect-phone", "setup-add-switch-saved", "setup-pace", "setup-try", "setup-last-choices", "setup-ready", "home",
-  "add-switch-waiting", "add-switch-learned", "switch-editor", "pairing-request", "panels", "panel-editor", "builtin-menu-editor", "panel-extras-editor", "find", "settings-categories"]);
+  "add-switch-waiting", "add-switch-learned", "switch-editor", "pairing-request", "panels", "panel-editor", "panel-chooser", "builtin-menu-editor", "panel-extras-editor", "find", "settings-categories"]);
 fs.mkdirSync(outDir, { recursive: true });
 
 const bridge = (platform) => {
@@ -137,8 +137,10 @@ const bridge = (platform) => {
     entry("command.switchNext", "Switch app forward", "windows", "Apps and windows", { type: "command", command: "switchNext" }, ["alt tab"]),
     entry("command.playPause", "Play / pause", "media", "Media", { type: "command", command: "playPause" }, ["music"]),
     entry("click.left", "Left click", "mouse", "Mouse", { type: "click", button: "left", count: 1 }),
-    entry("panel.keyboard", "Open keyboard", "panels", "Panels and menus", { type: "openPanel", panel: "keyboard" }),
-    entry("panel.custom", "Open one of my panels", "panels", "Panels and menus", { type: "openCustomPanel", id: "" }, ["link"], { kind: "panelId" }),
+    entry("panel.open", "Open a panel", "panels", "Panels and menus", { type: "openCustomPanel", id: "" }, ["link", "keyboard", "menu"], { kind: "panel", choices: [
+      ["panel.keyboard", "Keyboard", "keyboard"], ["panel.mouse", "Mouse", "mouse"], ["panel.point", "Point", "point"], ["panel.switchify", "Switchify", "switchify"],
+      ...["home", "mouse", "editing", "windows", "moveWindow", "browser", "tabs", "zoom", "media", "displays", "scanning", "navigation", "shutDown", "restart", "power"].map((menu) => [`menu.${menu}`, { mouse: "More clicks", windows: "Apps and windows", moveWindow: "Move window", shutDown: "Shut down" }[menu] ?? menu[0].toUpperCase() + menu.slice(1), { menu }]),
+    ].map(([id, name, panel]) => ({ id, name, action: { type: "openPanel", panel } })) }),
     entry("back", "Back", "panels", "Panels and menus", { type: "back" }),
     entry("close", "Close panel", "panels", "Panels and menus", { type: "close" }),
     entry("pause", "Pause scanning", "scanning", "Scanning", { type: "pause" }),
@@ -319,6 +321,9 @@ for (const platform of ["windows", "macos"]) {
   await click(page, "Greetings, 8 tiles");
   await click(page, "Row 1, tile 1: Hello, Type \"Hello, how are you?\", blue");
   await shot(page, "panel-editor", "main");
+  await click(page, "Row 2, tile 2: Writing, Open Writing");
+  await click(page, "Panel to open: Writing. Change");
+  await shot(page, "panel-chooser", ".panel-chooser");
   await page.close();
 }
 {
