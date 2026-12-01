@@ -60,7 +60,7 @@ const browserBuiltinDefaults: BuiltinPanelView[] = [
   { kind: "editing", name: "Editing", override: null, default: { id: "builtin-editing", version: 1, name: "Editing", description: "", rows: [
     [browserTile("Copy", { type: "command", command: "copy" }), browserTile("Cut", { type: "command", command: "cut" }), browserTile("Paste", { type: "command", command: "paste" })],
     [browserTile("Select all", { type: "command", command: "selectAll" }), browserTile("Undo", { type: "command", command: "undo" }), browserTile("Redo", { type: "command", command: "redo" })],
-    [browserTile("Save", { type: "command", command: "save" }), browserTile("Find", { type: "command", command: "find" })],
+    [browserTile("Save", { type: "command", command: "save" }), browserTile("Find", { type: "command", command: "find" }), browserTile("Dictation", { type: "command", command: "dictation" })],
     [browserTile("Back", { type: "back" }), browserTile("Close menu", { type: "close" })],
   ] } },
   { kind: "browser", name: "Browser", override: null, default: { id: "builtin-browser", version: 1, name: "Browser", description: "", rows: [

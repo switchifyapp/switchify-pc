@@ -68,7 +68,10 @@ Some windows can't be moved. On a Mac, take a window out of full screen first. O
 
 Editing stays open after you choose **Dictation**, so you can choose it again to stop. Switchify PC does not hear or keep anything you say; the operating system does the dictation.
 
-Some Mac apps have no Start Dictation item in their menus. Then a short message appears beside the menu. For those apps, set a key combination of your own in **System Settings**, **Keyboard**, **Dictation**, **Shortcut**, **Customise**, then add the same keys to one of [your panels](/using/panels/) as a key tile.
+On a Mac, a short message appears beside the menu when dictation can't start:
+
+- If nothing that takes text has focus, Start Dictation is greyed out. Put the text cursor in a text box, then choose **Dictation** again.
+- Some Mac apps have no Start Dictation item in their menus, so Dictation can't start in them.
 
 ## Shut down or restart
 

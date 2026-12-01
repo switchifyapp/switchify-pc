@@ -75,7 +75,7 @@ const bridge = (platform) => {
     { kind: "editing", name: "Editing", override: null, default: { id: "builtin-editing", version: 1, name: "Editing", description: "", rows: [
       [tile("Copy", { type: "command", command: "copy" }), tile("Cut", { type: "command", command: "cut" }), tile("Paste", { type: "command", command: "paste" })],
       [tile("Select all", { type: "command", command: "selectAll" }), tile("Undo", { type: "command", command: "undo" }), tile("Redo", { type: "command", command: "redo" })],
-      [tile("Save", { type: "command", command: "save" }), tile("Find", { type: "command", command: "find" })],
+      [tile("Save", { type: "command", command: "save" }), tile("Find", { type: "command", command: "find" }), tile("Dictation", { type: "command", command: "dictation" })],
       [tile("Back", { type: "back" }), tile("Close menu", { type: "close" })],
     ] } },
     { kind: "browser", name: "Browser", override: null, default: { id: "builtin-browser", version: 1, name: "Browser", description: "", rows: [
