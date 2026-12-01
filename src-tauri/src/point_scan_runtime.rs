@@ -144,6 +144,9 @@ pub fn interrupt(app: &AppHandle) {
 fn keeps_visuals(request: &Request, over_menu_bar: bool) -> bool {
     match request {
         Request::MouseClick { .. } | Request::PointerClick => !over_menu_bar,
+        // Volume steps again and again while it repeats; nothing needs the
+        // panels out of the way for it.
+        Request::Command { command, .. } if command.repeats() => true,
         request => matches!(
             request,
             Request::Keyboard(_)

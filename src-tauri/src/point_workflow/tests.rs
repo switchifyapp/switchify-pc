@@ -1296,6 +1296,86 @@ fn a_repeat_ends_when_its_page_is_changed_or_deleted() {
 }
 
 #[test]
+fn volume_up_and_down_keep_stepping_until_a_switch_stops_them_but_mute_does_not() {
+    use crate::scan_menu::Command;
+    let up = Some(Request::Command {
+        command: Command::VolumeUp,
+        point: (0, 0),
+    });
+    let mut s = home_session();
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 2, 0), None);
+    assert_eq!(s.technique.menu.kind, Kind::Media);
+    assert_eq!(choose_in(&mut s, 1, 0), up);
+    assert!(!s.technique.mouse_repeating());
+    s.technique.execution_succeeded();
+    assert!(s.technique.mouse_repeating());
+    assert_eq!(
+        s.technique.phase(),
+        Phase::Workflow(WorkflowPhase::KeyboardRepeating)
+    );
+    assert_eq!(repeating_tiles(&s), ["Volume up\nRepeating"]);
+    s.tick(250, false);
+    s.tick(250, false);
+    assert_eq!(s.take_selection(), up);
+    s.technique.execution_succeeded();
+    s.tick(250, false);
+    assert_eq!(s.take_selection(), up);
+    s.technique.execution_succeeded();
+    assert!(s.technique.stop_mouse_repeat());
+    assert!(repeating_tiles(&s).is_empty());
+    assert_eq!(s.technique.menu.kind, Kind::Media);
+    for _ in 0..4 {
+        s.tick(250, false);
+        assert_eq!(s.take_selection(), None);
+    }
+    assert!(Command::VolumeDown.repeats());
+    assert!(!Command::Mute.repeats());
+    assert!(!Command::PlayPause.repeats());
+
+    // A Volume down tile on a panel repeats too.
+    let mut s = board_session(vec![
+        board(
+            "sound",
+            "Sound",
+            vec![
+                vec![
+                    (
+                        "Quieter",
+                        PanelAction::Command {
+                            command: Command::VolumeDown,
+                        },
+                    ),
+                    (
+                        "Mute",
+                        PanelAction::Command {
+                            command: Command::Mute,
+                        },
+                    ),
+                    ("Close", PanelAction::Close),
+                ],
+                vec![("Back", PanelAction::Back)],
+            ],
+        ),
+        board("other", "Other", vec![vec![("Back", PanelAction::Back)]]),
+    ]);
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 3, 1), None);
+    assert_eq!(choose_in(&mut s, 0, 0), None);
+    assert_eq!(s.technique.menu.custom_id.as_deref(), Some("sound"));
+    let down = Some(Request::Command {
+        command: Command::VolumeDown,
+        point: (0, 0),
+    });
+    assert_eq!(choose_in(&mut s, 0, 0), down);
+    s.technique.execution_succeeded();
+    assert!(s.technique.mouse_repeating());
+    s.tick(250, false);
+    s.tick(250, false);
+    assert_eq!(s.take_selection(), down);
+}
+
+#[test]
 fn a_panel_key_tile_repeats_only_when_set_to_and_ends_with_its_page() {
     let tile = |label, keys: &[&str], repeat| {
         (

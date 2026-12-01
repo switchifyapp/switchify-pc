@@ -1074,12 +1074,15 @@ impl Workflow {
             None => self.open(Kind::Actions),
         }
     }
-    /// Prepares `press` to repeat once it has been pressed, when it can. A
-    /// menu or panel marks the tile the scan is on, which is the one chosen.
+    /// Prepares `press` to repeat once it has been pressed, when it can.
     fn repeat_press(&mut self, press: &crate::key_press::KeyPress) {
-        if press.repeat_key().is_none() {
-            return;
+        if press.repeat_key().is_some() {
+            self.repeat_request(Request::Press(press.clone()));
         }
+    }
+    /// Prepares `request` to repeat once it has succeeded. A menu or panel
+    /// marks the tile the scan is on, which is the one chosen.
+    fn repeat_request(&mut self, request: Request) {
         let mark = match self.stage {
             Stage::Menu => self
                 .menu
@@ -1089,11 +1092,7 @@ impl Workflow {
                 }),
             _ => RepeatMark::None,
         };
-        self.key_repeat = Some(KeyRepeat::new(
-            Request::Press(press.clone()),
-            self.stage,
-            mark,
-        ));
+        self.key_repeat = Some(KeyRepeat::new(request, self.stage, mark));
     }
     /// After a tile on a page of tiles acts, the page stays open and scans
     /// on as the user chose. The mouse panel and the keyboard carry on by
@@ -1151,6 +1150,9 @@ impl Workflow {
                 } else {
                     self.source
                 };
+                if command.repeats() {
+                    self.repeat_request(Request::Command { command, point });
+                }
                 self.tile_acted(origin);
                 Some(Request::Command { command, point })
             }
@@ -1691,6 +1693,12 @@ impl Workflow {
                 {
                     self.error = Some("Pointer unavailable. Try again.".into());
                     return None;
+                }
+                if command.repeats() {
+                    self.repeat_request(Request::Command {
+                        command,
+                        point: self.source,
+                    });
                 }
                 if command.stays_open() {
                     self.menu.continue_after_selection();
