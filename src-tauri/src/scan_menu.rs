@@ -17,6 +17,11 @@ pub enum Item {
     Group(Kind),
     Command(Command),
     Setting(Setting),
+    /// Presses a key or chord and keeps the menu open, as a key tile does.
+    Key {
+        label: &'static str,
+        keys: &'static [&'static str],
+    },
     Display(bool),
     Pause,
     Reverse,
@@ -53,6 +58,7 @@ impl Item {
             Self::Group(kind) => kind.label(),
             Self::Command(command) => command.label(),
             Self::Setting(setting) => setting.label(),
+            Self::Key { label, .. } => label,
             Self::Display(true) => "Next display",
             Self::Display(false) => "Previous display",
             Self::Pause => "Pause scanning",
@@ -102,6 +108,9 @@ pub enum Kind {
     Media,
     Displays,
     Scanning,
+    /// Arrow keys, Enter, Tab, Escape and Start, for moving around an app
+    /// with the keyboard. It opens from Home.
+    Navigation,
     Actions,
     /// Snaps the window in front to part of its display, or moves it to the
     /// next display. It opens from Apps and windows.
@@ -119,8 +128,9 @@ pub enum Kind {
 }
 /// The pages with fixed rows. `Panels` and `Custom` are built from data.
 #[cfg(test)]
-pub(crate) const ALL_MENU_KINDS: [Kind; 17] = [
+pub(crate) const ALL_MENU_KINDS: [Kind; 18] = [
     Kind::Home,
+    Kind::Navigation,
     Kind::Actions,
     Kind::Mouse,
     Kind::Editing,
@@ -456,6 +466,8 @@ pub enum Command {
     Mute,
     ShutDown,
     Restart,
+    /// The Start key on Windows; Spotlight on macOS, which has no Start key.
+    Start,
 }
 impl Command {
     fn spec(self) -> &'static CommandSpec {
@@ -719,6 +731,19 @@ const COMMANDS: &[CommandSpec] = {
             &["power off", "turn off"],
         ),
         S::new(C::Restart, "Restart now", Power, &["reboot"]),
+        // The Windows key on its own opens Start. A Mac has no Start menu, so
+        // it opens Spotlight to find an app. It stays open to move through
+        // what opens with the arrow keys.
+        S::new(
+            C::Start,
+            "Start",
+            Windows,
+            &["windows key", "start menu", "launcher", "search"],
+        )
+        .on_mac_called("Spotlight")
+        .mac_keys(&["Meta", "Space"])
+        .other_keys(&["Meta"])
+        .keeps_menu_open(),
     ]
 };
 
@@ -802,6 +827,7 @@ impl Kind {
             Self::Media => "Media",
             Self::Displays => "Displays",
             Self::Scanning => "Scanning",
+            Self::Navigation => "Navigation",
             Self::ShutDown => "Shut down",
             Self::Restart => "Restart",
             Self::Power => "Power",
@@ -818,7 +844,7 @@ impl Kind {
             // reach these menus through their Home key.
             Self::Home | Self::More => {
                 return vec![
-                    vec![PointScan, MousePanel, Keyboard],
+                    vec![PointScan, MousePanel, Keyboard, Group(Self::Navigation)],
                     vec![
                         Group(Self::Windows),
                         Group(Self::Editing),
@@ -907,6 +933,31 @@ impl Kind {
                 Back,
             ],
             Self::Displays => vec![Display(true), Display(false), Back],
+            // The arrows sit where they point, around Enter. Every key keeps
+            // the menu open, so a list or a form can be walked one key at a time.
+            Self::Navigation => {
+                const fn key(label: &'static str, keys: &'static [&'static str]) -> Item {
+                    Key { label, keys }
+                }
+                return vec![
+                    vec![
+                        key("Shift+Tab", &["Shift", "Tab"]),
+                        key("Up", &["ArrowUp"]),
+                        key("Tab", &["Tab"]),
+                    ],
+                    vec![
+                        key("Left", &["ArrowLeft"]),
+                        key("Enter", &["Enter"]),
+                        key("Right", &["ArrowRight"]),
+                    ],
+                    vec![
+                        key("Escape", &["Escape"]),
+                        key("Down", &["ArrowDown"]),
+                        Command(C::Start),
+                    ],
+                    vec![Back, Cancel],
+                ];
+            }
             // Laid out like the screen: each tile sits where it puts the window.
             Self::MoveWindow => {
                 return vec![
@@ -975,7 +1026,7 @@ mod tests {
             | SnapBottomRight | CenterWindow | WindowToNextDisplay | BrowserBack
             | BrowserForward | Reload | NewTab | CloseTab | ReopenTab | NextTab | PreviousTab
             | Address | ZoomIn | ZoomOut | ZoomReset | PlayPause | NextTrack | PreviousTrack
-            | VolumeUp | VolumeDown | Mute | ShutDown | Restart => 51,
+            | VolumeUp | VolumeDown | Mute | ShutDown | Restart | Start => 52,
         }
     }
 
@@ -1125,7 +1176,11 @@ mod tests {
                     .count(),
                 1
             );
-            assert!(rows.len() <= 4 && rows.iter().all(|row| row.len() <= 3));
+            // Home's first row holds the four ways to work: Point, Mouse, Keyboard
+            // and Navigation, the keys that move around the app in front.
+            let widest = if kind == Kind::Home { 4 } else { 3 };
+            assert!(rows.len() <= 4 && rows.iter().all(|row| row.len() <= widest));
+            assert!(rows.iter().skip(1).all(|row| row.len() <= 3), "{kind:?}");
         }
     }
 
@@ -1163,7 +1218,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(commands.len(), 51);
+        assert_eq!(commands.len(), 52);
+        assert!(visited.contains(&Kind::Navigation));
         assert!(visited.contains(&Kind::MoveWindow));
         assert!(visited.contains(&Kind::Power));
         assert!(visited.contains(&Kind::ShutDown));
@@ -1289,6 +1345,7 @@ mod tests {
                 Item::PointScan,
                 Item::MousePanel,
                 Item::Keyboard,
+                Item::Group(Kind::Navigation),
                 Item::Group(Kind::Windows),
                 Item::Group(Kind::Editing),
                 Item::Group(Kind::Browser),

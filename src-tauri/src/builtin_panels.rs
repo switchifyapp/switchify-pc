@@ -11,8 +11,9 @@ use crate::{
 use std::collections::BTreeMap;
 
 /// The menus a user may rearrange, in the order the Panels page lists them.
-pub const EDITABLE: [Kind; 11] = [
+pub const EDITABLE: [Kind; 12] = [
     Kind::Home,
+    Kind::Navigation,
     Kind::Mouse,
     Kind::Editing,
     Kind::Windows,
@@ -75,6 +76,9 @@ fn cell(item: Item) -> Option<Cell> {
         },
         Item::Command(command) => PanelAction::Command { command },
         Item::Setting(setting) => PanelAction::Setting { setting },
+        Item::Key { keys, .. } => PanelAction::Key {
+            keys: keys.iter().map(|key| (*key).into()).collect(),
+        },
         Item::Display(next) => PanelAction::Display { next },
         Item::Pause => PanelAction::Pause,
         Item::Reverse => PanelAction::Reverse,
@@ -104,6 +108,7 @@ pub fn menu_color(kind: Kind) -> Option<TileColor> {
         Kind::Browser | Kind::Tabs => Pink,
         Kind::Media => Red,
         Kind::Zoom | Kind::Displays => Yellow,
+        Kind::Navigation => Blue,
         Kind::Scanning => Grey,
         Kind::Home | Kind::More | Kind::Panels | Kind::Custom => return None,
     })
@@ -279,6 +284,63 @@ mod tests {
         }
         assert_eq!(kind_from_key("shutDown"), None);
         assert_eq!(kind_from_key("nonsense"), None);
+    }
+
+    #[test]
+    fn navigation_ships_as_key_tiles_around_enter() {
+        let navigation = default_document(Kind::Navigation);
+        let tiles: Vec<Vec<(&str, PanelAction)>> = navigation
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| (cell.label.as_str(), cell.action.clone()))
+                    .collect()
+            })
+            .collect();
+        let key = |keys: &[&str]| PanelAction::Key {
+            keys: keys.iter().map(|key| (*key).into()).collect(),
+        };
+        assert_eq!(
+            tiles,
+            [
+                vec![
+                    ("Shift+Tab", key(&["Shift", "Tab"])),
+                    ("Up", key(&["ArrowUp"])),
+                    ("Tab", key(&["Tab"])),
+                ],
+                vec![
+                    ("Left", key(&["ArrowLeft"])),
+                    ("Enter", key(&["Enter"])),
+                    ("Right", key(&["ArrowRight"])),
+                ],
+                vec![
+                    ("Escape", key(&["Escape"])),
+                    ("Down", key(&["ArrowDown"])),
+                    (
+                        crate::scan_menu::Command::Start.label(),
+                        PanelAction::Command {
+                            command: crate::scan_menu::Command::Start
+                        }
+                    ),
+                ],
+                vec![
+                    ("Back", PanelAction::Back),
+                    ("Close menu", PanelAction::Close)
+                ],
+            ]
+        );
+        assert_eq!(menu_color(Kind::Navigation), Some(TileColor::Blue));
+        // Home opens it beside the keyboard, in the keyboard's colour.
+        let home = default_document(Kind::Home);
+        let navigation_tile = &home.rows[0][3];
+        assert_eq!(
+            navigation_tile.action,
+            PanelAction::OpenPanel {
+                panel: BuiltInPanel::Menu(Kind::Navigation)
+            }
+        );
+        assert_eq!(navigation_tile.color, Some(TileColor::Blue));
     }
 
     #[test]

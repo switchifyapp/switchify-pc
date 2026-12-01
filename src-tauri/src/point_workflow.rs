@@ -1640,6 +1640,12 @@ impl Workflow {
                 });
             }
             Item::Setting(setting) => return Some(Request::Setting(setting)),
+            Item::Key { keys, .. } => {
+                self.menu.continue_after_selection();
+                return Some(Request::Chord(
+                    keys.iter().map(|key| (*key).into()).collect(),
+                ));
+            }
             Item::Display(next) if self.mouse_actions_open => {
                 self.return_to_mouse_panel();
                 return Some(Request::MouseCycleDisplay(next));

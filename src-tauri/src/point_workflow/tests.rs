@@ -1146,6 +1146,34 @@ fn radar_left_alone_inside_a_row_returns_straight_to_the_panel() {
 }
 
 #[test]
+fn navigation_presses_its_keys_and_stays_open_for_the_next_one() {
+    use crate::scan_menu::Command;
+    let mut s = home_session();
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 0, 3), None);
+    assert_eq!(s.technique.menu.kind, Kind::Navigation);
+    let down = Some(Request::Chord(vec!["ArrowDown".into()]));
+    assert_eq!(choose_in(&mut s, 2, 1), down);
+    // The highlight stays on Down, so each Select moves down once more.
+    for _ in 0..3 {
+        assert_eq!(s.action(Action::Select), down);
+        assert_eq!(s.technique.menu.kind, Kind::Navigation);
+        assert!(s.active());
+    }
+    // Start runs as a command and leaves the menu open too.
+    s.action(Action::Next);
+    assert_eq!(
+        s.action(Action::Select),
+        Some(Request::Command {
+            command: Command::Start,
+            point: (0, 0),
+        })
+    );
+    assert_eq!(s.technique.menu.kind, Kind::Navigation);
+    assert!(s.active());
+}
+
+#[test]
 fn a_window_that_cannot_move_keeps_move_window_open_to_try_again() {
     use crate::scan_menu::Command;
     let mut s = home_session();

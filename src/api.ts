@@ -52,7 +52,7 @@ let browserPanels: CustomPanel[] = [];
 const browserTile = (label: string, action: PanelAction) => ({ label, action, span: 1 });
 const browserBuiltinDefaults: BuiltinPanelView[] = [
   { kind: "home", name: "Home", override: null, default: { id: "builtin-home", version: 1, name: "Home", description: "", rows: [
-    [browserTile("Point", { type: "openPanel", panel: "point" }), browserTile("Mouse", { type: "openPanel", panel: "mouse" }), browserTile("Keyboard", { type: "openPanel", panel: "keyboard" })],
+    [browserTile("Point", { type: "openPanel", panel: "point" }), browserTile("Mouse", { type: "openPanel", panel: "mouse" }), browserTile("Keyboard", { type: "openPanel", panel: "keyboard" }), browserTile("Navigation", { type: "openPanel", panel: { menu: "navigation" } })],
     [browserTile("Apps and windows", { type: "openPanel", panel: { menu: "windows" } }), browserTile("Editing", { type: "openPanel", panel: { menu: "editing" } }), browserTile("Browser", { type: "openPanel", panel: { menu: "browser" } })],
     [browserTile("Media", { type: "openPanel", panel: { menu: "media" } }), browserTile("Zoom", { type: "openPanel", panel: { menu: "zoom" } }), browserTile("Displays", { type: "openPanel", panel: { menu: "displays" } })],
     [browserTile("Scanning", { type: "openPanel", panel: { menu: "scanning" } }), browserTile("My panels", { type: "myPanels" }), browserTile("Close menu", { type: "close" })],
@@ -84,7 +84,7 @@ const browserBuiltinDefaults: BuiltinPanelView[] = [
   ] } },
 ];
 // As shipped, each menu has its own colour and Home's tiles wear the colour of the panel they open.
-const browserMenuColors: Record<string, TileColor> = { mouse: "green", editing: "orange", windows: "purple", moveWindow: "purple", browser: "pink", tabs: "pink", media: "red", zoom: "yellow", displays: "yellow", scanning: "grey" };
+const browserMenuColors: Record<string, TileColor> = { navigation: "blue", mouse: "green", editing: "orange", windows: "purple", moveWindow: "purple", browser: "pink", tabs: "pink", media: "red", zoom: "yellow", displays: "yellow", scanning: "grey" };
 const browserOpeningColor = (action: PanelAction): TileColor | undefined => action.type !== "openPanel" ? undefined
   : action.panel === "keyboard" ? "blue" : action.panel === "mouse" || action.panel === "point" ? "green"
   : typeof action.panel === "object" ? browserMenuColors[action.panel.menu] : undefined;
