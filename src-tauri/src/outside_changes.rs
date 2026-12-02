@@ -146,8 +146,8 @@ pub fn record(app: &AppHandle, change: Change) {
         &crate::custom_panels::list(app),
         &crate::custom_panels::overrides(app),
     );
-    *marks = next.clone();
-    drop(marks);
+    // Written while the lock is held, so two changes at once never leave the
+    // older set on disk or share the temporary file.
     if let Some(p) = path(app) {
         let temp = p.with_extension("json.tmp");
         let written = serde_json::to_vec_pretty(&next)
@@ -158,6 +158,8 @@ pub fn record(app: &AppHandle, change: Change) {
             let _ = std::fs::remove_file(&temp);
         }
     }
+    *marks = next;
+    drop(marks);
     let _ = app.emit(EVENT, ());
 }
 

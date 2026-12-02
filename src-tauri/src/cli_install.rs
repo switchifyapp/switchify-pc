@@ -105,7 +105,10 @@ mod platform {
                     .collect();
                 Ok((String::from_utf16_lossy(&units), expands))
             }
-            Err(_) => Ok((String::new(), true)),
+            // No PATH of the user's own yet. Any other failure stops here,
+            // so a PATH that could not be read is never written over.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((String::new(), true)),
+            Err(_) => Err("Switchify PC could not read your PATH.".into()),
         }
     }
 
