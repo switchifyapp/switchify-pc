@@ -13,7 +13,7 @@ export type NavigationTarget = "home" | "settings" | "profiles";
 export const noOutsideChanges: OutsideChanges = { panels: {}, menus: {} };
 
 /** A build without the command-line tool, such as the page in a plain browser. */
-export const noCommandLineTool: CommandLineToolView = { included: false, installed: false, folder: null, reachable: true };
+export const noCommandLineTool: CommandLineToolView = { included: false, installed: "no", folder: null, reachable: true };
 
 export const browserState: AppState = {
   bluetooth: "initializing",

@@ -40,6 +40,8 @@ The tool is installed with Switchify PC. To make it easy for a terminal or an ag
 
 On Windows this adds the Switchify PC folder to your own PATH. Open a new terminal afterwards. On a Mac it adds a link called `switchify` to `~/.local/bin`. If your terminal can't find `switchify`, add `~/.local/bin` to your PATH. Neither needs an administrator. Choose the button again to take it away.
 
+On Windows, Switchify PC only takes away a PATH entry that it added. If the Switchify PC folder was already on your PATH, because you or another program put it there, the setting says so and shows no button. To take that entry away, edit your PATH yourself.
+
 Check it works:
 
 ```sh
