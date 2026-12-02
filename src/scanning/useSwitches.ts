@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, hasBackend } from "../api";
 export const actions = {
   select: "Select",
   openKeyboard: "Open keyboard",
@@ -95,7 +95,7 @@ export function useSwitches() {
   useEffect(() => {
     let alive = true;
     let stop: (() => void) | undefined;
-    if (!("__TAURI_INTERNALS__" in window)) {
+    if (!hasBackend()) {
       receive({
         settings: defaultSwitchSettings,
         capture: { active: false, key: null, error: null },
@@ -208,7 +208,7 @@ export function useSwitches() {
   };
   const cancelCapture = async () => {
     captureRequest.current++;
-    if (!("__TAURI_INTERNALS__" in window)) return;
+    if (!hasBackend()) return;
     try {
       const stamp = runtime.current;
       const result = await api.cancelSwitchCapture();
@@ -218,7 +218,7 @@ export function useSwitches() {
     }
   };
   const setKeyboardEntry = (active: boolean): Promise<boolean> => {
-    if (!("__TAURI_INTERNALS__" in window)) return Promise.resolve(false);
+    if (!hasBackend()) return Promise.resolve(false);
     const m = model.current;
     m.pending++;
     setPending(m.pending);

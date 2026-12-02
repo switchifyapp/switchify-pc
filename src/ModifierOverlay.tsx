@@ -1,6 +1,5 @@
-import type { UnlistenFn } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useState } from "react";
-import { api } from "./api";
+import { api, type UnlistenFn } from "./api";
 import "./modifier-overlay.css";
 
 export type ModifierOverlaySnapshot = {

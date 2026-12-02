@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, hasBackend } from "../api";
 import { defaultScanPreferences } from "./preferences";
 export const scannerColors = ["red", "green", "blue", "yellow"] as const;
 export type ScannerColor = typeof scannerColors[number];
@@ -167,7 +167,7 @@ export function useScanning() {
         }
       }
     };
-    if (!("__TAURI_INTERNALS__" in window)) {
+    if (!hasBackend()) {
       receive({
         config: defaultPointScanConfig,
         enabled: false,

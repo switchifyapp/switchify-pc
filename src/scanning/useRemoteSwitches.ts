@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, hasBackend } from "../api";
 import type { SwitchAction } from "./useSwitches";
 
 // Switches forwarded from Switchify Remote. Slots are positional: slot N is
@@ -30,7 +30,7 @@ export function useRemoteSwitches() {
   const queue = useRef(Promise.resolve());
   useEffect(() => {
     let alive = true;
-    if (!("__TAURI_INTERNALS__" in window)) return;
+    if (!hasBackend()) return;
     void api.remoteSwitches()
       .then((value) => {
         if (!alive) return;
@@ -55,7 +55,7 @@ export function useRemoteSwitches() {
     });
     return () => {
       alive = false;
-      void stop.then((unlisten) => unlisten());
+      void stop.then((unlisten) => unlisten()).catch(() => undefined);
     };
   }, []);
   const save = (revision: number, next: RemoteConfig) => {

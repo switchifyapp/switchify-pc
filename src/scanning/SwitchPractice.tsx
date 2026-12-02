@@ -2,14 +2,14 @@ import { Dialog } from "../ui/Dialog";
 import { FeedbackMessage } from "../ui/patterns";
 import { Button, Select } from "../ui/controls";
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, hasBackend } from "../api";
 import { actionLabel, type SwitchAction } from "./useSwitches";
 
 type Block = { id: string; label: string; selected: boolean };
 export type PracticeView = { active: boolean; source: string; message: string; input: string; action: SwitchAction | null; completed: number; lastChoice?: string | null; automatic?: boolean; stopped?: boolean; blocks: Block[] };
 
 /** Whether this window can run practice, which needs the Tauri backend. */
-export const practiceAvailable = () => "__TAURI_INTERNALS__" in window;
+export const practiceAvailable = hasBackend;
 
 /**
  * A safe practice session in the backend: real switch input moves a highlight

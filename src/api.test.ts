@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { api } from "./api";
+import { defaultSwitchSettings } from "./scanning/useSwitches";
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => undefined),
@@ -173,6 +174,12 @@ describe("feature commands", () => {
     expect(invoke).toHaveBeenLastCalledWith("begin_switch_practice", { remote: true });
     await api.endSwitchPractice();
     expect(invoke).toHaveBeenLastCalledWith("end_switch_practice");
+    const settings = defaultSwitchSettings;
+    await api.saveSwitches(settings);
+    expect(invoke).toHaveBeenLastCalledWith("save_switches", { settings });
+    const config = { schemaVersion: 1, revision: 2, slots: [] };
+    await api.saveRemoteSwitches(config);
+    expect(invoke).toHaveBeenLastCalledWith("save_remote_switches", { config });
     await api.setKeyboardLayout("simpleQwerty");
     expect(invoke).toHaveBeenLastCalledWith("set_keyboard_layout", { layout: "simpleQwerty" });
     await api.setSwitchKeyboardEntry(false);

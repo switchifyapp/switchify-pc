@@ -1,6 +1,6 @@
 import { FeedbackMessage } from "../ui/patterns";
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, hasBackend } from "../api";
 import { Check, KeyRound } from "lucide-react";
 import type { AppState, LicenceView } from "../types";
 import { Button, Textarea } from "../ui/controls";
@@ -22,7 +22,7 @@ export function LicenceSection({ state }: { state: AppState }) {
   const locked = view?.configured && (view.locked ?? ["expired", "unavailable", "lease_expired", "revoked", "deactivated"].includes(view.status));
   useEffect(() => { setUpdated(null); }, [state.licence]);
   useEffect(() => {
-    if (!locked || recoveryPaused || !("__TAURI_INTERNALS__" in window)) return;
+    if (!locked || recoveryPaused || !hasBackend()) return;
     void api.setLicenceRecovery(true);
     // Automatic scanning stays inside the licence page, without native mouse
     // or keyboard injection. Any configured local switch selects the focus.
@@ -45,7 +45,7 @@ export function LicenceSection({ state }: { state: AppState }) {
       window.clearInterval(timer);
       window.removeEventListener("keydown", onKeyDown);
       highlighted.current = null;
-      void stop.then((unlisten) => unlisten());
+      void stop.then((unlisten) => unlisten()).catch(() => undefined);
       void api.setLicenceRecovery(false);
     };
   }, [locked, recoveryPaused]);
