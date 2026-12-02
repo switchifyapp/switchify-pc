@@ -153,8 +153,7 @@ impl Process {
 /// Whether the child `pid` has exited, without reaping it.
 #[cfg(target_os = "macos")]
 fn exited_unreaped(pid: u32) -> std::io::Result<bool> {
-    // SAFETY: `siginfo_t` is plain data, for which all zeroes is a valid value.
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let mut info = libc::siginfo_t::default();
     // SAFETY: `info` is a live local that outlives the call, and waitid writes
     // only into it. `WNOWAIT` leaves the child for `Child::wait` to reap.
     let result = unsafe {
@@ -169,7 +168,12 @@ fn exited_unreaped(pid: u32) -> std::io::Result<bool> {
         return Err(std::io::Error::last_os_error());
     }
     // With `WNOHANG`, a child that is still running leaves `si_pid` zero.
-    Ok(info.si_pid != 0)
+    // Darwin also reports a stopped child, which has not exited.
+    Ok(info.si_pid != 0
+        && matches!(
+            info.si_code,
+            libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED
+        ))
 }
 struct Client {
     child: Process,
