@@ -78,6 +78,9 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   // expects, so a change another app or sync made meanwhile is caught.
   const [base, setBase] = useState<number | null>(builtin ? builtin.version : panel.version);
   const [conflict, setConflict] = useState<Conflict | null>(null);
+  // A menu is rearranged once its saved copy is above version 0, as the
+  // editor last knew it, so Reset follows a save over a newer copy.
+  const rearranged = base !== null && base > 0;
   const [columns, setColumns] = useState<PanelCell[][]>(extras?.columns ?? []);
   const [selected, setSelected] = useState<Selection | null>(null);
   // Counts the times a tile was chosen afresh, so the inspector's search is
@@ -241,13 +244,28 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
     requestAnimationFrame(() => opener?.focus());
   };
   const trimmed = (lines: PanelCell[][]) => lines.map((line) => line.map((cell) => ({ ...cell, label: cell.label.trim() })));
+  /** The button that started `action`, which focus returns to. */
+  const openerOf = (action: Conflict["action"]) => action === "delete" ? deleteRef.current : saveRef.current;
+  /** Puts focus back on the button that started `action` if it was lost,
+   *  as when that button was off while the change ran and it then failed. */
+  const recoverFocus = (action: Conflict["action"]) => requestAnimationFrame(() => {
+    const focused = document.activeElement;
+    if (!focused || focused === document.body) openerOf(action)?.focus();
+  });
+  // Whether this user action already went ahead once without asking; a
+  // second version-only change in a row is shown, so it can never loop.
+  const retriedSilently = useRef(false);
   /** Asks what to do when a change found the saved copy changed first. */
   const settle = (action: Conflict["action"]) => (change: PanelChange | undefined) => {
-    if (!change) return;
+    if (!change) { recoverFocus(action); return; }
     const copy = savedCopy(change);
     // Only the version moved (sync keeping the higher one, say): nothing
     // differs from what the editor opened, so go ahead without asking.
-    if (copy && sameContent(copy.panel, panel)) { goAhead({ action, change }); return; }
+    if (copy && !retriedSilently.current && sameContent(copy.panel, panel)) {
+      retriedSilently.current = true;
+      goAhead({ action, change });
+      return;
+    }
     setConfirmation(null);
     setConflict({ action, change });
   };
@@ -255,9 +273,11 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
     if (extras && onSaveExtras) void onSaveExtras(trimmed(draft.rows), trimmed(columns));
     else void onSave({ ...draft, name: draft.name.trim(), description: draft.description.trim(), rows: trimmed(draft.rows) }, expected).then(settle("save"));
   };
-  const save = () => { if (canSave) saveExpecting(base); };
+  const save = () => { if (!canSave) return; retriedSilently.current = false; saveExpecting(base); };
   // With no version, the panel was deleted elsewhere and not saved again: it is already gone.
-  const remove = () => { if (base === null) onClose(); else void onDelete(base).then(settle("delete")); };
+  const remove = () => { retriedSilently.current = false; if (base === null) onClose(); else void onDelete(base).then(settle("delete")); };
+  /** The user's choice to go ahead over the newer copy. */
+  const confirmGoAhead = (current: Conflict) => { retriedSilently.current = false; goAhead(current); };
   /** Goes ahead over the newer copy: saves the draft or deletes after all. */
   const goAhead = (current: Conflict) => {
     const expected = savedCopy(current.change)?.version ?? null;
@@ -281,7 +301,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   /** Back to the draft, with focus on the button that found the change. */
   const keepDraft = (current: Conflict) => {
     setConflict(null);
-    const opener = current.action === "delete" ? deleteRef.current : saveRef.current;
+    const opener = openerOf(current.action);
     requestAnimationFrame(() => opener?.focus());
   };
   const conflictText = conflict && conflictWords(conflict, panel.name, builtin !== undefined);
@@ -295,13 +315,13 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
     />}
     {conflict && conflictText && <ConfirmDialog title={conflictText.title} description={conflictText.description} action={conflictText.action}
       alternative={{ label: conflictText.alternative, onChoose: () => giveUp(conflict) }} destructive={conflict.action === "delete"}
-      busy={busy} error={error} onCancel={() => keepDraft(conflict)} onConfirm={() => goAhead(conflict)} />}
+      busy={busy} error={error} onCancel={() => keepDraft(conflict)} onConfirm={() => confirmGoAhead(conflict)} />}
     <div inert={confirmation !== null || conflict !== null || undefined}>
       <PageHeader title={panel.name} before={<Button ref={backRef} className="text-button panel-back" onClick={requestClose}><ChevronLeft size={18} aria-hidden="true" />All panels</Button>} description={<>{extras ? "Add rows of your own above the last row of keys, or columns beside them. The keys stay as they are; your tiles scan with them." : builtin ? (builtin.kind === "home" ? "Rearrange Home. Keep a Close tile, which ends scanning." : "Rearrange this built-in menu. Keep a Back or Close tile so it can be left.") : "Choose a tile to change what it says and does. Rows share their width between their tiles."}</>} action={
         <div className="panel-header-actions">{onTry && <Button className="secondary" disabled={busy || dirty} title={dirty ? "Save first, then try" : "Open this panel in the scanner"} onClick={() => { onClearError?.(); void onTry(); }}><Play size={16} aria-hidden="true" />Try it</Button>}{extras
           ? <Button ref={deleteRef} className="secondary danger" disabled={busy || !extras.hasTiles} title={extras.hasTiles ? undefined : "No tiles added yet"} onClick={requestDelete}><Trash2 size={16} aria-hidden="true" />Remove tiles</Button>
           : builtin
-          ? <Button ref={deleteRef} className="secondary" disabled={busy || builtin.version === 0} title={builtin.version === 0 ? "Not changed yet" : undefined} onClick={requestDelete}><RotateCcw size={16} aria-hidden="true" />Reset to default</Button>
+          ? <Button ref={deleteRef} className="secondary" disabled={busy || !rearranged} title={rearranged ? undefined : "Not changed yet"} onClick={requestDelete}><RotateCcw size={16} aria-hidden="true" />Reset to default</Button>
           : <Button ref={deleteRef} className="secondary danger" disabled={busy} onClick={requestDelete}><Trash2 size={16} aria-hidden="true" />Delete panel</Button>}<Button ref={saveRef} className="primary" disabled={busy || !canSave} onClick={save}><Save size={16} aria-hidden="true" />{saveLabel}</Button></div>} />
       {/* Always present, so screen readers hear a problem appear. */}
       <p className="save-hint" role="status" data-empty={attention.length === 0 || undefined}>{attention.length > 0 && <Button className="text-button" onClick={attention[0].go}>{attention.length === 1 ? attention[0].label : `${attention.length} things need attention. Go to the first`}</Button>}</p>

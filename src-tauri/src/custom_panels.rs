@@ -213,15 +213,41 @@ const FLOORS_FILE: &str = "panel-floors.json";
 /// lowest go first, as the least likely to be read again.
 const MAX_FLOORS: usize = 1024;
 
+/// Largest floors file read, to bound memory: far more than [`MAX_FLOORS`]
+/// of each kind takes, so only a damaged or hostile file is larger.
+const MAX_FLOORS_BYTES: usize = 1024 * 1024;
+
+/// Keeps the highest [`MAX_FLOORS`] floors, dropping the lowest first.
+fn cap(floors: &mut BTreeMap<String, u32>) {
+    if floors.len() <= MAX_FLOORS {
+        return;
+    }
+    let mut highest: Vec<(String, u32)> = std::mem::take(floors).into_iter().collect();
+    highest.sort_by_key(|(_, floor)| std::cmp::Reverse(*floor));
+    highest.truncate(MAX_FLOORS);
+    *floors = highest.into_iter().collect();
+}
+
 impl Floors {
-    /// Reads saved floors. A damaged or oversized file reads as none, which
-    /// is how every build before floors were saved started.
+    /// Reads saved floors, keeping the highest [`MAX_FLOORS`] of each kind
+    /// when there are more. A damaged file, or one over
+    /// [`MAX_FLOORS_BYTES`], reads as none, which is how every build before
+    /// floors were saved started.
     fn load(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_FLOORS_BYTES {
+            return None;
+        }
         let floors: Self = serde_json::from_slice(bytes).ok()?;
-        (floors.panels.len() <= MAX_FLOORS && floors.menus.len() <= MAX_FLOORS).then_some(floors)
+        Some(floors.capped())
     }
 
-    /// Every floor in either set, at the higher of the two.
+    fn capped(mut self) -> Self {
+        cap(&mut self.panels);
+        cap(&mut self.menus);
+        self
+    }
+
+    /// Every floor in either set, at the higher of the two, within the cap.
     fn highest_with(&self, other: &Self) -> Self {
         let mut merged = self.clone();
         for (key, &floor) in &other.panels {
@@ -230,7 +256,7 @@ impl Floors {
         for (key, &floor) in &other.menus {
             raise_floor(&mut merged.menus, key, floor);
         }
-        merged
+        merged.capped()
     }
 }
 
@@ -256,16 +282,7 @@ fn lift(floor: Option<u32>, panel: &mut CustomPanel) {
 /// again. Over [`MAX_FLOORS`], the lowest go.
 fn keep_needed(floors: &mut BTreeMap<String, u32>, saved: impl Fn(&str) -> Option<u32>) {
     floors.retain(|key, floor| saved(key).is_none_or(|version| version <= *floor));
-    while floors.len() > MAX_FLOORS {
-        let Some(lowest) = floors
-            .iter()
-            .min_by_key(|(_, floor)| **floor)
-            .map(|(key, _)| key.clone())
-        else {
-            break;
-        };
-        floors.remove(&lowest);
-    }
+    cap(floors);
 }
 
 /// What the store holds: the user's panels, the rearranged menus, the
@@ -580,11 +597,12 @@ fn store_file(contents: &Contents) -> Store {
     }
 }
 
-/// Writes the change from `current` to `next` into `folder`. A floor is
-/// never missing on disk while its panel or menu is gone: floors that rise
-/// are written before `panels.json`, and floors dropped because a panel or
-/// menu was saved above them only after it, so a failure between the two
-/// files leaves floors higher than needed, never lower.
+/// Writes the change from `current` to `next` into `folder`. Floors that
+/// rise are written before `panels.json`, and floors dropped because a
+/// panel or menu was saved above them only after it, so a failure or crash
+/// between the files leaves floors higher than needed, never lower. The one
+/// exception is the cap: past [`MAX_FLOORS`] the lowest are dropped, here
+/// and on load, as they always are.
 fn persist(folder: &Path, current: &Contents, next: &Contents) -> Result<(), String> {
     let raised = current.floors.highest_with(&next.floors);
     if raised != current.floors {
@@ -1866,12 +1884,28 @@ mod tests {
         assert!(next.floors.panels.is_empty());
     }
 
-    /// A new, empty folder for one test's files.
-    fn test_folder() -> PathBuf {
+    /// A new, empty folder for one test's files, removed when the test ends,
+    /// whether or not it passed.
+    struct TestFolder(PathBuf);
+
+    impl std::ops::Deref for TestFolder {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_folder() -> TestFolder {
         let folder =
             std::env::temp_dir().join(format!("switchify-panels-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&folder).unwrap();
-        folder
+        TestFolder(folder)
     }
 
     #[test]
@@ -1894,7 +1928,6 @@ mod tests {
         // on load.
         std::fs::write(folder.join(FLOORS_FILE), br#"{"panels":{"b":1}}"#).unwrap();
         assert!(read_folder(&folder).floors.panels.is_empty());
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -1917,7 +1950,6 @@ mod tests {
         std::fs::create_dir(folder.join(STORE_FILE)).unwrap();
         assert!(persist(&folder, &again, &deleting).is_err());
         assert_eq!(read_folder(&folder).floors.panels["a"], 5);
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -1936,7 +1968,6 @@ mod tests {
         // Floors without a panels file still load.
         std::fs::write(folder.join(FLOORS_FILE), br#"{"menus":{"home":3}}"#).unwrap();
         assert_eq!(read_folder(&folder).floors.menus["home"], 3);
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -1965,9 +1996,43 @@ mod tests {
         );
         assert!(Floors::load(b"not json").is_none());
         assert!(Floors::load(br#"{"panels":{"a":-1}}"#).is_none());
-        let many: BTreeMap<String, u32> = (0..=MAX_FLOORS).map(|n| (n.to_string(), 1)).collect();
-        let oversized = serde_json::to_vec(&serde_json::json!({ "panels": many })).unwrap();
-        assert!(Floors::load(&oversized).is_none());
+        // A file too large to be real reads as none.
+        let huge = vec![b' '; MAX_FLOORS_BYTES + 1];
+        assert!(Floors::load(&huge).is_none());
+    }
+
+    #[test]
+    fn floors_over_the_cap_keep_the_highest_rather_than_all_being_lost() {
+        // As a crash can leave it: the cap's worth of floors, plus the one
+        // a delete just raised, written before the prune.
+        let mut panels: BTreeMap<String, u32> = (1..=MAX_FLOORS)
+            .map(|n| (format!("p{n}"), u32::try_from(n).unwrap() + 1))
+            .collect();
+        panels.insert("lowest".into(), 1);
+        let file =
+            serde_json::to_vec(&serde_json::json!({ "panels": panels, "menus": { "home": 2 } }))
+                .unwrap();
+        assert!(file.len() <= MAX_FLOORS_BYTES);
+        let loaded = Floors::load(&file).unwrap();
+        assert_eq!(loaded.panels.len(), MAX_FLOORS);
+        assert!(!loaded.panels.contains_key("lowest"));
+        assert_eq!(loaded.panels["p1"], 2);
+        assert_eq!(loaded.menus["home"], 2);
+        // Merging before a write keeps to the cap too.
+        let full = Floors {
+            panels: loaded.panels.clone(),
+            menus: BTreeMap::new(),
+        };
+        let raised = Floors {
+            panels: BTreeMap::from([("new".to_string(), 9999)]),
+            menus: BTreeMap::new(),
+        };
+        let merged = full.highest_with(&raised);
+        assert_eq!(merged.panels.len(), MAX_FLOORS);
+        assert_eq!(merged.panels["new"], 9999);
+        assert!(!merged.panels.contains_key("p1"));
+        // Exactly at the cap, nothing goes.
+        assert_eq!(full.clone().capped(), full);
     }
 
     #[test]

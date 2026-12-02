@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { api, resetBrowserPanels } from "../api";
 import type { CustomPanel } from "../types";
 import { PanelEditor, type PanelChange } from "./PanelEditor";
@@ -139,6 +140,60 @@ describe("the panel editor when the saved copy changed", () => {
     fireEvent.click(within(prompt).getByRole("button", { name: "Load default menu" }));
     expect(onLoad).toHaveBeenCalledWith({ panel: shipped, version: 0 });
     expect(screen.getByRole("button", { name: /^Row 1, tile 1: Paste/ })).toBeInTheDocument();
+  });
+
+  it("goes ahead silently only once per choice, then asks", async () => {
+    vi.spyOn(api, "panelActions").mockResolvedValue([]);
+    const onSave = vi.fn<(saved: CustomPanel, expected: number | null) => Promise<PanelChange | undefined>>()
+      .mockResolvedValueOnce({ kind: "changed", panel: { ...panel, version: 7 }, version: 7 })
+      .mockResolvedValueOnce({ kind: "changed", panel: { ...panel, version: 8 }, version: 8 })
+      .mockResolvedValue(undefined);
+    render(<PanelEditor panel={panel} panels={[panel]} busy={false} error={null} onClose={vi.fn()} onSave={onSave} onDelete={vi.fn(async () => undefined)} onDirtyChange={() => undefined} />);
+    renameAndSave("Mine");
+    const prompt = await screen.findByRole("alertdialog", { name: "Morning has changed" });
+    expect(onSave.mock.calls.map(([, expected]) => expected)).toEqual([3, 7]);
+    // The user's own choice may go ahead silently once more.
+    fireEvent.click(within(prompt).getByRole("button", { name: "Save my changes" }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Mine" }), 8));
+  });
+
+  it("puts focus back on the button when going ahead fails", async () => {
+    vi.spyOn(api, "panelActions").mockResolvedValue([]);
+    /** Turns the editor's buttons off while a save runs, as the page does, and fails the second save. */
+    function Harness() {
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState<string | null>(null);
+      const [calls, setCalls] = useState(0);
+      const onSave = async (): Promise<PanelChange | undefined> => {
+        setBusy(true); setCalls((count) => count + 1);
+        await Promise.resolve();
+        setBusy(false);
+        if (calls === 0) return changed;
+        setError("Switchify PC could not save the panel.");
+        return undefined;
+      };
+      return <PanelEditor panel={panel} panels={[panel]} busy={busy} error={error} onClose={vi.fn()} onSave={onSave} onDelete={vi.fn(async () => undefined)} onDirtyChange={() => undefined} />;
+    }
+    render(<Harness />);
+    renameAndSave("Mine");
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Morning has changed" })).getByRole("button", { name: "Save my changes" }));
+    expect(await screen.findByText("Switchify PC could not save the panel.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save panel" })).toHaveFocus());
+  });
+
+  it("turns Reset on once the editor saves over a rearrangement made elsewhere", async () => {
+    vi.spyOn(api, "panelActions").mockResolvedValue([]);
+    const shipped: CustomPanel = { id: "builtin-editing", version: 1, name: "Editing", description: "", rows: [[{ label: "Copy", action: { type: "command", command: "copy" }, span: 1 }], [{ label: "Back", action: { type: "back" }, span: 1 }]] };
+    const elsewhere: CustomPanel = { ...shipped, version: 3, rows: shipped.rows.slice(1) };
+    // The save over it fails, so the editor stays open.
+    const onSave = vi.fn<(saved: CustomPanel, expected: number | null) => Promise<PanelChange | undefined>>().mockResolvedValueOnce({ kind: "changed", panel: elsewhere, version: 3 }).mockResolvedValue(undefined);
+    render(<PanelEditor panel={shipped} panels={[]} busy={false} error={null} builtin={{ kind: "editing", version: 0 }} onClose={vi.fn()} onSave={onSave} onDelete={vi.fn(async () => undefined)} onDirtyChange={() => undefined} />);
+    expect(screen.getByRole("button", { name: "Reset to default" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move row 1 down" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Editing has changed" })).getByRole("button", { name: "Save my changes" }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(expect.anything(), 3));
+    expect(screen.getByRole("button", { name: "Reset to default" })).toBeEnabled();
   });
 
   it("saves over a menu reset elsewhere as a new rearrangement", async () => {
