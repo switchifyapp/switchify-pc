@@ -30,11 +30,13 @@ fn bundled_tool() -> Option<PathBuf> {
     tool.is_file().then_some(tool)
 }
 
-pub(crate) fn view() -> View {
-    View {
+/// What Settings shows, or why it could not be checked: a PATH or record
+/// that could not be read is reported rather than shown as not installed.
+pub(crate) fn view() -> Result<View, String> {
+    Ok(View {
         reachable: crate::panel_cli::listening(),
-        ..platform::view(bundled_tool())
-    }
+        ..platform::view(bundled_tool())?
+    })
 }
 
 /// Whether a terminal finds the tool, and whether Switchify PC put it there
@@ -63,7 +65,7 @@ pub(crate) enum Change {
 
 pub(crate) fn set(change: Change) -> Result<View, String> {
     platform::set(bundled_tool(), change)?;
-    Ok(view())
+    view()
 }
 
 /// Editing the user's PATH, which only Windows does; the tests run everywhere.
@@ -121,12 +123,19 @@ mod user_path {
         fn set_added_folder(&mut self, folder: Option<&str>) -> Result<(), String>;
     }
 
-    /// Whether `folder` is on PATH, and whether Switchify PC added it.
-    pub(super) fn installed(store: &impl PathStore, folder: &str) -> Result<Installed, String> {
+    /// Whether `folder` is on PATH, and whether Switchify PC added it. A
+    /// record for a folder that is no longer on PATH, left by a crash or a
+    /// failed write, is cleared here, so a folder the user puts back later
+    /// is never claimed.
+    pub(super) fn installed(store: &mut impl PathStore, folder: &str) -> Result<Installed, String> {
+        let by_app = added_by_app(store, folder)?;
         if !path_has(&store.path()?.0, folder) {
+            if by_app {
+                store.set_added_folder(None)?;
+            }
             return Ok(Installed::No);
         }
-        Ok(if added_by_app(store, folder)? {
+        Ok(if by_app {
             Installed::ByApp
         } else {
             Installed::Outside
@@ -153,10 +162,10 @@ mod user_path {
     /// Adds `folder` to PATH and records that Switchify PC added it. A folder
     /// already there, whoever put it there, is left as it is and not claimed.
     fn add(store: &mut impl PathStore, folder: &str) -> Result<(), String> {
-        let (value, expands) = store.path()?;
-        if path_has(&value, folder) {
+        if installed(store, folder)? != Installed::No {
             return Ok(());
         }
+        let (value, expands) = store.path()?;
         // Recorded first, so an entry Switchify PC adds is never on PATH
         // without the record that lets it be taken away again.
         store.set_added_folder(Some(folder))?;
@@ -174,13 +183,11 @@ mod user_path {
     /// Takes `folder` off PATH only if Switchify PC added it. An entry the
     /// user added stays.
     fn remove(store: &mut impl PathStore, folder: &str) -> Result<(), String> {
-        if !added_by_app(store, folder)? {
+        if installed(store, folder)? != Installed::ByApp {
             return Ok(());
         }
         let (value, expands) = store.path()?;
-        if path_has(&value, folder) {
-            store.set_path(&path_without(&value, folder), expands)?;
-        }
+        store.set_path(&path_without(&value, folder), expands)?;
         store.set_added_folder(None)
     }
 }
@@ -224,7 +231,7 @@ mod platform {
         }
     }
 
-    fn write_path(value: &str, expands: bool) -> Result<(), String> {
+    pub(super) fn write_path(value: &str, expands: bool) -> Result<(), String> {
         let key = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(ENVIRONMENT, KEY_SET_VALUE)
             .map_err(|_| "Switchify PC could not change your PATH.".to_string())?;
@@ -328,20 +335,18 @@ mod platform {
         }
     }
 
-    pub(super) fn view(tool: Option<PathBuf>) -> View {
+    pub(super) fn view(tool: Option<PathBuf>) -> Result<View, String> {
         let folder = tool.as_deref().and_then(folder_of);
-        // A PATH that could not be read shows as not installed, so the
-        // button offered is Add, which reports the failure.
-        let installed = folder
-            .as_deref()
-            .and_then(|folder| user_path::installed(&Registry, folder).ok())
-            .unwrap_or(Installed::No);
-        View {
+        let installed = match folder.as_deref() {
+            Some(folder) => user_path::installed(&mut Registry, folder)?,
+            None => Installed::No,
+        };
+        Ok(View {
             included: tool.is_some(),
             installed,
             folder,
             reachable: false,
-        }
+        })
     }
 
     pub(super) fn set(tool: Option<PathBuf>, change: Change) -> Result<(), String> {
@@ -361,9 +366,9 @@ mod platform {
         Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/bin"))
     }
 
-    pub(super) fn view(tool: Option<PathBuf>) -> View {
+    pub(super) fn view(tool: Option<PathBuf>) -> Result<View, String> {
         let folder = link_folder();
-        View {
+        Ok(View {
             included: tool.is_some(),
             // Only a link to this app's own tool counts, so a file of the
             // user's own at the same place is never shown as the app's.
@@ -373,7 +378,7 @@ mod platform {
             },
             folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
             reachable: false,
-        }
+        })
     }
 
     pub(super) fn set(tool: Option<PathBuf>, change: Change) -> Result<(), String> {
@@ -447,13 +452,14 @@ mod tests {
 
     const FOLDER: &str = r"C:\Program Files\Switchify PC";
 
-    /// A user PATH and record kept in memory, with writes that can be made to
-    /// fail.
+    /// A user PATH and record kept in memory, with a PATH write or a record
+    /// read that can be made to fail.
     #[derive(Debug, Clone, PartialEq, Eq, Default)]
     struct FakeStore {
         path: String,
         added_folder: Option<String>,
         path_writes_fail: bool,
+        record_reads_fail: bool,
     }
 
     impl FakeStore {
@@ -477,6 +483,9 @@ mod tests {
             Ok(())
         }
         fn added_folder(&self) -> Result<Option<String>, String> {
+            if self.record_reads_fail {
+                return Err("could not read the record".into());
+            }
             Ok(self.added_folder.clone())
         }
         fn set_added_folder(&mut self, folder: Option<&str>) -> Result<(), String> {
@@ -488,11 +497,11 @@ mod tests {
     #[test]
     fn adding_records_the_entry_and_removing_takes_away_only_that_entry() {
         let mut store = FakeStore::with_path(r"C:\Tools");
-        assert_eq!(installed(&store, FOLDER), Ok(Installed::No));
+        assert_eq!(installed(&mut store, FOLDER), Ok(Installed::No));
         apply(&mut store, FOLDER, Change::Add).unwrap();
         assert_eq!(store.path, format!(r"C:\Tools;{FOLDER}"));
         assert_eq!(store.added_folder.as_deref(), Some(FOLDER));
-        assert_eq!(installed(&store, FOLDER), Ok(Installed::ByApp));
+        assert_eq!(installed(&mut store, FOLDER), Ok(Installed::ByApp));
         apply(&mut store, FOLDER, Change::Add).unwrap();
         assert_eq!(store.path, format!(r"C:\Tools;{FOLDER}"));
         apply(&mut store, FOLDER, Change::Remove).unwrap();
@@ -503,12 +512,44 @@ mod tests {
     fn an_entry_the_user_added_is_neither_claimed_nor_removed() {
         let users = format!(r"C:\Tools;{}\", FOLDER.to_lowercase());
         let mut store = FakeStore::with_path(&users);
-        assert_eq!(installed(&store, FOLDER), Ok(Installed::Outside));
+        assert_eq!(installed(&mut store, FOLDER), Ok(Installed::Outside));
         apply(&mut store, FOLDER, Change::Add).unwrap();
         assert_eq!(store, FakeStore::with_path(&users));
         apply(&mut store, FOLDER, Change::Remove).unwrap();
         assert_eq!(store, FakeStore::with_path(&users));
-        assert_eq!(installed(&store, FOLDER), Ok(Installed::Outside));
+        assert_eq!(installed(&mut store, FOLDER), Ok(Installed::Outside));
+    }
+
+    #[test]
+    fn a_record_left_without_its_entry_is_cleared_before_the_user_adds_the_folder() {
+        // A crash between the two writes, or a failed clear after removing,
+        // leaves a record with no PATH entry.
+        let mut store = FakeStore {
+            added_folder: Some(FOLDER.into()),
+            ..FakeStore::with_path(r"C:\Tools")
+        };
+        assert_eq!(installed(&mut store, FOLDER), Ok(Installed::No));
+        assert_eq!(store, FakeStore::with_path(r"C:\Tools"));
+        let users = format!(r"C:\Tools;{FOLDER}");
+        store.path = users.clone();
+        assert_eq!(installed(&mut store, FOLDER), Ok(Installed::Outside));
+        apply(&mut store, FOLDER, Change::Remove).unwrap();
+        assert_eq!(store, FakeStore::with_path(&users));
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_is_reported_and_nothing_changes() {
+        for path in [r"C:\Tools".to_string(), format!(r"C:\Tools;{FOLDER}")] {
+            let mut store = FakeStore {
+                record_reads_fail: true,
+                ..FakeStore::with_path(&path)
+            };
+            let before = store.clone();
+            assert!(installed(&mut store, FOLDER).is_err());
+            assert!(apply(&mut store, FOLDER, Change::Add).is_err());
+            assert!(apply(&mut store, FOLDER, Change::Remove).is_err());
+            assert_eq!(store, before);
+        }
     }
 
     #[test]
@@ -517,14 +558,14 @@ mod tests {
             added_folder: Some(r"C:\Old\Switchify PC".into()),
             ..FakeStore::with_path(FOLDER)
         };
-        assert_eq!(installed(&store, FOLDER), Ok(Installed::Outside));
+        assert_eq!(installed(&mut store, FOLDER), Ok(Installed::Outside));
         let before = store.clone();
         apply(&mut store, FOLDER, Change::Remove).unwrap();
         assert_eq!(store, before);
     }
 
     #[test]
-    fn removing_an_entry_the_user_already_took_away_clears_the_record() {
+    fn removing_an_entry_already_taken_away_clears_the_record() {
         let mut store = FakeStore {
             added_folder: Some(FOLDER.into()),
             ..FakeStore::with_path(r"C:\Tools")
@@ -580,19 +621,23 @@ mod tests {
     #[ignore]
     fn adding_and_removing_changes_the_real_user_path_and_nothing_else() {
         let root = std::env::temp_dir().join(format!("switchify-cli-{}", uuid::Uuid::new_v4()));
+        let current_user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+        let restorer = RealPathRestorer {
+            path: platform::read_path().unwrap(),
+            record: platform::read_added_folder().unwrap(),
+            // The outermost key the test will make, if any.
+            made_key: [r"Software\enaboapps", platform::RECORD_KEY]
+                .into_iter()
+                .find(|key| current_user.open_subkey(key).is_err()),
+            root: root.clone(),
+        };
+        let before = restorer.path.clone();
         std::fs::create_dir_all(&root).unwrap();
         let tool = root.join(TOOL);
         std::fs::write(&tool, b"tool").unwrap();
         let folder = root.to_string_lossy().into_owned();
-        let before = platform::read_path().unwrap();
-        let record_before = platform::read_added_folder().unwrap();
-        let current_user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
-        // The outermost key the test will make, if any, so it can be taken away.
-        let made_key = [r"Software\enaboapps", platform::RECORD_KEY]
-            .into_iter()
-            .find(|key| current_user.open_subkey(key).is_err());
         platform::set(Some(tool.clone()), Change::Add).unwrap();
-        let view = platform::view(Some(tool.clone()));
+        let view = platform::view(Some(tool.clone())).unwrap();
         assert!(view.installed == Installed::ByApp && view.included);
         let added = platform::read_path().unwrap();
         assert_eq!(added.0, path_with(&before.0, &folder));
@@ -600,14 +645,44 @@ mod tests {
         platform::set(Some(tool.clone()), Change::Add).unwrap();
         assert_eq!(platform::read_path().unwrap(), added);
         platform::set(Some(tool.clone()), Change::Remove).unwrap();
-        assert_eq!(platform::view(Some(tool)).installed, Installed::No);
+        assert_eq!(platform::view(Some(tool)).unwrap().installed, Installed::No);
         assert_eq!(platform::read_path().unwrap().0, before.0);
-        // Puts back the record of the developer's own copy of the app.
-        platform::write_added_folder(record_before.as_deref()).unwrap();
-        if let Some(key) = made_key {
-            current_user.delete_subkey_all(key).unwrap();
+        drop(restorer);
+        assert_eq!(platform::read_path().unwrap(), before);
+    }
+
+    /// What the real-PATH test changes, put back when it is dropped, so a
+    /// failed assertion part way through still leaves the developer's PATH,
+    /// the record of their own copy of the app, and the registry as they were.
+    #[cfg(windows)]
+    struct RealPathRestorer {
+        path: (String, bool),
+        record: Option<String>,
+        made_key: Option<&'static str>,
+        root: PathBuf,
+    }
+
+    #[cfg(windows)]
+    impl Drop for RealPathRestorer {
+        fn drop(&mut self) {
+            if platform::read_path().ok().as_ref() != Some(&self.path) {
+                if let Err(error) = platform::write_path(&self.path.0, self.path.1) {
+                    eprintln!("could not put the user PATH back: {error}");
+                }
+            }
+            if let Err(error) = platform::write_added_folder(self.record.as_deref()) {
+                eprintln!("could not put the PATH record back: {error}");
+            }
+            if let Some(key) = self.made_key {
+                let current_user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+                if let Err(error) = current_user.delete_subkey_all(key) {
+                    eprintln!("could not remove {key}: {error}");
+                }
+            }
+            if let Err(error) = std::fs::remove_dir_all(&self.root) {
+                eprintln!("could not remove {}: {error}", self.root.display());
+            }
         }
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[cfg(not(windows))]

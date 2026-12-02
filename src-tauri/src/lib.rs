@@ -925,7 +925,7 @@ fn list_outside_changes(app: AppHandle) -> outside_changes::View {
 /// Whether this build includes the `switchify` command-line tool and
 /// whether a terminal finds it.
 #[tauri::command]
-fn get_command_line_tool() -> cli_install::View {
+fn get_command_line_tool() -> Result<cli_install::View, String> {
     cli_install::view()
 }
 
