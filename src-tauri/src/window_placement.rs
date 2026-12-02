@@ -373,14 +373,23 @@ mod platform {
     /// A plain-data type an `AXValue` holds, with the AXValueType constant
     /// that names it, so `read` and `write` cannot pair a type with the wrong
     /// kind.
-    trait AxValue: Copy {
+    ///
+    /// # Safety
+    ///
+    /// All-zero bytes must be a valid `Self`, and `KIND` must be the
+    /// AXValueType whose data has exactly the layout of `Self`.
+    unsafe trait AxValue: Copy {
         const KIND: u32;
     }
-    impl AxValue for CGPoint {
+    // SAFETY: CGPoint is two f64s, valid when zeroed, and
+    // kAXValueCGPointType holds exactly a CGPoint.
+    unsafe impl AxValue for CGPoint {
         /// kAXValueCGPointType
         const KIND: u32 = 1;
     }
-    impl AxValue for CGSize {
+    // SAFETY: CGSize is two f64s, valid when zeroed, and kAXValueCGSizeType
+    // holds exactly a CGSize.
+    unsafe impl AxValue for CGSize {
         /// kAXValueCGSizeType
         const KIND: u32 = 2;
     }
@@ -440,12 +449,12 @@ mod platform {
     /// Reads an `AXValue` holding a `CGPoint` or `CGSize`, both plain data.
     fn read<T: AxValue>(element: &CFType, name: &str) -> Result<T, String> {
         let value = copy(element, name).map_err(|code| why(code, UNMOVABLE))?;
-        // SAFETY: AxValue is implemented only for CGPoint and CGSize, which are
-        // plain f64 pairs for which all-zero bytes are valid.
+        // SAFETY: the AxValue contract says all-zero bytes are a valid T.
         let mut out: T = unsafe { std::mem::zeroed() };
-        // SAFETY: `value` is a live AXValue and T::KIND names T's own AXValue
-        // type, so the call writes exactly one T into `out`.
-        // AXValueGetValue fails without writing if the value holds another type.
+        // SAFETY: `value` is a live AXValue and, by the AxValue contract,
+        // T::KIND names T's own AXValue type, so the call writes exactly one
+        // T into `out`. AXValueGetValue fails without writing if the value
+        // holds another type.
         let ok =
             unsafe { AXValueGetValue(value.as_CFTypeRef(), T::KIND, &mut out as *mut T as *mut _) };
         if ok == 0 {
@@ -455,9 +464,9 @@ mod platform {
     }
 
     fn write<T: AxValue>(element: &CFType, name: &str, value: &T) -> Result<(), String> {
-        // SAFETY: T::KIND names T's own AXValue type, so AXValueCreate reads
-        // exactly one T from `value`, a live reference it copies before
-        // returning.
+        // SAFETY: by the AxValue contract, T::KIND names T's own AXValue type,
+        // so AXValueCreate reads exactly one T from `value`, a live reference
+        // it copies before returning.
         let value = unsafe { AXValueCreate(T::KIND, value as *const T as *const _) };
         if value.is_null() {
             return Err(UNMOVABLE.into());
