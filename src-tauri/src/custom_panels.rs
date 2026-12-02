@@ -622,8 +622,21 @@ pub fn replace_overrides(
         .contents
         .lock()
         .unwrap_or_else(|p| p.into_inner());
+    // Versions a synced change takes away stay counted, so a menu
+    // rearranged again later never reuses one.
+    let mut reset_floors = current.reset_floors.clone();
+    for (key, panel) in &current.overrides {
+        if overrides
+            .get(key)
+            .is_none_or(|next| next.version < panel.version)
+        {
+            let floor = reset_floors.entry(key.clone()).or_insert(0);
+            *floor = (*floor).max(panel.version);
+        }
+    }
     let next = Contents {
         overrides,
+        reset_floors,
         ..current.clone()
     };
     write(app, &next)?;

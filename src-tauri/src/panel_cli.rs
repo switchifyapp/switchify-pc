@@ -679,7 +679,10 @@ mod pipe {
 
     /// One pipe instance that only this user and SYSTEM can open, refusing
     /// clients on other computers. The first instance must be new, so the
-    /// app never answers on a pipe another program made first.
+    /// app never answers on a pipe another program made first. A later
+    /// instance joins whatever pipe has the name, whose security its first
+    /// instance set; if the name was lost for a moment and another user made
+    /// it, the pipe is theirs, so it is refused.
     pub(super) fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
         let security = crate::windows_worker_launch::owned_by_user()?;
         let mut attributes = SECURITY_ATTRIBUTES {
@@ -688,12 +691,64 @@ mod pipe {
             bInheritHandle: 0,
         };
         // SAFETY: the attributes and the descriptor they point to outlive the call.
-        unsafe {
+        let server = unsafe {
             ServerOptions::new()
                 .first_pipe_instance(first)
                 .reject_remote_clients(true)
                 .create_with_security_attributes_raw(name, (&raw mut attributes).cast())
+        }?;
+        let user = crate::windows_worker_launch::current_user_sid()?;
+        if owner_of(&server).as_deref() != Some(user.as_str()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the pipe belongs to someone else",
+            ));
         }
+        Ok(server)
+    }
+
+    /// The user who owns the pipe an instance belongs to.
+    pub(super) fn owner_of(pipe: &impl std::os::windows::io::AsRawHandle) -> Option<String> {
+        use windows_sys::Win32::{
+            Foundation::LocalFree,
+            Security::{
+                Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
+                OWNER_SECURITY_INFORMATION,
+            },
+        };
+        let mut owner = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        // SAFETY: the handle is open for the call; the outputs are freed below.
+        let status = unsafe {
+            GetSecurityInfo(
+                pipe.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let mut text = std::ptr::null_mut();
+        // SAFETY: `owner` points into `descriptor`, which is still alive.
+        let sid = unsafe {
+            if ConvertSidToStringSidW(owner, &mut text) == 0 {
+                None
+            } else {
+                let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+                let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+                LocalFree(text.cast());
+                Some(sid)
+            }
+        };
+        // SAFETY: allocated by GetSecurityInfo.
+        unsafe { LocalFree(descriptor) };
+        sid
     }
 
     pub(super) async fn listen(
@@ -720,10 +775,18 @@ mod pipe {
             let mut failures = 0u32;
             server = loop {
                 match create(name, false) {
-                    Ok(next) => break next,
+                    Ok(next) => {
+                        LISTENING.store(true, Ordering::SeqCst);
+                        break next;
+                    }
+                    // Another user made the pipe in a gap: never answer on it.
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                        return Err(error);
+                    }
                     Err(_) => {
                         failures += 1;
                         if failures == 20 {
+                            LISTENING.store(false, Ordering::SeqCst);
                             eprintln!(
                                 "Switchify PC: other apps cannot reach the panels at the moment."
                             );

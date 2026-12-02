@@ -803,6 +803,63 @@ mod pipe {
         drop(server);
     }
 
+    /// A later instance joins whatever pipe holds the name; one whose owner
+    /// is not the user is refused. A pipe made with default security is
+    /// owned by the user, or by Administrators when run elevated (as on CI
+    /// runners), so both outcomes are checked against the owner it reports.
+    #[tokio::test]
+    async fn a_later_instance_never_joins_a_pipe_the_user_does_not_own() {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+            Storage::FileSystem::PIPE_ACCESS_DUPLEX,
+            System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE},
+        };
+        let name = test_pipe();
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` is a terminated name; null security takes the default.
+        let first = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_DUPLEX | windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_BYTE,
+                255,
+                4096,
+                4096,
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert_ne!(first, INVALID_HANDLE_VALUE);
+        struct Close(windows_sys::Win32::Foundation::HANDLE);
+        impl std::os::windows::io::AsRawHandle for Close {
+            fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
+                self.0
+            }
+        }
+        impl Drop for Close {
+            fn drop(&mut self) {
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+        let first = Close(first);
+        let owner = super::super::pipe::owner_of(&first).unwrap();
+        let user = crate::windows_worker_launch::current_user_sid().unwrap();
+        let joined = super::super::pipe::create(&name, false);
+        if owner == user {
+            assert!(joined.is_ok());
+        } else {
+            assert_eq!(joined.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
+        // The app's own pipe is always the user's, elevated or not.
+        let name = test_pipe();
+        let own = super::super::pipe::create(&name, true).unwrap();
+        assert_eq!(
+            super::super::pipe::owner_of(&own).as_deref(),
+            Some(user.as_str())
+        );
+        drop(first);
+    }
+
     #[tokio::test]
     async fn the_app_never_answers_on_a_pipe_another_program_made_first() {
         let name = test_pipe();
