@@ -120,6 +120,8 @@ impl Drop for PowerMonitor {
     fn drop(&mut self) {
         if self.window != 0 {
             let window = HWND(self.window as *mut c_void);
+            // SAFETY: PostMessageW only queues a message and accepts any window handle; the
+            // window belongs to the power thread joined below, and a destroyed handle just fails.
             unsafe {
                 let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
@@ -134,6 +136,10 @@ fn run_message_window(
     sender: UnboundedSender<PowerSignal>,
     ready: mpsc::SyncSender<Result<isize, String>>,
 ) {
+    // SAFETY: GetModuleHandleW(None) returns this executable's module. `class` and the
+    // window title are static NUL-terminated strings from `w!`, and `registration`
+    // outlives RegisterClassW. `context` is a leaked Box passed as the create parameter;
+    // `window_proc` stores it on WM_NCCREATE and frees it once on WM_NCDESTROY.
     let result = unsafe {
         let instance = match GetModuleHandleW(None) {
             Ok(instance) => instance,
@@ -179,11 +185,15 @@ fn run_message_window(
             return;
         }
     };
+    // SAFETY: `window` is the message-only window just created on this thread, which
+    // stays alive until the message loop below ends.
     let notification =
         unsafe { RegisterSuspendResumeNotification(HANDLE(window.0), DEVICE_NOTIFY_WINDOW_HANDLE) };
     let notification = match notification {
         Ok(notification) => notification,
         Err(error) => {
+            // SAFETY: `window` was created on this thread and is not yet in use elsewhere,
+            // so this thread may destroy it.
             unsafe {
                 let _ = DestroyWindow(window);
             }
@@ -191,6 +201,8 @@ fn run_message_window(
             return;
         }
     };
+    // SAFETY: `window` is the live window created above on this thread, and
+    // SESSION_DISPLAY_STATUS is a static GUID that outlives the call.
     let display_notification = unsafe {
         RegisterPowerSettingNotification(
             HANDLE(window.0),
@@ -201,6 +213,8 @@ fn run_message_window(
     let display_notification = match display_notification {
         Ok(notification) => notification,
         Err(error) => {
+            // SAFETY: `notification` was registered just above and is unregistered once here,
+            // and `window` was created on this thread, so this thread may destroy it.
             unsafe {
                 let _ = UnregisterSuspendResumeNotification(notification);
                 let _ = DestroyWindow(window);
@@ -210,6 +224,9 @@ fn run_message_window(
         }
     };
     let _ = ready.send(Ok(window.0 as isize));
+    // SAFETY: GetMessageW, TranslateMessage and DispatchMessageW get a live local
+    // MSG on the thread that owns `window`. The loop ends after WM_QUIT, and only then are
+    // the two notifications registered above unregistered, once each.
     unsafe {
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -227,6 +244,12 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // SAFETY: Windows calls this procedure on the thread that created the window,
+    // with `lparam` pointing at a CREATESTRUCTW for WM_NCCREATE and at a
+    // POWERBROADCAST_SETTING followed by DataLength bytes of data for
+    // PBT_POWERSETTINGCHANGE (checked non-null); the data is read only when DataLength is 4.
+    // GWLP_USERDATA holds either 0 or the `WindowContext` Box from `run_message_window`, which is only
+    // used on this thread and freed once on WM_NCDESTROY after the slot is cleared.
     unsafe {
         if message == WM_NCCREATE {
             let create = &*(lparam.0 as *const CREATESTRUCTW);
@@ -236,9 +259,15 @@ unsafe extern "system" fn window_proc(
             let context = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut WindowContext;
             if let Some(context) = context.as_mut() {
                 let signal = if wparam.0 as u32 == PBT_POWERSETTINGCHANGE && lparam.0 != 0 {
-                    let setting = &*(lparam.0 as *const POWERBROADCAST_SETTING);
+                    let raw = lparam.0 as *const POWERBROADCAST_SETTING;
+                    let setting = &*raw;
                     if setting.DataLength == 4 {
-                        let data = std::slice::from_raw_parts(setting.Data.as_ptr(), 4);
+                        // `Data` is declared as one byte, so take its address from the raw
+                        // `lparam` pointer, whose allocation holds all DataLength bytes.
+                        let data = std::slice::from_raw_parts(
+                            std::ptr::addr_of!((*raw).Data).cast::<u8>(),
+                            4,
+                        );
                         context.display.accept(setting.PowerSetting, data)
                     } else {
                         None
@@ -373,6 +402,9 @@ mod tests {
                 length: 4,
                 value,
             };
+            // SAFETY: `window` is the monitor's live message-only window, and `setting` is a
+            // live local laid out like POWERBROADCAST_SETTING with 4 data bytes; SendMessageW
+            // returns only after the window procedure has finished with it.
             unsafe {
                 SendMessageW(
                     window,

@@ -72,7 +72,10 @@ fn distance_to_segment(point: (f32, f32), from: (f32, f32), to: (f32, f32)) -> f
 }
 
 /// White on a dark taskbar, black on a light one.
-#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "windows", test)),
+    allow(dead_code, reason = "only the Windows tray follows the taskbar theme")
+)]
 fn colour_for_taskbar(light: bool) -> [u8; 3] {
     if light {
         [0, 0, 0]

@@ -8,20 +8,35 @@ mod macos;
 #[cfg(target_os = "macos")]
 mod macos_gamepad;
 #[cfg(any(target_os = "windows", test))]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "windows"),
+    allow(dead_code, reason = "only the Windows capture worker defers a start")
+)]
 mod pending_start;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(any(target_os = "windows", test))]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "windows"),
+    allow(
+        dead_code,
+        reason = "only Windows captures switches with a keyboard hook"
+    )
+)]
 mod windows_hook;
 #[cfg(target_os = "windows")]
 mod windows_worker;
 #[cfg(any(target_os = "windows", test))]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "windows"),
+    allow(dead_code, reason = "only Windows runs capture in a worker process")
+)]
 mod windows_worker_protocol;
 #[cfg(any(target_os = "windows", test))]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "windows"),
+    allow(dead_code, reason = "only Windows runs capture in a worker process")
+)]
 mod workers;
 use anyhow::{bail, Result};
 pub use keys::{gamepad_button, gamepad_name, normalize as normalize_key, GAMEPAD_BUTTONS};
@@ -108,7 +123,13 @@ pub enum Begun {
     /// The capture worker is still starting and will run session
     /// `generation`. Ask again on a later tick; nothing waited for it.
     /// Only Windows starts capture in a separate process.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only Windows starts capture in a separate process"
+        )
+    )]
     Starting(u64),
 }
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -117,7 +138,13 @@ pub struct Status {
     pub mode: Mode,
     pub reason: Option<StopReason>,
 }
-#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "windows", target_os = "macos")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows capture backends drive the core"
+    )
+)]
 struct Core {
     #[cfg(any(target_os = "windows", test))]
     worker_failed: bool,
@@ -154,7 +181,13 @@ impl Default for Core {
         }
     }
 }
-#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "windows", target_os = "macos")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows capture backends drive the core"
+    )
+)]
 impl Core {
     fn stop(&mut self, reason: StopReason) {
         self.status.mode = Mode::Off;
@@ -336,25 +369,43 @@ impl Core {
         true
     }
 }
-#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "windows", target_os = "macos")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows capture backends use the driver"
+    )
+)]
 #[derive(Clone)]
 struct Driver {
     core: Arc<Mutex<Core>>,
     started: Instant,
 }
-#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "windows", target_os = "macos")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows capture backends use the driver"
+    )
+)]
 impl Driver {
     fn now(&self) -> u64 {
         self.started.elapsed().as_millis().min(u64::MAX as u128) as u64
     }
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "only macOS feeds keys to the driver directly")
+    )]
     fn key(&self, code: &str, pressed: bool) -> bool {
         self.core
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .key(code, pressed, self.now())
     }
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "only macOS ticks the driver directly")
+    )]
     fn tick(&self) {
         self.core
             .lock()

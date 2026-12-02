@@ -12,10 +12,15 @@ fn ui_access_from_result(result: windows::core::Result<bool>) -> bool {
 
 fn query_ui_access() -> windows::core::Result<bool> {
     let mut token = HANDLE::default();
+    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing, and
+    // `token` is a live local that receives the token, closed below.
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)? };
     let result = (|| {
         let mut enabled = 0u32;
         let mut returned = 0u32;
+        // SAFETY: `token` is the token opened above and still open. The buffer is
+        // `enabled`, a live `u32`, and its size is passed, which is the size TokenUIAccess
+        // writes.
         unsafe {
             GetTokenInformation(
                 token,
@@ -27,6 +32,7 @@ fn query_ui_access() -> windows::core::Result<bool> {
         }
         Ok(enabled != 0)
     })();
+    // SAFETY: `token` was opened above, is not used after this, and is closed once.
     let _ = unsafe { CloseHandle(token) };
     result
 }

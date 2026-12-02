@@ -70,6 +70,9 @@ mod windows_launcher {
         let executable = wide(request.executable.as_os_str());
         let arguments = wide(OsStr::new(request.arguments));
         let directory = wide(request.working_directory.as_os_str());
+        // SAFETY: each PCWSTR points into a NUL-terminated UTF-16 buffer built
+        // by `wide`, and those buffers live until the end of this function, after
+        // ShellExecuteW returns. A null owner window is allowed.
         let result = unsafe {
             ShellExecuteW(
                 None,

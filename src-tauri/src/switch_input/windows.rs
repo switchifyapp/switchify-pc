@@ -403,6 +403,11 @@ unsafe fn register_raw(hwnd: HWND, usages: &[u16], flags: u32) -> bool {
 }
 impl NativeResources for Resources {
     fn replace_hook(&mut self) -> bool {
+        // SAFETY: `Resources` only lives inside `run`, on the hook thread
+        // that owns its window and message loop, as a low-level hook needs.
+        // `keyboard` is a `extern "system"` hook procedure with the right
+        // signature and `module` is this executable's handle. The old hook
+        // is unhooked at most once, and a failed install unhooks the new one.
         unsafe {
             let replacement = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), self.module, 0);
             if replacement.is_null() {
@@ -420,6 +425,11 @@ impl NativeResources for Resources {
         }
     }
     fn acquire(&mut self, resource: Resource) -> bool {
+        // SAFETY: runs on the hook thread inside `run`, where `hwnd` is the
+        // live message-only window it created and `module` is this
+        // executable. `register_raw` builds a correctly sized device array,
+        // `keyboard` has the hook procedure signature, and the timer has no
+        // callback, so it is delivered as WM_TIMER to `hwnd`.
         unsafe {
             match resource {
                 Resource::RawInput => {
@@ -440,6 +450,10 @@ impl NativeResources for Resources {
         }
     }
     fn release(&mut self, resource: Resource) -> bool {
+        // SAFETY: runs on the hook thread inside `run`, before `hwnd` is
+        // destroyed. `Installation` releases only resources it acquired, so
+        // the timer id and hook handle are ones set by `acquire`. Removing
+        // Raw Input devices requires a null target window.
         unsafe {
             match resource {
                 Resource::Timer => KillTimer(self.hwnd, 1) != 0,
@@ -469,6 +483,8 @@ impl Capture {
         let mut names: [Option<String>; 256] = std::array::from_fn(|_| None);
         let mut down = [false; 256];
         for (vk, name) in known_keys() {
+            // SAFETY: `key_down` only calls GetAsyncKeyState, which takes a
+            // key code by value and passes no pointers.
             down[vk as usize] = unsafe { key_down(vk as usize) };
             names[vk as usize] = Some(name);
         }
@@ -495,6 +511,10 @@ impl Capture {
         let (tx, rx) = mpsc::sync_channel(1);
         let thread = match std::thread::Builder::new()
             .name("switchify-keyboard-hook".into())
+            // SAFETY: `run` needs a thread of its own, because it installs a
+            // low-level hook and a message-only window that belong to the
+            // calling thread and runs their message loop until shutdown. This
+            // new thread is used for nothing else; every argument is moved in.
             .spawn(move || unsafe { run(capture_driver, mode, active, down, names, running, tx) })
         {
             Ok(thread) => thread,
@@ -548,6 +568,9 @@ impl Drop for Capture {
     fn drop(&mut self) {
         self.shared.cancel();
         self.shared.shutdown.store(true, Release);
+        // SAFETY: WM_QUIT carries no pointer parameters. `thread_id` is the id
+        // the hook thread reported; if that thread has already exited, the
+        // post simply fails.
         unsafe {
             PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
         }

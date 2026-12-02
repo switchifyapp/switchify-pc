@@ -168,7 +168,13 @@ impl DwellController {
 
     /// Cancels only the dwell [`DwellController::arm`] returned as
     /// `generation`, leaving any later arm running.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows runtime cancels a single armed dwell"
+        )
+    )]
     pub fn cancel_if(&self, app: &AppHandle, generation: u64) {
         let cancelled = self
             .state
@@ -335,6 +341,8 @@ fn pointer_button_pressed() -> bool {
     };
     [VK_LBUTTON, VK_MBUTTON, VK_RBUTTON]
         .into_iter()
+        // SAFETY: GetAsyncKeyState takes a plain virtual-key code and only
+        // reads the button's state.
         .any(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) } < 0)
 }
 

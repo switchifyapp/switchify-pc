@@ -561,13 +561,19 @@ fn running_processes() -> std::io::Result<Vec<(String, u32)>> {
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
+    // SAFETY: CreateToolhelp32Snapshot takes only values; the result is checked
+    // against INVALID_HANDLE_VALUE below and closed at the end of this function.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
         return Err(std::io::Error::last_os_error());
     }
     let mut processes = Vec::new();
+    // SAFETY: PROCESSENTRY32W is a plain C struct of integers and arrays, for which
+    // all zeros is a valid value.
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    // SAFETY: `snapshot` is the valid snapshot handle opened above, and `entry` is a
+    // live local whose `dwSize` is set, so the call writes within it.
     let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
     while more {
         let name = &entry.szExeFile;
@@ -576,8 +582,12 @@ fn running_processes() -> std::io::Result<Vec<(String, u32)>> {
             String::from_utf16_lossy(&name[..length]),
             entry.th32ProcessID,
         ));
+        // SAFETY: same as Process32FirstW: `snapshot` stays open until after the loop,
+        // and `entry` is a live local with `dwSize` set.
         more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
     }
+    // SAFETY: `snapshot` is the valid handle opened above, no longer used and closed
+    // only here.
     unsafe { CloseHandle(snapshot) };
     Ok(processes)
 }
@@ -589,10 +599,17 @@ const BLUETOOTH_OWNER: &str = r"Global\com.enaboapps.switchify.pc.bluetooth";
 
 /// An open handle to a named mutex that no other process had open.
 struct Owner(windows_sys::Win32::Foundation::HANDLE);
+// SAFETY: `Owner` alone owns a mutex handle and only closes it; kernel handles may
+// be closed from any thread, and named-mutex ownership here is by the open handle, not
+// by acquiring the mutex on a particular thread.
 unsafe impl Send for Owner {}
+// SAFETY: `Owner` exposes no methods that use the handle, so shared references
+// cannot touch it.
 unsafe impl Sync for Owner {}
 impl Drop for Owner {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is the mutex handle this `Owner` was given by `own`, which
+        // owns it alone; `Drop` closes it exactly once.
         unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
     }
 }
@@ -612,7 +629,11 @@ fn own(name: &str) -> Own {
     };
     use windows_sys::Win32::System::Threading::CreateMutexW;
     let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 name that outlives the call; null
+    // security attributes give the default descriptor.
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
+    // SAFETY: GetLastError only reads this thread's last error value, here set by
+    // CreateMutexW just above.
     let error = unsafe { GetLastError() };
     if handle.is_null() {
         return if error == ERROR_ACCESS_DENIED {
@@ -622,6 +643,8 @@ fn own(name: &str) -> Own {
         };
     }
     if error == ERROR_ALREADY_EXISTS {
+        // SAFETY: `handle` is the non-null mutex handle CreateMutexW just returned; it is
+        // not wrapped in `Owner`, so it is closed only here.
         unsafe { CloseHandle(handle) };
         return Own::Taken;
     }
@@ -1054,6 +1077,8 @@ async fn start_gatt(
     std::thread::Builder::new()
         .name("switchify-ble-notifications".into())
         .spawn(move || {
+            // SAFETY: RoInitialize takes only a value and initialises the Windows Runtime
+            // for this new thread, which has not initialised COM in any other mode.
             let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
             let worker_runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
