@@ -87,6 +87,10 @@ impl WindowsOverlayHost {
     }
 
     fn render(&mut self, frame: &Frame) -> Result<(), String> {
+        // SAFETY: `cursor` and `info` are live locals, `info.cbSize` is set, and the
+        // DPI outputs are live locals. MonitorFromPoint with MONITOR_DEFAULTTONEAREST always
+        // returns a monitor, and the windows are this host's own overlay windows. ShowWindow
+        // only takes a handle and a show flag.
         unsafe {
             let mut cursor = POINT::default();
             GetCursorPos(&mut cursor).map_err(|error| error.to_string())?;
@@ -142,6 +146,8 @@ impl WindowsOverlayHost {
     }
 
     fn hide(&mut self) {
+        // SAFETY: the three windows were created by this host, and ShowWindow only takes
+        // a handle and a show flag.
         unsafe {
             let _ = ShowWindow(self.marker, SW_HIDE);
             let _ = ShowWindow(self.horizontal, SW_HIDE);
@@ -187,6 +193,9 @@ mod tests {
 
         for handle in handles {
             let mut message_result = 0;
+            // SAFETY: the overlay thread keeps these windows alive until
+            // `command_sender` is dropped below, and SendMessageTimeoutW writes into
+            // the live local `message_result`.
             let response = unsafe {
                 SendMessageTimeoutW(
                     HWND(handle as *mut c_void),
@@ -207,6 +216,7 @@ mod tests {
 
     #[test]
     fn windows_quit_message_stops_the_overlay_loop() {
+        // SAFETY: PostQuitMessage only posts WM_QUIT to this thread's own queue.
         unsafe { PostQuitMessage(0) };
 
         assert!(!pump_messages());

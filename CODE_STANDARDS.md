@@ -15,6 +15,8 @@ Some existing code was written before these rules and does not follow them yet. 
 | Rust is formatted | `cargo fmt --check` |
 | Clippy warnings fail the build | `cargo clippy --all-targets -- -D warnings` |
 | No `dbg!`, `todo!` or `unimplemented!` in Rust | `[lints.clippy]` in `src-tauri/Cargo.toml` |
+| Every `unsafe` block and `unsafe impl` has a `// SAFETY:` comment | `clippy::undocumented_unsafe_blocks` in each Rust package's `[lints.clippy]` |
+| Every `#[allow]` or `#[expect]` has a `reason` | `clippy::allow_attributes_without_reason` in each Rust package's `[lints.clippy]` |
 
 Everything else here is checked in review, including `any` that arrives untyped from an API such as `JSON.parse`. A rule that review keeps catching should become a check. The docs site in `site/` is a separate project and is not covered by these checks.
 
@@ -94,8 +96,6 @@ Duplicated code is a defect. Two copies drift apart, and the next fix lands in o
 - Fix a Clippy warning rather than allowing it. If a lint must be silenced, use `#[expect(lint, reason = "...")]` on the smallest item, so the attribute fails once the reason no longer applies. Use `allow` only for `cfg`-dependent cases where `expect` would fail on one platform, and still give a `reason`.
 
 ### Unsafe code
-
-Existing `unsafe` blocks without `// SAFETY:` comments, and lint allows without a reason, are tracked in [#1679](https://github.com/switchifyapp/switchify-pc/issues/1679).
 
 - Keep `unsafe` inside the platform adapters and wrap it in a safe function.
 - Every `unsafe` block must have a `// SAFETY:` comment that states why each requirement of the call holds.

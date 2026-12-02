@@ -70,12 +70,18 @@ struct Handle(HANDLE);
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() {
+            // SAFETY: `self.0` is a non-null handle that this `Handle` alone owns, and `Drop`
+            // runs once, so it is closed exactly once.
             unsafe { CloseHandle(self.0) };
         }
     }
 }
 
 fn is_elevated() -> bool {
+    // SAFETY: OpenProcessToken gets this process's pseudo-handle and a live out
+    // pointer, and the token is closed by `Handle` only after it succeeded.
+    // GetTokenInformation writes at most the passed size of TOKEN_ELEVATION into
+    // `elevation`, a live local of that type.
     unsafe {
         let mut token = ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == FALSE {
@@ -99,6 +105,10 @@ fn is_elevated() -> bool {
 /// elevated administrator holds but may not have enabled. It is left
 /// enabled: this copy exits right after.
 fn enable_impersonation() -> bool {
+    // SAFETY: OpenProcessToken gets this process's pseudo-handle and a live out
+    // pointer, and the token is closed by `Handle`. `name` is NUL-terminated and `luid`
+    // is a live local. `privileges` holds exactly the one entry its PrivilegeCount names,
+    // and the previous-state outputs are optional and passed as null.
     unsafe {
         let mut token = ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) == FALSE {
@@ -134,6 +144,13 @@ fn enable_impersonation() -> bool {
 }
 
 fn start_through_explorer(executable: &Path) -> bool {
+    // SAFETY: each handle is checked (null shell window, zero process id, null
+    // process, failed token calls) before use and closed by `Handle`. `windows` has 260
+    // UTF-16 units and that length is passed; the result is used only when it fits. The
+    // application name and command line are NUL-terminated buffers that outlive the call,
+    // and the command line is mutable as CreateProcessWithTokenW requires. STARTUPINFOW
+    // and PROCESS_INFORMATION are plain C structs for which zeros are valid, `cb` is set,
+    // and the two returned handles are closed once each.
     unsafe {
         let shell = GetShellWindow();
         if shell.is_null() {

@@ -15,6 +15,8 @@ pub fn set_switch_state(switch_id: u8, pressed: bool) -> Result<(), String> {
     }
     let message = MESSAGE_ID
         .get_or_init(|| {
+            // SAFETY: MESSAGE_NAME is a static NUL-terminated wide string from
+            // `w!`, valid for the whole program.
             let id = unsafe { RegisterWindowMessageW(MESSAGE_NAME) };
             (id != 0)
                 .then_some(id)
@@ -22,6 +24,9 @@ pub fn set_switch_state(switch_id: u8, pressed: bool) -> Result<(), String> {
         })
         .as_ref()
         .map_err(Clone::clone)?;
+    // SAFETY: PostMessageW takes plain values: HWND_BROADCAST is a documented
+    // target, and the message is a registered id whose WPARAM and LPARAM carry
+    // integers, not pointers, so nothing has to outlive the queued message.
     unsafe {
         PostMessageW(
             Some(HWND_BROADCAST),

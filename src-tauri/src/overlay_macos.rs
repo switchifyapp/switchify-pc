@@ -243,6 +243,10 @@ pub(crate) fn image_from_rgba_rect(
     }
     let logical_size = logical_width;
     let layout = MacBitmapLayout::new(rgba.len(), width, height, logical_size)?;
+    // SAFETY: the representation is freshly allocated, and null planes make
+    // AppKit allocate and own its pixel buffer. The geometry comes from
+    // `MacBitmapLayout`, which checked that width and height are non-zero and
+    // that bytes_per_row is width * 4 for 8-bit, 4-sample, 32-bit pixels.
     let representation = unsafe {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel(
             NSBitmapImageRep::alloc(),
@@ -260,6 +264,9 @@ pub(crate) fn image_from_rgba_rect(
         )
     }
     .ok_or_else(|| "the overlay bitmap could not be created".to_string())?;
+    // SAFETY: `MacBitmapLayout` checked that `rgba.len()` equals
+    // bytes_per_row * height, which is exactly the size of the buffer AppKit
+    // allocated for this representation, and the two buffers are distinct.
     unsafe {
         ptr::copy_nonoverlapping(rgba.as_ptr(), representation.bitmapData(), rgba.len());
     }

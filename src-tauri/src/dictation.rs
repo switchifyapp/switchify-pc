@@ -166,6 +166,9 @@ mod platform {
     fn attribute(element: &CFType, name: &str) -> Result<Option<CFType>, Stop> {
         let name = CFString::new(name);
         let mut value = std::ptr::null();
+        // SAFETY: `element` is a live AXUIElement owned by the caller's CFType,
+        // `name` is a CFString that outlives the call, and `value` is a valid
+        // out-pointer to a local that the call may set to a +1 reference.
         let result = unsafe {
             AXUIElementCopyAttributeValue(
                 element.as_CFTypeRef(),
@@ -179,6 +182,9 @@ mod platform {
         if result != 0 || value.is_null() {
             return Ok(None);
         }
+        // SAFETY: the Copy call succeeded and `value` is non-null, so it is the
+        // +1 reference that call returned; the wrapper takes that ownership and
+        // releases it exactly once on drop.
         Ok(Some(unsafe { CFType::wrap_under_create_rule(value) }))
     }
 
@@ -193,7 +199,12 @@ mod platform {
             .into_iter()
             .filter(|child| !child.is_null())
             .map(|child| {
+                // SAFETY: `child` is a non-null value of `array`, which keeps it
+                // alive here; the get rule retains it, so the wrapper owns its
+                // own reference after the array is dropped.
                 let child = unsafe { CFType::wrap_under_get_rule(child as CFTypeRef) };
+                // SAFETY: AXChildren values are AXUIElements, and `child` holds a
+                // retained reference for the duration of the call.
                 unsafe { AXUIElementSetMessagingTimeout(child.as_CFTypeRef(), TIMEOUT) };
                 child
             })
@@ -214,6 +225,8 @@ mod platform {
 
     fn press(element: &CFType, action: &str) -> Result<(), String> {
         let action = CFString::new(action);
+        // SAFETY: `element` is a live AXUIElement owned by the caller and
+        // `action` is a CFString; both outlive the call.
         let result = unsafe {
             AXUIElementPerformAction(element.as_CFTypeRef(), action.as_concrete_TypeRef())
         };
@@ -257,6 +270,8 @@ mod platform {
     fn close(menu_bar_item: &CFType) {
         for menu in children(menu_bar_item).unwrap_or_default() {
             let action = CFString::new("AXCancel");
+            // SAFETY: `menu` is a retained AXUIElement from `children` and
+            // `action` is a CFString; both outlive the call.
             unsafe { AXUIElementPerformAction(menu.as_CFTypeRef(), action.as_concrete_TypeRef()) };
         }
     }
@@ -270,15 +285,22 @@ mod platform {
             Ok(pid) => pid as i32,
             Err(error) => return Ok(Err(error)),
         };
+        // SAFETY: AXUIElementCreateApplication takes any pid by value and
+        // returns a +1 reference or null, which is checked below.
         let application = unsafe { AXUIElementCreateApplication(pid) };
         if application.is_null() {
             return Ok(Err(NO_DICTATION.into()));
         }
+        // SAFETY: `application` is the non-null +1 reference from the Create
+        // call above, so the wrapper takes ownership and releases it once.
         let application = unsafe { CFType::wrap_under_create_rule(application) };
+        // SAFETY: `application` is a live AXUIElement owned by the wrapper.
         unsafe { AXUIElementSetMessagingTimeout(application.as_CFTypeRef(), TIMEOUT) };
         let Some(bar) = attribute(&application, "AXMenuBar")? else {
             return Ok(Err(NO_DICTATION.into()));
         };
+        // SAFETY: the AXMenuBar value is an AXUIElement, and `bar` owns a
+        // reference to it for the duration of the call.
         unsafe { AXUIElementSetMessagingTimeout(bar.as_CFTypeRef(), TIMEOUT) };
         // Look in the Edit menu first, the one that holds Paste.
         let mut others = vec![];
@@ -306,6 +328,8 @@ mod platform {
         // menu closes, so a timeout here still looks: the menu may be open.
         // Close it unless the item was pressed, which closes it.
         let open = CFString::new("AXPress");
+        // SAFETY: `edit` is a retained AXUIElement from `children` and `open`
+        // is a CFString; both outlive the call.
         let opened =
             unsafe { AXUIElementPerformAction(edit.as_CFTypeRef(), open.as_concrete_TypeRef()) };
         if opened == API_DISABLED {

@@ -636,11 +636,17 @@ pub fn run_from_args() -> bool {
         }
         #[cfg(target_os = "macos")]
         {
+            // SAFETY: getppid takes no arguments and cannot fail.
             let parent = unsafe { libc::getppid() };
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_millis(250));
+                // SAFETY: getppid takes no arguments and cannot fail.
                 if unsafe { libc::getppid() } != parent {
                     // The parent creates a dedicated group for this process tree.
+                    // SAFETY: getpgrp, getpid and kill take plain integers.
+                    // kill(0) only signals this process's own group, and only
+                    // when this process leads that group, so it cannot reach
+                    // the app's group.
                     unsafe {
                         if libc::getpgrp() == libc::getpid() {
                             libc::kill(0, libc::SIGKILL);

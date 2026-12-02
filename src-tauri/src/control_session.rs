@@ -33,7 +33,13 @@ impl Generation {
         Self(AtomicU64::new(0))
     }
 
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows runtime reads the current session"
+        )
+    )]
     pub(crate) fn current(&self) -> u64 {
         self.0.load(Ordering::SeqCst)
     }
@@ -43,7 +49,13 @@ impl Generation {
     }
 
     /// Fails once `session` has ended.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows runtime checks a session before input"
+        )
+    )]
     pub(crate) fn check(&self, session: u64) -> Result<(), String> {
         if self.current() == session {
             Ok(())
@@ -55,7 +67,13 @@ impl Generation {
     /// Runs `start` for input from `session`, unless that session has ended.
     /// Call it under the lock the session end takes to stop repeats, so the
     /// start either comes before that stop or is refused.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows runtime starts repeats through the session"
+        )
+    )]
     pub(crate) fn start_if_current<T>(
         &self,
         session: u64,
@@ -71,7 +89,13 @@ impl Generation {
     /// session. Ending only the repeat is not enough: a late repeat overlay
     /// marks control active, and ending the repeat would redraw the pointer
     /// with no phone in control.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows runtime keeps started repeats through the session"
+        )
+    )]
     pub(crate) fn keep_started_repeat(
         &self,
         session: u64,
@@ -93,7 +117,13 @@ impl Generation {
     /// dwell, checking again after arming catches that. `arm` returns the
     /// dwell it armed, if any, and `cancel` cancels only that one, so a
     /// dwell the next phone armed in the meantime keeps running.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows runtime arms dwell through the session"
+        )
+    )]
     pub(crate) fn arm_dwell<A>(
         &self,
         session: u64,
@@ -141,7 +171,13 @@ pub(crate) trait Session {
 
 /// A session given as two closures, for a platform whose repeats and
 /// input do not share state, such as Windows.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "windows"),
+    allow(
+        dead_code,
+        reason = "only Windows keeps repeats and input in separate state"
+    )
+)]
 pub(crate) struct With<R, I>(pub R, pub I);
 
 impl<R: FnMut(), I: FnMut() -> Result<(), String>> Session for With<R, I> {

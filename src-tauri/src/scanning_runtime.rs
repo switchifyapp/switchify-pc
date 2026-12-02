@@ -1066,7 +1066,13 @@ fn hide_scan_visuals() {
     });
     SKETCH.with(|slot| clear_cached_visual(&mut slot.borrow_mut(), SketchHosts::hide_all));
 }
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(
+        dead_code,
+        reason = "macOS renders scan tiles through its own render_tiles"
+    )
+)]
 fn update_tiles(
     previous: &[crate::scanning::FrameTile],
     tiles: &[crate::scanning::FrameTile],

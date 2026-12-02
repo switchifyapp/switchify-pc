@@ -95,6 +95,8 @@ pub fn code_for_name(name: &str) -> Option<u16> {
 pub fn pressed_keys() -> std::collections::HashSet<String> {
     CODES
         .iter()
+        // SAFETY: CGEventSourceKeyState takes plain values: 1 is
+        // kCGEventSourceStateHIDSystemState and `code` is a virtual key code.
         .filter(|(_, code)| unsafe { CGEventSourceKeyState(1, *code) })
         .map(|(name, _)| (*name).to_string())
         .collect()
@@ -140,6 +142,9 @@ impl Capture {
                             return;
                         }
                         while !stopping.load(Ordering::Acquire) {
+                            // SAFETY: kCFRunLoopDefaultMode is an immutable
+                            // CFString constant exported by CoreFoundation, so
+                            // reading the extern static is sound.
                             unsafe {
                                 CFRunLoop::run_in_mode(
                                     kCFRunLoopDefaultMode,
