@@ -42,7 +42,7 @@ impl Modifier {
 pub enum Key {
     Prediction(usize),
     RetryPrediction,
-    /// Starts or stops the system's dictation, at the end of the suggestions.
+    /// Starts or stops the system's dictation, beside Space on the Letters page.
     Dictation,
     Character(char, char),
     Named(&'static str),
@@ -826,11 +826,11 @@ impl Keyboard {
             }
             Key::RetryPrediction => return None,
             Key::Dictation => {
+                self.activation = self.scan.begin_activation();
+                self.activation?;
                 // What is dictated outdates the suggestions, as typing does.
                 self.predictions = None;
                 self.queued_predictions = None;
-                self.activation = self.scan.begin_activation();
-                self.activation?;
                 self.pending_typed = Some(PendingTyped::Dictation);
                 return Some(Output::Dictation);
             }
