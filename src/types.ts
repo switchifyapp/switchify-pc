@@ -175,8 +175,11 @@ export type OutsideChanges = { panels: Record<string, number>; menus: Record<str
 /** What to do with the command-line tool: put it where a terminal finds it, or take it away. */
 export type CommandLineToolChange = "add" | "remove";
 
+/** Whether a terminal finds the command-line tool, and who put it there: Switchify PC, which can take it away again, or the user, outside Switchify PC. */
+export type CommandLineToolInstalled = "no" | "byApp" | "outside";
+
 /** The switchify command-line tool: whether this build has it and whether a terminal finds it. */
-export type CommandLineToolView = { included: boolean; installed: boolean; folder: string | null; reachable: boolean };
+export type CommandLineToolView = { included: boolean; installed: CommandLineToolInstalled; folder: string | null; reachable: boolean };
 
 /** A built-in menu as the Panels page shows it: as shipped, and as rearranged if it was. */
 export type BuiltinPanelView = {

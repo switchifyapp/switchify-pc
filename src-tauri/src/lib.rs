@@ -923,10 +923,13 @@ fn list_outside_changes(app: AppHandle) -> outside_changes::View {
 }
 
 /// Whether this build includes the `switchify` command-line tool and
-/// whether a terminal finds it.
+/// whether a terminal finds it. Off the main thread, like setting it:
+/// checking waits while a change to PATH is being written.
 #[tauri::command]
-fn get_command_line_tool() -> cli_install::View {
-    cli_install::view()
+async fn get_command_line_tool() -> Result<cli_install::View, String> {
+    tauri::async_runtime::spawn_blocking(cli_install::view)
+        .await
+        .map_err(|_| "Switchify PC could not check the command-line tool.".to_string())?
 }
 
 /// Puts the command-line tool where a terminal finds it, or takes it away.
