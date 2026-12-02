@@ -10,9 +10,10 @@ import { fileURLToPath } from "node:url";
 import { parseAst } from "rolldown/parseAst";
 
 const typeScriptExtensions = new Set([".ts", ".tsx", ".mts", ".cts"]);
-// Matches string literals and comments in one pass, so a `//` or `/*` inside a string is
-// never read as a comment. Only comment tokens are searched for directives.
-const stringOrComment = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+// Literal text that can contain `//` or `/*` without starting a comment. Template text is
+// TemplateElement only, so comments inside `${}` expressions stay visible.
+const textNodeTypes = new Set(["Literal", "TemplateElement", "JSXText"]);
+const comment = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
 const bannedDirective = /@ts-(?:ignore|nocheck)\b/g;
 const byteOrderMark = String.fromCharCode(0xfeff);
 
@@ -22,16 +23,29 @@ function lineAndColumn(source, offset) {
   return { line, column: offset - before.lastIndexOf("\n") };
 }
 
-function collectAnyKeywords(node, offsets) {
+/** Collects `any` keyword offsets and the ranges of literal text from the syntax tree. */
+function collectNodes(node, found) {
   if (Array.isArray(node)) {
-    for (const child of node) collectAnyKeywords(child, offsets);
+    for (const child of node) collectNodes(child, found);
     return;
   }
   if (!node || typeof node !== "object") return;
-  if (node.type === "TSAnyKeyword") offsets.push(node.start);
+  if (node.type === "TSAnyKeyword") found.anyOffsets.push(node.start);
+  if (textNodeTypes.has(node.type)) found.textRanges.push([node.start, node.end]);
   for (const [key, value] of Object.entries(node)) {
-    if (key !== "parent") collectAnyKeywords(value, offsets);
+    if (key !== "parent") collectNodes(value, found);
   }
+}
+
+/** Blanks literal text, keeping offsets and line breaks, so only real comments remain. */
+function maskText(source, ranges) {
+  const characters = source.split("");
+  for (const [start, end] of ranges) {
+    for (let index = start; index < end; index += 1) {
+      if (characters[index] !== "\n") characters[index] = " ";
+    }
+  }
+  return characters.join("");
 }
 
 /** Returns every code standards violation in one TypeScript source file. */
@@ -39,15 +53,14 @@ export function findViolations(text, fileName) {
   const source = text.startsWith(byteOrderMark) ? text.slice(1) : text;
   const lang = fileName.endsWith(".tsx") ? "tsx" : "ts";
   const violations = [];
-  const anyOffsets = [];
-  collectAnyKeywords(parseAst(source, { lang }, fileName), anyOffsets);
-  for (const offset of anyOffsets) {
+  const found = { anyOffsets: [], textRanges: [] };
+  collectNodes(parseAst(source, { lang }, fileName), found);
+  for (const offset of found.anyOffsets) {
     violations.push({ ...lineAndColumn(source, offset), message: "Use a specific type or `unknown` instead of `any`." });
   }
-  for (const token of source.matchAll(stringOrComment)) {
-    if (!token[0].startsWith("/")) continue;
-    for (const directive of token[0].matchAll(bannedDirective)) {
-      const offset = token.index + directive.index;
+  for (const match of maskText(source, found.textRanges).matchAll(comment)) {
+    for (const directive of match[0].matchAll(bannedDirective)) {
+      const offset = match.index + directive.index;
       violations.push({ ...lineAndColumn(source, offset), message: `Fix the type error instead of using \`${directive[0]}\`.` });
     }
   }

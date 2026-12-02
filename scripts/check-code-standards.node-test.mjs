@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findViolations, typeScriptFiles } from "./check-code-standards.mjs";
 
-const newline = String.fromCharCode(10);
 const byteOrderMark = String.fromCharCode(0xfeff);
 const lines = (source, fileName = "example.ts") => findViolations(source, fileName).map(({ line }) => line);
 
@@ -53,7 +52,7 @@ describe("code standards check", () => {
   });
 
   it("reports a directive on a later line of a block comment", () => {
-    assert.deepEqual(lines(["/*", " @ts-ignore */", "const a: number = 1;"].join(newline)), [2]);
+    assert.deepEqual(lines(["/*", " @ts-ignore */", "const a: number = 1;"].join("\n")), [2]);
   });
 
   it("ignores directive names inside strings, even after comment markers", () => {
@@ -62,8 +61,17 @@ describe("code standards check", () => {
       "const url = \"http://x.example/@ts-ignore\";",
       "const block = '/* @ts-nocheck */';",
       "const template = `// @ts-ignore`;",
-    ].join(newline);
+    ].join("\n");
     assert.deepEqual(lines(source), []);
+  });
+
+  it("stays in step after regex literals, JSX apostrophes and template expressions", () => {
+    const regex = ["const r = /[`]/;", "// @ts-ignore", "const t = `x`;"].join("\n");
+    assert.deepEqual(lines(regex), [2]);
+    const jsx = ["export const A = () => <p>Don't {`it's`}</p>;", "// @ts-ignore", "const t = `x`;"].join("\n");
+    assert.deepEqual(lines(jsx, "A.tsx"), [2]);
+    const template = ["const t = `a ${", "  // @ts-ignore", "  1", "} b`;"].join("\n");
+    assert.deepEqual(lines(template), [2]);
   });
 
   it("reports columns from the first character after a byte order mark", () => {
