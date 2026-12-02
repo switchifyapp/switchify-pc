@@ -114,11 +114,25 @@ impl Process {
             Self::Shell(worker) => worker.id(),
         }
     }
+    #[cfg(test)]
     fn try_wait(&mut self) -> std::io::Result<Option<()>> {
         match self {
             Self::Child(child) => Ok(child.try_wait()?.map(|_| ())),
             #[cfg(target_os = "windows")]
             Self::Shell(worker) => Ok(worker.try_wait()?.map(|_| ())),
+        }
+    }
+    /// Whether the worker has exited. On macOS an exited worker is left
+    /// unreaped, so its pid, which is also its process group id, cannot be
+    /// reused until [`Client::terminate`] has ended the group and reaped it.
+    fn exited(&mut self) -> std::io::Result<bool> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Child(child) => exited_unreaped(child.id()),
+            #[cfg(not(target_os = "macos"))]
+            Self::Child(child) => Ok(child.try_wait()?.is_some()),
+            #[cfg(target_os = "windows")]
+            Self::Shell(worker) => Ok(worker.try_wait()?.is_some()),
         }
     }
     fn kill(&mut self) -> std::io::Result<()> {
@@ -136,6 +150,27 @@ impl Process {
         }
     }
 }
+/// Whether the child `pid` has exited, without reaping it.
+#[cfg(target_os = "macos")]
+fn exited_unreaped(pid: u32) -> std::io::Result<bool> {
+    // SAFETY: `siginfo_t` is plain data, for which all zeroes is a valid value.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a live local that outlives the call, and waitid writes
+    // only into it. `WNOWAIT` leaves the child for `Child::wait` to reap.
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // With `WNOHANG`, a child that is still running leaves `si_pid` zero.
+    Ok(info.si_pid != 0)
+}
 struct Client {
     child: Process,
     input: Input,
@@ -143,6 +178,9 @@ struct Client {
     reader: Option<JoinHandle<()>>,
     #[cfg(target_os = "windows")]
     job: Job,
+    /// Set once [`Client::terminate`] has run. The worker is reaped by then,
+    /// so on macOS its pid may already belong to another process group.
+    ended: bool,
 }
 impl Client {
     /// A worker for the TextSlinger runtime in `runtime`. It is contained
@@ -190,6 +228,7 @@ impl Client {
                 replies,
                 reader: Some(reader),
                 job,
+                ended: false,
             })
         }
         #[cfg(not(target_os = "windows"))]
@@ -264,6 +303,7 @@ impl Client {
             reader: Some(reader),
             #[cfg(target_os = "windows")]
             job,
+            ended: false,
         }
     }
 }
@@ -329,7 +369,13 @@ impl Write for Input {
     }
 }
 impl Client {
+    /// Ends the worker and everything it started, then reaps it. Runs once:
+    /// calling it again, as `Drop` does after an explicit call, does nothing.
     fn terminate(&mut self) {
+        if self.ended {
+            return;
+        }
+        self.ended = true;
         // The runtime the worker starts can inherit the worker's output, so
         // the reader below may only see EOF once it is gone too. End the
         // whole job or process group, never only the worker.
@@ -337,8 +383,9 @@ impl Client {
         self.job.terminate();
         // SAFETY: kill takes only plain integers and touches no memory, so it
         // has no memory-safety requirements. The worker was spawned with
-        // `process_group(0)`, so its pid is its group id. Once the worker is
-        // reaped and its group is empty, that id could be reused; see #1683.
+        // `process_group(0)`, so its pid is its group id. Nothing has reaped
+        // the worker yet (`Process::exited` leaves it unreaped, and `ended`
+        // stops a second call), so that id still belongs to its group.
         #[cfg(target_os = "macos")]
         unsafe {
             libc::kill(-(self.child.id() as i32), libc::SIGKILL);
@@ -378,7 +425,7 @@ struct Spare {
 }
 impl Spare {
     fn usable(&mut self, ignored: &[u32]) -> bool {
-        self.ignored == ignored && matches!(self.client.child.try_wait(), Ok(None))
+        self.ignored == ignored && matches!(self.client.child.exited(), Ok(false))
     }
 }
 /// The spare worker for this keyboard open, if it is still usable. Any
@@ -1865,8 +1912,50 @@ mod tests {
         let mut slot = spare(&[32]);
         let child = &mut slot.as_mut().unwrap().client.child;
         child.kill().unwrap();
-        child.wait().unwrap();
+        wait_for_exit(child);
         assert!(adopt(&mut slot, &[32]).is_none());
+    }
+    /// Waits until the worker has exited, without reaping it.
+    fn wait_for_exit(child: &mut Process) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !child.exited().unwrap() {
+            assert!(Instant::now() < until, "the worker did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    #[test]
+    fn terminating_again_does_nothing() {
+        let mut client = sleeper();
+        client.terminate();
+        assert!(client.ended);
+        assert!(client.child.try_wait().unwrap().is_some());
+        // As `Drop` does after an explicit call.
+        let start = Instant::now();
+        client.terminate();
+        assert!(client.ended);
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+    /// Whether any process, a zombie included, has this pid.
+    #[cfg(target_os = "macos")]
+    fn pid_taken(pid: u32) -> bool {
+        let output = Command::new("/bin/ps")
+            .args(["-o", "pid=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).trim() == pid.to_string()
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_exited_worker_keeps_its_group_id_until_terminated() {
+        let mut client = sleeper();
+        let pid = client.child.id();
+        client.child.kill().unwrap();
+        wait_for_exit(&mut client.child);
+        // Checking again still finds it exited: the first check did not reap it.
+        assert!(client.child.exited().unwrap());
+        assert!(pid_taken(pid), "the exited worker still holds its pid");
+        client.terminate();
+        assert!(client.child.try_wait().unwrap().is_some());
     }
     /// Whether the fake worker with this id is running. The image name is
     /// matched too, so a reused id on another program does not count.
