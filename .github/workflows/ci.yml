@@ -13,6 +13,8 @@ jobs:
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest
+    env:
+      CARGO_AUDIT_VERSION: 0.22.2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -23,12 +25,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: 1.100.1
+      # Restores the pinned cargo-audit binary so it is not rebuilt every run.
+      # The key carries its version, so a bump saves a new binary. Only main
+      # saves caches, so pull requests cannot evict them.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}
+          cache-targets: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - name: Audit npm dependencies
         # Exceptions are documented in docs/dependency-audit.md.
         run: node scripts/npm-audit.mjs
       - name: Install pinned cargo-audit
-        run: cargo install cargo-audit --version 0.22.2 --locked
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
       - name: Audit Rust lockfiles
         # Exceptions are documented in docs/dependency-audit.md.
         run: |
@@ -168,6 +178,16 @@ jobs:
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
+      # Caches compiled dependencies for all three Rust crates. Only main
+      # saves, so pull requests reuse main's cache without evicting it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.changes.outputs.app == 'true'
+        with:
+          workspaces: |
+            src-tauri -> target
+            src-tauri/startup-launcher -> target
+            tools/updater-signature-verifier -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
         if: needs.changes.outputs.app == 'true'
       - name: Put clang on PATH for ring on ARM64 Windows
