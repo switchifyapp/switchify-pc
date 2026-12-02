@@ -58,6 +58,19 @@ A PANEL
   label; without a span it is one tile wide. Every panel needs a Back or
   Close tile. Run switchify reference for every action.
 
+  Key presses list their keys in order, modifiers first:
+    {"type": "key", "keys": ["Ctrl", "Enter"]}
+  To open another of your panels, use the id that panels create or panels
+  list returned (the id panels validate shows is only a placeholder):
+    {"type": "openCustomPanel", "id": "<id from panels create>"}
+  So create the panel being opened first, then the one that opens it.
+
+MENUS
+  menus get returns {kind, name, version, rearranged, panel, default}.
+  Edit panel (its rows) and send it to menus set, with --if-version set to
+  the outer version (0 while the menu is as shipped). The version inside
+  panel is ignored.
+
 EXIT CODES
   0 done              4 not allowed (turn the setting on)
   1 failed            5 invalid panel or menu (the message says why)
@@ -472,7 +485,10 @@ mod transport {
             .unwrap();
         let me = user_of(unsafe { GetCurrentProcess() }).unwrap();
         assert!(me.starts_with("S-1-"));
-        assert_eq!(pipe_owner(&client).as_deref(), Some(me.as_str()));
+        // Run elevated, as CI runners are, an administrator's new objects
+        // belong to the Administrators group; the process check covers that.
+        let owner = pipe_owner(&client).expect("the pipe has an owner");
+        assert!(owner == me || owner == "S-1-5-32-544", "{owner}");
         assert!(served_by(&client, &me));
         assert!(!served_by(&client, "S-1-5-21-0-0-0-1001"));
         drop(client);

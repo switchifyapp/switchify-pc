@@ -90,6 +90,8 @@ Leave out `--file` to read the panel from standard input. `reference` and `valid
 
 Switchify PC gives a new panel its id. A tile without a label gets the usual label for its action, and a tile without a `span` is one tile wide. Switchify PC checks a panel from another app in the same way as one made in the editor: names must be different from each other, every panel needs a **Back** or **Close** tile, and the limits on rows, tiles and text are the same. If a panel is refused, the message says why.
 
+A tile that opens another of your panels names it by the id that `panels create` or `panels list` gave it, so make the panel being opened first. To rearrange a menu, edit the `panel` that `menus get` returns and send it back with `menus set`.
+
 ## Versions
 
 A panel or menu gets a new version number each time it is saved. `update`, `delete` and `menus set` need `--if-version` with the version the agent read. A built-in menu that hasn't been rearranged is version 0. If someone changed the panel since then, in the editor or from another computer, the change is refused and the reply gives the current version. Read the panel again and make the change again, so nobody's edit is lost.
