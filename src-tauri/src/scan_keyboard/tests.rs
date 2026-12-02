@@ -174,6 +174,64 @@ fn empty_slots_draw_placeholders_and_never_replace_the_scan_prompt() {
 }
 
 #[test]
+fn dictation_sits_on_the_space_row_of_every_letters_layout_only() {
+    use crate::point_scan::KeyboardLayout;
+    for mac in [false, true] {
+        for layout in [
+            KeyboardLayout::Qwerty,
+            KeyboardLayout::SimpleQwerty,
+            KeyboardLayout::CommonLetters,
+        ] {
+            for page in [Page::Letters, Page::Functions, Page::Numbers, Page::Symbols] {
+                let rows = rows_for(page, mac, layout);
+                let found: Vec<usize> = rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.contains(&Key::Dictation))
+                    .map(|(index, _)| index)
+                    .collect();
+                if page != Page::Letters {
+                    assert!(found.is_empty(), "{layout:?} {page:?}");
+                    continue;
+                }
+                assert_eq!(found.len(), 1, "{layout:?}");
+                let row = &rows[found[0]];
+                assert_eq!(row.last(), Some(&Key::Dictation), "{layout:?}");
+                // Beside Space and the modifiers, not on the page row.
+                assert!(row.contains(&Key::Modifier(3)), "{layout:?}");
+                assert_ne!(found[0], rows.len() - 1, "{layout:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dictation_waits_like_a_typed_key_and_drops_stale_suggestions() {
+    let mut keyboard = Keyboard::new(false);
+    keyboard.enable_predictions(true);
+    keyboard.predictions(
+        Some(crate::prediction::worker::Batch {
+            token: 1,
+            refined: false,
+            words: crate::prediction::slots(vec!["hello".to_owned(), "help".to_owned()]),
+        }),
+        false,
+    );
+    assert!(keyboard.predictions.is_some());
+    assert!(keyboard.rows.iter().flatten().any(|k| *k == Key::Dictation));
+    assert_eq!(keyboard.label(Key::Dictation), "Dictation");
+    assert_eq!(keyboard.choose(Key::Dictation), Some(Output::Dictation));
+    assert!(keyboard.predictions.is_none(), "what is said outdates them");
+    assert!(
+        keyboard.activation.is_some(),
+        "the scan waits for the result"
+    );
+    assert!(keyboard.succeeded());
+    assert!(keyboard.activation.is_none());
+    assert_eq!(keyboard.page, Page::Letters);
+}
+
+#[test]
 fn retry_tile_restarts_prediction_without_closing_keyboard() {
     let mut keyboard = Keyboard::new(false);
     keyboard.enable_predictions(true);
@@ -1171,7 +1229,8 @@ fn simple_qwerty_has_three_letter_rows_a_modifier_row_and_keeps_removed_keys_rea
             Key::Modifier(1),
             Key::Modifier(2),
             Key::Character(' ', ' '),
-            Key::Modifier(3)
+            Key::Modifier(3),
+            Key::Dictation
         ]
     );
     assert_eq!(letters.len(), 5);

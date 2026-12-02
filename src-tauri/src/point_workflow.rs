@@ -1562,6 +1562,13 @@ impl Workflow {
                 Some(Request::Prediction { token, index })
             }
             Some(crate::scan_keyboard::Output::RetryPrediction) => Some(Request::PredictionRetry),
+            // The same as a Dictation tile added to the keyboard.
+            Some(crate::scan_keyboard::Output::Dictation) => self.panel_action(
+                PanelAction::Command {
+                    command: crate::scan_menu::Command::Dictation,
+                },
+                TileOrigin::Added(ExtraTarget::Keyboard),
+            ),
             Some(crate::scan_keyboard::Output::Layout(layout)) => {
                 self.keyboard_layout_pending = true;
                 Some(Request::Setting(crate::scan_menu::Setting::KeyboardLayout(
@@ -1830,7 +1837,7 @@ impl Technique for Workflow {
                 self.keyboard_layout_pending = false;
                 self.keyboard.layout_change_failed();
             } else {
-                self.keyboard.failed();
+                self.keyboard.failed_because(message);
             }
             return;
         }

@@ -42,6 +42,8 @@ impl Modifier {
 pub enum Key {
     Prediction(usize),
     RetryPrediction,
+    /// Starts or stops the system's dictation, at the end of the suggestions.
+    Dictation,
     Character(char, char),
     Named(&'static str),
     Modifier(usize),
@@ -80,6 +82,7 @@ enum PendingTyped {
     Navigation,
     Other,
     Prediction,
+    Dictation,
 }
 impl Stroke {
     pub fn character(self) -> Option<char> {
@@ -142,6 +145,8 @@ pub enum Output {
         index: usize,
     },
     RetryPrediction,
+    /// The Dictation key was chosen; the workflow runs the Dictation command.
+    Dictation,
     Stroke(Stroke),
     Punctuation(Punctuation),
     Layout(crate::point_scan::KeyboardLayout),
@@ -234,6 +239,7 @@ pub fn rows(page: Page, mac: bool) -> Vec<Vec<Key>> {
             Key::Modifier(2),
             C(' ', ' '),
             Key::Modifier(3),
+            Key::Dictation,
         ]
     } else {
         vec![
@@ -291,6 +297,7 @@ fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) ->
             Key::Modifier(2),
             C(' ', ' '),
             Key::Modifier(3),
+            Key::Dictation,
         ];
         let mut pages = page_row();
         pages.push(Key::Layout);
@@ -316,6 +323,7 @@ fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) ->
             Key::Modifier(1),
             Key::Modifier(2),
             Key::Modifier(3),
+            Key::Dictation,
         ],
         pages,
     ]
@@ -331,6 +339,9 @@ pub struct Keyboard {
     pub caps: bool,
     pub dock: crate::scan_panel::Dock,
     pub error: bool,
+    /// Why the last key failed, shown instead of the general message.
+    /// Only the Dictation key says why: its reasons are written for people.
+    error_reason: Option<String>,
     layout_save_error: bool,
     positioning: bool,
     mac: bool,
@@ -393,6 +404,7 @@ impl Keyboard {
             caps: false,
             dock: Default::default(),
             error: false,
+            error_reason: None,
             layout_save_error: false,
             positioning: false,
             mac,
@@ -724,6 +736,7 @@ impl Keyboard {
                     self.restart_after_typing();
                 } else {
                     self.error = false;
+                    self.error_reason = None;
                     self.restart();
                 }
             }
@@ -812,6 +825,15 @@ impl Keyboard {
                 return Some(Output::RetryPrediction);
             }
             Key::RetryPrediction => return None,
+            Key::Dictation => {
+                // What is dictated outdates the suggestions, as typing does.
+                self.predictions = None;
+                self.queued_predictions = None;
+                self.activation = self.scan.begin_activation();
+                self.activation?;
+                self.pending_typed = Some(PendingTyped::Dictation);
+                return Some(Output::Dictation);
+            }
             Key::Prediction(index) => {
                 let batch = self.predictions.as_ref()?;
                 if batch.words.get(index).is_none_or(Option::is_none) {
@@ -967,7 +989,7 @@ impl Keyboard {
                     self.owned_space = None;
                     self.clear_auto_capital();
                 }
-                Some(PendingTyped::Other) => {
+                Some(PendingTyped::Other | PendingTyped::Dictation) => {
                     self.owned_space = None;
                     self.clear_auto_capital();
                 }
@@ -1036,7 +1058,14 @@ impl Keyboard {
         self.typing_moved();
         self.restart();
     }
+    /// The key failed; the Dictation key also says why.
+    pub fn failed_because(&mut self, reason: String) {
+        let dictation = self.pending_typed == Some(PendingTyped::Dictation);
+        self.failed();
+        self.error_reason = dictation.then_some(reason);
+    }
     pub fn failed(&mut self) {
+        self.error_reason = None;
         self.modifiers = [Modifier::Off; 4];
         self.caps = false;
         self.activation = None;
@@ -1094,6 +1123,7 @@ impl Keyboard {
                 .cloned()
                 .unwrap_or_default(),
             Key::RetryPrediction => "Retry predictions".into(),
+            Key::Dictation => "Dictation".into(),
             Key::Character(' ', _) => "Space".into(),
             Key::Character(..) => self.stroke(key).character().unwrap().to_string(),
             Key::Named(name) => match name {
@@ -1174,7 +1204,7 @@ impl Keyboard {
             Key::Character(' ', _) => 4.0,
             Key::Named("Backspace" | "Enter") => 1.9,
             Key::Named("Tab") | Key::Caps | Key::Modifier(_) => 1.6,
-            Key::Close | Key::Dock | Key::Layout | Key::RetryPrediction => 1.5,
+            Key::Close | Key::Dock | Key::Layout | Key::RetryPrediction | Key::Dictation => 1.5,
             // Room for "Navigation" on the narrow Numbers page.
             Key::Page(_) => 1.3,
             Key::Prediction(_) => self.prediction_weight(),
@@ -1227,7 +1257,10 @@ impl Keyboard {
     /// highlight so it cannot suggest that Select will choose another key.
     pub fn frame_repeating(&self, screen: Rect, units: f64, repeating: Option<Key>) -> Frame {
         let message = if self.error {
-            Some("Input failed · Select to try again".to_owned())
+            Some(match &self.error_reason {
+                Some(reason) => format!("{reason} · Select to carry on"),
+                None => "Input failed · Select to try again".to_owned(),
+            })
         } else if self.layout_save_error {
             Some("Could not save layout".to_owned())
         } else {

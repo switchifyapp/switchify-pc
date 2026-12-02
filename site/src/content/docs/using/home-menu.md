@@ -61,7 +61,7 @@ Some windows can't be moved. On a Mac, take a window out of full screen first. O
 
 ## Dictation
 
-**Dictation** in Editing starts the computer's own dictation, so you can speak instead of typing into the app in front. Before you choose it, put the text cursor where you want the words to go, for example with a click from [point scanning](/using/point-scanning/).
+**Dictation** in Editing starts the computer's own dictation, so you can speak instead of typing into the app in front. The [keyboard](/using/keyboard/#dictation) has a Dictation key that does the same. Before you choose it, put the text cursor where you want the words to go, for example with a click from [point scanning](/using/point-scanning/).
 
 - **On Windows**, it presses Windows+H, which opens voice typing. Choose **Dictation** again to stop listening.
 - **On a Mac**, it chooses **Start Dictation** in the Edit menu of the app in front. Choose **Dictation** again to choose **Stop Dictation**. The first time, macOS may ask whether to turn dictation on.

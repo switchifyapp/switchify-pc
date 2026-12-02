@@ -20,7 +20,7 @@ Rows of your own tiles can sit just above the bottom row on every page, and colu
 Choose under **Keyboard** on the Scanning page (open it from the Menus and keyboard section) or from the keyboard's footer:
 
 - **QWERTY**, the full layout.
-- **Simple QWERTY**, fewer keys per row, with Ctrl, Alt, Space and Windows (Option and Command on a Mac) on a row of their own below the letters.
+- **Simple QWERTY**, fewer keys per row, with Ctrl, Alt, Space, Windows (Option and Command on a Mac) and Dictation on a row of their own below the letters.
 - **Common letters first**, the most used letters nearest the start of each scan.
 
 ## Pages
@@ -39,6 +39,12 @@ On a Mac, the modifier keys show the symbols Mac keyboards and menus use: **⇧*
 ## Automatic spacing and capitals
 
 After a full stop, comma, question mark or exclamation mark on the Letters or Symbols page, Switchify PC adds a space for you and removes a space it typed just before the mark. It also capitalises the next letter after a full stop, question mark or exclamation mark. Other symbols, including the colon and semicolon, type exactly as shown. If you need a full stop with no space after it, as in a web or email address, use Backspace after it, or the full stop on the Numbers page.
+
+## Dictation
+
+The **Dictation** key on the Letters page starts the computer's own dictation, so you can speak instead of typing. It sits at the end of the row with Space and the modifier keys; with the common letters layout, at the end of the modifier row. It works the same as **Dictation** in the Editing menu: see [Dictation](/using/home-menu/#dictation) for what it does on Windows and on a Mac. Choose it again to stop listening.
+
+If dictation can't start, a short message above the keyboard says why. Press Select to carry on typing.
 
 ## Repeating keys
 
