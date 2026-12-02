@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "switchify-cli"
-version = "1.23.0"
+version = "1.23.1"
 dependencies = [
  "serde_json",
  "windows-sys",

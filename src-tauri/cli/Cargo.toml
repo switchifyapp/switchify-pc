@@ -1,6 +1,6 @@
 [package]
 name = "switchify-cli"
-version = "1.23.0"
+version = "1.23.1"
 description = "Command-line tool that reads and changes Switchify PC panels"
 edition = "2021"
 rust-version = "1.100.1"
