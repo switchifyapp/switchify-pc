@@ -924,13 +924,17 @@ fn get_command_line_tool() -> cli_install::View {
 }
 
 /// Puts the command-line tool where a terminal finds it, or takes it away.
+/// Off the main thread: announcing a PATH change waits on every top-level
+/// window.
 #[tauri::command]
-fn set_command_line_tool(
+async fn set_command_line_tool(
     window: tauri::WebviewWindow,
     on: bool,
 ) -> Result<cli_install::View, String> {
     require_main(&window)?;
-    cli_install::set(on)
+    tauri::async_runtime::spawn_blocking(move || cli_install::set(on))
+        .await
+        .map_err(|_| "Switchify PC could not change the command-line tool.".to_string())?
 }
 
 /// A built-in menu as the Panels page shows it: as shipped, and as rearranged if it was.

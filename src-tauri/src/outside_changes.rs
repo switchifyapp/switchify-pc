@@ -5,7 +5,11 @@
 use crate::custom_panels::CustomPanel;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Mutex};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Sent once a mark is recorded, after the change it describes, so the
+/// Panels page shows it even if it reloaded before the mark existed.
+pub const EVENT: &str = "outside-changes-changed";
 
 /// The panel or menu another app changed, and the version it left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +158,7 @@ pub fn record(app: &AppHandle, change: Change) {
             let _ = std::fs::remove_file(&temp);
         }
     }
+    let _ = app.emit(EVENT, ());
 }
 
 pub fn view(app: &AppHandle) -> View {

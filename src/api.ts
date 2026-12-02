@@ -239,6 +239,10 @@ export const api = {
   tryPanel: (target: TrialTarget) => "__TAURI_INTERNALS__" in window
     ? call<void>("try_panel", { target })
     : Promise.resolve(),
+  onOutsideChanges: async (handler: () => void): Promise<UnlistenFn> => {
+    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
+    return listen("outside-changes-changed", () => handler());
+  },
   onPanelsChanged: async (handler: () => void): Promise<UnlistenFn> => {
     if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
     return listen("custom-panels-changed", () => handler());

@@ -101,10 +101,13 @@ try {
   $installedCli = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter 'switchify.exe')
   if ($installedCli.Count -ne 1) { throw 'Expected one installed switchify command-line tool' }
   Assert-Signature $installedCli[0].FullName
-  $expectedVersion = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
-  $cliVersion = & $installedCli[0].FullName --version
-  if ($LASTEXITCODE -ne 0 -or $cliVersion -ne "switchify $expectedVersion (protocol 1)") {
-    throw "The installed switchify tool did not report version $expectedVersion`: $cliVersion"
+  # A cross build (ARM64 on an x64 signing runner) cannot run here.
+  if (-not $windowsTarget.Cross) {
+    $expectedVersion = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+    $cliVersion = & $installedCli[0].FullName --version
+    if ($LASTEXITCODE -ne 0 -or $cliVersion -ne "switchify $expectedVersion (protocol 1)") {
+      throw "The installed switchify tool did not report version $expectedVersion`: $cliVersion"
+    }
   }
 } finally {
   $resolved = [IO.Path]::GetFullPath($unpacked)

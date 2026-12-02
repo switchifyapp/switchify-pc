@@ -323,7 +323,8 @@ mod transport {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, LocalFree, HANDLE},
         Security::{
-            Authorization::ConvertSidToStringSidW, GetTokenInformation, TokenUser, TOKEN_QUERY,
+            Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
+            GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY,
             TOKEN_USER,
         },
         Storage::FileSystem::SECURITY_IDENTIFICATION,
@@ -367,20 +368,59 @@ mod transport {
                 return Err(io::Error::last_os_error());
             }
             let user = &*(buffer.as_ptr() as *const TOKEN_USER);
-            let mut sid = std::ptr::null_mut();
-            if ConvertSidToStringSidW(user.User.Sid, &mut sid) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let length = (0..).take_while(|&i| *sid.add(i) != 0).count();
-            let text = String::from_utf16_lossy(std::slice::from_raw_parts(sid, length));
-            LocalFree(sid.cast());
-            Ok(text)
+            sid_text(user.User.Sid)
         }
     }
 
-    /// Whether the pipe's server runs as this user, so a tool never sends a
-    /// panel to a pipe another user made under this user's name.
+    /// A security identifier as text, such as `S-1-5-21-...`.
+    ///
+    /// # Safety
+    /// `sid` must point to a valid SID.
+    unsafe fn sid_text(sid: PSID) -> io::Result<String> {
+        let mut text = std::ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let length = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
+        let owned = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
+        unsafe { LocalFree(text.cast()) };
+        Ok(owned)
+    }
+
+    /// The user who owns the pipe: whoever created it. Read from the pipe
+    /// itself, so it works when the app runs above this tool's integrity
+    /// level, as the installed app does with UIAccess.
+    fn pipe_owner(pipe: &std::fs::File) -> Option<String> {
+        let mut owner: PSID = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        let status = unsafe {
+            GetSecurityInfo(
+                pipe.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let text = unsafe { sid_text(owner) }.ok();
+        unsafe { LocalFree(descriptor) };
+        text
+    }
+
+    /// Whether this user made the pipe, so a tool never sends a panel to a
+    /// pipe another user made under this user's name. Changing a pipe's
+    /// owner to someone else takes an administrator. Falls back to the
+    /// user the serving process runs as.
     fn served_by(pipe: &std::fs::File, user: &str) -> bool {
+        if pipe_owner(pipe).is_some_and(|owner| owner == user) {
+            return true;
+        }
         let mut pid = 0;
         if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
             return false;
@@ -391,6 +431,52 @@ mod transport {
         }
         let process = Owned(process);
         user_of(process.0).is_ok_and(|owner| owner == user)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_pipe_this_user_made_is_recognised_by_its_owner() {
+        use windows_sys::Win32::{
+            Foundation::INVALID_HANDLE_VALUE,
+            Storage::FileSystem::PIPE_ACCESS_DUPLEX,
+            System::Pipes::{CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE},
+        };
+        let name = format!(
+            r"\\.\pipe\switchify-cli-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let server = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                4096,
+                4096,
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert_ne!(server, INVALID_HANDLE_VALUE);
+        let server = Owned(server);
+        let client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .security_qos_flags(SECURITY_IDENTIFICATION)
+            .open(&name)
+            .unwrap();
+        let me = user_of(unsafe { GetCurrentProcess() }).unwrap();
+        assert!(me.starts_with("S-1-"));
+        assert_eq!(pipe_owner(&client).as_deref(), Some(me.as_str()));
+        assert!(served_by(&client, &me));
+        assert!(!served_by(&client, "S-1-5-21-0-0-0-1001"));
+        drop(client);
+        drop(server);
     }
 
     pub(super) fn connect() -> Result<std::fs::File, Problem> {

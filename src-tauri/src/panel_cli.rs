@@ -520,7 +520,10 @@ impl Store for AppStore {
         Ok(saved)
     }
     fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal> {
-        custom_panels::reset_override_expecting(&self.0, kind, expected)?;
+        if !custom_panels::reset_override_expecting(&self.0, kind, expected)? {
+            // Already as shipped: nothing changed, so nothing to mark.
+            return Ok(());
+        }
         outside_changes::record(
             &self.0,
             Change::Menu {

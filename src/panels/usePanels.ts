@@ -30,7 +30,9 @@ export function usePanels() {
   useEffect(() => {
     void load();
     const stop = api.onPanelsChanged(() => { if (!editing.current) void load(); });
-    return () => { void stop.then((unlisten) => unlisten()); };
+    // A mark lands just after the change it describes; fetch it on its own.
+    const stopMarks = api.onOutsideChanges(() => { void api.listOutsideChanges().then(setOutside).catch(() => undefined); });
+    return () => { void stop.then((unlisten) => unlisten()); void stopMarks.then((unlisten) => unlisten()); };
   }, [load]);
   // Stable, so the page's unmount cleanup runs once rather than on every render.
   const setEditing = useCallback((open: boolean) => { editing.current = open; if (!open) void load(); }, [load]);

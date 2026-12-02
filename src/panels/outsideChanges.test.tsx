@@ -41,4 +41,19 @@ describe("changes other apps made", () => {
     expect(screen.getByRole("button", { name: "Evening, 1 tiles" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: /^Editing, not changed, changed by another app today at / })).toBeInTheDocument());
   });
+
+  it("shows a mark that lands after the panels reloaded", async () => {
+    vi.spyOn(api, "listPanels").mockResolvedValue([panel]);
+    vi.spyOn(api, "listBuiltinPanels").mockResolvedValue([]);
+    vi.spyOn(api, "listPanelExtras").mockResolvedValue([]);
+    vi.spyOn(api, "onPanelsChanged").mockResolvedValue(() => undefined);
+    let announce: () => void = () => undefined;
+    vi.spyOn(api, "onOutsideChanges").mockImplementation(async (handler) => { announce = handler; return () => undefined; });
+    const marks = vi.spyOn(api, "listOutsideChanges").mockResolvedValue({ panels: {}, menus: {} });
+    render(<Page />);
+    await screen.findByRole("button", { name: "Morning, 1 tiles" });
+    marks.mockResolvedValue({ panels: { p1: Date.now() }, menus: {} });
+    announce();
+    await screen.findByRole("button", { name: /^Morning, 1 tiles, Changed by another app today at / });
+  });
 });

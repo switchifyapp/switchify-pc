@@ -573,20 +573,27 @@ pub fn save_override_expecting(
 
 /// Puts a built-in menu back as shipped.
 pub fn reset_override(app: &AppHandle, kind: crate::scan_menu::Kind) -> Result<(), String> {
-    reset_override_expecting(app, kind, None).map_err(|refusal| refusal.message())
+    reset_override_expecting(app, kind, None)
+        .map(|_| ())
+        .map_err(|refusal| refusal.message())
 }
 
 /// Puts a built-in menu back as shipped if it is still at `expected`.
+/// Returns whether it was rearranged, so anything changed.
 pub fn reset_override_expecting(
     app: &AppHandle,
     kind: crate::scan_menu::Kind,
     expected: Option<u32>,
-) -> Result<(), Refusal> {
+) -> Result<bool, Refusal> {
     let current = lock(app);
     plan_override_reset(&current.overrides, kind, expected)?;
     let mut next = current.clone();
-    next.overrides.remove(&crate::builtin_panels::key(kind));
-    commit(app, current, next)
+    let changed = next
+        .overrides
+        .remove(&crate::builtin_panels::key(kind))
+        .is_some();
+    commit(app, current, next)?;
+    Ok(changed)
 }
 
 /// Replaces every rearranged menu with a synced set. Settings sync
