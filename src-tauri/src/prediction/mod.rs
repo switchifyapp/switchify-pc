@@ -29,6 +29,11 @@ struct Job(windows_sys::Win32::Foundation::HANDLE);
 impl Job {
     fn new() -> Result<Self, ()> {
         use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: null security attributes and name are allowed and give an
+        // unnamed job. The handle is checked for null and then owned by `job`,
+        // which closes it on every early return. `info` is plain data, valid
+        // when zeroed, and the pointer and size passed describe that local,
+        // which outlives the call.
         unsafe {
             let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if h.is_null() {
@@ -50,6 +55,8 @@ impl Job {
         }
     }
     fn assign(&self, process: windows_sys::Win32::Foundation::HANDLE) -> std::io::Result<()> {
+        // SAFETY: `self.0` is the open job handle this value owns, and the
+        // caller passes a live process handle it keeps open for the call.
         if unsafe {
             windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(self.0, process)
         } == 0
@@ -61,6 +68,7 @@ impl Job {
     /// Ends every process in the job at once: the worker and anything it
     /// started, such as the TextSlinger runtime.
     fn terminate(&self) {
+        // SAFETY: `self.0` is the open job handle this value owns until drop.
         unsafe {
             windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
         }
@@ -69,6 +77,8 @@ impl Job {
 #[cfg(target_os = "windows")]
 impl Drop for Job {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is the job handle this value owns exclusively, and
+        // drop runs once, so it is closed exactly once.
         unsafe {
             windows_sys::Win32::Foundation::CloseHandle(self.0);
         }
@@ -77,14 +87,26 @@ impl Drop for Job {
 /// A worker process: one this app started through the Shell on Windows, or
 /// any other command.
 /// Commands other than the worker are only started in tests on Windows.
-#[cfg_attr(all(target_os = "windows", not(test)), allow(dead_code))]
+#[cfg_attr(
+    all(target_os = "windows", not(test)),
+    allow(
+        dead_code,
+        reason = "outside tests, Windows starts only the worker, through the Shell"
+    )
+)]
 enum Process {
     Child(Child),
     #[cfg(target_os = "windows")]
     Shell(crate::windows_worker_launch::Worker),
 }
 impl Process {
-    #[cfg_attr(all(target_os = "windows", not(test)), allow(dead_code))]
+    #[cfg_attr(
+        all(target_os = "windows", not(test)),
+        allow(
+            dead_code,
+            reason = "outside tests, Windows never reads the worker's process id"
+        )
+    )]
     fn id(&self) -> u32 {
         match self {
             Self::Child(child) => child.id(),
@@ -179,7 +201,13 @@ impl Client {
             Ok(client)
         }
     }
-    #[cfg_attr(all(target_os = "windows", not(test)), allow(dead_code))]
+    #[cfg_attr(
+        all(target_os = "windows", not(test)),
+        allow(
+            dead_code,
+            reason = "outside tests, Windows starts only the worker, through the Shell"
+        )
+    )]
     fn spawn(mut command: Command) -> Result<Self, ()> {
         command
             .stdin(Stdio::piped())
@@ -307,6 +335,10 @@ impl Client {
         // whole job or process group, never only the worker.
         #[cfg(target_os = "windows")]
         self.job.terminate();
+        // SAFETY: kill takes only plain integers and touches no memory, so it
+        // has no memory-safety requirements. The worker was spawned with
+        // `process_group(0)`, so its pid is its group id. Once the worker is
+        // reaped and its group is empty, that id could be reused; see #1683.
         #[cfg(target_os = "macos")]
         unsafe {
             libc::kill(-(self.child.id() as i32), libc::SIGKILL);

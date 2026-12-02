@@ -169,15 +169,22 @@ mod platform {
     /// an app hung after five, and moving a window waits for its app on the
     /// thread that scans.
     fn responding(window: HWND) -> bool {
+        // SAFETY: IsHungAppWindow only reads by handle; Windows validates
+        // HWNDs, so a window closed meanwhile just fails the call.
         if unsafe { IsHungAppWindow(window) } != 0 {
             return false;
         }
         let mut reply = 0;
+        // SAFETY: WM_NULL carries no pointer parameters, and `reply` is a
+        // live local the call may write its result into. A stale `window`
+        // makes the call fail rather than misbehave.
         let answered = unsafe {
             SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, &mut reply)
         };
         // Any other failure, such as a window Windows keeps Switchify PC
         // from messaging, is left to the move to report.
+        // SAFETY: GetLastError takes no arguments and reads this thread's
+        // error from the call just above.
         answered != 0 || unsafe { GetLastError() } != ERROR_TIMEOUT
     }
 
@@ -196,11 +203,19 @@ mod platform {
         _: *mut RECT,
         data: LPARAM,
     ) -> windows_sys::core::BOOL {
+        // SAFETY: `work_areas` is the only caller of EnumDisplayMonitors with
+        // this callback and passes `&mut works` as `data`. The enumeration
+        // is synchronous, so the Vec outlives every callback and nothing
+        // else borrows it meanwhile.
         let works = unsafe { &mut *(data as *mut Vec<Frame>) };
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            // SAFETY: MONITORINFO is plain integers and RECTs, for which
+            // all-zero bytes are a valid value.
             ..unsafe { std::mem::zeroed() }
         };
+        // SAFETY: `monitor` is the handle Windows passed to this callback,
+        // and `info` is a live local whose cbSize is set to its size.
         if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
             works.push(frame(info.rcWork));
         }
@@ -209,6 +224,9 @@ mod platform {
 
     fn work_areas() -> Vec<Frame> {
         let mut works = Vec::<Frame>::new();
+        // SAFETY: null HDC and clip rectangle enumerate every monitor.
+        // `collect` casts `data` back to the `Vec<Frame>` passed here, which
+        // stays borrowed until this synchronous enumeration returns.
         unsafe {
             EnumDisplayMonitors(
                 std::ptr::null_mut(),
@@ -223,11 +241,16 @@ mod platform {
     /// The window's outer rectangle and the part of it that is drawn. They
     /// differ by the invisible resize border Windows 10 and 11 add.
     fn bounds(window: HWND) -> Result<(RECT, RECT), String> {
+        // SAFETY: RECT is four integers, so all-zero bytes are valid.
         let mut outer: RECT = unsafe { std::mem::zeroed() };
+        // SAFETY: `outer` is a live local RECT for the call to fill; a stale
+        // `window` makes the call fail, which is checked.
         if unsafe { GetWindowRect(window, &mut outer) } == 0 {
             return Err(UNMOVABLE.into());
         }
         let mut visible = outer;
+        // SAFETY: DWMWA_EXTENDED_FRAME_BOUNDS writes a RECT, and the buffer is
+        // `visible`, a live local RECT whose exact size is passed.
         let read = unsafe {
             DwmGetWindowAttribute(
                 window,
@@ -243,12 +266,17 @@ mod platform {
     }
 
     fn movable(window: HWND) -> bool {
+        // SAFETY: GetShellWindow takes no arguments.
         if window.is_null() || window == unsafe { GetShellWindow() } {
             return false;
         }
         let mut class = [0u16; 32];
+        // SAFETY: the buffer is the live local `class` and its true length in
+        // UTF-16 units is passed, so the call cannot write past it; the
+        // returned length never exceeds that, and 0 on failure is clamped.
         let length = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
         let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
+        // SAFETY: reads a window long by handle; no pointers are passed.
         let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32;
         !matches!(
             class.as_str(),
@@ -266,6 +294,8 @@ mod platform {
         let height =
             goal.height as i32 + (visible.top - outer.top) + (outer.bottom - visible.bottom);
         let flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+        // SAFETY: SWP_NOZORDER makes the null insert-after handle unused, no
+        // pointers are passed, and a stale `window` only fails the call.
         if unsafe { SetWindowPos(window, std::ptr::null_mut(), x, y, width, height, flags) } == 0 {
             // For example, a window that runs as administrator when this copy
             // of Switchify PC lacks UI Access.
@@ -275,6 +305,7 @@ mod platform {
     }
 
     pub fn place(placement: Placement) -> Result<(), String> {
+        // SAFETY: GetForegroundWindow takes no arguments; null is handled.
         let window = unsafe { GetForegroundWindow() };
         if window.is_null() {
             return Err("No window is in front.".into());
@@ -282,6 +313,7 @@ mod platform {
         if !movable(window) {
             return Err(UNMOVABLE.into());
         }
+        // SAFETY: queries a window by handle; no pointers are passed.
         if unsafe { IsIconic(window) } != 0 {
             return Err("The window in front is minimised.".into());
         }
@@ -293,8 +325,11 @@ mod platform {
         let (_, visible) = bounds(window)?;
         target(placement, frame(visible), &works)?;
         // A maximised window ignores a new size until it is restored.
+        // SAFETY: queries a window by handle; no pointers are passed.
         let zoomed = unsafe { IsZoomed(window) } != 0;
         if zoomed {
+            // SAFETY: changes show state by handle; no pointers are passed,
+            // and a stale `window` only fails the call.
             unsafe { ShowWindow(window, SW_RESTORE) };
         }
         let result = bounds(window)
@@ -311,6 +346,8 @@ mod platform {
                 Ok(())
             });
         if result.is_err() && zoomed {
+            // SAFETY: changes show state by handle; no pointers are passed,
+            // and a stale `window` only fails the call.
             unsafe { ShowWindow(window, SW_MAXIMIZE) };
         }
         result
@@ -333,8 +370,29 @@ mod platform {
     const CANNOT_COMPLETE: i32 = -25204;
     /// `kAXErrorNoValue`.
     const NO_VALUE: i32 = -25212;
-    const POINT: u32 = 1;
-    const SIZE: u32 = 2;
+    /// A plain-data type an `AXValue` holds, with the AXValueType constant
+    /// that names it, so `read` and `write` cannot pair a type with the wrong
+    /// kind.
+    ///
+    /// # Safety
+    ///
+    /// All-zero bytes must be a valid `Self`, and `KIND` must be the
+    /// AXValueType whose data has exactly the layout of `Self`.
+    unsafe trait AxValue: Copy {
+        const KIND: u32;
+    }
+    // SAFETY: CGPoint is two f64s, valid when zeroed, and
+    // kAXValueCGPointType holds exactly a CGPoint.
+    unsafe impl AxValue for CGPoint {
+        /// kAXValueCGPointType
+        const KIND: u32 = 1;
+    }
+    // SAFETY: CGSize is two f64s, valid when zeroed, and kAXValueCGSizeType
+    // holds exactly a CGSize.
+    unsafe impl AxValue for CGSize {
+        /// kAXValueCGSizeType
+        const KIND: u32 = 2;
+    }
 
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
@@ -367,6 +425,8 @@ mod platform {
     fn copy(element: &CFType, name: &str) -> Result<CFType, i32> {
         let name = CFString::new(name);
         let mut value = std::ptr::null();
+        // SAFETY: `element` and `name` are live CF objects borrowed for the
+        // call, and `value` is a local out-pointer the call may fill.
         let result = unsafe {
             AXUIElementCopyAttributeValue(
                 element.as_CFTypeRef(),
@@ -380,28 +440,43 @@ mod platform {
         if value.is_null() {
             return Err(NO_VALUE);
         }
+        // SAFETY: the call succeeded and `value` is non-null, and a Copy
+        // function returns a +1 reference, which this wrapper takes over and
+        // releases once.
         Ok(unsafe { CFType::wrap_under_create_rule(value) })
     }
 
     /// Reads an `AXValue` holding a `CGPoint` or `CGSize`, both plain data.
-    fn read<T: Copy>(element: &CFType, name: &str, kind: u32) -> Result<T, String> {
+    fn read<T: AxValue>(element: &CFType, name: &str) -> Result<T, String> {
         let value = copy(element, name).map_err(|code| why(code, UNMOVABLE))?;
+        // SAFETY: the AxValue contract says all-zero bytes are a valid T.
         let mut out: T = unsafe { std::mem::zeroed() };
+        // SAFETY: `value` is a live AXValue and, by the AxValue contract,
+        // T::KIND names T's own AXValue type, so the call writes exactly one
+        // T into `out`. AXValueGetValue fails without writing if the value
+        // holds another type.
         let ok =
-            unsafe { AXValueGetValue(value.as_CFTypeRef(), kind, &mut out as *mut T as *mut _) };
+            unsafe { AXValueGetValue(value.as_CFTypeRef(), T::KIND, &mut out as *mut T as *mut _) };
         if ok == 0 {
             return Err(UNMOVABLE.into());
         }
         Ok(out)
     }
 
-    fn write<T>(element: &CFType, name: &str, kind: u32, value: &T) -> Result<(), String> {
-        let value = unsafe { AXValueCreate(kind, value as *const T as *const _) };
+    fn write<T: AxValue>(element: &CFType, name: &str, value: &T) -> Result<(), String> {
+        // SAFETY: by the AxValue contract, T::KIND names T's own AXValue type,
+        // so AXValueCreate reads exactly one T from `value`, a live reference
+        // it copies before returning.
+        let value = unsafe { AXValueCreate(T::KIND, value as *const T as *const _) };
         if value.is_null() {
             return Err(UNMOVABLE.into());
         }
+        // SAFETY: `value` is non-null and came from a Create function, so it
+        // is a +1 reference that this wrapper takes over and releases once.
         let value = unsafe { CFType::wrap_under_create_rule(value) };
         let name = CFString::new(name);
+        // SAFETY: `element`, `name` and `value` are live CF objects borrowed
+        // for the call; the setter retains what it keeps.
         let result = unsafe {
             AXUIElementSetAttributeValue(
                 element.as_CFTypeRef(),
@@ -440,13 +515,18 @@ mod platform {
 
     pub fn place(placement: Placement) -> Result<(), String> {
         let pid = crate::scan_host::foreground()? as i32;
+        // SAFETY: AXUIElementCreateApplication takes a process id by value;
+        // a null result is handled below.
         let application = unsafe { AXUIElementCreateApplication(pid) };
         if application.is_null() {
             return Err("No window is in front.".into());
         }
+        // SAFETY: `application` is non-null and came from a Create function,
+        // so it is a +1 reference that this wrapper takes over and releases.
         let application = unsafe { CFType::wrap_under_create_rule(application) };
         // This runs on the thread that scans: a hung app gives up after a
         // second instead of the system's six.
+        // SAFETY: `application` is a live AXUIElement borrowed for the call.
         unsafe { AXUIElementSetMessagingTimeout(application.as_CFTypeRef(), 1.0) };
         let window = match copy(&application, "AXFocusedWindow") {
             Ok(window) => window,
@@ -461,8 +541,8 @@ mod platform {
         if full_screen {
             return Err("Leave full screen first.".into());
         }
-        let position: CGPoint = read(&window, "AXPosition", POINT)?;
-        let size: CGSize = read(&window, "AXSize", SIZE)?;
+        let position: CGPoint = read(&window, "AXPosition")?;
+        let size: CGSize = read(&window, "AXSize")?;
         let window_frame = Frame {
             x: position.x,
             y: position.y,
@@ -474,9 +554,9 @@ mod platform {
         let size = CGSize::new(goal.width, goal.height);
         // Move, size, then move again: a window can't grow past the screen
         // edge it starts against, and some clamp their position to their size.
-        write(&window, "AXPosition", POINT, &position)?;
-        write(&window, "AXSize", SIZE, &size)?;
-        write(&window, "AXPosition", POINT, &position)
+        write(&window, "AXPosition", &position)?;
+        write(&window, "AXSize", &size)?;
+        write(&window, "AXPosition", &position)
     }
 }
 

@@ -20,11 +20,29 @@ use crate::state::{emit_state, set_activity, ActivityKind, SharedModel};
 pub(crate) mod windows_backend;
 
 const OVERLAY_WINDOW_LABEL: &str = "modifier-overlay";
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(
+    target_os = "windows",
+    allow(
+        dead_code,
+        reason = "Windows sizes its native overlay in modifier_overlay_windows"
+    )
+)]
 const OVERLAY_WIDTH: f64 = 480.0;
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(
+    target_os = "windows",
+    allow(
+        dead_code,
+        reason = "Windows sizes its native overlay in modifier_overlay_windows"
+    )
+)]
 const OVERLAY_HEIGHT: f64 = 70.0;
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(
+    target_os = "windows",
+    allow(
+        dead_code,
+        reason = "Windows places its native overlay in modifier_overlay_windows"
+    )
+)]
 const OVERLAY_MARGIN: f64 = 16.0;
 #[cfg(not(target_os = "windows"))]
 const READINESS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -349,6 +367,9 @@ fn readiness_watchdog_should_report(state: &ModifierOverlayState) -> bool {
 #[cfg(target_os = "macos")]
 fn configure_platform_window(window: &WebviewWindow) -> Result<(), String> {
     window
+        // SAFETY: Tauri runs this closure on the main thread, as AppKit
+        // requires, while the window is alive, so `ns_window` points to its
+        // live NSWindow for the whole closure and the borrow does not escape it.
         .with_webview(|webview| unsafe {
             let window: &objc2_app_kit::NSWindow = &*webview.ns_window().cast();
             macos_overlay_window::configure(window);
@@ -454,7 +475,13 @@ fn labels_for_platform(active_modifiers: &[ModifierKey], style: LabelStyle) -> V
         .collect()
 }
 
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(
+    target_os = "windows",
+    allow(
+        dead_code,
+        reason = "Windows places its native overlay in modifier_overlay_windows"
+    )
+)]
 fn overlay_position(
     work_x: i32,
     work_y: i32,

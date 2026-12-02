@@ -14,3 +14,8 @@ windows = { version = "0.62.2", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging"
 ] }
+
+# Rules from CODE_STANDARDS.md that Clippy can enforce. CI runs Clippy with -D warnings.
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+allow_attributes_without_reason = "deny"

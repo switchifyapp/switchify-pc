@@ -55,6 +55,8 @@ mod windows {
         let reason =
             SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED;
         // No EWX_FORCE: applications keep the chance to save or block the request.
+        // SAFETY: ExitWindowsEx takes only flag values, both built from
+        // documented EWX_ and SHTDN_REASON_ constants.
         unsafe { ExitWindowsEx(flags, reason) }
             .map_err(|error| format!("Windows refused the {} request: {error}", action.verb()))
     }
@@ -63,6 +65,9 @@ mod windows {
     /// Interactive users hold it disabled by default.
     pub(super) fn enable_shutdown_privilege() -> Result<(), String> {
         let mut token = HANDLE::default();
+        // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no
+        // closing, and `token` is a valid out-pointer to a local that outlives
+        // the call.
         unsafe {
             OpenProcessToken(
                 GetCurrentProcess(),
@@ -72,6 +77,8 @@ mod windows {
         }
         .map_err(|error| format!("Could not open the process token: {error}"))?;
         let result = enable_privilege_on(token);
+        // SAFETY: OpenProcessToken succeeded, so `token` is an open handle this
+        // function owns, and it is closed exactly once here.
         unsafe {
             let _ = CloseHandle(token);
         }
@@ -80,6 +87,8 @@ mod windows {
 
     fn enable_privilege_on(token: HANDLE) -> Result<(), String> {
         let mut luid = LUID::default();
+        // SAFETY: SE_SHUTDOWN_NAME is a static NUL-terminated wide string, None
+        // means the local system, and `luid` is a valid out-pointer to a local.
         unsafe { LookupPrivilegeValueW(None, SE_SHUTDOWN_NAME, &mut luid) }
             .map_err(|error| format!("Could not look up the shutdown privilege: {error}"))?;
         let privileges = TOKEN_PRIVILEGES {
@@ -89,9 +98,14 @@ mod windows {
                 Attributes: SE_PRIVILEGE_ENABLED,
             }],
         };
+        // SAFETY: `token` is open with TOKEN_ADJUST_PRIVILEGES for the whole
+        // call, `privileges` holds exactly the one entry PrivilegeCount says and
+        // outlives the call, and no previous-state buffer is requested.
         unsafe { AdjustTokenPrivileges(token, false, Some(&privileges), 0, None, None) }
             .map_err(|error| format!("Could not enable the shutdown privilege: {error}"))?;
         // AdjustTokenPrivileges succeeds even when it assigned nothing.
+        // SAFETY: GetLastError takes no arguments and only reads this thread's
+        // last error, set by the call just above.
         if unsafe { GetLastError() } == ERROR_NOT_ALL_ASSIGNED {
             return Err("This account is not allowed to shut down the computer.".into());
         }

@@ -251,18 +251,42 @@ pub enum NotificationTarget {
 /// `MAX_MESSAGE_BYTES`. On Windows the message being sent has already left
 /// the queue, so up to two maximum-size messages can be in memory at once:
 /// the one in flight and one admitted into the then-empty queue.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows Bluetooth runtimes queue notifications"
+    )
+)]
 pub const MAX_QUEUED_NOTIFICATION_FRAMES: usize = 512;
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows Bluetooth runtimes queue notifications"
+    )
+)]
 pub const NOTIFICATION_QUEUE_FULL: &str = "Bluetooth notification queue is full.";
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows Bluetooth runtimes queue notifications"
+    )
+)]
 pub const NOTIFICATION_SUBSCRIPTION_CHANGED: &str = "Bluetooth notification subscription changed.";
 
 /// The subscriber set and notification size that frames are built for.
 /// `session` changes only when no central is subscribed any more;
 /// `generation` changes whenever frames for every subscriber stop being
 /// valid: a central joined or the notification size changed.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows Bluetooth runtimes queue notifications"
+    )
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OutboundDelivery {
     pub session: u64,
@@ -271,7 +295,13 @@ pub struct OutboundDelivery {
 }
 
 /// One protocol message's frames, all sent to the same target.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows Bluetooth runtimes queue notifications"
+    )
+)]
 #[derive(Debug)]
 pub struct OutboundMessage {
     /// The delivery the frames were cut for, including their size.
@@ -281,9 +311,21 @@ pub struct OutboundMessage {
     started: bool,
 }
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows Bluetooth runtimes queue notifications"
+    )
+)]
 impl OutboundMessage {
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows Bluetooth runtime sends a message's frames itself"
+        )
+    )]
     pub fn into_parts(self) -> (OutboundDelivery, VecDeque<Vec<u8>>, NotificationTarget) {
         (self.delivery, self.frames, self.target)
     }
@@ -300,7 +342,13 @@ impl OutboundMessage {
 /// - a message for every subscriber stays valid until the notification size
 ///   changes, except that one already partly sent stops when a central joins
 ///   so the new central never receives the tail of a message.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows Bluetooth runtimes queue notifications"
+    )
+)]
 #[derive(Debug, Default)]
 pub struct OutboundQueue {
     delivery: OutboundDelivery,
@@ -310,15 +358,33 @@ pub struct OutboundQueue {
     messages: VecDeque<OutboundMessage>,
 }
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "windows")),
+    allow(
+        dead_code,
+        reason = "only the macOS and Windows Bluetooth runtimes queue notifications"
+    )
+)]
 impl OutboundQueue {
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows Bluetooth runtime reads the delivery state"
+        )
+    )]
     pub fn delivery(&self) -> OutboundDelivery {
         self.delivery
     }
 
     /// The centrals known to be subscribed, with their notification sizes.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows Bluetooth runtime reads subscriber counts"
+        )
+    )]
     pub fn centrals(&self) -> &HashMap<String, usize> {
         &self.centrals
     }
@@ -384,7 +450,10 @@ impl OutboundQueue {
     /// Treats a central that subscribed again under the same identity as
     /// leaving and joining: its partly sent messages, and any cut for a
     /// larger notification size than it now takes, are dropped.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(dead_code, reason = "only macOS reports a central subscribing again")
+    )]
     pub fn central_resubscribed(&mut self, central_id: &str, maximum_encoded_bytes: usize) {
         self.messages.retain(|message| match &message.target {
             NotificationTarget::Central(target_id) if target_id == central_id => {
@@ -424,7 +493,10 @@ impl OutboundQueue {
 
     /// Frames `message` at `maximum_encoded_bytes` and queues it for the
     /// current delivery.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "windows",
+        allow(dead_code, reason = "Windows queues frames with push_frames instead")
+    )]
     pub fn push_notification_message(
         &mut self,
         message: &str,
@@ -439,7 +511,13 @@ impl OutboundQueue {
     /// frames are refused when they were cut for a delivery that is no
     /// longer valid for `target`. A message for one central is refused when
     /// that central is not subscribed or now takes smaller notifications.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "macOS queues whole messages with push_notification_message instead"
+        )
+    )]
     pub fn push_frames(
         &mut self,
         expected: Option<OutboundDelivery>,
@@ -485,7 +563,10 @@ impl OutboundQueue {
 
     /// Removes the next whole message. Its frames stop counting against the
     /// queue limit.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(dead_code, reason = "macOS sends queued messages with flush instead")
+    )]
     pub fn pop_message(&mut self) -> Option<OutboundMessage> {
         let message = self.messages.pop_front()?;
         self.queued_frames -= message.frames.len();
@@ -496,7 +577,13 @@ impl OutboundQueue {
     /// transport cannot take more right now; the frame is kept for the next
     /// flush. When `send` fails, the rest of that message is dropped so a
     /// permanent failure never blocks the queue, and the error is returned.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows sends queued messages with pop_message instead"
+        )
+    )]
     pub fn flush(
         &mut self,
         mut send: impl FnMut(&[u8], &NotificationTarget) -> Result<bool, String>,
@@ -559,7 +646,13 @@ impl PairingCentralRegistry {
     }
 
     /// Removes and returns the request IDs associated with `central_id`.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows drops messages for gone centrals with take_disconnected instead"
+        )
+    )]
     pub fn take_for_central(&mut self, central_id: &str) -> Vec<String> {
         let request_ids = self
             .by_request
@@ -574,7 +667,13 @@ impl PairingCentralRegistry {
 
     /// Removes and returns the request IDs whose central is not in
     /// `connected_central_ids`.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "macos",
+        allow(
+            dead_code,
+            reason = "macOS drops each departing central with take_for_central instead"
+        )
+    )]
     pub fn take_disconnected(&mut self, connected_central_ids: &HashSet<String>) -> Vec<String> {
         let request_ids = self
             .by_request
@@ -745,12 +844,17 @@ impl ProtocolEngine {
         self.access_deadline = deadline;
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "only the macOS Bluetooth runtime advertises the desktop id"
+        )
+    )]
     pub fn desktop_id(&self) -> &str {
         &self.desktop_id
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn pending_pairings(&self) -> Vec<PendingPairingSummary> {
         let mut pending: Vec<_> = self
             .pending_pairings

@@ -323,7 +323,13 @@ pub enum SubscriberChange {
     },
     /// A known phone left while another joined in the same change. Only
     /// Windows reports this; the Mac sees each change separately.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only Windows reports a join and a leave in one change"
+        )
+    )]
     Replaced {
         notification_bytes: usize,
     },

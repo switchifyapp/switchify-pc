@@ -173,6 +173,8 @@ struct NativeHost {
 /// The bold Segoe UI label font at `size` pixels, owned by the caller.
 fn bold_font(size: f64) -> Result<GdiObject, String> {
     let font_height = -(size.round() as i32).max(1);
+    // SAFETY: CreateFontW takes only values and a static `w!` face name; the
+    // result is checked for failure below and then owned by `GdiObject`.
     let font = unsafe {
         CreateFontW(
             font_height,
@@ -207,6 +209,9 @@ impl NativeHost {
 
 impl OverlayHost for NativeHost {
     fn render(&mut self, labels: &[String]) -> Result<(), String> {
+        // SAFETY: `cursor` and `info` are live locals, `info.cbSize` is set, and the
+        // DPI outputs are live locals. MonitorFromPoint with MONITOR_DEFAULTTONEAREST always
+        // returns a monitor. `self.window` is the overlay window this host created on this thread.
         unsafe {
             let mut cursor = POINT::default();
             GetCursorPos(&mut cursor).map_err(|error| error.to_string())?;
@@ -229,6 +234,8 @@ impl OverlayHost for NativeHost {
     }
 
     fn hide(&mut self) {
+        // SAFETY: `self.window` is the overlay window this host created; ShowWindow only
+        // takes the handle and a show flag.
         unsafe {
             let _ = ShowWindow(self.window, SW_HIDE);
         }
@@ -241,6 +248,8 @@ impl OverlayHost for NativeHost {
 
 impl Drop for NativeHost {
     fn drop(&mut self) {
+        // SAFETY: `self.window` was created by this host on this thread and is destroyed
+        // once, here.
         unsafe {
             let _ = DestroyWindow(self.window);
         }
@@ -412,6 +421,11 @@ fn present_pixmap_with_text(
     let mut surface = Surface::new(layout.width, layout.height)?;
     copy_premultiplied_rgba_to_bgra(rgba, surface.pixels())?;
     let dc = surface.dc();
+    // SAFETY: `dc` is the memory DC of `surface`, which lives to the end of this
+    // function, and every font selected into it is a live `GdiObject` restored by its
+    // `SelectedObject` guard before the font drops. Each DrawTextW gets a live UTF-16
+    // buffer and RECT; DT_MODIFYSTRING is never set, so the text is not written past its
+    // length.
     unsafe {
         let measure = |text: &str| {
             let mut text = text.encode_utf16().collect::<Vec<_>>();
@@ -766,6 +780,9 @@ mod tests {
         });
         let raw = ready_receiver.recv_timeout(Duration::from_secs(2)).unwrap();
         let window = HWND(raw as *mut c_void);
+        // SAFETY: `window` is the host thread's live overlay window: that thread only
+        // destroys it after `stop_sender` is used below. SendMessageTimeoutW writes into the
+        // live local `response`.
         unsafe {
             assert!(!IsWindowVisible(window).as_bool());
             let styles = WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32);
@@ -983,12 +1000,15 @@ mod tests {
         );
         for tile in &frame.tiles {
             super::present_scan_tile(host.window, tile).unwrap();
+            // SAFETY: `host.window` is the live overlay window this test created on this thread.
             unsafe {
                 assert!(IsWindowVisible(host.window).as_bool());
             }
         }
         host.hide();
         host.render(&["Ctrl".into(), "Shift".into()]).unwrap();
+        // SAFETY: `host.window` is the live overlay window this test created on this
+        // thread, and `bounds` is a live local.
         unsafe {
             assert!(IsWindowVisible(host.window).as_bool());
             let mut bounds = RECT::default();
@@ -997,6 +1017,7 @@ mod tests {
             assert!(bounds.bottom > bounds.top);
         }
         host.hide();
+        // SAFETY: `host.window` is the live overlay window this test created on this thread.
         unsafe {
             assert!(!IsWindowVisible(host.window).as_bool());
         }

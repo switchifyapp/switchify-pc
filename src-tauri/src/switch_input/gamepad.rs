@@ -20,7 +20,13 @@ impl Gamepads {
         self.settle()
     }
     /// One button of one controller changed.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "Windows reads whole HID reports instead of single button changes"
+        )
+    )]
     pub fn button(&mut self, device: isize, button: u8, pressed: bool) -> Vec<(u8, bool)> {
         if !(1..=GAMEPAD_BUTTONS).contains(&button) {
             return Vec::new();

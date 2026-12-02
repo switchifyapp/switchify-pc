@@ -84,25 +84,38 @@ pub struct Worker {
     handle: HANDLE,
     id: u32,
 }
+// SAFETY: `handle` is a process handle, and Win32 process handles may be used and
+// closed from any thread. `Worker` owns it exclusively and closes it once, in `Drop`.
 unsafe impl Send for Worker {}
+// SAFETY: every method takes `&self` and only passes the process handle to
+// thread-safe kernel calls (wait, exit code, terminate, duplicate), so shared use is sound.
 unsafe impl Sync for Worker {}
 impl Worker {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "only tests read the worker's process id")
+    )]
     pub fn id(&self) -> u32 {
         self.id
     }
     /// The exit code once the worker has ended.
     pub fn try_wait(&self) -> io::Result<Option<u32>> {
         let mut code = 0;
+        // SAFETY: `self.handle` is an open process handle owned by this `Worker`, and
+        // `code` is a live local the call writes one `u32` into.
         if unsafe { GetExitCodeProcess(self.handle, &mut code) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok((code != STILL_ACTIVE as u32 || self.ended()).then_some(code))
     }
     fn ended(&self) -> bool {
+        // SAFETY: `self.handle` is an open process handle owned by this `Worker`; a zero
+        // timeout only polls its signalled state.
         unsafe { WaitForSingleObject(self.handle, 0) == WAIT_OBJECT_0 }
     }
     pub fn kill(&self) -> io::Result<()> {
+        // SAFETY: `self.handle` is an open process handle owned by this `Worker`, opened by
+        // the Shell with full access, which includes PROCESS_TERMINATE.
         if unsafe { TerminateProcess(self.handle, 1) } == 0 {
             let error = io::Error::last_os_error();
             if !self.ended() {
@@ -115,7 +128,12 @@ impl Worker {
     /// while this one is used elsewhere.
     pub fn duplicate(&self) -> io::Result<Self> {
         let mut handle = std::ptr::null_mut();
+        // SAFETY: GetCurrentProcess takes no arguments and returns a pseudo-handle that
+        // needs no closing.
         let current = unsafe { GetCurrentProcess() };
+        // SAFETY: `current` is this process's pseudo-handle, `self.handle` is an open handle
+        // owned by this `Worker`, and `handle` is a live local that receives the duplicate,
+        // which the returned `Worker` then owns and closes.
         if unsafe {
             DuplicateHandle(
                 current,
@@ -138,15 +156,19 @@ impl Worker {
     /// Kills a worker that will not be used, waiting a bounded time for it.
     fn end(&self) {
         let _ = self.kill();
+        // SAFETY: `self.handle` is an open process handle owned by this `Worker`.
         unsafe { WaitForSingleObject(self.handle, 5000) };
     }
     pub fn wait(&self) -> io::Result<()> {
+        // SAFETY: `self.handle` is an open process handle owned by this `Worker`.
         unsafe { WaitForSingleObject(self.handle, INFINITE) };
         Ok(())
     }
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        // SAFETY: `self.handle` is the process handle this `Worker` owns; `Drop` runs once,
+        // so it is closed exactly once.
         unsafe { CloseHandle(self.handle) };
     }
 }
@@ -160,9 +182,13 @@ pub struct Pipes {
 }
 
 struct Owned(HANDLE);
+// SAFETY: `Owned` holds a kernel handle (pipe, token or snapshot) that it alone
+// owns; such handles may be used and closed from any thread.
 unsafe impl Send for Owned {}
 impl Owned {
     fn into_file(self) -> File {
+        // SAFETY: `self.0` is an open pipe handle owned by `self`. `File` takes over that
+        // ownership, and `forget` below stops `Owned` from closing it as well.
         let file = unsafe { File::from_raw_handle(self.0 as RawHandle) };
         std::mem::forget(self);
         file
@@ -170,6 +196,8 @@ impl Owned {
 }
 impl Drop for Owned {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is a handle this `Owned` owns; `into_file` forgets `self` after
+        // handing it to `File`, so it is closed at most once.
         unsafe { CloseHandle(self.0) };
     }
 }
@@ -227,10 +255,20 @@ fn command_line(args: &[OsString]) -> Vec<u16> {
 struct OwnerOnly(PSECURITY_DESCRIPTOR);
 impl Drop for OwnerOnly {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is the descriptor that
+        // ConvertStringSecurityDescriptorToSecurityDescriptorW allocated with
+        // LocalAlloc; it is freed once, here.
         unsafe { LocalFree(self.0) };
     }
 }
 fn owner_only() -> io::Result<OwnerOnly> {
+    // SAFETY: OpenProcessToken gets this process's pseudo-handle and a live out
+    // pointer, and the token is closed by `Owned`. The first GetTokenInformation only
+    // reports the size; the second gets a buffer of at least `size` bytes, held in u64s so
+    // TOKEN_USER is aligned, and the reference to it is read only after that call succeeds.
+    // ConvertSidToStringSidW returns a NUL-terminated string that is scanned up to its NUL,
+    // copied, then freed with LocalFree once. `sddl` is NUL-terminated and outlives the
+    // descriptor call, which writes into the live local `descriptor`.
     unsafe {
         let mut token = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
@@ -284,6 +322,8 @@ fn create_pipe(name: &OsStr) -> io::Result<Owned> {
         bInheritHandle: 0,
     };
     let name = wide(name);
+    // SAFETY: `name` is a NUL-terminated UTF-16 string, and `attributes` and the
+    // descriptor it points to (`security`) are live locals for the whole call.
     let handle = unsafe {
         CreateNamedPipeW(
             name.as_ptr(),
@@ -305,7 +345,10 @@ fn create_pipe(name: &OsStr) -> io::Result<Owned> {
 /// Waits for the worker to connect, then switches the pipe to blocking.
 fn accept(pipe: &Owned, worker: &Worker, deadline: Instant) -> io::Result<()> {
     loop {
+        // SAFETY: `pipe.0` is an open pipe handle that `pipe` owns. The pipe is not
+        // overlapped, so the OVERLAPPED pointer may be null.
         let connected = unsafe { ConnectNamedPipe(pipe.0, std::ptr::null_mut()) } != 0;
+        // SAFETY: GetLastError only reads this thread's last error value.
         let error = unsafe { GetLastError() };
         if connected || error == ERROR_PIPE_CONNECTED {
             break;
@@ -325,6 +368,8 @@ fn accept(pipe: &Owned, worker: &Worker, deadline: Instant) -> io::Result<()> {
         std::thread::sleep(Duration::from_millis(5));
     }
     let mut client = 0;
+    // SAFETY: `pipe.0` is an open pipe handle that `pipe` owns, and `client` is a live
+    // local the call writes one `u32` into.
     if unsafe { GetNamedPipeClientProcessId(pipe.0, &mut client) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -335,6 +380,9 @@ fn accept(pipe: &Owned, worker: &Worker, deadline: Instant) -> io::Result<()> {
         ));
     }
     let mode = PIPE_READMODE_BYTE | PIPE_WAIT;
+    // SAFETY: `pipe.0` is an open pipe handle that `pipe` owns, `mode` is a live local,
+    // and the collection count and timeout are null, as they must be on the server end of a
+    // pipe, which this is.
     if unsafe { SetNamedPipeHandleState(pipe.0, &mode, std::ptr::null(), std::ptr::null()) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -344,6 +392,8 @@ fn accept(pipe: &Owned, worker: &Worker, deadline: Instant) -> io::Result<()> {
 struct Com(bool);
 impl Com {
     fn new() -> Self {
+        // SAFETY: the reserved pointer must be null, and the apartment is released by
+        // `Drop` on this same thread only when initialisation succeeded.
         let result = unsafe {
             CoInitializeEx(
                 std::ptr::null(),
@@ -356,6 +406,8 @@ impl Com {
 impl Drop for Com {
     fn drop(&mut self) {
         if self.0 {
+            // SAFETY: `self.0` is true only when CoInitializeEx succeeded, and `Com` is
+            // dropped on the thread that created it, so this balances that call.
             unsafe { CoUninitialize() };
         }
     }
@@ -439,6 +491,8 @@ fn shell_execute_here(executable: &OsStr, parameters: &[OsString]) -> io::Result
     let _com = Com::new();
     let file = wide(executable);
     let parameters = command_line(parameters);
+    // SAFETY: SHELLEXECUTEINFOW is a plain C struct of integers and pointers, for
+    // which all zeros is a valid value.
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
     // NO_CONSOLE: a debug (console) build's worker shares the app's console
@@ -451,6 +505,9 @@ fn shell_execute_here(executable: &OsStr, parameters: &[OsString]) -> io::Result
     info.lpFile = file.as_ptr();
     info.lpParameters = parameters.as_ptr();
     info.nShow = SW_HIDE;
+    // SAFETY: `info.cbSize` is set, and `file` and `parameters` are NUL-terminated
+    // UTF-16 buffers that outlive the call. SEE_MASK_NOASYNC makes the call finish
+    // before it returns.
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -459,6 +516,8 @@ fn shell_execute_here(executable: &OsStr, parameters: &[OsString]) -> io::Result
             "The Shell did not return the worker process.",
         ));
     }
+    // SAFETY: `info.hProcess` is a non-null process handle that ShellExecuteExW
+    // returned because of SEE_MASK_NOCLOSEPROCESS.
     let id = unsafe { GetProcessId(info.hProcess) };
     Ok(Worker {
         handle: info.hProcess,
@@ -503,6 +562,7 @@ pub fn start(
     parameters.extend([
         OsString::from(PIPE_ARG),
         OsString::from(base),
+        // SAFETY: GetCurrentProcessId takes no arguments and cannot fail.
         OsString::from(unsafe { GetCurrentProcessId() }.to_string()),
     ]);
     let worker = shell_execute(executable.as_os_str(), &parameters)?;
@@ -542,6 +602,8 @@ pub struct WorkerPipes {
 
 fn open(name: &OsStr, access: u32, parent: u32, creator: u32) -> io::Result<Owned> {
     let name = wide(name);
+    // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call; the
+    // security attributes and template handle are optional and passed as null.
     let handle = unsafe {
         CreateFileW(
             name.as_ptr(),
@@ -558,6 +620,8 @@ fn open(name: &OsStr, access: u32, parent: u32, creator: u32) -> io::Result<Owne
     }
     let pipe = Owned(handle);
     let mut server = 0;
+    // SAFETY: `pipe.0` is an open pipe handle that `pipe` owns, and `server` is a live
+    // local the call writes one `u32` into.
     if unsafe { GetNamedPipeServerProcessId(pipe.0, &mut server) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -566,6 +630,10 @@ fn open(name: &OsStr, access: u32, parent: u32, creator: u32) -> io::Result<Owne
 }
 
 fn ui_access(process: HANDLE) -> io::Result<bool> {
+    // SAFETY: `process` is a process handle the caller keeps open for this call, and the
+    // token from OpenProcessToken is closed by `Owned`. GetTokenInformation writes one
+    // `u32` for TokenUIAccess, and the buffer passed is `enabled`, a live `u32` whose size is
+    // passed.
     unsafe {
         let mut token = std::ptr::null_mut();
         if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
@@ -593,6 +661,8 @@ fn ui_access(process: HANDLE) -> io::Result<bool> {
 fn image(process: HANDLE) -> io::Result<String> {
     let mut image = vec![0u16; 32_768];
     let mut length = image.len() as u32;
+    // SAFETY: `process` is a process handle the caller keeps open, and `length` holds
+    // the size in UTF-16 units of `image`, which the call writes into.
     if unsafe {
         QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, image.as_mut_ptr(), &mut length)
     } == 0
@@ -608,6 +678,8 @@ fn created(process: HANDLE) -> io::Result<u64> {
         dwHighDateTime: 0,
     }; 4];
     let [creation, exit, kernel, user] = &mut times;
+    // SAFETY: `process` is a process handle the caller keeps open, and the four
+    // pointers are distinct, live FILETIME values.
     if unsafe { GetProcessTimes(process, creation, exit, kernel, user) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -617,6 +689,9 @@ fn created(process: HANDLE) -> io::Result<u64> {
 /// The process that created this one. The Shell records its caller, also
 /// when the AppInfo service creates a UIAccess process for it.
 fn creator() -> io::Result<u32> {
+    // SAFETY: the snapshot handle is checked against INVALID_HANDLE_VALUE and closed by
+    // `Owned`. PROCESSENTRY32W is a plain C struct for which zeros are valid, and its
+    // `dwSize` is set before Process32FirstW and Process32NextW write into it.
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE {
@@ -654,11 +729,15 @@ fn verify_server(server: u32, parent: u32, creator: u32) -> io::Result<()> {
     if server != parent || server != creator {
         return Err(refused());
     }
+    // SAFETY: OpenProcess takes only values and returns null on failure, which is
+    // checked below.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server) };
     if process.is_null() {
         return Err(io::Error::last_os_error());
     }
     let process = Owned(process);
+    // SAFETY: GetCurrentProcess takes no arguments and returns a pseudo-handle that
+    // needs no closing.
     let current = unsafe { GetCurrentProcess() };
     if created(process.0)? > created(current)? {
         return Err(refused());
@@ -803,6 +882,7 @@ mod tests {
 
     #[test]
     fn only_this_executable_may_serve_a_worker() {
+        // SAFETY: GetCurrentProcessId takes no arguments and cannot fail.
         let me = unsafe { GetCurrentProcessId() };
         assert!(verify_server(me, me, me).is_ok());
         // Named on the command line but not the creator: a reused or chosen id.
@@ -840,6 +920,7 @@ mod tests {
             let server = create_pipe(OsStr::new(&name)).unwrap();
             (name, server)
         };
+        // SAFETY: GetCurrentProcessId takes no arguments and cannot fail.
         let me = unsafe { GetCurrentProcessId() };
         let (name, _server) = pipe();
         let error = open(OsStr::new(&name), GENERIC_READ, me + 1, me)

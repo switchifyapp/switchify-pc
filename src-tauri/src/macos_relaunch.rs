@@ -149,6 +149,8 @@ struct SystemRelaunchPlatform;
 
 impl RelaunchPlatform for SystemRelaunchPlatform {
     fn process_exists(&mut self, pid: u32) -> bool {
+        // SAFETY: kill takes plain integers, and signal 0 only checks that the
+        // process exists and may be signalled; it delivers nothing.
         let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
         result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }

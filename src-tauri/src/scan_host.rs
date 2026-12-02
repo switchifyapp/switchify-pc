@@ -4,6 +4,10 @@ use crate::scanning::Rect;
 /// Work area in the same native coordinates used by the scan engine.
 pub fn work_area(screen: Rect) -> Result<Rect, String> {
     #[cfg(target_os = "windows")]
+    // SAFETY: MonitorFromPoint takes a plain POINT and, with
+    // MONITOR_DEFAULTTONEAREST, always returns a valid monitor handle.
+    // GetMonitorInfoW writes only into `info`, a live local whose cbSize is
+    // the size of MONITORINFO, and its result is checked before `info` is read.
     unsafe {
         use windows::Win32::{
             Foundation::POINT,
@@ -94,6 +98,9 @@ mod platform {
                 // about the mouse while the pointer is over it. Ask to be
                 // told when the pointer leaves, so a press dragged off the
                 // bar is not a click.
+                // SAFETY: `hwnd` is the live window this procedure was called
+                // for. The TRACKMOUSEEVENT is a temporary that outlives the
+                // call, and its cbSize is its own size.
                 unsafe {
                     let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -122,6 +129,9 @@ mod platform {
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_SETCURSOR => {
+                // SAFETY: IDC_HAND is a system cursor, so no module handle is
+                // passed, and SetCursor only gets a cursor LoadCursorW returned
+                // successfully. The shared system cursor is never destroyed.
                 unsafe {
                     if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
                         SetCursor(Some(cursor));
@@ -129,6 +139,8 @@ mod platform {
                 }
                 LRESULT(1)
             }
+            // SAFETY: forwards the message this procedure received, with its
+            // original window and parameters, on the window's own thread.
             _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         }
     }
@@ -158,6 +170,10 @@ mod platform {
             if self.clickable == clickable {
                 return;
             }
+            // SAFETY: the only caller, `tile`, runs `ensure_windows(1)` first,
+            // so `windows[0]` is a window this host created and has not
+            // destroyed (only Drop destroys them). Reading and writing
+            // GWL_EXSTYLE passes no pointers.
             unsafe {
                 let styles = GetWindowLongPtrW(self.windows[0], GWL_EXSTYLE) as u32;
                 let styles = if clickable {
@@ -181,6 +197,8 @@ mod platform {
             }
             self.last_picture = None;
             self.ensure_windows(rects.len())?;
+            // SAFETY: each `window` is a handle this host created and only
+            // destroys in Drop, and ShowWindow passes no pointers.
             unsafe {
                 for (index, window) in self.windows.iter().enumerate() {
                     if let Some(paint) = rects.get(index) {
@@ -215,6 +233,9 @@ mod platform {
             )?;
             // The prompt host can predate an open panel. Showing an already
             // visible window does not put it above newly created tile hosts.
+            // SAFETY: `ensure_windows(1)` above guarantees `windows[0]` is a
+            // live window owned by this host; HWND_TOPMOST is a documented
+            // sentinel and no pointers are passed.
             unsafe {
                 SetWindowPos(
                     self.windows[0],
@@ -264,6 +285,8 @@ mod platform {
         pub fn raise(&self) {
             if self.last_picture.is_some() {
                 if let Some(window) = self.windows.first() {
+                    // SAFETY: `window` is a live handle owned by this host
+                    // (only Drop destroys it); no pointers are passed.
                     unsafe {
                         let _ = SetWindowPos(
                             *window,
@@ -291,6 +314,8 @@ mod platform {
                 crate::scan_menu_bar::cancelled();
             }
             for window in &self.windows {
+                // SAFETY: `window` is a live handle owned by this host (only
+                // Drop destroys it); ShowWindow passes no pointers.
                 unsafe {
                     let _ = ShowWindow(*window, SW_HIDE);
                 }
@@ -300,6 +325,8 @@ mod platform {
     impl Drop for Host {
         fn drop(&mut self) {
             for window in &self.windows {
+                // SAFETY: this host created each window and destroys it
+                // exactly once, here; the handles are dropped with the host.
                 unsafe {
                     let _ = DestroyWindow(*window);
                 }
@@ -318,6 +345,7 @@ mod platform {
                 width: 200.0,
                 height: 48.0,
             };
+            // SAFETY: GetForegroundWindow takes no arguments.
             let foreground = unsafe { GetForegroundWindow() };
             let mut title = Host::new().unwrap();
             title.prompt("Hold Select", rect, 1.0).unwrap();
@@ -337,6 +365,9 @@ mod platform {
             // unchanged prompt on the next scan tick and a change of text.
             for text in ["Hold Select", "Hold Select", "Choose drag destination"] {
                 title.prompt(text, rect, 1.0).unwrap();
+                // SAFETY: both hosts are alive, so their windows exist;
+                // GetWindow walks the z-order by handle and the loop stops on
+                // an invalid one. No call here takes a pointer.
                 unsafe {
                     let mut above = GetWindow(panel.windows[0], GW_HWNDPREV).unwrap();
                     while above != title.windows[0] && !above.is_invalid() {
@@ -375,9 +406,12 @@ mod platform {
                 }),
                 selected: false,
             };
+            // SAFETY: GetForegroundWindow takes no arguments.
             let foreground = unsafe { GetForegroundWindow() };
             let mut host = Host::new().unwrap();
             let styles =
+                // SAFETY: only called after `tile`, which creates
+                // `windows[0]`, while the host is alive; no pointers are passed.
                 |host: &Host| unsafe { GetWindowLongPtrW(host.windows[0], GWL_EXSTYLE) as u32 };
             host.tile(&key(crate::scanning::TileRole::MenuBar)).unwrap();
             let bar = styles(&host);
@@ -387,6 +421,9 @@ mod platform {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             let _ = crate::scan_menu_bar::take_click();
+            // SAFETY: `window` is the live host window created by `tile`,
+            // the messages are sent from the thread that created it, and none
+            // of them carries a pointer parameter.
             unsafe {
                 let window = host.windows[0];
                 assert_eq!(
@@ -405,6 +442,8 @@ mod platform {
                 crate::scan_menu_bar::take_click(),
                 "a press and release opens settings"
             );
+            // SAFETY: as above, the host window is alive and owned by this
+            // thread, and no message carries a pointer parameter.
             unsafe {
                 let window = host.windows[0];
                 // A press dragged off the bar: the pointer leaves before any
@@ -427,6 +466,8 @@ mod platform {
             }
             // A press still held when the panel hides is forgotten, so a later
             // drag released over the bar is not a click.
+            // SAFETY: the host window is alive and owned by this thread, and
+            // the message carries no pointer parameter.
             unsafe {
                 SendMessageW(
                     host.windows[0],
@@ -437,6 +478,8 @@ mod platform {
             }
             host.hide();
             host.tile(&key(crate::scanning::TileRole::MenuBar)).unwrap();
+            // SAFETY: hiding keeps the window and `tile` shows it again, so
+            // the handle is live; the message carries no pointer parameter.
             unsafe {
                 SendMessageW(
                     host.windows[0],
@@ -446,10 +489,13 @@ mod platform {
                 );
             }
             assert!(!crate::scan_menu_bar::take_click(), "hidden mid-press");
+            // SAFETY: GetForegroundWindow takes no arguments.
             assert_eq!(unsafe { GetForegroundWindow() }, foreground);
             // The same host later shows a key, which passes clicks through again.
             host.tile(&key(crate::scanning::TileRole::Utility)).unwrap();
             assert_ne!(styles(&host) & WS_EX_TRANSPARENT.0, 0);
+            // SAFETY: the host window is alive and owned by this thread, and
+            // the messages carry no parameters.
             unsafe {
                 SendMessageW(host.windows[0], WM_LBUTTONDOWN, None, None);
                 SendMessageW(host.windows[0], WM_LBUTTONUP, None, None);
@@ -583,6 +629,8 @@ mod platform {
             }
             label.setFont(Some(&NSFont::systemFontOfSize_weight(
                 18.0 * scale,
+                // SAFETY: NSFontWeightSemibold is an immutable AppKit constant
+                // that is initialised before any Rust code runs.
                 unsafe { NSFontWeightSemibold },
             )));
             let width = (rect.width - 24.0 * scale).max(1.0);
@@ -776,6 +824,9 @@ mod platform {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
             use objc2::MainThreadOnly;
             let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+            // SAFETY: MenuBarView is an NSView subclass, so `initWithFrame:`
+            // takes an NSRect and returns the initialised view; `mtm` proves
+            // this runs on the main thread, as AppKit views require.
             unsafe { objc2::msg_send![Self::alloc(mtm), initWithFrame: frame] }
         }
     }
@@ -1084,6 +1135,8 @@ pub use platform::TilePanel;
 pub fn modifiers_released() -> bool {
     #[cfg(target_os = "windows")]
     {
+        // SAFETY: GetAsyncKeyState takes a virtual-key code (Shift, Control,
+        // Alt and both Windows keys) and passes no pointers.
         [0x10, 0x11, 0x12, 0x5B, 0x5C].iter().all(|key| unsafe {
             windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(*key) >= 0
         })
@@ -1104,6 +1157,8 @@ pub fn modifiers_released() -> bool {
 pub fn foreground() -> Result<usize, String> {
     #[cfg(target_os = "windows")]
     {
+        // SAFETY: GetForegroundWindow takes no arguments; a null result is
+        // handled below.
         let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
         if hwnd.0.is_null() {
             Err("No foreground window is available.".into())
@@ -1143,6 +1198,8 @@ pub fn close_foreground_window() -> Result<(), String> {
     fn attribute(element: &CFType, name: &str) -> Result<CFType, String> {
         let name = CFString::new(name);
         let mut value = std::ptr::null();
+        // SAFETY: `element` and `name` are live CF objects borrowed for the
+        // call, and `value` is a local out-pointer the call may fill.
         let result = unsafe {
             AXUIElementCopyAttributeValue(
                 element.as_CFTypeRef(),
@@ -1153,16 +1210,25 @@ pub fn close_foreground_window() -> Result<(), String> {
         if result != 0 || value.is_null() {
             return Err("The foreground window's close button is unavailable.".into());
         }
+        // SAFETY: the call succeeded and `value` is non-null, and a Copy
+        // function returns a +1 reference, which this wrapper takes over and
+        // releases once.
         Ok(unsafe { CFType::wrap_under_create_rule(value) })
     }
+    // SAFETY: AXUIElementCreateApplication takes a process id by value; on
+    // macOS `foreground` returns the frontmost app's pid, so the cast is
+    // lossless.
     let application = unsafe { AXUIElementCreateApplication(foreground()? as i32) };
     if application.is_null() {
         return Err("No foreground application is available.".into());
     }
+    // SAFETY: `application` is non-null and came from a Create function, so
+    // it is a +1 reference that this wrapper takes over and releases once.
     let application = unsafe { CFType::wrap_under_create_rule(application) };
     let window = attribute(&application, "AXFocusedWindow")?;
     let button = attribute(&window, "AXCloseButton")?;
     let action = CFString::new("AXPress");
+    // SAFETY: `button` and `action` are live CF objects borrowed for the call.
     if unsafe { AXUIElementPerformAction(button.as_CFTypeRef(), action.as_concrete_TypeRef()) } != 0
     {
         return Err("The foreground window could not be closed.".into());

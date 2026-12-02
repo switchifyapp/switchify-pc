@@ -72,6 +72,7 @@ impl LayeredClass {
         if !registered.is_null() {
             return Ok(HINSTANCE(registered));
         }
+        // SAFETY: GetModuleHandleW(None) only looks up this executable's own module.
         let module = unsafe { GetModuleHandleW(None) }.map_err(|error| error.to_string())?;
         let registration = WNDCLASSW {
             style: self.style,
@@ -83,7 +84,11 @@ impl LayeredClass {
         // Another thread may register the same class first, or a development
         // runtime restart may leave it registered; either is success. That is
         // only safe because each class name has a single window procedure.
+        // SAFETY: `registration` is a live local whose class name is a static `w!`
+        // literal and whose module came from GetModuleHandleW.
         if unsafe { RegisterClassW(&registration) } == 0
+            // SAFETY: GetLastError only reads this thread's last error value, set
+            // by the failed RegisterClassW.
             && unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS
         {
             return Err(windows::core::Error::from_thread().to_string());
@@ -96,6 +101,9 @@ impl LayeredClass {
     /// class. It appears when a bitmap is presented to it.
     pub(crate) fn create_window(&self) -> Result<HWND, String> {
         let instance = self.register()?;
+        // SAFETY: the class was registered above with `instance`, `self.name` and the
+        // empty title are static `w!` literals, and the parent, menu and create parameter are
+        // optional and passed as None.
         unsafe {
             CreateWindowExW(
                 OVERLAY_STYLES,
@@ -123,12 +131,16 @@ pub(crate) unsafe extern "system" fn default_window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // SAFETY: this forwards the exact arguments Windows passed to the window
+    // procedure, on the thread it was called on.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
 /// Dispatches every queued message for the calling thread's windows.
 /// Returns false once `WM_QUIT` arrives.
 pub(crate) fn pump_messages() -> bool {
+    // SAFETY: `message` is a live local, and PeekMessageW, TranslateMessage and
+    // DispatchMessageW only handle messages for windows of the calling thread.
     unsafe {
         let mut message = MSG::default();
         while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
@@ -146,6 +158,8 @@ pub(crate) struct ScreenDc(HDC);
 
 impl Drop for ScreenDc {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is the DC that GetDC(None) returned, released once here. If
+        // GetDC failed it is null, and ReleaseDC just fails.
         unsafe {
             let _ = ReleaseDC(None, self.0);
         }
@@ -156,6 +170,8 @@ pub(crate) struct MemoryDc(HDC);
 
 impl Drop for MemoryDc {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is the memory DC CreateCompatibleDC returned, deleted once
+        // here; a null DC just makes DeleteDC fail.
         unsafe {
             let _ = DeleteDC(self.0);
         }
@@ -167,6 +183,8 @@ pub(crate) struct GdiObject(pub(crate) HGDIOBJ);
 
 impl Drop for GdiObject {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is a GDI object this wrapper owns, deleted once here. A
+        // bitmap is deselected first, because `Surface` drops `_selection` before `_bitmap`.
         unsafe {
             let _ = DeleteObject(self.0);
         }
@@ -183,6 +201,8 @@ impl SelectedObject {
     pub(crate) fn new(dc: HDC, object: HGDIOBJ) -> Self {
         Self {
             dc,
+            // SAFETY: SelectObject only swaps GDI handles in `dc`; an invalid handle makes it
+            // fail rather than touch memory. The previous object is restored in `Drop`.
             previous: unsafe { SelectObject(dc, object) },
         }
     }
@@ -190,6 +210,8 @@ impl SelectedObject {
 
 impl Drop for SelectedObject {
     fn drop(&mut self) {
+        // SAFETY: `self.previous` is the object SelectObject returned for `self.dc`,
+        // which is put back once here.
         unsafe {
             SelectObject(self.dc, self.previous);
         }
@@ -216,6 +238,11 @@ impl Surface {
         if len == 0 {
             return Err(INVALID_PIXEL_BUFFER.into());
         }
+        // SAFETY: the screen and memory DCs are checked before use and released by their
+        // wrappers. `bitmap_info` is a live local with `biSize` set, for a top-down 32-bit
+        // bitmap whose `width * height * 4` bytes is `len` (checked non-zero and without
+        // overflow above). `bits` is a live out pointer checked for null before it is kept,
+        // and the bitmap is wrapped so it is deleted after it is deselected.
         unsafe {
             let screen = ScreenDc(GetDC(None));
             if screen.0.is_invalid() {
@@ -276,6 +303,8 @@ impl Surface {
     /// flushed first; otherwise the CPU could read or write pixels that GDI
     /// has not finished drawing.
     pub(crate) fn pixels(&mut self) -> &mut [u8] {
+        // SAFETY: GdiFlush takes no arguments and only finishes this thread's queued GDI
+        // drawing.
         unsafe {
             let _ = GdiFlush();
         }
@@ -299,6 +328,9 @@ impl Surface {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
+        // SAFETY: `window` is a window handle that UpdateLayeredWindow checks, and the
+        // DCs, point, size and blend arguments are live fields and locals of `self` for the
+        // call. ShowWindow only takes the handle and a show flag.
         unsafe {
             UpdateLayeredWindow(
                 window,
@@ -466,6 +498,8 @@ mod tests {
         assert!(!CLASS.registered.load(Ordering::Acquire).is_null());
         let second = CLASS.create_window().unwrap();
         for window in [first, second] {
+            // SAFETY: `window` is a live window created just above on this thread, and it is
+            // destroyed once at the end of this iteration.
             unsafe {
                 assert!(!IsWindowVisible(window).as_bool());
                 let styles = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;

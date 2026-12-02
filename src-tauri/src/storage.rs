@@ -388,6 +388,8 @@ pub(crate) fn replace_file(
         .encode_wide()
         .chain(Some(0))
         .collect();
+    // SAFETY: `source` and `destination` are NUL-terminated UTF-16 buffers
+    // that live until the end of this function, past the call.
     unsafe {
         MoveFileExW(
             PCWSTR(source.as_ptr()),
