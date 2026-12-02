@@ -6,7 +6,8 @@ import contract from "./settingsContract.json";
 import { browserState } from "../api";
 import { defaultPointScanConfig } from "../scanning/useScanning";
 import { defaultSwitchSettings } from "../scanning/useSwitches";
-import { defaultScanPreferences, scanPreferenceDefaults, type ScanArea } from "../scanning/preferences";
+import { defaultScanPreferences, scanPreferenceDefaults } from "../scanning/preferences";
+import type { ScanArea } from "../types";
 import { speedPercent } from "./pointerSpeedScale";
 import * as timing from "./timing";
 

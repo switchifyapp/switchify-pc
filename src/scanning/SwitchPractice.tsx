@@ -3,10 +3,8 @@ import { FeedbackMessage } from "../ui/patterns";
 import { Button, Select } from "../ui/controls";
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
-import { actionLabel, type SwitchAction } from "./useSwitches";
-
-type Block = { id: string; label: string; selected: boolean };
-export type PracticeView = { active: boolean; source: string; message: string; input: string; action: SwitchAction | null; completed: number; lastChoice?: string | null; automatic?: boolean; stopped?: boolean; blocks: Block[] };
+import { actionLabel } from "./useSwitches";
+import type { PracticeView } from "../types";
 
 /** Whether this window can run practice, which needs the Tauri backend. */
 export const practiceAvailable = hasBackend;

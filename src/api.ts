@@ -1,11 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, LicenceView, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
-import type { ModifierOverlaySnapshot } from "./ModifierOverlay";
-import type { PracticeView } from "./scanning/SwitchPractice";
-import type { RemoteConfig } from "./scanning/useRemoteSwitches";
-import type { KeyboardLayout, PointScanConfig, PointScanState } from "./scanning/useScanning";
-import type { SwitchSettings, SwitchState } from "./scanning/useSwitches";
+import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 /** Whether this window runs in the app. A plain browser build has no backend. */
 export const hasBackend = () => "__TAURI_INTERNALS__" in window;

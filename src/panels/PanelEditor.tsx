@@ -8,8 +8,7 @@ import { PanelPicture, tileColors, toolbarAction, type TilePlace } from "./Panel
 import { PanelChooser } from "./PanelChooser";
 import { Toggle } from "../settings/controls";
 import { actionProblem, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
-import type { PanelTheme } from "../scanning/preferences";
-import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PictureCell, TileColor } from "../types";
+import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
 
 export const maxPanelNameChars = 50;
 export const maxPanelDescriptionChars = 200;

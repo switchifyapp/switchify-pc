@@ -13,7 +13,7 @@ import {
   Trash2, Wrench, X,
 } from "lucide-react";
 import { api, type NavigationTarget, type ProfileExitAction } from "./api";
-import type { AccountView, AppSettings, AppState, PendingPairing, SwitchProfile, UpdateState } from "./types";
+import type { AccountView, AppSettings, AppState, PendingPairing, ScanArea, SwitchProfile, UpdateState } from "./types";
 import { applyLocalSettings, changedSettingKeys } from "./settings/diff";
 import { SettingsView } from "./settings/SettingsView";
 import { CursorSection } from "./settings/CursorSection";
@@ -22,7 +22,7 @@ import { PanelsView } from "./panels/PanelsView";
 import { usePanels } from "./panels/usePanels";
 import { useSwitches, type SwitchController } from "./scanning/useSwitches";
 import { lastModeName, selectOpensHome, useScanning, type ScanningController } from "./scanning/useScanning";
-import { areaOptions, resolveScanPreferences, type ScanArea } from "./scanning/preferences";
+import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
 import { homeStatus } from "./homeStatus";
 import { BuyLicence } from "./licensing/BuyLicence";
 import { interfaceModeAdvice, reservedKeyAdvice } from "./help/keyAvailability";

@@ -1,34 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
 import { defaultScanPreferences } from "./preferences";
-export const scannerColors = ["red", "green", "blue", "yellow"] as const;
-export type ScannerColor = typeof scannerColors[number];
-export type KeyboardLayout = "qwerty" | "simpleQwerty" | "commonLetters";
-export type PointScanConfig = {
-  controlMode: "point" | "mouse";
-  /** What Select opens when scanning starts afresh. Older saved state may lack it; the runtime then opens Home. */
-  startWith?: "home" | "lastMode";
-  mouseRepeatStopEdge: "press" | "release";
-  scanPreferences?: import("./preferences").ScanPreferences;
-  wordPrediction: boolean;
-  keyboardLayout: KeyboardLayout;
-  keyboardWaitAfterTyping: boolean;
-  panelAvoidsPointer: boolean;
-  scannerColor: ScannerColor;
-  mode: "line" | "grid";
-  automatic: boolean;
-  speed: number;
-  /** The radar's speed on the line speed scale. Null, or missing in older saved state, follows `speed`. */
-  radarSpeed?: number | null;
-  gridSize: number;
-  blockIntervalMs: number;
-  autoSelectEnabled: boolean;
-  autoSelectDelayMs: number;
-  selectKey: string;
-  nextKey: string;
-  backKey: string;
-  pauseKey: string;
-};
+import type { KeyboardLayout, PointScanConfig, PointScanState, ScannerColor } from "../types";
+const scannerColorList = ["red", "green", "blue", "yellow"] as const satisfies readonly ScannerColor[];
+/** `never` while a `ScannerColor` is missing from the list, so the colour picker cannot silently drop one. */
+type EveryScannerColor = [Exclude<ScannerColor, (typeof scannerColorList)[number]>] extends [never] ? typeof scannerColorList : never;
+export const scannerColors: EveryScannerColor = scannerColorList;
 /** Select opens Home unless it continues after an action or the user chose the last mode. */
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";
@@ -81,15 +58,6 @@ function withOutsideChanges(
     return changed ? field.set(merged, value) : merged;
   }, form);
 }
-export type PointScanState = {
-  remote?: boolean;
-  config: PointScanConfig;
-  enabled: boolean;
-  phase: "autoSelecting" | "idle" | "row" | "rowEscape" | "cell" | "x" | "y" | "menu" | "menuSuspended" | "dragDestination" | "dragConfirmation" | "executing" | "keyboard" | "keyboardSuspended" | "keyboardOpening" | "keyboardRepeating" | "mouse" | "mouseSuspended" | "mouseMoving" | "mouseScrolling" | "mouseRadar";
-  paused: boolean;
-  message: string;
-  supported: boolean;
-};
 export const defaultPointScanConfig: PointScanConfig = {
   controlMode: "point",
   startWith: "home",

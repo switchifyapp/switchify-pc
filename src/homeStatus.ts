@@ -1,5 +1,5 @@
-import type { AppState } from "./types";
-import { lastModeName, selectOpensHome, type PointScanState } from "./scanning/useScanning";
+import type { AppState, PointScanState } from "./types";
+import { lastModeName, selectOpensHome } from "./scanning/useScanning";
 
 export type HomeTone = "ready" | "attention" | "neutral";
 export type HomeStatus = { title: string; tone: HomeTone; message: string };

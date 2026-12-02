@@ -1,7 +1,7 @@
 import { Dialog, ConfirmDialog } from "../ui/Dialog";
 import { FeedbackMessage, FormField } from "../ui/patterns";
 import { usePanels } from "../panels/usePanels";
-import type { CustomPanel } from "../types";
+import type { Binding, CustomPanel, RemoteSlot, SwitchAction } from "../types";
 import { PageIcon } from "../ui/PageIcon";
 import { IconButton, Button, Input, Select, MoreOptions } from "../ui/controls";
 import { Demonstration, SwitchDemonstrations } from "../help/Demonstration";
@@ -10,7 +10,7 @@ import { interfaceModeAdvice, keysNotLearned, reservedKeyAdvice, switchKeyLabel,
 import { SwitchPractice } from "../scanning/SwitchPractice";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
-import { useRemoteSwitches, type RemoteSlot } from "../scanning/useRemoteSwitches";
+import { useRemoteSwitches } from "../scanning/useRemoteSwitches";
 import {
   actionLabel,
   actions,
@@ -20,8 +20,6 @@ import {
   scanningActions,
   retiredMenus,
   menuName,
-  type Binding,
-  type SwitchAction,
   type SwitchController,
 } from "../scanning/useSwitches";
 import { SettingGroup, SettingNote, TimeStepper } from "./controls";

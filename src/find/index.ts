@@ -3,11 +3,10 @@
 // Find, Home's common tasks and recently changed, each page's section strip
 // and the Also see links all read from this, so there is one map of the app.
 import { embed, similarity, type StaticModel } from "./semantic";
-import type { AccountView, AppSettings, AppState, BuiltinPanelView, CustomPanel, SwitchProfile } from "../types";
-import type { Binding } from "../scanning/useSwitches";
+import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { lastModeName, selectOpensHome, type PointScanConfig, type PointScanState } from "../scanning/useScanning";
-import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions, type ScanArea } from "../scanning/preferences";
+import { lastModeName, selectOpensHome } from "../scanning/useScanning";
+import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
 import { formatSeconds as seconds } from "../settings/timing";

@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useRemoteSwitches, type RemoteConfig } from "./useRemoteSwitches";
+import { useRemoteSwitches } from "./useRemoteSwitches";
+import type { RemoteConfig } from "../types";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));

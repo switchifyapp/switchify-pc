@@ -6,8 +6,8 @@ import { Button } from "../ui/controls";
 import { PanelPicture } from "./PanelPicture";
 import { PanelEditor, type BuiltinEditing, type ExtrasEditing } from "./PanelEditor";
 import type { PanelsController } from "./usePanels";
-import { scanPreferenceDefaults, type PanelTheme } from "../scanning/preferences";
-import type { BuiltinPanelView, CustomPanel, PanelExtrasView, TileColor } from "../types";
+import { scanPreferenceDefaults } from "../scanning/preferences";
+import type { BuiltinPanelView, CustomPanel, PanelExtrasView, PanelTheme, TileColor } from "../types";
 
 /** A first panel to build on: the two panels people open most, then Back and Close. */
 export function starterPanel(existing: CustomPanel[]): CustomPanel {

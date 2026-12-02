@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { defaultPointScanConfig, useScanning, type PointScanState } from "./useScanning";
+import { defaultPointScanConfig, useScanning } from "./useScanning";
+import type { PointScanState } from "../types";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));

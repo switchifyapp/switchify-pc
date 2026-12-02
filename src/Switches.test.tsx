@@ -8,7 +8,8 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
-import { actionLabel, actions, useSwitches, type SwitchState } from "./scanning/useSwitches";
+import { actionLabel, actions, useSwitches } from "./scanning/useSwitches";
+import type { SwitchState } from "./types";
 import { useScanning, defaultPointScanConfig } from "./scanning/useScanning";
 import { SwitchesSection } from "./settings/SwitchesSection";
 import { ScanningSection } from "./settings/ScanningSection";
