@@ -213,8 +213,10 @@ const FLOORS_FILE: &str = "panel-floors.json";
 /// lowest go first, as the least likely to be read again.
 const MAX_FLOORS: usize = 1024;
 
-/// Largest floors file read, to bound memory: far more than [`MAX_FLOORS`]
-/// of each kind takes, so only a damaged or hostile file is larger.
+/// Largest floors file read, to bound memory. A file written before
+/// `panels.json` can hold up to twice [`MAX_FLOORS`] of each kind (see
+/// [`persist`]); with ids of at most 64 characters that is under 200 KB a
+/// kind, so only a damaged or hostile file is larger.
 const MAX_FLOORS_BYTES: usize = 1024 * 1024;
 
 /// Keeps the highest [`MAX_FLOORS`] floors, dropping the lowest first.
@@ -229,25 +231,19 @@ fn cap(floors: &mut BTreeMap<String, u32>) {
 }
 
 impl Floors {
-    /// Reads saved floors, keeping the highest [`MAX_FLOORS`] of each kind
-    /// when there are more. A damaged file, or one over
-    /// [`MAX_FLOORS_BYTES`], reads as none, which is how every build before
-    /// floors were saved started.
+    /// Reads saved floors, all of them: more than [`MAX_FLOORS`] are cut
+    /// down by [`Contents::tidied`], after the ones no longer needed go. A
+    /// damaged file, or one over [`MAX_FLOORS_BYTES`], reads as none, which
+    /// is how every build before floors were saved started.
     fn load(bytes: &[u8]) -> Option<Self> {
         if bytes.len() > MAX_FLOORS_BYTES {
             return None;
         }
-        let floors: Self = serde_json::from_slice(bytes).ok()?;
-        Some(floors.capped())
+        serde_json::from_slice(bytes).ok()
     }
 
-    fn capped(mut self) -> Self {
-        cap(&mut self.panels);
-        cap(&mut self.menus);
-        self
-    }
-
-    /// Every floor in either set, at the higher of the two, within the cap.
+    /// Every floor in either set, at the higher of the two. Not capped: it
+    /// is what stays on disk if the next write fails.
     fn highest_with(&self, other: &Self) -> Self {
         let mut merged = self.clone();
         for (key, &floor) in &other.panels {
@@ -256,7 +252,7 @@ impl Floors {
         for (key, &floor) in &other.menus {
             raise_floor(&mut merged.menus, key, floor);
         }
-        merged.capped()
+        merged
     }
 }
 
@@ -600,9 +596,9 @@ fn store_file(contents: &Contents) -> Store {
 /// Writes the change from `current` to `next` into `folder`. Floors that
 /// rise are written before `panels.json`, and floors dropped because a
 /// panel or menu was saved above them only after it, so a failure or crash
-/// between the files leaves floors higher than needed, never lower. The one
-/// exception is the cap: past [`MAX_FLOORS`] the lowest are dropped, here
-/// and on load, as they always are.
+/// between the files leaves floors higher than needed, never lower. The set
+/// written first is not capped, so it can hold more than [`MAX_FLOORS`];
+/// loading tidies it as usual.
 fn persist(folder: &Path, current: &Contents, next: &Contents) -> Result<(), String> {
     let raised = current.floors.highest_with(&next.floors);
     if raised != current.floors {
@@ -2002,37 +1998,65 @@ mod tests {
     }
 
     #[test]
-    fn floors_over_the_cap_keep_the_highest_rather_than_all_being_lost() {
-        // As a crash can leave it: the cap's worth of floors, plus the one
-        // a delete just raised, written before the prune.
-        let mut panels: BTreeMap<String, u32> = (1..=MAX_FLOORS)
-            .map(|n| (format!("p{n}"), u32::try_from(n).unwrap() + 1))
+    fn floors_over_the_cap_keep_the_needed_and_highest_rather_than_all_being_lost() {
+        let full: BTreeMap<String, u32> = (1..MAX_FLOORS)
+            .map(|n| (format!("p{n}"), u32::try_from(n).unwrap() + 10))
             .collect();
-        panels.insert("lowest".into(), 1);
-        let file =
-            serde_json::to_vec(&serde_json::json!({ "panels": panels, "menus": { "home": 2 } }))
-                .unwrap();
-        assert!(file.len() <= MAX_FLOORS_BYTES);
+        // The set written before `panels.json` is every floor of both sets,
+        // uncapped, so a new low floor is never pushed out by an old one.
+        let current = Floors {
+            panels: full
+                .clone()
+                .into_iter()
+                .chain([("unneeded-high".to_string(), 9999)])
+                .collect(),
+            menus: BTreeMap::new(),
+        };
+        let next = Floors {
+            panels: BTreeMap::from([("needed-low".to_string(), 1)]),
+            menus: BTreeMap::new(),
+        };
+        let written = current.highest_with(&next);
+        assert_eq!(written.panels.len(), MAX_FLOORS + 1);
+        assert_eq!(written.panels["needed-low"], 1);
+        // A crash before the prune leaves that set on disk, over the cap.
+        // It loads whole; tidying drops the floor no longer needed (its
+        // panel is saved above it) before the cap, so the needed low one
+        // stays.
+        let file = serde_json::to_vec_pretty(&written).unwrap();
         let loaded = Floors::load(&file).unwrap();
-        assert_eq!(loaded.panels.len(), MAX_FLOORS);
-        assert!(!loaded.panels.contains_key("lowest"));
-        assert_eq!(loaded.panels["p1"], 2);
-        assert_eq!(loaded.menus["home"], 2);
-        // Merging before a write keeps to the cap too.
-        let full = Floors {
-            panels: loaded.panels.clone(),
-            menus: BTreeMap::new(),
+        assert_eq!(loaded, written);
+        let tidied = Contents {
+            panels: vec![at("unneeded-high", 10_000)],
+            floors: loaded,
+            ..Contents::default()
+        }
+        .tidied();
+        assert_eq!(tidied.floors.panels.len(), MAX_FLOORS);
+        assert_eq!(tidied.floors.panels["needed-low"], 1);
+        assert!(!tidied.floors.panels.contains_key("unneeded-high"));
+        // Still over the cap after tidying, the lowest go; at it, none do.
+        let mut over = written.panels.clone();
+        cap(&mut over);
+        assert_eq!(over.len(), MAX_FLOORS);
+        assert!(!over.contains_key("needed-low"));
+        let mut at_cap = tidied.floors.panels.clone();
+        cap(&mut at_cap);
+        assert_eq!(at_cap, tidied.floors.panels);
+        // The most an uncapped pre-write set can hold, both sets full of the
+        // longest ids, still loads.
+        let longest = |prefix: char, n: usize| format!("{prefix}{n:0>63}");
+        let both_full = Floors {
+            panels: (0..MAX_FLOORS * 2)
+                .map(|n| (longest('p', n), u32::MAX))
+                .collect(),
+            menus: (0..MAX_FLOORS * 2)
+                .map(|n| (longest('m', n), u32::MAX))
+                .collect(),
         };
-        let raised = Floors {
-            panels: BTreeMap::from([("new".to_string(), 9999)]),
-            menus: BTreeMap::new(),
-        };
-        let merged = full.highest_with(&raised);
-        assert_eq!(merged.panels.len(), MAX_FLOORS);
-        assert_eq!(merged.panels["new"], 9999);
-        assert!(!merged.panels.contains_key("p1"));
-        // Exactly at the cap, nothing goes.
-        assert_eq!(full.clone().capped(), full);
+        let file = serde_json::to_vec_pretty(&both_full).unwrap();
+        assert!(file.len() <= MAX_FLOORS_BYTES, "{}", file.len());
+        assert_eq!(Floors::load(&file).unwrap(), both_full);
     }
 
     #[test]
