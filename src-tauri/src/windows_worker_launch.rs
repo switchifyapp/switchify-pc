@@ -381,7 +381,8 @@ fn accept(pipe: &Owned, worker: &Worker, deadline: Instant) -> io::Result<()> {
     }
     let mode = PIPE_READMODE_BYTE | PIPE_WAIT;
     // SAFETY: `pipe.0` is an open pipe handle that `pipe` owns, `mode` is a live local,
-    // and the two null pointers are optional settings for message pipes that are left unchanged.
+    // and the collection count and timeout are null, as they must be on the server end of a
+    // pipe, which this is.
     if unsafe { SetNamedPipeHandleState(pipe.0, &mode, std::ptr::null(), std::ptr::null()) } == 0 {
         return Err(io::Error::last_os_error());
     }
