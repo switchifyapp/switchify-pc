@@ -10,8 +10,11 @@ import { fileURLToPath } from "node:url";
 import { parseAst } from "rolldown/parseAst";
 
 const typeScriptExtensions = new Set([".ts", ".tsx", ".mts", ".cts"]);
-// Matches a directive inside a `//` or `/* */` comment, which is where TypeScript reads it.
-const bannedDirective = /(?:\/\/|\/\*)[^\n]*?(@ts-(?:ignore|nocheck))\b/g;
+// Matches string literals and comments in one pass, so a `//` or `/*` inside a string is
+// never read as a comment. Only comment tokens are searched for directives.
+const stringOrComment = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+const bannedDirective = /@ts-(?:ignore|nocheck)\b/g;
+const byteOrderMark = String.fromCharCode(0xfeff);
 
 function lineAndColumn(source, offset) {
   const before = source.slice(0, offset);
@@ -33,7 +36,7 @@ function collectAnyKeywords(node, offsets) {
 
 /** Returns every code standards violation in one TypeScript source file. */
 export function findViolations(text, fileName) {
-  const source = text.startsWith("﻿") ? text.slice(1) : text;
+  const source = text.startsWith(byteOrderMark) ? text.slice(1) : text;
   const lang = fileName.endsWith(".tsx") ? "tsx" : "ts";
   const violations = [];
   const anyOffsets = [];
@@ -41,9 +44,12 @@ export function findViolations(text, fileName) {
   for (const offset of anyOffsets) {
     violations.push({ ...lineAndColumn(source, offset), message: "Use a specific type or `unknown` instead of `any`." });
   }
-  for (const match of source.matchAll(bannedDirective)) {
-    const offset = match.index + match[0].length - match[1].length;
-    violations.push({ ...lineAndColumn(source, offset), message: `Fix the type error instead of using \`${match[1]}\`.` });
+  for (const token of source.matchAll(stringOrComment)) {
+    if (!token[0].startsWith("/")) continue;
+    for (const directive of token[0].matchAll(bannedDirective)) {
+      const offset = token.index + directive.index;
+      violations.push({ ...lineAndColumn(source, offset), message: `Fix the type error instead of using \`${directive[0]}\`.` });
+    }
   }
   return violations.sort((a, b) => a.line - b.line || a.column - b.column);
 }

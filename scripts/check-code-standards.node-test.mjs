@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findViolations, typeScriptFiles } from "./check-code-standards.mjs";
 
+const newline = String.fromCharCode(10);
+const byteOrderMark = String.fromCharCode(0xfeff);
 const lines = (source, fileName = "example.ts") => findViolations(source, fileName).map(({ line }) => line);
 
 describe("code standards check", () => {
@@ -50,12 +52,22 @@ describe("code standards check", () => {
     assert.match(violations[0].message, /@ts-ignore/);
   });
 
-  it("ignores directive names outside comments", () => {
-    assert.deepEqual(lines("const help = \"@ts-ignore hides errors\";"), []);
+  it("reports a directive on a later line of a block comment", () => {
+    assert.deepEqual(lines(["/*", " @ts-ignore */", "const a: number = 1;"].join(newline)), [2]);
+  });
+
+  it("ignores directive names inside strings, even after comment markers", () => {
+    const source = [
+      "const help = \"@ts-ignore hides errors\";",
+      "const url = \"http://x.example/@ts-ignore\";",
+      "const block = '/* @ts-nocheck */';",
+      "const template = `// @ts-ignore`;",
+    ].join(newline);
+    assert.deepEqual(lines(source), []);
   });
 
   it("reports columns from the first character after a byte order mark", () => {
-    assert.deepEqual(findViolations("﻿const a: any = 1;", "example.ts").map(({ column }) => column), [10]);
+    assert.deepEqual(findViolations(`${byteOrderMark}const a: any = 1;`, "example.ts").map(({ column }) => column), [10]);
   });
 
   it("finds TypeScript sources and declarations and skips dependencies", () => {

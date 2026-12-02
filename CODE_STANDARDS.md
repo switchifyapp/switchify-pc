@@ -26,7 +26,7 @@ Duplicated code is a defect. Two copies drift apart, and the next fix lands in o
 - You must not copy and adapt a block of logic, markup or test setup. When a second place needs the same behaviour, extract it into a shared function, component, hook or module and make both places use it, in the same pull request.
 - Shared code lives where its callers can reach it:
   - UI components and patterns: `src/ui/` (see `src/ui/README.md`).
-  - Calls to Tauri commands and events: `src/api.ts`. Components and hooks must not call `invoke` or `listen` directly. Existing direct calls are tracked in #1678.
+  - Calls to Tauri commands and events: `src/api.ts`. Components and hooks must not call `invoke` or `listen` directly. Existing direct calls are tracked in [#1678](https://github.com/switchifyapp/switchify-pc/issues/1678).
   - Types shared between screens or with the backend: `src/types.ts`.
   - Rust behaviour shared by macOS and Windows: a platform-neutral module, with only the platform calls behind the adapters.
 - You should express repeated cases as data (a table, map or array of entries) and one piece of code that reads it, instead of repeating a branch per case.
@@ -95,7 +95,7 @@ Duplicated code is a defect. Two copies drift apart, and the next fix lands in o
 
 ### Unsafe code
 
-Existing `unsafe` blocks without `// SAFETY:` comments, and lint allows without a reason, are tracked in #1679.
+Existing `unsafe` blocks without `// SAFETY:` comments, and lint allows without a reason, are tracked in [#1679](https://github.com/switchifyapp/switchify-pc/issues/1679).
 
 - Keep `unsafe` inside the platform adapters and wrap it in a safe function.
 - Every `unsafe` block must have a `// SAFETY:` comment that states why each requirement of the call holds.
