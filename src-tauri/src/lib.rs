@@ -829,7 +829,7 @@ fn complete_setup(
 
 /// The launch repair can change the startup setting, so a settings change
 /// waits for it rather than reading the setting from before it.
-fn wait_for_startup_repair() {
+pub(crate) fn wait_for_startup_repair() {
     #[cfg(target_os = "windows")]
     windows_startup::wait_for_repair();
 }

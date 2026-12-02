@@ -933,6 +933,12 @@ impl Host for AppHost {
         document: Document,
     ) -> BoxFuture<'_, Result<Option<Document>, String>> {
         Box::pin(async move {
+            // The launch repair can change the local startup setting, which
+            // the plan below copies, so let it finish first. Waited for off
+            // the main thread, since it can take a moment.
+            tauri::async_runtime::spawn_blocking(crate::wait_for_startup_repair)
+                .await
+                .map_err(|error| error.to_string())?;
             let (tx, rx) = tokio::sync::oneshot::channel();
             let handle = self.app.clone();
             self.app
