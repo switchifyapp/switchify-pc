@@ -1,0 +1,67 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findViolations, typeScriptFiles } from "./check-code-standards.mjs";
+
+const lines = (source, fileName = "example.ts") => findViolations(source, fileName).map(({ line }) => line);
+
+describe("code standards check", () => {
+  it("reports `any` in every type position", () => {
+    const source = [
+      "const a: any = 1;",
+      "const b = a as any;",
+      "const c: any[] = [];",
+      "const d: Array<any> = [];",
+      "const e: Record<string, any> = {};",
+      "function f(value: any): any { return value; }",
+      "type G = Promise<any>;",
+    ].join("\n");
+    assert.deepEqual(lines(source), [1, 2, 3, 4, 5, 6, 6, 7]);
+  });
+
+  it("accepts `unknown`, generics and the word any in text and comments", () => {
+    const source = [
+      "// any switch works here",
+      "const note = \"Tip: any switch\";",
+      "const template = `press any key`;",
+      "function parse(value: unknown): string { return String(value); }",
+      "function first<T>(items: T[]): T | undefined { return items[0]; }",
+      "expect(listen).toHaveBeenCalledWith(\"event\", expect.any(Function));",
+    ].join("\n");
+    assert.deepEqual(lines(source), []);
+  });
+
+  it("ignores the word any in JSX text", () => {
+    const source = "export const Hint = () => <p>Note: any switch can stop scanning.</p>;";
+    assert.deepEqual(lines(source, "Hint.tsx"), []);
+  });
+
+  it("reports `any` inside TSX", () => {
+    const source = "export const View = (props: any) => <p>{props.label}</p>;";
+    assert.deepEqual(lines(source, "View.tsx"), [1]);
+  });
+
+  it("reports compiler suppression directives", () => {
+    const source = ["// @ts-ignore", "const a: number = \"x\";", "/* @ts-nocheck */"].join("\n");
+    const violations = findViolations(source, "example.ts");
+    assert.deepEqual(violations.map(({ line, column }) => [line, column]), [[1, 4], [3, 4]]);
+    assert.match(violations[0].message, /@ts-ignore/);
+  });
+
+  it("finds TypeScript sources and skips declarations and dependencies", () => {
+    const root = mkdtempSync(join(tmpdir(), "code-standards-"));
+    try {
+      mkdirSync(join(root, "feature"));
+      mkdirSync(join(root, "node_modules"));
+      for (const file of ["a.ts", "feature/b.tsx", "types.d.ts", "c.js", "node_modules/d.ts"]) {
+        writeFileSync(join(root, file), "");
+      }
+      const found = typeScriptFiles(root).map((file) => file.slice(root.length + 1).replaceAll("\\", "/")).sort();
+      assert.deepEqual(found, ["a.ts", "feature/b.tsx"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
