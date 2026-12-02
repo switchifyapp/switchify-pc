@@ -1,7 +1,6 @@
 import { FeedbackMessage } from "../ui/patterns";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { api, hasBackend } from "../api";
 import { Check, KeyRound } from "lucide-react";
 import type { AppState, LicenceView } from "../types";
 import { Button, Textarea } from "../ui/controls";
@@ -23,8 +22,8 @@ export function LicenceSection({ state }: { state: AppState }) {
   const locked = view?.configured && (view.locked ?? ["expired", "unavailable", "lease_expired", "revoked", "deactivated"].includes(view.status));
   useEffect(() => { setUpdated(null); }, [state.licence]);
   useEffect(() => {
-    if (!locked || recoveryPaused || !("__TAURI_INTERNALS__" in window)) return;
-    void invoke("set_licence_recovery", { active: true });
+    if (!locked || recoveryPaused || !hasBackend()) return;
+    void api.setLicenceRecovery(true);
     // Automatic scanning stays inside the licence page, without native mouse
     // or keyboard injection. Any configured local switch selects the focus.
     const onKeyDown = (event: KeyboardEvent) => {
@@ -40,20 +39,20 @@ export function LicenceSection({ state }: { state: AppState }) {
       buttons[index].focus();
     }, 1500);
     let alive = true;
-    const stop = listen("licence-recovery-select", () => { if (alive) highlighted.current?.click(); });
+    const stop = api.onLicenceRecoverySelect(() => { if (alive) highlighted.current?.click(); });
     return () => {
       alive = false;
       window.clearInterval(timer);
       window.removeEventListener("keydown", onKeyDown);
       highlighted.current = null;
-      void stop.then((unlisten) => unlisten());
-      void invoke("set_licence_recovery", { active: false });
+      void stop.then((unlisten) => unlisten()).catch(() => undefined);
+      void api.setLicenceRecovery(false);
     };
   }, [locked, recoveryPaused]);
-  const run = async (command: string, args?: Record<string, unknown>) => {
+  const run = async (action: () => Promise<LicenceView>) => {
     setBusy(true); setError(null);
     try {
-      const next = await invoke<LicenceView>(command, args);
+      const next = await action();
       setUpdated(next); setKey(""); setConfirm(false); setConfirmTransfer(false);
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
@@ -71,10 +70,10 @@ export function LicenceSection({ state }: { state: AppState }) {
       </div>
       {view?.lastCheckedAt != null && <p className="licence-supporting">Last checked: {new Date(view.lastCheckedAt * 1000).toLocaleDateString()}</p>}
       {view?.offlineDaysRemaining != null && <p className="licence-supporting">Offline allowance: {view.offlineDaysRemaining} {view.offlineDaysRemaining === 1 ? "day" : "days"} remaining.</p>}
-      {(view?.licenceId || view?.canTransfer) && <Button disabled={busy} onClick={() => void run("check_licence")}>Check licence now</Button>}
+      {(view?.licenceId || view?.canTransfer) && <Button disabled={busy} onClick={() => void run(api.checkLicence)}>Check licence now</Button>}
       {view?.canTransfer && <div className="licence-notice">{confirmTransfer ? <>
         <p>Move this licence here? The previous computer loses access when it next checks online or its offline allowance ends. You can replace an active computer twice in 30 days.</p>
-        <Button disabled={busy} onClick={() => void run("transfer_licence")}>Confirm move</Button>
+        <Button disabled={busy} onClick={() => void run(api.transferLicence)}>Confirm move</Button>
         <Button disabled={busy} onClick={() => setConfirmTransfer(false)}>Cancel move</Button>
       </> : <Button disabled={busy} onClick={() => setConfirmTransfer(true)}>Move licence here</Button>}</div>}
       {view?.storageWarning && <p className="licence-notice">Your licence storage is unavailable or its backup needs updating. Unlock your keychain and try Check licence now. Your current offline allowance is unchanged.</p>}
@@ -92,8 +91,8 @@ export function LicenceSection({ state }: { state: AppState }) {
             <Textarea id="licence-key" rows={4} value={key} maxLength={2048} spellCheck={false} autoComplete="off" onChange={(e) => setKey(e.target.value)} />
           </div>
           <div className="licence-actions">
-            <Button className={key.trim() ? "primary" : "secondary"} disabled={busy || !key.trim()} onClick={() => void run("redeem_licence", { key })}>Activate key</Button>
-            <Button className={key.trim() ? "secondary" : "primary"} disabled={busy} onClick={() => void run("paste_licence")}>Paste and activate</Button>
+            <Button className={key.trim() ? "primary" : "secondary"} disabled={busy || !key.trim()} onClick={() => void run(() => api.redeemLicence(key))}>Activate key</Button>
+            <Button className={key.trim() ? "secondary" : "primary"} disabled={busy} onClick={() => void run(api.pasteLicence)}>Paste and activate</Button>
           </div>
           <div className="licence-import">
             <p className="licence-supporting">Have your key saved in a text file?</p>
@@ -106,12 +105,12 @@ export function LicenceSection({ state }: { state: AppState }) {
           e.target.value = "";
           if (!file) return;
           if (file.size > 4096) { setError("This licence file is too large."); return; }
-          void file.text().then((text) => run("redeem_licence", { key: text })).catch(() => setError("Could not read this licence file."));
+          void file.text().then((text) => run(() => api.redeemLicence(text))).catch(() => setError("Could not read this licence file."));
         }} />}
         {view.status === "licensed" && <div className="licence-removal">{confirm ? <>
           <p>Connect to the internet to deactivate this computer and free its place. This does not refund your purchase or restart your trial.</p>
           <div className="licence-actions">
-            <Button className="secondary danger" disabled={busy} onClick={() => void run("remove_licence")}>Remove key</Button>
+            <Button className="secondary danger" disabled={busy} onClick={() => void run(api.removeLicence)}>Remove key</Button>
             <Button disabled={busy} onClick={() => setConfirm(false)}>Keep key</Button>
           </div>
         </> : <Button className="text-button" disabled={busy} onClick={() => setConfirm(true)}>Remove licence from this computer</Button>}</div>}

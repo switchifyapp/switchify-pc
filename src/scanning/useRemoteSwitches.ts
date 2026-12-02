@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { api, hasBackend } from "../api";
 import type { SwitchAction } from "./useSwitches";
 
 // Switches forwarded from Switchify Remote. Slots are positional: slot N is
@@ -31,8 +30,8 @@ export function useRemoteSwitches() {
   const queue = useRef(Promise.resolve());
   useEffect(() => {
     let alive = true;
-    if (!("__TAURI_INTERNALS__" in window)) return;
-    void invoke<RemoteConfig>("get_remote_switches")
+    if (!hasBackend()) return;
+    void api.remoteSwitches()
       .then((value) => {
         if (!alive) return;
         model.current.config = value;
@@ -43,10 +42,10 @@ export function useRemoteSwitches() {
       });
     // Settings sync can replace the slots; reload them unless edits are
     // still saving, in which case those edits win and sync on afterwards.
-    const stop = listen("remote-switches-changed", () => {
+    const stop = api.onRemoteSwitchesChanged(() => {
       const m = model.current;
       if (m.pending || m.revision !== m.saved) return;
-      void invoke<RemoteConfig>("get_remote_switches").then((value) => {
+      void api.remoteSwitches().then((value) => {
         if (!alive || m.pending || m.revision !== m.saved) return;
         m.config = value;
         setConfig(value);
@@ -56,7 +55,7 @@ export function useRemoteSwitches() {
     });
     return () => {
       alive = false;
-      void stop.then((unlisten) => unlisten());
+      void stop.then((unlisten) => unlisten()).catch(() => undefined);
     };
   }, []);
   const save = (revision: number, next: RemoteConfig) => {
@@ -67,9 +66,7 @@ export function useRemoteSwitches() {
       .then(async () => {
         if (revision !== m.revision) return;
         setError(null);
-        const result = await invoke<RemoteConfig>("save_remote_switches", {
-          config: next,
-        });
+        const result = await api.saveRemoteSwitches(next);
         m.saved = revision;
         if (m.config) {
           m.config = { ...m.config, revision: result.revision };
@@ -99,7 +96,7 @@ export function useRemoteSwitches() {
     setPending(m.pending);
     setError(null);
     try {
-      const result = await invoke<RemoteConfig>("save_remote_switches", { config: next });
+      const result = await api.saveRemoteSwitches(next);
       m.config = result;
       setConfig(result);
       return true;
