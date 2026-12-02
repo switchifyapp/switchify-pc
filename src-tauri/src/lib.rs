@@ -1744,7 +1744,17 @@ async fn install_update(app: AppHandle) -> Result<AppState, String> {
     model.record_updater("installed", None);
     #[cfg(target_os = "macos")]
     {
-        if let Err(error) = macos_relaunch::spawn_after_update(&app) {
+        let exit_app = app.clone();
+        if let Err(error) = on_main_thread(app.clone(), move || {
+            macos_relaunch::spawn_after_update(&exit_app)?;
+            // Destroy the main-thread macOS runtime while Tauri and its
+            // thread-local state are still available, just as normal Quit does.
+            // Leaving it to process exit can panic in its destructor and abort.
+            finish_app_exit(&exit_app);
+            Ok(())
+        })
+        .await
+        {
             manager.finish(UpdateOperation::Install);
             return Ok(update_failure(
                 &app,
@@ -1755,7 +1765,6 @@ async fn install_update(app: AppHandle) -> Result<AppState, String> {
                 &error,
             ));
         }
-        app.exit(0);
         Ok(model.snapshot())
     }
     #[cfg(not(target_os = "macos"))]
