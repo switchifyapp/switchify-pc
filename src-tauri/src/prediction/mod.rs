@@ -335,9 +335,10 @@ impl Client {
         // whole job or process group, never only the worker.
         #[cfg(target_os = "windows")]
         self.job.terminate();
-        // SAFETY: kill takes plain integers. The worker was spawned with
-        // `process_group(0)`, so its pid is its group id, and it has not been
-        // reaped yet, so that group id cannot have been reused.
+        // SAFETY: kill takes only plain integers and touches no memory, so it
+        // has no memory-safety requirements. The worker was spawned with
+        // `process_group(0)`, so its pid is its group id. Once the worker is
+        // reaped and its group is empty, that id could be reused; see #1683.
         #[cfg(target_os = "macos")]
         unsafe {
             libc::kill(-(self.child.id() as i32), libc::SIGKILL);

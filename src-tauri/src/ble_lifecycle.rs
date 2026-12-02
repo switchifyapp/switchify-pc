@@ -107,13 +107,6 @@ impl RecoveryCoordinator {
         self.generation == generation && self.phase == Phase::Active
     }
 
-    #[cfg_attr(
-        target_os = "windows",
-        allow(
-            dead_code,
-            reason = "only the macOS Bluetooth runtime asks whether to retry"
-        )
-    )]
     pub fn should_retry(&self, generation: u64) -> bool {
         self.generation == generation && self.phase == Phase::Recovering
     }
