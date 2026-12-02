@@ -1,7 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, LicenceView, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { ModifierOverlaySnapshot } from "./ModifierOverlay";
+import type { PracticeView } from "./scanning/SwitchPractice";
+import type { RemoteConfig } from "./scanning/useRemoteSwitches";
+import type { KeyboardLayout, PointScanConfig, PointScanState } from "./scanning/useScanning";
+import type { SwitchSettings, SwitchState } from "./scanning/useSwitches";
 
+/** Whether this window runs in the app. A plain browser build has no backend. */
+export const hasBackend = () => "__TAURI_INTERNALS__" in window;
+
+export type { UnlistenFn };
 export type ProfileExitAction = "hide" | "quit";
 export type NavigationTarget = "home" | "settings" | "profiles";
 
@@ -49,7 +58,7 @@ const emptyBindings = () => Array.from({ length: 8 }, (_, index) => ({
 
 // Plain browser builds have no backend, so the account is shown as unavailable.
 const browserAccount: AccountView = { available: false, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false };
-const accountCall = (command: string, args?: Record<string, unknown>) => "__TAURI_INTERNALS__" in window
+const accountCall = (command: string, args?: Record<string, unknown>) => hasBackend()
   ? invoke<AccountView>(command, args)
   : Promise.resolve(structuredClone(browserAccount));
 
@@ -131,8 +140,14 @@ let browserProfiles: SwitchProfile[] = [{
   bindings: emptyBindings(),
 }];
 
+/** Subscribes to a backend event. A plain browser has no backend, so nothing arrives there. */
+async function subscribe<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  if (!hasBackend()) return () => undefined;
+  return listen<T>(event, (message) => handler(message.payload));
+}
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  if (!("__TAURI_INTERNALS__" in window)) return structuredClone(browserState) as T;
+  if (!hasBackend()) return structuredClone(browserState) as T;
   return invoke<T>(command, args);
 }
 
@@ -143,120 +158,114 @@ export const api = {
   checkAccessibility: (prompt: boolean) => call<AppState>("check_accessibility", { prompt }),
   disconnectAll: () => call<AppState>("disconnect_all"),
   setSwitchKeysReleased: (released: boolean) => {
-    if ("__TAURI_INTERNALS__" in window) return call<AppState>("set_switch_keys_released", { released });
+    if (hasBackend()) return call<AppState>("set_switch_keys_released", { released });
     browserState.switchKeysReleased = released;
     return Promise.resolve(structuredClone(browserState));
   },
   forgetDevice: (deviceId: string) => call<AppState>("forget_device", { deviceId }),
   saveSettings: (settings: AppSettings) => {
-    if ("__TAURI_INTERNALS__" in window) return call<AppState>("save_settings", { settings });
+    if (hasBackend()) return call<AppState>("save_settings", { settings });
     browserState.settings = structuredClone(settings);
     return Promise.resolve(structuredClone(browserState));
   },
   setTelemetryConsent: (enabled: boolean) => {
-    if ("__TAURI_INTERNALS__" in window) return call<AppState>("set_telemetry_consent", { enabled });
+    if (hasBackend()) return call<AppState>("set_telemetry_consent", { enabled });
     browserState.telemetry = { ...browserState.telemetry, consent: enabled ? "enabled" : "disabled" };
     browserState.settings.shareDiagnostics = enabled;
     return Promise.resolve(structuredClone(browserState));
   },
   markSetupShown: () => {
-    if ("__TAURI_INTERNALS__" in window) return call<AppState>("mark_setup_shown");
+    if (hasBackend()) return call<AppState>("mark_setup_shown");
     browserState.setup.shown = true;
     return Promise.resolve(structuredClone(browserState));
   },
   completeSetup: (startWithSystem: boolean, shareDiagnostics: boolean) => {
-    if ("__TAURI_INTERNALS__" in window) return call<AppState>("complete_setup", { startWithSystem, shareDiagnostics });
+    if (hasBackend()) return call<AppState>("complete_setup", { startWithSystem, shareDiagnostics });
     browserState.settings.startWithSystem = startWithSystem;
     browserState.settings.shareDiagnostics = shareDiagnostics;
     browserState.telemetry.consent = shareDiagnostics ? "enabled" : "disabled";
     browserState.setup = { shown: true, completed: true, autoOpenEligible: false };
     return Promise.resolve(structuredClone(browserState));
   },
-  listProfiles: () => "__TAURI_INTERNALS__" in window
+  listProfiles: () => hasBackend()
     ? call<SwitchProfile[]>("list_switch_profiles")
     : Promise.resolve(structuredClone(browserProfiles)),
   saveProfile: (profile: SwitchProfile) => {
-    if ("__TAURI_INTERNALS__" in window) return call<SwitchProfile[]>("save_switch_profile", { profile });
+    if (hasBackend()) return call<SwitchProfile[]>("save_switch_profile", { profile });
     browserProfiles = [...browserProfiles.filter((item) => item.id !== profile.id), structuredClone(profile)];
     return Promise.resolve(structuredClone(browserProfiles));
   },
   deleteProfile: (profileId: string) => {
-    if ("__TAURI_INTERNALS__" in window) return call<SwitchProfile[]>("delete_switch_profile", { profileId });
+    if (hasBackend()) return call<SwitchProfile[]>("delete_switch_profile", { profileId });
     browserProfiles = browserProfiles.filter((item) => item.id !== profileId || item.builtIn);
     return Promise.resolve(structuredClone(browserProfiles));
   },
   /** The action library for custom panels, filtered by every word of `query` when given. */
-  panelActions: (query?: string) => "__TAURI_INTERNALS__" in window
+  panelActions: (query?: string) => hasBackend()
     ? call<PanelActionEntry[]>("get_panel_actions", { query: query ?? null })
     : Promise.resolve([]),
   /** Validates an action built from a template and returns its default tile label. */
-  checkPanelAction: (action: PanelAction) => "__TAURI_INTERNALS__" in window
+  checkPanelAction: (action: PanelAction) => hasBackend()
     ? invoke<string>("check_panel_action", { action })
     : Promise.resolve(action.type),
-  listPanels: () => "__TAURI_INTERNALS__" in window
+  listPanels: () => hasBackend()
     ? call<CustomPanel[]>("list_custom_panels")
     : Promise.resolve(structuredClone(browserPanels)),
   savePanel: (panel: CustomPanel) => {
-    if ("__TAURI_INTERNALS__" in window) return call<CustomPanel[]>("save_custom_panel", { panel });
+    if (hasBackend()) return call<CustomPanel[]>("save_custom_panel", { panel });
     const existing = browserPanels.find((item) => item.id === panel.id);
     const saved = { ...structuredClone(panel), version: existing ? existing.version + 1 : 1 };
     browserPanels = [...browserPanels.filter((item) => item.id !== panel.id), saved];
     return Promise.resolve(structuredClone(browserPanels));
   },
   deletePanel: (panelId: string) => {
-    if ("__TAURI_INTERNALS__" in window) return call<CustomPanel[]>("delete_custom_panel", { panelId });
+    if (hasBackend()) return call<CustomPanel[]>("delete_custom_panel", { panelId });
     browserPanels = browserPanels.filter((item) => item.id !== panelId);
     return Promise.resolve(structuredClone(browserPanels));
   },
   /** The built-in menus, as shipped and as rearranged. */
-  listBuiltinPanels: () => "__TAURI_INTERNALS__" in window
+  listBuiltinPanels: () => hasBackend()
     ? call<BuiltinPanelView[]>("list_builtin_panels")
     : Promise.resolve(structuredClone(browserBuiltins)),
   saveBuiltinPanel: (kind: string, panel: CustomPanel) => {
-    if ("__TAURI_INTERNALS__" in window) return call<BuiltinPanelView[]>("save_builtin_panel", { kind, panel });
+    if (hasBackend()) return call<BuiltinPanelView[]>("save_builtin_panel", { kind, panel });
     browserBuiltins = browserBuiltins.map((menu) => menu.kind === kind ? { ...menu, override: { ...structuredClone(panel), version: (menu.override?.version ?? 0) + 1 } } : menu);
     return Promise.resolve(structuredClone(browserBuiltins));
   },
   resetBuiltinPanel: (kind: string) => {
-    if ("__TAURI_INTERNALS__" in window) return call<BuiltinPanelView[]>("reset_builtin_panel", { kind });
+    if (hasBackend()) return call<BuiltinPanelView[]>("reset_builtin_panel", { kind });
     browserBuiltins = browserBuiltins.map((menu) => menu.kind === kind ? { ...menu, override: null } : menu);
     return Promise.resolve(structuredClone(browserBuiltins));
   },
   /** The mouse panel and the keyboard with the rows added below their keys. */
-  listPanelExtras: () => "__TAURI_INTERNALS__" in window
+  listPanelExtras: () => hasBackend()
     ? call<PanelExtrasView[]>("list_panel_extras")
     : Promise.resolve(structuredClone(browserExtras)),
   savePanelExtras: (target: string, rows: PanelCell[][], columns: PanelCell[][]) => {
-    if ("__TAURI_INTERNALS__" in window) return call<PanelExtrasView[]>("save_panel_extras", { target, rows, columns });
+    if (hasBackend()) return call<PanelExtrasView[]>("save_panel_extras", { target, rows, columns });
     browserExtras = browserExtras.map((view) => view.target === target ? { ...view, rows: structuredClone(rows), columns: structuredClone(columns) } : view);
     return Promise.resolve(structuredClone(browserExtras));
   },
   /** Panels and menus another app changed, for the Panels page. */
-  listOutsideChanges: () => "__TAURI_INTERNALS__" in window
+  listOutsideChanges: () => hasBackend()
     ? call<OutsideChanges>("list_outside_changes")
     : Promise.resolve({ ...noOutsideChanges }),
-  getCommandLineTool: () => "__TAURI_INTERNALS__" in window
+  getCommandLineTool: () => hasBackend()
     ? call<CommandLineToolView>("get_command_line_tool")
     : Promise.resolve({ ...noCommandLineTool }),
-  setCommandLineTool: (change: CommandLineToolChange) => "__TAURI_INTERNALS__" in window
+  setCommandLineTool: (change: CommandLineToolChange) => hasBackend()
     ? call<CommandLineToolView>("set_command_line_tool", { change })
     : Promise.resolve({ ...noCommandLineTool }),
   /** Opens a panel in the scanner and puts the window away. */
-  tryPanel: (target: TrialTarget) => "__TAURI_INTERNALS__" in window
+  tryPanel: (target: TrialTarget) => hasBackend()
     ? call<void>("try_panel", { target })
     : Promise.resolve(),
-  onOutsideChanges: async (handler: () => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen("outside-changes-changed", () => handler());
-  },
-  onPanelsChanged: async (handler: () => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen("custom-panels-changed", () => handler());
-  },
-  completeProfileExit: () => "__TAURI_INTERNALS__" in window
+  onOutsideChanges: (handler: () => void) => subscribe("outside-changes-changed", () => handler()),
+  onPanelsChanged: (handler: () => void) => subscribe("custom-panels-changed", () => handler()),
+  completeProfileExit: () => hasBackend()
     ? invoke<void>("complete_profile_exit")
     : Promise.resolve(),
-  cancelProfileExit: () => "__TAURI_INTERNALS__" in window
+  cancelProfileExit: () => hasBackend()
     ? invoke<void>("cancel_profile_exit")
     : Promise.resolve(),
   checkForUpdates: () => call<AppState>("check_for_updates"),
@@ -272,37 +281,51 @@ export const api = {
   cancelSignIn: () => accountCall("cancel_sign_in"),
   signOut: () => accountCall("sign_out"),
   deleteAccount: () => accountCall("delete_account"),
-  settingsSync: () => "__TAURI_INTERNALS__" in window
+  settingsSync: () => hasBackend()
     ? invoke<SyncView>("get_settings_sync")
     : Promise.resolve<SyncView>({ status: "off", lastSyncedAt: null, message: null }),
   syncSettingsNow: () => invoke<SyncView>("sync_settings_now"),
   resolveSettingsSync: (choice: "local" | "cloud") => invoke<SyncView>("resolve_settings_sync", { choice }),
-  onSettingsSync: async (handler: (view: SyncView) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<SyncView>("settings-sync-changed", (event) => handler(event.payload));
-  },
-  onProfilesChanged: async (handler: () => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen("switch-profiles-changed", () => handler());
-  },
-  onAccount: async (handler: (account: AccountView) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<AccountView>("account-changed", (event) => handler(event.payload));
-  },
-  onState: async (handler: (state: AppState) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<AppState>("app-state-changed", (event) => handler(event.payload));
-  },
-  onUpdateProgress: async (handler: (progress: UpdateProgress) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<UpdateProgress>("update-progress", (event) => handler(event.payload));
-  },
-  onProfileExitRequested: async (handler: (action: ProfileExitAction) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<ProfileExitAction>("profile-exit-requested", (event) => handler(event.payload));
-  },
+  onSettingsSync: (handler: (view: SyncView) => void) => subscribe<SyncView>("settings-sync-changed", handler),
+  onProfilesChanged: (handler: () => void) => subscribe("switch-profiles-changed", () => handler()),
+  onAccount: (handler: (account: AccountView) => void) => subscribe<AccountView>("account-changed", handler),
+  onState: (handler: (state: AppState) => void) => subscribe<AppState>("app-state-changed", handler),
+  onUpdateProgress: (handler: (progress: UpdateProgress) => void) => subscribe<UpdateProgress>("update-progress", handler),
+  onProfileExitRequested: (handler: (action: ProfileExitAction) => void) => subscribe<ProfileExitAction>("profile-exit-requested", handler),
+  // Switch practice. Callers check practiceAvailable() first.
+  beginSwitchPractice: (remote: boolean) => invoke<PracticeView>("begin_switch_practice", { remote }),
+  switchPractice: () => invoke<PracticeView>("get_switch_practice"),
+  endSwitchPractice: () => invoke<void>("end_switch_practice"),
+  // Switches forwarded from Switchify Remote.
+  remoteSwitches: () => invoke<RemoteConfig>("get_remote_switches"),
+  saveRemoteSwitches: (config: RemoteConfig) => invoke<RemoteConfig>("save_remote_switches", { config }),
+  onRemoteSwitchesChanged: (handler: () => void) => subscribe("remote-switches-changed", () => handler()),
+  // Point scan.
+  pointScan: () => invoke<PointScanState>("get_point_scan"),
+  configurePointScan: (config: PointScanConfig) => invoke<PointScanState>("configure_point_scan", { config }),
+  setKeyboardLayout: (layout: KeyboardLayout) => invoke<PointScanState>("set_keyboard_layout", { layout }),
+  onPointScan: (handler: (state: PointScanState) => void) => subscribe<PointScanState>("point-scan-changed", handler),
+  // Local switches and learning a new switch.
+  switches: () => invoke<SwitchState>("get_switches"),
+  saveSwitches: (settings: SwitchSettings) => invoke<SwitchState>("save_switches", { settings }),
+  beginSwitchCapture: () => invoke<SwitchState>("begin_switch_capture"),
+  cancelSwitchCapture: () => invoke<SwitchState>("cancel_switch_capture"),
+  setSwitchKeyboardEntry: (active: boolean) => invoke<SwitchState>("set_switch_keyboard_entry", { active }),
+  onSwitches: (handler: (state: SwitchState) => void) => subscribe<SwitchState>("switches-changed", handler),
+  // The modifier overlay window.
+  modifierOverlayReady: () => invoke<ModifierOverlaySnapshot>("modifier_overlay_ready"),
+  presentModifierOverlay: (revision: number) => invoke<void>("modifier_overlay_present", { revision }),
+  onModifierOverlay: (handler: (snapshot: ModifierOverlaySnapshot) => void) => subscribe<ModifierOverlaySnapshot>("modifier-overlay-changed", handler),
+  // Licence, including switch-only recovery while the licence is locked.
+  checkLicence: () => invoke<LicenceView>("check_licence"),
+  transferLicence: () => invoke<LicenceView>("transfer_licence"),
+  redeemLicence: (key: string) => invoke<LicenceView>("redeem_licence", { key }),
+  pasteLicence: () => invoke<LicenceView>("paste_licence"),
+  removeLicence: () => invoke<LicenceView>("remove_licence"),
+  setLicenceRecovery: (active: boolean) => invoke<void>("set_licence_recovery", { active }),
+  onLicenceRecoverySelect: (handler: () => void) => subscribe("licence-recovery-select", () => handler()),
   onNavigateRequested: async (handler: (target: NavigationTarget) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
+    if (!hasBackend()) return () => undefined;
     const takePending = async () => {
       const target = await invoke<NavigationTarget | null>("take_navigation_request");
       if (target) handler(target);

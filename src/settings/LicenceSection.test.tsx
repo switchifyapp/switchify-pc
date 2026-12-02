@@ -31,7 +31,7 @@ it("only removes a licence after the local confirmation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Remove licence from this computer" }));
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Remove key" }));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("remove_licence", undefined));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("remove_licence"));
   expect(await screen.findByText("Trial ended.")).toBeInTheDocument();
 });
 it("does not read the clipboard until Paste and activate is selected", async () => {
@@ -39,7 +39,7 @@ it("does not read the clipboard until Paste and activate is selected", async () 
   render(<LicenceSection state={{ ...browserState, licence: { ...licensed, status: "expired", licenceId: null } }} />);
   expect(invoke).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Paste and activate" }));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("paste_licence", undefined));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("paste_licence"));
 });
 
 it("opens the file picker from a button and activates the chosen file", async () => {
@@ -82,7 +82,7 @@ it("checks an expired offline allowance through the recovery page", async () => 
   vi.mocked(invoke).mockResolvedValue({ ...licensed, offlineDaysRemaining: 30, locked: false });
   render(<LicenceSection state={{ ...browserState, licence: { ...licensed, status: "lease_expired", locked: true, message: "Connect to check your licence." } }} />);
   fireEvent.click(screen.getByRole("button", { name: "Check licence now" }));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("check_licence", undefined));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("check_licence"));
   expect(await screen.findByText("Offline allowance: 30 days remaining.")).toBeInTheDocument();
 });
 
@@ -93,5 +93,5 @@ it("requires explicit confirmation before replacing another computer", async () 
   expect(invoke).not.toHaveBeenCalled();
   expect(screen.getByText(/previous computer loses access/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Confirm move" }));
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("transfer_licence", undefined));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("transfer_licence"));
 });

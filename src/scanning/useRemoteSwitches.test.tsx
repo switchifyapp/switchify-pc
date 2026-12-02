@@ -13,7 +13,7 @@ const slots = (first: string | null) => Array.from({ length: 8 }, (_, index) => 
 const config = (first: string | null, revision = 1): RemoteConfig => ({ schemaVersion: 1, revision, slots: slots(first) as RemoteConfig["slots"] });
 
 let stored: RemoteConfig;
-const syncEvent = () => mocks.listen.mock.calls.find(([name]) => name === "remote-switches-changed")![1]();
+const syncEvent = () => mocks.listen.mock.calls.find(([name]) => name === "remote-switches-changed")![1]({ payload: null });
 
 beforeEach(() => {
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });

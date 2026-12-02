@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { api, hasBackend } from "../api";
 import { defaultScanPreferences } from "./preferences";
 export const scannerColors = ["red", "green", "blue", "yellow"] as const;
 export type ScannerColor = typeof scannerColors[number];
@@ -168,7 +167,7 @@ export function useScanning() {
         }
       }
     };
-    if (!("__TAURI_INTERNALS__" in window)) {
+    if (!hasBackend()) {
       receive({
         config: defaultPointScanConfig,
         enabled: false,
@@ -179,15 +178,15 @@ export function useScanning() {
       });
       return;
     }
-    void listen<PointScanState>("point-scan-changed", (event) => {
+    void api.onPointScan((next) => {
       runtimeRevision.current++;
-      receive(event.payload);
+      receive(next);
     })
       .then((unlisten) => {
         if (alive) stop = unlisten;
         else unlisten();
         const revision = runtimeRevision.current;
-        return invoke<PointScanState>("get_point_scan").then((next) => {
+        return api.pointScan().then((next) => {
           if (revision === runtimeRevision.current) receive(next);
         });
       })
@@ -226,9 +225,7 @@ export function useScanning() {
       model.current.inFlight = next;
       let result: PointScanState;
       try {
-        result = await invoke<PointScanState>("configure_point_scan", {
-          config: next,
-        });
+        result = await api.configurePointScan(next);
       } finally {
         model.current.inFlight = null;
       }
@@ -262,7 +259,7 @@ export function useScanning() {
   const chooseKeyboardLayout = (layout: KeyboardLayout) => {
     enqueue(async () => {
       setError(null);
-      const result = await invoke<PointScanState>("set_keyboard_layout", { layout });
+      const result = await api.setKeyboardLayout(layout);
       model.current.latestRuntime = result;
       const next = model.current.revision === model.current.saved
         ? result.config

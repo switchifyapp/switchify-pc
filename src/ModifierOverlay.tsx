@@ -1,6 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useState } from "react";
+import { api, type UnlistenFn } from "./api";
 import "./modifier-overlay.css";
 
 export type ModifierOverlaySnapshot = {
@@ -47,15 +46,13 @@ export function ModifierOverlay() {
       if (!disposed) setSnapshot((current) => newestModifierSnapshot(current, incoming));
     };
 
-    void listen<ModifierOverlaySnapshot>("modifier-overlay-changed", (event) => {
-      apply(event.payload);
-    }).then((removeListener) => {
+    void api.onModifierOverlay(apply).then((removeListener) => {
       if (disposed) {
         removeListener();
         return;
       }
       unlisten = removeListener;
-      void invoke<ModifierOverlaySnapshot>("modifier_overlay_ready").then(apply).catch(() => undefined);
+      void api.modifierOverlayReady().then(apply).catch(() => undefined);
     }).catch(() => undefined);
 
     return () => {
@@ -66,7 +63,7 @@ export function ModifierOverlay() {
 
   useLayoutEffect(() => {
     if (snapshot.labels.length > 0) {
-      void invoke("modifier_overlay_present", { revision: snapshot.revision }).catch(() => undefined);
+      void api.presentModifierOverlay(snapshot.revision).catch(() => undefined);
     }
   }, [snapshot]);
 
