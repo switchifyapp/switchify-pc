@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
-export const actions = {
+import type { NamedSwitchAction, SwitchAction, SwitchSettings, SwitchState } from "../types";
+export const actions: Record<NamedSwitchAction, string> = {
   select: "Select",
   openKeyboard: "Open keyboard",
   openPoint: "Open point",
@@ -13,16 +14,15 @@ export const actions = {
   toggleMouseBlocks: "Move in blocks on / off",
   toggleAutoSelect: "Auto select on / off",
   clickAtPointer: "Left click at the pointer",
-} as const;
-export type SwitchAction = keyof typeof actions | { openMenu: import("../types").MenuKind } | { openCustomPanel: string };
+};
 export const panelMenus = {
   home: "Home", navigation: "Navigation", mouse: "More clicks", editing: "Editing", windows: "Apps and windows", moveWindow: "Move window",
   browser: "Browser", tabs: "Tabs", zoom: "Zoom", media: "Media", displays: "Displays", scanning: "Scanning",
 } as const;
 /** The switch action picker's groups. Names under a heading drop the "Open" the heading already says. */
-export const scanningActions = ["select", "next", "back", "reverse", "pause", "stop", "toggleAutoSelect"] as const satisfies readonly (keyof typeof actions)[];
-export const mouseActions = ["clickAtPointer", "toggleMouseBlocks"] as const satisfies readonly (keyof typeof actions)[];
-export const panelActions = { openKeyboard: "Keyboard", openPoint: "Point", openMouse: "Mouse" } as const satisfies Partial<Record<keyof typeof actions, string>>;
+export const scanningActions = ["select", "next", "back", "reverse", "pause", "stop", "toggleAutoSelect"] as const satisfies readonly NamedSwitchAction[];
+export const mouseActions = ["clickAtPointer", "toggleMouseBlocks"] as const satisfies readonly NamedSwitchAction[];
+export const panelActions = { openKeyboard: "Keyboard", openPoint: "Point", openMouse: "Mouse" } as const satisfies Partial<Record<NamedSwitchAction, string>>;
 /** The Scanning menu reads as settings in the picker so it is not mistaken for Stop scanning. */
 export const menuPickerNames: Record<keyof typeof panelMenus, string> = { ...panelMenus, scanning: "Scanning settings" };
 /** Menus a switch may still be assigned from before they were retired, and what they open now. */
@@ -35,31 +35,6 @@ export function actionLabel(action: SwitchAction, panels?: { id: string; name: s
   if ("openMenu" in action) return `Open ${menuName(action.openMenu)}`;
   return `Open ${panels?.find((p) => p.id === action.openCustomPanel)?.name ?? (panels ? "custom panel (unavailable)" : "custom panel")}`;
 }
-export type Binding = {
-  id: string;
-  name: string;
-  key: string;
-  pressAction: SwitchAction;
-  holdActions: SwitchAction[];
-};
-export type SwitchSettings = {
-  schemaVersion: number;
-  holdIntervalMs: number;
-  /** A press released sooner than this is ignored. Missing means off. */
-  acceptMs?: number;
-  /** Presses this soon after the last press that counted are ignored. Missing means off. */
-  ignoreRepeatMs?: number;
-  bindings: Binding[];
-};
-export type SwitchState = {
-  settings: SwitchSettings;
-  capture: { active: boolean; key: string | null; error: string | null };
-  supported: boolean;
-  keyboardEntry?: boolean;
-  error: string | null;
-  escapeHoldMs: number;
-  unavailableKeys: string[];
-};
 export const defaultSwitchSettings: SwitchSettings = {
   schemaVersion: 1,
   holdIntervalMs: 1000,

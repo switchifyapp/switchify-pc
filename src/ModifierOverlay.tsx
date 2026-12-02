@@ -1,11 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { api, type UnlistenFn } from "./api";
+import type { ModifierOverlaySnapshot } from "./types";
 import "./modifier-overlay.css";
-
-export type ModifierOverlaySnapshot = {
-  revision: number;
-  labels: string[];
-};
 
 const emptySnapshot: ModifierOverlaySnapshot = { revision: 0, labels: [] };
 

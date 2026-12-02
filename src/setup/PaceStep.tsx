@@ -4,7 +4,7 @@ import { Button } from "../ui/controls";
 import { FeedbackMessage } from "../ui/patterns";
 import { useReducedMotion } from "../help/Demonstration";
 import { validSwitches, type ScanningController } from "../scanning/useScanning";
-import type { ScanArea } from "../scanning/preferences";
+import type { ScanArea } from "../types";
 import { lineSpeedNames } from "../settings/controls";
 import { formatSeconds as seconds } from "../settings/timing";
 

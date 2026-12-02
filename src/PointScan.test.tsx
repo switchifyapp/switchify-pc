@@ -10,8 +10,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   useScanning,
   defaultPointScanConfig,
-  type PointScanState,
 } from "./scanning/useScanning";
+import type { PointScanState } from "./types";
 import { defaultScanPreferences } from "./scanning/preferences";
 import { PointerSettings } from "./settings/ScanningSection";
 import { browserState } from "./api";

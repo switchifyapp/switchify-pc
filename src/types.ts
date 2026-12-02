@@ -225,3 +225,131 @@ export type SyncView = {
   lastSyncedAt: number | null;
   message: string | null;
 };
+
+/** A switch action that needs no value. The scanning module gives each one a label. */
+export type NamedSwitchAction =
+  | "select" | "openKeyboard" | "openPoint" | "openMouse" | "next" | "back" | "reverse" | "stop" | "pause"
+  | "toggleMouseBlocks" | "toggleAutoSelect" | "clickAtPointer";
+
+export type SwitchAction = NamedSwitchAction | { openMenu: MenuKind } | { openCustomPanel: string };
+
+export type Binding = {
+  id: string;
+  name: string;
+  key: string;
+  pressAction: SwitchAction;
+  holdActions: SwitchAction[];
+};
+
+export type SwitchSettings = {
+  schemaVersion: number;
+  holdIntervalMs: number;
+  /** A press released sooner than this is ignored. Missing means off. */
+  acceptMs?: number;
+  /** Presses this soon after the last press that counted are ignored. Missing means off. */
+  ignoreRepeatMs?: number;
+  bindings: Binding[];
+};
+
+export type SwitchState = {
+  settings: SwitchSettings;
+  capture: { active: boolean; key: string | null; error: string | null };
+  supported: boolean;
+  keyboardEntry?: boolean;
+  error: string | null;
+  escapeHoldMs: number;
+  unavailableKeys: string[];
+};
+
+// Switches forwarded from Switchify Remote. Slots are positional: slot N is
+// the Nth switch on the phone's Forwarding screen.
+export type RemoteSlot = {
+  pressAction: SwitchAction | null;
+  holdActions: SwitchAction[];
+  name?: string;
+};
+
+export type RemoteConfig = {
+  schemaVersion: number;
+  revision: number;
+  slots: RemoteSlot[];
+};
+
+export type PracticeBlock = { id: string; label: string; selected: boolean };
+
+export type PracticeView = { active: boolean; source: string; message: string; input: string; action: SwitchAction | null; completed: number; lastChoice?: string | null; automatic?: boolean; stopped?: boolean; blocks: PracticeBlock[] };
+
+export type ModifierOverlaySnapshot = {
+  revision: number;
+  labels: string[];
+};
+
+export type ScannerColor = "red" | "green" | "blue" | "yellow";
+export type PanelSize = "small" | "medium" | "large";
+/** Light or dark panels. `system` follows the computer's setting. */
+export type PanelTheme = "system" | "light" | "dark";
+export type ScanArea = "point" | "menu" | "keyboard" | "mouse";
+
+export type ScanOptions = {
+  automatic: boolean;
+  intervalMs: number;
+  direction: "forward" | "reverse";
+  passLimit: number;
+  pattern: "grouped" | "linear";
+  /** Splits long rows into groups. Saved beside `pattern` so older versions still read it; only used with `grouped`. */
+  rowGroups: boolean;
+  color: ScannerColor;
+  thickness: "thin" | "standard" | "thick";
+  /** `standard` is what each scanner has always done. */
+  nextScan: "standard" | "automatic" | "wait";
+  startFrom: "standard" | "beginning" | "selection";
+};
+
+export type ScanPreferences = Pick<ScanOptions, "direction" | "passLimit" | "pattern" | "thickness">
+  & { panelSize?: PanelSize; panelTheme?: PanelTheme;
+    /** Built-in panels wear their own colour on their band and on Home's tiles as shipped. Missing means on. */
+    panelColors?: boolean;
+    /** Extra time on the first item after scanning starts or enters a group. Shared by every scanner; missing means off. */
+    firstItemMs?: number;
+    /** Each step inside a group, as a percentage of the scan rate. Missing means 100, the same rate. */
+    groupRatePercent?: number;
+    /** A short tick each time the highlight moves. Shared by every scanner; missing means off. */
+    scanSound?: boolean } & Partial<Pick<ScanOptions, "nextScan" | "startFrom" | "rowGroups">> & Record<ScanArea, Partial<ScanOptions>>;
+
+export type KeyboardLayout = "qwerty" | "simpleQwerty" | "commonLetters";
+
+export type PointScanConfig = {
+  controlMode: "point" | "mouse";
+  /** What Select opens when scanning starts afresh. Older saved state may lack it; the runtime then opens Home. */
+  startWith?: "home" | "lastMode";
+  mouseRepeatStopEdge: "press" | "release";
+  scanPreferences?: ScanPreferences;
+  wordPrediction: boolean;
+  keyboardLayout: KeyboardLayout;
+  keyboardWaitAfterTyping: boolean;
+  panelAvoidsPointer: boolean;
+  scannerColor: ScannerColor;
+  mode: "line" | "grid";
+  automatic: boolean;
+  speed: number;
+  /** The radar's speed on the line speed scale. Null, or missing in older saved state, follows `speed`. */
+  radarSpeed?: number | null;
+  gridSize: number;
+  blockIntervalMs: number;
+  autoSelectEnabled: boolean;
+  autoSelectDelayMs: number;
+  selectKey: string;
+  nextKey: string;
+  backKey: string;
+  pauseKey: string;
+};
+
+export type PointScanState = {
+  remote?: boolean;
+  config: PointScanConfig;
+  enabled: boolean;
+  phase: "autoSelecting" | "idle" | "row" | "rowEscape" | "cell" | "x" | "y" | "menu" | "menuSuspended" | "dragDestination" | "dragConfirmation" | "executing" | "keyboard" | "keyboardSuspended" | "keyboardOpening" | "keyboardRepeating" | "mouse" | "mouseSuspended" | "mouseMoving" | "mouseScrolling" | "mouseRadar";
+  paused: boolean;
+  message: string;
+  supported: boolean;
+};

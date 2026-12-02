@@ -1,5 +1,4 @@
-import type { CustomPanel, PanelAction, PanelCell, PictureCell, TileColor } from "../types";
-import type { PanelTheme } from "../scanning/preferences";
+import type { CustomPanel, PanelAction, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
 import { lightPanels } from "../scanning/preferences";
 
 /** The colours a tile can be given, in the order they are offered. */

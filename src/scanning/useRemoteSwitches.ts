@@ -1,20 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
-import type { SwitchAction } from "./useSwitches";
+import type { RemoteConfig, RemoteSlot } from "../types";
 
-// Switches forwarded from Switchify Remote. Slots are positional: slot N is
-// the Nth switch on the phone's Forwarding screen. The backend applies saved
-// changes to a live remote session, so edits save as they happen, like keys.
-export type RemoteSlot = {
-  pressAction: SwitchAction | null;
-  holdActions: SwitchAction[];
-  name?: string;
-};
-export type RemoteConfig = {
-  schemaVersion: number;
-  revision: number;
-  slots: RemoteSlot[];
-};
+// The backend applies saved changes to a live remote session, so edits save
+// as they happen, like keys.
 export const remoteSlotCount = 8;
 
 export function useRemoteSwitches() {

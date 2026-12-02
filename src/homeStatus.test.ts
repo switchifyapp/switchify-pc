@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { homeStatus, type HomeStatusInput } from "./homeStatus";
-import { defaultPointScanConfig, type PointScanState } from "./scanning/useScanning";
+import { defaultPointScanConfig } from "./scanning/useScanning";
+import type { PointScanState } from "./types";
 
 const scanning: PointScanState = { config: defaultPointScanConfig, enabled: true, paused: false, phase: "idle", message: "Scanning is off.", supported: true };
 const ready: HomeStatusInput = { accessibility: "granted", bluetooth: "advertising", switchesLoaded: true, hasSelect: true, error: null, scanning };

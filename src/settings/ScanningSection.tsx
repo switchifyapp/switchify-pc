@@ -1,11 +1,10 @@
 import { Button } from "../ui/controls";
 import { Demonstration } from "../help/Demonstration";
 import { type ScanningController, validSwitches, mouseRepeatStopInstruction } from "../scanning/useScanning";
-import type { ScanArea } from "../scanning/preferences";
 import { ScannerPreferences } from "./ScannerPreferences";
 import { PointerSection } from "./PointerSection";
 import { OptionGroup, type SettingsUpdate } from "./controls";
-import type { AppSettings } from "../types";
+import type { AppSettings, ScanArea } from "../types";
 
 const phases = {
   keyboard: "Choose a keyboard row, then a key",

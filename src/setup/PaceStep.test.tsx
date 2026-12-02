@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PaceStep } from "./PaceStep";
-import { defaultPointScanConfig, type PointScanConfig, type ScanningController } from "../scanning/useScanning";
+import { defaultPointScanConfig, type ScanningController } from "../scanning/useScanning";
+import type { PointScanConfig } from "../types";
 import { defaultScanPreferences } from "../scanning/preferences";
 
 function controller(config: Partial<PointScanConfig> = {}, extra: Partial<ScanningController> = {}): ScanningController {
