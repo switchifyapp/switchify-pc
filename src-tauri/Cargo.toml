@@ -78,5 +78,11 @@ windows = { version = "0.62.2", features = [
 ] }
 winreg = "0.56"
 
+# Rules from CODE_STANDARDS.md that Clippy can enforce. CI runs Clippy with -D warnings.
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
 [patch.crates-io]
 corebluetooth-rs = { path = "../vendor/corebluetooth-rs" }
