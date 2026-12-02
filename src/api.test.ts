@@ -141,3 +141,47 @@ describe("custom panels", () => {
     await expect(api.deletePanel("greetings")).resolves.toEqual([]);
   });
 });
+
+describe("backend event subscriptions", () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    vi.clearAllMocks();
+  });
+
+  it("passes the event payload to the handler", async () => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const handler = vi.fn();
+    await api.onSwitches(handler);
+    const [event, listener] = vi.mocked(listen).mock.calls[0];
+    expect(event).toBe("switches-changed");
+    listener({ event, id: 1, payload: { supported: true } });
+    expect(handler).toHaveBeenCalledWith({ supported: true });
+  });
+
+  it("does not listen in a plain browser", async () => {
+    const unlisten = await api.onLicenceRecoverySelect(() => undefined);
+    expect(listen).not.toHaveBeenCalled();
+    expect(unlisten()).toBeUndefined();
+  });
+});
+
+describe("feature commands", () => {
+  afterEach(() => vi.clearAllMocks());
+
+  it("sends each command with its arguments", async () => {
+    await api.beginSwitchPractice(true);
+    expect(invoke).toHaveBeenLastCalledWith("begin_switch_practice", { remote: true });
+    await api.endSwitchPractice();
+    expect(invoke).toHaveBeenLastCalledWith("end_switch_practice");
+    await api.setKeyboardLayout("simpleQwerty");
+    expect(invoke).toHaveBeenLastCalledWith("set_keyboard_layout", { layout: "simpleQwerty" });
+    await api.setSwitchKeyboardEntry(false);
+    expect(invoke).toHaveBeenLastCalledWith("set_switch_keyboard_entry", { active: false });
+    await api.presentModifierOverlay(4);
+    expect(invoke).toHaveBeenLastCalledWith("modifier_overlay_present", { revision: 4 });
+    await api.redeemLicence("key");
+    expect(invoke).toHaveBeenLastCalledWith("redeem_licence", { key: "key" });
+    await api.setLicenceRecovery(true);
+    expect(invoke).toHaveBeenLastCalledWith("set_licence_recovery", { active: true });
+  });
+});

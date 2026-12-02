@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, BuiltinPanelView, CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, BuiltinPanelView, CustomPanel, LicenceView, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { ModifierOverlaySnapshot } from "./ModifierOverlay";
+import type { PracticeView } from "./scanning/SwitchPractice";
+import type { RemoteConfig } from "./scanning/useRemoteSwitches";
+import type { KeyboardLayout, PointScanConfig, PointScanState } from "./scanning/useScanning";
+import type { SwitchSettings, SwitchState } from "./scanning/useSwitches";
 
 export type ProfileExitAction = "hide" | "quit";
 export type NavigationTarget = "home" | "settings" | "profiles";
@@ -125,6 +130,11 @@ let browserProfiles: SwitchProfile[] = [{
   bindings: emptyBindings(),
 }];
 
+/** Subscribes to a backend event. A plain browser has no backend, so nothing arrives there. */
+async function subscribe<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
+  return listen<T>(event, (message) => handler(message.payload));
+}
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!("__TAURI_INTERNALS__" in window)) return structuredClone(browserState) as T;
   return invoke<T>(command, args);
@@ -229,10 +239,7 @@ export const api = {
   tryPanel: (target: TrialTarget) => "__TAURI_INTERNALS__" in window
     ? call<void>("try_panel", { target })
     : Promise.resolve(),
-  onPanelsChanged: async (handler: () => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen("custom-panels-changed", () => handler());
-  },
+  onPanelsChanged: (handler: () => void) => subscribe("custom-panels-changed", () => handler()),
   completeProfileExit: () => "__TAURI_INTERNALS__" in window
     ? invoke<void>("complete_profile_exit")
     : Promise.resolve(),
@@ -257,30 +264,44 @@ export const api = {
     : Promise.resolve<SyncView>({ status: "off", lastSyncedAt: null, message: null }),
   syncSettingsNow: () => invoke<SyncView>("sync_settings_now"),
   resolveSettingsSync: (choice: "local" | "cloud") => invoke<SyncView>("resolve_settings_sync", { choice }),
-  onSettingsSync: async (handler: (view: SyncView) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<SyncView>("settings-sync-changed", (event) => handler(event.payload));
-  },
-  onProfilesChanged: async (handler: () => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen("switch-profiles-changed", () => handler());
-  },
-  onAccount: async (handler: (account: AccountView) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<AccountView>("account-changed", (event) => handler(event.payload));
-  },
-  onState: async (handler: (state: AppState) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<AppState>("app-state-changed", (event) => handler(event.payload));
-  },
-  onUpdateProgress: async (handler: (progress: UpdateProgress) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<UpdateProgress>("update-progress", (event) => handler(event.payload));
-  },
-  onProfileExitRequested: async (handler: (action: ProfileExitAction) => void): Promise<UnlistenFn> => {
-    if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
-    return listen<ProfileExitAction>("profile-exit-requested", (event) => handler(event.payload));
-  },
+  onSettingsSync: (handler: (view: SyncView) => void) => subscribe<SyncView>("settings-sync-changed", handler),
+  onProfilesChanged: (handler: () => void) => subscribe("switch-profiles-changed", () => handler()),
+  onAccount: (handler: (account: AccountView) => void) => subscribe<AccountView>("account-changed", handler),
+  onState: (handler: (state: AppState) => void) => subscribe<AppState>("app-state-changed", handler),
+  onUpdateProgress: (handler: (progress: UpdateProgress) => void) => subscribe<UpdateProgress>("update-progress", handler),
+  onProfileExitRequested: (handler: (action: ProfileExitAction) => void) => subscribe<ProfileExitAction>("profile-exit-requested", handler),
+  // Switch practice. Callers check practiceAvailable() first.
+  beginSwitchPractice: (remote: boolean) => invoke<PracticeView>("begin_switch_practice", { remote }),
+  switchPractice: () => invoke<PracticeView>("get_switch_practice"),
+  endSwitchPractice: () => invoke<void>("end_switch_practice"),
+  // Switches forwarded from Switchify Remote.
+  remoteSwitches: () => invoke<RemoteConfig>("get_remote_switches"),
+  saveRemoteSwitches: (config: RemoteConfig) => invoke<RemoteConfig>("save_remote_switches", { config }),
+  onRemoteSwitchesChanged: (handler: () => void) => subscribe("remote-switches-changed", () => handler()),
+  // Point scan.
+  pointScan: () => invoke<PointScanState>("get_point_scan"),
+  configurePointScan: (config: PointScanConfig) => invoke<PointScanState>("configure_point_scan", { config }),
+  setKeyboardLayout: (layout: KeyboardLayout) => invoke<PointScanState>("set_keyboard_layout", { layout }),
+  onPointScan: (handler: (state: PointScanState) => void) => subscribe<PointScanState>("point-scan-changed", handler),
+  // Local switches and learning a new switch.
+  switches: () => invoke<SwitchState>("get_switches"),
+  saveSwitches: (settings: SwitchSettings) => invoke<SwitchState>("save_switches", { settings }),
+  beginSwitchCapture: () => invoke<SwitchState>("begin_switch_capture"),
+  cancelSwitchCapture: () => invoke<SwitchState>("cancel_switch_capture"),
+  setSwitchKeyboardEntry: (active: boolean) => invoke<SwitchState>("set_switch_keyboard_entry", { active }),
+  onSwitches: (handler: (state: SwitchState) => void) => subscribe<SwitchState>("switches-changed", handler),
+  // The modifier overlay window.
+  modifierOverlayReady: () => invoke<ModifierOverlaySnapshot>("modifier_overlay_ready"),
+  presentModifierOverlay: (revision: number) => invoke<void>("modifier_overlay_present", { revision }),
+  onModifierOverlay: (handler: (snapshot: ModifierOverlaySnapshot) => void) => subscribe<ModifierOverlaySnapshot>("modifier-overlay-changed", handler),
+  // Licence, including switch-only recovery while the licence is locked.
+  checkLicence: () => invoke<LicenceView>("check_licence"),
+  transferLicence: () => invoke<LicenceView>("transfer_licence"),
+  redeemLicence: (key: string) => invoke<LicenceView>("redeem_licence", { key }),
+  pasteLicence: () => invoke<LicenceView>("paste_licence"),
+  removeLicence: () => invoke<LicenceView>("remove_licence"),
+  setLicenceRecovery: (active: boolean) => invoke<void>("set_licence_recovery", { active }),
+  onLicenceRecoverySelect: (handler: () => void) => subscribe("licence-recovery-select", () => handler()),
   onNavigateRequested: async (handler: (target: NavigationTarget) => void): Promise<UnlistenFn> => {
     if (!("__TAURI_INTERNALS__" in window)) return () => undefined;
     const takePending = async () => {

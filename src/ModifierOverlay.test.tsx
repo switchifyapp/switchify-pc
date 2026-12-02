@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   isModifierOverlayRoute,
   ModifierOverlay,
@@ -17,9 +17,12 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 
 describe("modifier overlay", () => {
   beforeEach(() => {
+    // The overlay always runs in a Tauri window.
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
     invokeMock.mockReset();
     listenMock.mockReset();
   });
+  afterEach(() => Reflect.deleteProperty(window, "__TAURI_INTERNALS__"));
 
   it("selects only the dedicated overlay route", () => {
     expect(isModifierOverlayRoute("?view=modifier-overlay")).toBe(true);

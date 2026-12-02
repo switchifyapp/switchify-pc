@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { api } from "../api";
 export const actions = {
   select: "Select",
   openKeyboard: "Open keyboard",
@@ -107,15 +106,15 @@ export function useSwitches() {
       });
       return;
     }
-    void listen<SwitchState>("switches-changed", (e) => {
+    void api.onSwitches((next) => {
       runtime.current++;
-      if (alive) receive(e.payload);
+      if (alive) receive(next);
     })
       .then((unlisten) => {
         if (alive) stop = unlisten;
         else unlisten();
         const stamp = runtime.current;
-        return invoke<SwitchState>("get_switches").then((next) => {
+        return api.switches().then((next) => {
           if (alive && stamp === runtime.current) receive(next);
         });
       })
@@ -136,9 +135,7 @@ export function useSwitches() {
         if (revision !== m.revision) return;
         setError(null);
         const stamp = runtime.current;
-        const result = await invoke<SwitchState>("save_switches", {
-          settings: next,
-        });
+        const result = await api.saveSwitches(next);
         m.saved = revision;
         if (stamp === runtime.current) receive(result);
       })
@@ -166,7 +163,7 @@ export function useSwitches() {
     setError(null);
     try {
       const stamp = runtime.current;
-      const result = await invoke<SwitchState>("save_switches", { settings: next });
+      const result = await api.saveSwitches(next);
       m.settings = result.settings;
       setSettings(result.settings);
       if (stamp === runtime.current) receive(result);
@@ -195,7 +192,7 @@ export function useSwitches() {
           capture: { active: true, key: null, error: null },
         });
       const stamp = runtime.current;
-      const result = await invoke<SwitchState>("begin_switch_capture");
+      const result = await api.beginSwitchCapture();
       if (request === captureRequest.current && stamp === runtime.current)
         receive(result);
     } catch (e) {
@@ -214,7 +211,7 @@ export function useSwitches() {
     if (!("__TAURI_INTERNALS__" in window)) return;
     try {
       const stamp = runtime.current;
-      const result = await invoke<SwitchState>("cancel_switch_capture");
+      const result = await api.cancelSwitchCapture();
       if (stamp === runtime.current) receive(result);
     } catch (e) {
       setError(String(e));
@@ -228,7 +225,7 @@ export function useSwitches() {
     const operation = queue.current.then(async () => {
       setError(null);
       const stamp = runtime.current;
-      const result = await invoke<SwitchState>("set_switch_keyboard_entry", { active });
+      const result = await api.setSwitchKeyboardEntry(active);
       if (stamp === runtime.current) receive(result);
       return true;
     }).catch((reason) => {

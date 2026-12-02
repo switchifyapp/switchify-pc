@@ -2,7 +2,7 @@ import { Dialog } from "../ui/Dialog";
 import { FeedbackMessage } from "../ui/patterns";
 import { Button, Select } from "../ui/controls";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { api } from "../api";
 import { actionLabel, type SwitchAction } from "./useSwitches";
 
 type Block = { id: string; label: string; selected: boolean };
@@ -24,10 +24,10 @@ export function usePractice({ onClosed }: { onClosed?: () => void } = {}) {
   const request = useRef(0);
   const closed = useRef(onClosed);
   closed.current = onClosed;
-  useEffect(() => () => { request.current++; if (practiceAvailable()) void invoke("end_switch_practice").catch(() => {}); }, []);
+  useEffect(() => () => { request.current++; if (practiceAvailable()) void api.endSwitchPractice().catch(() => {}); }, []);
   const close = async () => {
     const id = ++request.current; setPending(true);
-    try { await invoke("end_switch_practice"); if (id === request.current) { setOpen(false); setView(null); closed.current?.(); } }
+    try { await api.endSwitchPractice(); if (id === request.current) { setOpen(false); setView(null); closed.current?.(); } }
     catch (e) { if (id === request.current) setError(String(e)); }
     finally { if (id === request.current) setPending(false); }
   };
@@ -38,7 +38,7 @@ export function usePractice({ onClosed }: { onClosed?: () => void } = {}) {
     const timer = window.setInterval(() => {
       if (polling) return;
       polling = true;
-      void invoke<PracticeView>("get_switch_practice").then(async v => { if (alive) { setView(v); if (!v.active) { await close(); } } }).catch(async e => {
+      void api.switchPractice().then(async v => { if (alive) { setView(v); if (!v.active) { await close(); } } }).catch(async e => {
         if (alive) {
           setError(`Practice feedback is unavailable. Ending the test safely. ${String(e)}`);
           await close();
@@ -51,8 +51,8 @@ export function usePractice({ onClosed }: { onClosed?: () => void } = {}) {
     const id = ++request.current;
     setError(null); setPending(true);
     try {
-      const next = await invoke<PracticeView>("begin_switch_practice", { remote });
-      if (id !== request.current) { await invoke("end_switch_practice"); return; }
+      const next = await api.beginSwitchPractice(remote);
+      if (id !== request.current) { await api.endSwitchPractice(); return; }
       setView(next); setOpen(true);
     } catch (e) { if (id === request.current) setError(String(e)); }
     finally { if (id === request.current) setPending(false); }
