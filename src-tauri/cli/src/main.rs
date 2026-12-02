@@ -344,7 +344,7 @@ mod transport {
     use super::*;
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, LocalFree, HANDLE},
+        Foundation::{CloseHandle, LocalFree, ERROR_PIPE_BUSY, HANDLE},
         Security::{
             Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
             GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY,
@@ -360,55 +360,65 @@ mod transport {
         },
     };
 
-    const ERROR_PIPE_BUSY: i32 = 231;
-
     struct Owned(HANDLE);
     impl Drop for Owned {
         fn drop(&mut self) {
+            // SAFETY: the handle was opened by this module and is closed once.
             unsafe { CloseHandle(self.0) };
         }
     }
 
     /// The security identifier of the user a process runs as.
     fn user_of(process: HANDLE) -> io::Result<String> {
-        unsafe {
-            let mut token = std::ptr::null_mut();
-            if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let token = Owned(token);
-            let mut size = 0;
-            GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut size);
-            // u64 storage keeps TOKEN_USER aligned.
-            let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-            if GetTokenInformation(
+        let mut token = std::ptr::null_mut();
+        // SAFETY: `process` is an open process handle; `token` is a writable
+        // out pointer.
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = Owned(token);
+        let mut size = 0;
+        // SAFETY: a null buffer of length 0 only asks for the size needed.
+        unsafe { GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut size) };
+        // u64 storage keeps TOKEN_USER aligned.
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+        // SAFETY: `buffer` holds at least `size` bytes and stays alive while read.
+        if unsafe {
+            GetTokenInformation(
                 token.0,
                 TokenUser,
                 buffer.as_mut_ptr().cast(),
                 size,
                 &mut size,
-            ) == 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            let user = &*(buffer.as_ptr() as *const TOKEN_USER);
-            sid_text(user.User.Sid)
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
         }
+        // SAFETY: the call succeeded, so `buffer` starts with an aligned
+        // TOKEN_USER whose SID points inside `buffer`, which is still alive.
+        unsafe { sid_text((*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid) }
     }
 
     /// A security identifier as text, such as `S-1-5-21-...`.
     ///
     /// # Safety
-    /// `sid` must point to a valid SID.
+    /// `sid` must point to a valid SID for the length of the call.
     unsafe fn sid_text(sid: PSID) -> io::Result<String> {
         let mut text = std::ptr::null_mut();
+        // SAFETY: `sid` is valid by this function's contract; `text` is a
+        // writable out pointer.
         if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        let length = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
-        let owned = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
-        unsafe { LocalFree(text.cast()) };
-        Ok(owned)
+        // SAFETY: on success `text` is a zero-terminated UTF-16 string the
+        // system allocated, read up to its terminator and then freed once.
+        unsafe {
+            let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let owned = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+            LocalFree(text.cast());
+            Ok(owned)
+        }
     }
 
     /// The user who owns the pipe: whoever created it. Read from the pipe
@@ -417,6 +427,8 @@ mod transport {
     fn pipe_owner(pipe: &std::fs::File) -> Option<String> {
         let mut owner: PSID = std::ptr::null_mut();
         let mut descriptor = std::ptr::null_mut();
+        // SAFETY: the pipe handle is open for the call; the out pointers are
+        // writable and the descriptor is freed below.
         let status = unsafe {
             GetSecurityInfo(
                 pipe.as_raw_handle(),
@@ -432,7 +444,9 @@ mod transport {
         if status != 0 {
             return None;
         }
+        // SAFETY: `owner` points into `descriptor`, which is still alive.
         let text = unsafe { sid_text(owner) }.ok();
+        // SAFETY: `descriptor` was allocated by GetSecurityInfo and is freed once.
         unsafe { LocalFree(descriptor) };
         text
     }
@@ -448,12 +462,22 @@ mod transport {
         owned && served_by_the_app_beside(pipe)
     }
 
+    /// This process, by its pseudo handle.
+    fn current_process() -> HANDLE {
+        // SAFETY: GetCurrentProcess has no preconditions and its pseudo
+        // handle needs no closing.
+        unsafe { GetCurrentProcess() }
+    }
+
     /// The process serving the pipe.
     fn server(pipe: &std::fs::File) -> Option<Owned> {
         let mut pid = 0;
+        // SAFETY: the pipe handle is open for the call; `pid` is writable.
         if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
             return None;
         }
+        // SAFETY: opening a process by id has no preconditions; a null
+        // result is checked below.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         (!process.is_null()).then(|| Owned(process))
     }
@@ -475,6 +499,8 @@ mod transport {
         };
         let mut path = vec![0u16; 32_768];
         let mut length = path.len() as u32;
+        // SAFETY: `path` is writable for `length` units and the process
+        // handle is open for the call.
         if unsafe {
             QueryFullProcessImageNameW(
                 process.0,
@@ -517,6 +543,7 @@ mod transport {
                 .as_nanos()
         );
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` is a zero-terminated name; null security takes the default.
         let server = unsafe {
             CreateNamedPipeW(
                 wide.as_ptr(),
@@ -537,7 +564,7 @@ mod transport {
             .security_qos_flags(SECURITY_IDENTIFICATION)
             .open(&name)
             .unwrap();
-        let me = user_of(unsafe { GetCurrentProcess() }).unwrap();
+        let me = user_of(current_process()).unwrap();
         assert!(me.starts_with("S-1-"));
         // Run elevated, as CI runners are, an administrator's new objects
         // belong to the Administrators group; the process check covers that.
@@ -550,7 +577,7 @@ mod transport {
     }
 
     pub(super) fn connect() -> Result<std::fs::File, Problem> {
-        let user = user_of(unsafe { GetCurrentProcess() })
+        let user = user_of(current_process())
             .map_err(|_| problem(Exit::Failed, "Could not tell which user this is."))?;
         let name = format!(r"\\.\pipe\com.enaboapps.switchify.pc.panels.{user}");
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -570,7 +597,7 @@ mod transport {
                     ))
                 }
                 Err(error)
-                    if error.raw_os_error() == Some(ERROR_PIPE_BUSY)
+                    if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
                         && std::time::Instant::now() < deadline =>
                 {
                     std::thread::sleep(Duration::from_millis(10));

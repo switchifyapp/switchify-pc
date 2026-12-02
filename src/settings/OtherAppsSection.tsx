@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, noCommandLineTool } from "../api";
 import { Button } from "../ui/controls";
 import { FeedbackMessage } from "../ui/patterns";
-import type { AppSettings, CommandLineToolView, PlatformCapabilities } from "../types";
+import type { AppSettings, CommandLineToolChange, CommandLineToolView, PlatformCapabilities } from "../types";
 import { SettingGroup, Toggle, type SettingsUpdate } from "./controls";
 
 const allowNote = "Other apps on this computer, such as an AI agent your therapist or teacher uses, can see your panels and the text on them, make new panels, change them, delete them and rearrange the built-in menus. They use the switchify command-line tool. Changes sync to your other computers like your own. This setting stays on this computer, and the Panels page shows which panels another app changed.";
@@ -14,12 +14,12 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    void api.getCommandLineTool().then((view) => { if (live) setTool(view); }, () => { if (live) setTool({ included: false, installed: false, folder: null, reachable: true }); });
+    void api.getCommandLineTool().then((view) => { if (live) setTool(view); }, () => { if (live) setTool(noCommandLineTool); });
     return () => { live = false; };
   }, []);
-  const change = (on: boolean) => {
+  const change = (next: CommandLineToolChange) => {
     setBusy(true); setError(null);
-    api.setCommandLineTool(on).then(setTool, (reason) => setError(String(reason))).finally(() => setBusy(false));
+    api.setCommandLineTool(next).then(setTool, (reason) => setError(String(reason))).finally(() => setBusy(false));
   };
   const toolNote = !tool ? "Checking for the command-line tool..."
     : !tool.included ? "This copy of Switchify PC does not include the command-line tool."
@@ -31,7 +31,7 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
       {settings.otherAppsEditPanels && tool && !tool.reachable && <FeedbackMessage>Other apps can't reach Switchify PC at the moment. Quit Switchify PC and open it again.</FeedbackMessage>}
     </SettingGroup>
     <SettingGroup section="other-apps" title="Command-line tool" description="The switchify command reads and changes panels while Switchify PC is running. To see how, run switchify help in a terminal.">
-      {tool?.included && <div><Button className="secondary" type="button" disabled={busy} onClick={() => change(!tool.installed)}>{tool.installed ? (platform === "macos" ? "Remove the link" : "Remove from PATH") : (platform === "macos" ? "Add the link" : "Add to PATH")}</Button></div>}
+      {tool?.included && <div><Button className="secondary" type="button" disabled={busy} onClick={() => change(tool.installed ? "remove" : "add")}>{tool.installed ? (platform === "macos" ? "Remove the link" : "Remove from PATH") : (platform === "macos" ? "Add the link" : "Add to PATH")}</Button></div>}
       <p className="setting-note">{toolNote}</p>
       {error && <FeedbackMessage>{error}</FeedbackMessage>}
     </SettingGroup>

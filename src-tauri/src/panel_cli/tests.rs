@@ -702,6 +702,23 @@ fn frame(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Sends one request and reads its reply over a blocking stream, as the
+/// `switchify` tool does over the pipe or the socket.
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(dead_code, reason = "used by the pipe and socket tests")
+)]
+fn ask_over(stream: &mut (impl std::io::Read + std::io::Write), request: &Value) -> Value {
+    stream
+        .write_all(&frame(&serde_json::to_vec(request).unwrap()))
+        .unwrap();
+    let mut size = [0u8; 4];
+    stream.read_exact(&mut size).unwrap();
+    let mut reply = vec![0u8; u32::from_be_bytes(size) as usize];
+    stream.read_exact(&mut reply).unwrap();
+    serde_json::from_slice(&reply).unwrap()
+}
+
 async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, request: &[u8]) -> Value {
     stream.write_all(request).await.unwrap();
     stream.flush().await.unwrap();
@@ -754,7 +771,6 @@ async fn a_tool_that_never_sends_is_let_go() {
 #[cfg(windows)]
 mod pipe {
     use super::*;
-    use std::io::{Read, Write};
 
     fn test_pipe() -> String {
         format!(
@@ -766,7 +782,7 @@ mod pipe {
     /// Talks to the pipe as the `switchify` tool does: a plain file handle,
     /// trying again while every instance is busy with another tool.
     fn ask(name: &str, request: &Value) -> Value {
-        const ERROR_PIPE_BUSY: i32 = 231;
+        use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut file = loop {
             match std::fs::OpenOptions::new()
@@ -776,7 +792,7 @@ mod pipe {
             {
                 Ok(file) => break file,
                 Err(error)
-                    if error.raw_os_error() == Some(ERROR_PIPE_BUSY)
+                    if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
                         && std::time::Instant::now() < deadline =>
                 {
                     std::thread::sleep(Duration::from_millis(5));
@@ -784,13 +800,7 @@ mod pipe {
                 Err(error) => panic!("{error}"),
             }
         };
-        file.write_all(&frame(&serde_json::to_vec(request).unwrap()))
-            .unwrap();
-        let mut size = [0u8; 4];
-        file.read_exact(&mut size).unwrap();
-        let mut reply = vec![0u8; u32::from_be_bytes(size) as usize];
-        file.read_exact(&mut reply).unwrap();
-        serde_json::from_slice(&reply).unwrap()
+        ask_over(&mut file, request)
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -893,7 +903,8 @@ mod pipe {
     #[tokio::test]
     async fn waiting_on_an_instance_a_tool_already_left_ends_at_once() {
         let name = test_pipe();
-        let server = super::super::pipe::create(&name, true).unwrap();
+        let server =
+            super::super::pipe::create(&name, super::super::pipe::Instance::First).unwrap();
         drop(
             std::fs::OpenOptions::new()
                 .read(true)
@@ -910,52 +921,23 @@ mod pipe {
     /// user even when the app runs elevated, as CI runners do.
     #[test]
     fn the_pipe_belongs_to_the_user() {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::{
-            Foundation::LocalFree,
-            Security::{
-                Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
-                OWNER_SECURITY_INFORMATION,
-            },
-        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         let _guard = runtime.enter();
         let name = test_pipe();
-        let server = super::super::pipe::create(&name, true).unwrap();
+        let server =
+            super::super::pipe::create(&name, super::super::pipe::Instance::First).unwrap();
         let client = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(&name)
             .unwrap();
-        let mut owner = std::ptr::null_mut();
-        let mut descriptor = std::ptr::null_mut();
-        let status = unsafe {
-            GetSecurityInfo(
-                client.as_raw_handle(),
-                SE_KERNEL_OBJECT,
-                OWNER_SECURITY_INFORMATION,
-                &mut owner,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut descriptor,
-            )
-        };
-        assert_eq!(status, 0);
-        let mut text = std::ptr::null_mut();
-        assert_ne!(unsafe { ConvertSidToStringSidW(owner, &mut text) }, 0);
-        let length = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
-        let sid = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
-        unsafe {
-            LocalFree(text.cast());
-            LocalFree(descriptor);
-        }
+        // Read from the client's end, as the tool reads it.
         assert_eq!(
-            sid,
-            crate::windows_worker_launch::current_user_sid().unwrap()
+            super::super::pipe::owner_of(&client),
+            Some(crate::windows_worker_launch::current_user_sid().unwrap())
         );
         drop(client);
         drop(server);
@@ -996,13 +978,14 @@ mod pipe {
         }
         impl Drop for Close {
             fn drop(&mut self) {
+                // SAFETY: the handle came from CreateNamedPipeW and is closed once.
                 unsafe { CloseHandle(self.0) };
             }
         }
         let first = Close(first);
         let owner = super::super::pipe::owner_of(&first).unwrap();
         let user = crate::windows_worker_launch::current_user_sid().unwrap();
-        let joined = super::super::pipe::create(&name, false);
+        let joined = super::super::pipe::create(&name, super::super::pipe::Instance::Next);
         if owner == user {
             assert!(joined.is_ok());
         } else {
@@ -1010,7 +993,7 @@ mod pipe {
         }
         // The app's own pipe is always the user's, elevated or not.
         let name = test_pipe();
-        let own = super::super::pipe::create(&name, true).unwrap();
+        let own = super::super::pipe::create(&name, super::super::pipe::Instance::First).unwrap();
         assert_eq!(
             super::super::pipe::owner_of(&own).as_deref(),
             Some(user.as_str())
@@ -1021,7 +1004,8 @@ mod pipe {
     #[tokio::test]
     async fn the_app_never_answers_on_a_pipe_another_program_made_first() {
         let name = test_pipe();
-        let squatter = super::super::pipe::create(&name, true).unwrap();
+        let squatter =
+            super::super::pipe::create(&name, super::super::pipe::Instance::First).unwrap();
         let store: Arc<dyn Store> = Arc::new(Fake::allowed());
         let listening = super::super::pipe::listen(&name, store, Duration::from_secs(1)).await;
         assert!(listening.is_err());
@@ -1032,19 +1016,13 @@ mod pipe {
 #[cfg(target_os = "macos")]
 mod socket {
     use super::*;
-    use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
 
     fn ask(path: &std::path::Path, request: &Value) -> Value {
-        let mut stream = std::os::unix::net::UnixStream::connect(path).unwrap();
-        stream
-            .write_all(&frame(&serde_json::to_vec(request).unwrap()))
-            .unwrap();
-        let mut size = [0u8; 4];
-        stream.read_exact(&mut size).unwrap();
-        let mut reply = vec![0u8; u32::from_be_bytes(size) as usize];
-        stream.read_exact(&mut reply).unwrap();
-        serde_json::from_slice(&reply).unwrap()
+        ask_over(
+            &mut std::os::unix::net::UnixStream::connect(path).unwrap(),
+            request,
+        )
     }
 
     fn folder() -> std::path::PathBuf {

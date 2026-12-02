@@ -33,21 +33,21 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Raised when a request or reply changes in a way an older tool would
 /// misread. The tool reports it with `switchify status`.
-pub const PROTOCOL: u32 = 1;
+pub(crate) const PROTOCOL: u32 = 1;
 /// Largest request frame. A full panel is a few tens of kilobytes.
-pub const MAX_REQUEST: usize = 1024 * 1024;
+pub(crate) const MAX_REQUEST: usize = 1024 * 1024;
 /// How long a connected tool has to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// The socket's file name in the app's configuration folder (macOS).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub const SOCKET_NAME: &str = "com.enaboapps.switchify.pc.panels.sock";
+/// The socket's file name in the user's private temporary folder (macOS).
+#[cfg(target_os = "macos")]
+pub(crate) const SOCKET_NAME: &str = "com.enaboapps.switchify.pc.panels.sock";
 
 /// Where the socket lives on macOS: the user's private temporary folder,
 /// which the system makes for each user and no one else can write to. The
 /// tool finds it the same way. It is short, unlike the app's configuration
 /// folder, so the path stays inside a socket path's 104 bytes.
 #[cfg(target_os = "macos")]
-pub fn socket_path() -> io::Result<std::path::PathBuf> {
+pub(crate) fn socket_path() -> io::Result<std::path::PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let mut buffer = vec![0u8; 1024];
     // SAFETY: the buffer is writable for its whole length.
@@ -66,8 +66,8 @@ pub fn socket_path() -> io::Result<std::path::PathBuf> {
 }
 
 /// The pipe's name for a user, by their security identifier (Windows).
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn pipe_name(sid: &str) -> String {
+#[cfg(windows)]
+pub(crate) fn pipe_name(sid: &str) -> String {
     format!(r"\\.\pipe\com.enaboapps.switchify.pc.panels.{sid}")
 }
 
@@ -80,7 +80,7 @@ pub fn pipe_name(sid: &str) -> String {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub enum Request {
+pub(crate) enum Request {
     Status,
     Reference,
     ListPanels,
@@ -132,7 +132,7 @@ impl Request {
 /// Why a request failed, as the tool maps it to an exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Code {
+pub(crate) enum Code {
     BadRequest,
     NotAllowed,
     Invalid,
@@ -143,11 +143,11 @@ pub enum Code {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Failure {
-    pub code: Code,
-    pub message: String,
+pub(crate) struct Failure {
+    pub(crate) code: Code,
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub current_version: Option<u32>,
+    pub(crate) current_version: Option<u32>,
 }
 
 fn fail(code: Code, message: impl Into<String>) -> Failure {
@@ -183,7 +183,7 @@ impl Failure {
 }
 
 /// What the handler needs from the app, so tests can run it without one.
-pub trait Store: Send + Sync {
+pub(crate) trait Store: Send + Sync {
     /// Whether the user lets other apps read and change panels.
     fn allowed(&self) -> bool;
     fn app_version(&self) -> String;
@@ -214,7 +214,7 @@ pub trait Store: Send + Sync {
 }
 
 /// Answers one request frame with one reply.
-pub fn handle(store: &dyn Store, bytes: &[u8]) -> Value {
+pub(crate) fn handle(store: &dyn Store, bytes: &[u8]) -> Value {
     let reply = serde_json::from_slice::<Request>(bytes)
         .map_err(|error| {
             fail(
@@ -548,7 +548,7 @@ fn redact(text: &str, quotes: &[char]) -> String {
 /// every action a tile can take, the keys a key press may name, the tile
 /// colours and the menus that can be rearranged. Built from the same code
 /// that checks panels, so it cannot drift from it.
-pub fn reference() -> Value {
+pub(crate) fn reference() -> Value {
     let colors: Vec<Value> = crate::panel_theme::TileColor::ALL
         .iter()
         .map(|color| json!(color))
@@ -737,6 +737,7 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
             let (done, answer) = tokio::sync::oneshot::channel();
             let handler = store.clone();
             let queued = store.dispatch(Box::new(move || {
+                // A tool that has gone no longer wants the answer.
                 let _ = done.send(handle(&*handler, &bytes));
             }));
             match answer.await {
@@ -765,13 +766,17 @@ const MAX_CONNECTIONS: usize = 16;
 /// Whether the app is answering the command-line tool, for Settings.
 static LISTENING: AtomicBool = AtomicBool::new(false);
 
-pub fn listening() -> bool {
+pub(crate) fn listening() -> bool {
     LISTENING.load(Ordering::SeqCst)
 }
 
+/// What the log says when the app cannot answer other apps. Nothing about
+/// the request goes with it, so nothing a panel holds is ever logged.
+const UNREACHABLE: &str = "Switchify PC: other apps cannot reach the panels on this computer.";
+
 /// Starts answering the command-line tool. Failing to listen, such as when
 /// another copy of the app is already answering, leaves the app working.
-pub fn install(app: &AppHandle) {
+pub(crate) fn install(app: &AppHandle) {
     let store: Arc<dyn Store> = Arc::new(AppStore(app.clone()));
     #[cfg(windows)]
     tauri::async_runtime::spawn(async move {
@@ -781,7 +786,7 @@ pub fn install(app: &AppHandle) {
         };
         if listening.is_err() {
             LISTENING.store(false, Ordering::SeqCst);
-            eprintln!("Switchify PC: other apps cannot reach the panels on this computer.");
+            eprintln!("{UNREACHABLE}");
         }
     });
     #[cfg(target_os = "macos")]
@@ -793,7 +798,7 @@ pub fn install(app: &AppHandle) {
             };
             if listening.is_err() {
                 LISTENING.store(false, Ordering::SeqCst);
-                eprintln!("Switchify PC: other apps cannot reach the panels on this computer.");
+                eprintln!("{UNREACHABLE}");
             }
         });
     }
@@ -813,7 +818,16 @@ mod pipe {
     /// instance joins whatever pipe has the name, whose security its first
     /// instance set; if the name was lost for a moment and another user made
     /// it, the pipe is theirs, so it is refused.
-    pub(super) fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+    /// Which instance of the pipe is being made.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Instance {
+        /// The first: the pipe must not exist yet.
+        First,
+        /// One more for the next tool, on the pipe this app made.
+        Next,
+    }
+
+    pub(super) fn create(name: &str, instance: Instance) -> io::Result<NamedPipeServer> {
         let security = crate::windows_worker_launch::owned_by_user()?;
         let mut attributes = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -823,7 +837,7 @@ mod pipe {
         // SAFETY: the attributes and the descriptor they point to outlive the call.
         let server = unsafe {
             ServerOptions::new()
-                .first_pipe_instance(first)
+                .first_pipe_instance(instance == Instance::First)
                 .reject_remote_clients(true)
                 .create_with_security_attributes_raw(name, (&raw mut attributes).cast())
         }?;
@@ -839,46 +853,7 @@ mod pipe {
 
     /// The user who owns the pipe an instance belongs to.
     pub(super) fn owner_of(pipe: &impl std::os::windows::io::AsRawHandle) -> Option<String> {
-        use windows_sys::Win32::{
-            Foundation::LocalFree,
-            Security::{
-                Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
-                OWNER_SECURITY_INFORMATION,
-            },
-        };
-        let mut owner = std::ptr::null_mut();
-        let mut descriptor = std::ptr::null_mut();
-        // SAFETY: the handle is open for the call; the outputs are freed below.
-        let status = unsafe {
-            GetSecurityInfo(
-                pipe.as_raw_handle(),
-                SE_KERNEL_OBJECT,
-                OWNER_SECURITY_INFORMATION,
-                &mut owner,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut descriptor,
-            )
-        };
-        if status != 0 {
-            return None;
-        }
-        let mut text = std::ptr::null_mut();
-        // SAFETY: `owner` points into `descriptor`, which is still alive.
-        let sid = unsafe {
-            if ConvertSidToStringSidW(owner, &mut text) == 0 {
-                None
-            } else {
-                let length = (0..).take_while(|&i| *text.add(i) != 0).count();
-                let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
-                LocalFree(text.cast());
-                Some(sid)
-            }
-        };
-        // SAFETY: allocated by GetSecurityInfo.
-        unsafe { LocalFree(descriptor) };
-        sid
+        crate::windows_worker_launch::owner_of(pipe.as_raw_handle())
     }
 
     pub(super) async fn listen(
@@ -886,7 +861,7 @@ mod pipe {
         store: Arc<dyn Store>,
         timeout: Duration,
     ) -> io::Result<()> {
-        let mut server = create(name, true)?;
+        let mut server = create(name, Instance::First)?;
         let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
         LISTENING.store(true, Ordering::SeqCst);
         loop {
@@ -899,6 +874,8 @@ mod pipe {
                 let store = store.clone();
                 let permit = limit.clone().acquire_owned().await;
                 tokio::spawn(async move {
+                    // The tool sees its own failure; logging it could say
+                    // nothing useful without the request, which stays private.
                     let _ = serve_connection(server, store, timeout).await;
                     drop(permit);
                 });
@@ -907,7 +884,7 @@ mod pipe {
             }
             let mut failures = 0u32;
             server = loop {
-                match create(name, false) {
+                match create(name, Instance::Next) {
                     Ok(next) => {
                         LISTENING.store(true, Ordering::SeqCst);
                         break next;
@@ -920,9 +897,7 @@ mod pipe {
                         failures += 1;
                         if failures == 20 {
                             LISTENING.store(false, Ordering::SeqCst);
-                            eprintln!(
-                                "Switchify PC: other apps cannot reach the panels at the moment."
-                            );
+                            eprintln!("{UNREACHABLE}");
                         }
                         tokio::time::sleep(Duration::from_millis(50)).await;
                     }
@@ -988,6 +963,7 @@ mod socket {
             let store = store.clone();
             let permit = limit.clone().acquire_owned().await;
             tokio::spawn(async move {
+                // As on Windows, the tool sees its own failure.
                 let _ = serve_connection(stream, store, timeout).await;
                 drop(permit);
             });

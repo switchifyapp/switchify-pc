@@ -9,40 +9,40 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Sent once a mark is recorded, after the change it describes, so the
 /// Panels page shows it even if it reloaded before the mark existed.
-pub const EVENT: &str = "outside-changes-changed";
+pub(crate) const EVENT: &str = "outside-changes-changed";
 
 /// The panel or menu another app changed, and the version it left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Mark {
+pub(crate) struct Mark {
     /// The version the other app saved; 0 for a menu it put back as shipped.
-    pub version: u32,
+    pub(crate) version: u32,
     /// When, in milliseconds since 1970.
-    pub at_ms: i64,
+    pub(crate) at_ms: i64,
 }
 
 /// Every mark, by panel id and by menu key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Marks {
+pub(crate) struct Marks {
     #[serde(default)]
-    pub panels: BTreeMap<String, Mark>,
+    pub(crate) panels: BTreeMap<String, Mark>,
     #[serde(default)]
-    pub menus: BTreeMap<String, Mark>,
+    pub(crate) menus: BTreeMap<String, Mark>,
 }
 
 /// What the Panels page shows: when another app last changed each panel or
 /// menu that still stands as it left it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct View {
-    pub panels: BTreeMap<String, i64>,
-    pub menus: BTreeMap<String, i64>,
+pub(crate) struct View {
+    pub(crate) panels: BTreeMap<String, i64>,
+    pub(crate) menus: BTreeMap<String, i64>,
 }
 
 /// A change another app made.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Change {
+pub(crate) enum Change {
     Panel {
         id: String,
         version: u32,
@@ -66,7 +66,7 @@ pub enum Change {
 const MAX_MARKS: usize = 256;
 
 impl Marks {
-    pub fn record(&mut self, change: Change, at_ms: i64) {
+    pub(crate) fn record(&mut self, change: Change, at_ms: i64) {
         match change {
             Change::Panel { id, version } => {
                 self.panels.insert(id, Mark { version, at_ms });
@@ -85,7 +85,11 @@ impl Marks {
 
     /// The marks that still match what is saved. A menu that is not
     /// rearranged is at version 0.
-    pub fn view(&self, panels: &[CustomPanel], overrides: &BTreeMap<String, CustomPanel>) -> View {
+    pub(crate) fn view(
+        &self,
+        panels: &[CustomPanel],
+        overrides: &BTreeMap<String, CustomPanel>,
+    ) -> View {
         let panels = self
             .panels
             .iter()
@@ -108,7 +112,7 @@ impl Marks {
     }
 
     /// Drops marks that no longer match, so the file stays small.
-    pub fn pruned(
+    pub(crate) fn pruned(
         mut self,
         panels: &[CustomPanel],
         overrides: &BTreeMap<String, CustomPanel>,
@@ -125,7 +129,7 @@ impl Marks {
     }
 }
 
-pub struct Controller {
+pub(crate) struct Controller {
     marks: Mutex<Marks>,
 }
 
@@ -139,7 +143,7 @@ fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
 }
 
 /// Loads the marks. A damaged file is ignored; it only ever held notes.
-pub fn install(app: &AppHandle) {
+pub(crate) fn install(app: &AppHandle) {
     let marks = path(app)
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| Marks::load(&bytes))
@@ -151,7 +155,7 @@ pub fn install(app: &AppHandle) {
 
 /// Records a change another app made, and saves the marks. Failing to save
 /// a mark never undoes the change it describes.
-pub fn record(app: &AppHandle, change: Change) {
+pub(crate) fn record(app: &AppHandle, change: Change) {
     let Some(controller) = app.try_state::<Controller>() else {
         return;
     };
@@ -176,11 +180,12 @@ pub fn record(app: &AppHandle, change: Change) {
     }
     *marks = next;
     drop(marks);
+    // A window that misses this only shows the mark at its next reload.
     let _ = app.emit(EVENT, ());
 }
 
 /// Drops the mark on something the user changed themselves, if it has one.
-pub fn forget(app: &AppHandle, change: Change) {
+pub(crate) fn forget(app: &AppHandle, change: Change) {
     let has_mark = app.try_state::<Controller>().is_some_and(|controller| {
         let marks = controller.marks.lock().unwrap_or_else(|p| p.into_inner());
         match &change {
@@ -194,7 +199,7 @@ pub fn forget(app: &AppHandle, change: Change) {
     }
 }
 
-pub fn view(app: &AppHandle) -> View {
+pub(crate) fn view(app: &AppHandle) -> View {
     let Some(controller) = app.try_state::<Controller>() else {
         return View::default();
     };

@@ -7,16 +7,16 @@ use std::path::{Path, PathBuf};
 /// What Settings shows about the tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct View {
+pub(crate) struct View {
     /// Whether this build has the tool beside it. Development builds do not.
-    pub included: bool,
+    pub(crate) included: bool,
     /// Whether a terminal opened from now on finds it.
-    pub installed: bool,
+    pub(crate) installed: bool,
     /// Where it is put: the folder added to PATH, or the folder holding the link.
-    pub folder: Option<String>,
+    pub(crate) folder: Option<String>,
     /// Whether the app is answering the tool. False when another program
     /// holds its pipe or socket, until the app is restarted.
-    pub reachable: bool,
+    pub(crate) reachable: bool,
 }
 
 #[cfg(windows)]
@@ -30,33 +30,61 @@ fn bundled_tool() -> Option<PathBuf> {
     tool.is_file().then_some(tool)
 }
 
-pub fn view() -> View {
+pub(crate) fn view() -> View {
     View {
         reachable: crate::panel_cli::listening(),
         ..platform::view(bundled_tool())
     }
 }
 
-pub fn set(on: bool) -> Result<View, String> {
-    platform::set(bundled_tool(), on)?;
+/// What to do with the tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Change {
+    /// Put it where a terminal finds it.
+    Add,
+    /// Take it away again.
+    Remove,
+}
+
+pub(crate) fn set(change: Change) -> Result<View, String> {
+    platform::set(bundled_tool(), change)?;
     Ok(view())
 }
 
 /// Folders in a PATH value, compared the way Windows compares them: case
 /// aside, and with or without a trailing separator.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "only Windows edits PATH; the tests run everywhere"
+    )
+)]
 fn same_folder(a: &str, b: &str) -> bool {
     let trim = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
     !a.trim().is_empty() && trim(a) == trim(b)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "only Windows edits PATH; the tests run everywhere"
+    )
+)]
 fn path_has(value: &str, folder: &str) -> bool {
     value.split(';').any(|entry| same_folder(entry, folder))
 }
 
 /// `value` with `folder` at the end, unless it is there already.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "only Windows edits PATH; the tests run everywhere"
+    )
+)]
 fn path_with(value: &str, folder: &str) -> String {
     if path_has(value, folder) {
         return value.into();
@@ -70,7 +98,13 @@ fn path_with(value: &str, folder: &str) -> String {
 }
 
 /// `value` without `folder`, keeping every other entry as it was.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "only Windows edits PATH; the tests run everywhere"
+    )
+)]
 fn path_without(value: &str, folder: &str) -> String {
     value
         .split(';')
@@ -178,16 +212,15 @@ mod platform {
         }
     }
 
-    pub(super) fn set(tool: Option<PathBuf>, on: bool) -> Result<(), String> {
+    pub(super) fn set(tool: Option<PathBuf>, change: Change) -> Result<(), String> {
         let folder = tool
             .as_deref()
             .and_then(folder_of)
             .ok_or("This copy of Switchify PC does not include the command-line tool.")?;
         let (value, expands) = read_path()?;
-        let next = if on {
-            path_with(&value, &folder)
-        } else {
-            path_without(&value, &folder)
+        let next = match change {
+            Change::Add => path_with(&value, &folder),
+            Change::Remove => path_without(&value, &folder),
         };
         if next != value {
             write_path(&next, expands)?;
@@ -217,14 +250,13 @@ mod platform {
         }
     }
 
-    pub(super) fn set(tool: Option<PathBuf>, on: bool) -> Result<(), String> {
+    pub(super) fn set(tool: Option<PathBuf>, change: Change) -> Result<(), String> {
         let tool =
             tool.ok_or("This copy of Switchify PC does not include the command-line tool.")?;
         let folder = link_folder().ok_or("Switchify PC could not find your home folder.")?;
-        if on {
-            link(&folder, &tool)
-        } else {
-            unlink(&folder, &tool)
+        match change {
+            Change::Add => link(&folder, &tool),
+            Change::Remove => unlink(&folder, &tool),
         }
     }
 
@@ -327,15 +359,15 @@ mod tests {
         std::fs::write(&tool, b"tool").unwrap();
         let folder = root.to_string_lossy().into_owned();
         let before = platform::read_path().unwrap();
-        platform::set(Some(tool.clone()), true).unwrap();
+        platform::set(Some(tool.clone()), Change::Add).unwrap();
         let view = platform::view(Some(tool.clone()));
         assert!(view.installed && view.included);
         let added = platform::read_path().unwrap();
         assert_eq!(added.0, path_with(&before.0, &folder));
         assert_eq!(added.1, before.1 || before.0.is_empty());
-        platform::set(Some(tool.clone()), true).unwrap();
+        platform::set(Some(tool.clone()), Change::Add).unwrap();
         assert_eq!(platform::read_path().unwrap(), added);
-        platform::set(Some(tool.clone()), false).unwrap();
+        platform::set(Some(tool.clone()), Change::Remove).unwrap();
         assert!(!platform::view(Some(tool)).installed);
         assert_eq!(platform::read_path().unwrap().0, before.0);
         let _ = std::fs::remove_dir_all(root);

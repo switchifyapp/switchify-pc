@@ -173,6 +173,9 @@ export type CustomPanel = {
 export type OutsideChanges = { panels: Record<string, number>; menus: Record<string, number> };
 
 /** The switchify command-line tool: whether this build has it and whether a terminal finds it. */
+/** What to do with the command-line tool: put it where a terminal finds it, or take it away. */
+export type CommandLineToolChange = "add" | "remove";
+
 export type CommandLineToolView = { included: boolean; installed: boolean; folder: string | null; reachable: boolean };
 
 /** A built-in menu as the Panels page shows it: as shipped, and as rearranged if it was. */

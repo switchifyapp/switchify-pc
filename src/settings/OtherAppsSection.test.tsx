@@ -36,11 +36,11 @@ describe("OtherAppsSection", () => {
     start({ included: true, installed: false, folder: "C:\Program Files\Switchify PC", reachable: true });
     const set = vi.spyOn(api, "setCommandLineTool").mockResolvedValueOnce({ included: true, installed: true, folder: "C:\Program Files\Switchify PC", reachable: true });
     fireEvent.click(await screen.findByRole("button", { name: "Add to PATH" }));
-    expect(set).toHaveBeenCalledWith(true);
+    expect(set).toHaveBeenCalledWith("add");
     await screen.findByText(/Terminals you open from now on can run switchify/);
     set.mockResolvedValueOnce({ included: true, installed: false, folder: "C:\Program Files\Switchify PC", reachable: true });
     fireEvent.click(screen.getByRole("button", { name: "Remove from PATH" }));
-    expect(set).toHaveBeenLastCalledWith(false);
+    expect(set).toHaveBeenLastCalledWith("remove");
     await screen.findByRole("button", { name: "Add to PATH" });
   });
 

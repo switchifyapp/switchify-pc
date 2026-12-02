@@ -1,12 +1,24 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
-import type { BuiltinPanelView, CustomPanel } from "../types";
+import { captureHandler } from "../test-utils";
+import type { BuiltinPanelView, CustomPanel, OutsideChanges } from "../types";
 import { builtinSummary, changedByAnotherApp, PanelsView } from "./PanelsView";
 import { usePanels } from "./usePanels";
 
 const panel: CustomPanel = { id: "p1", version: 3, name: "Morning", description: "", rows: [[{ label: "Close", action: { type: "close" }, span: 1 }]] };
 const menu: BuiltinPanelView = { kind: "editing", name: "Editing", color: null, default: { ...panel, id: "builtin-editing", name: "Editing" }, override: null };
+
+/** Opens the Panels page with these panels, menus and marks; returns the marks spy. */
+function openPage(panels: CustomPanel[], builtins: BuiltinPanelView[], outside: OutsideChanges) {
+  vi.spyOn(api, "listPanels").mockResolvedValue(panels);
+  vi.spyOn(api, "listBuiltinPanels").mockResolvedValue(builtins);
+  vi.spyOn(api, "listPanelExtras").mockResolvedValue([]);
+  vi.spyOn(api, "onPanelsChanged").mockResolvedValue(() => undefined);
+  const marks = vi.spyOn(api, "listOutsideChanges").mockResolvedValue(outside);
+  render(<Page />);
+  return marks;
+}
 
 function Page() {
   const controller = usePanels();
@@ -30,12 +42,7 @@ describe("changes other apps made", () => {
   });
 
   it("marks the panels and menus another app changed on the Panels page", async () => {
-    vi.spyOn(api, "listPanels").mockResolvedValue([panel, { ...panel, id: "p2", name: "Evening" }]);
-    vi.spyOn(api, "listBuiltinPanels").mockResolvedValue([{ ...menu, kind: "home", name: "Home" }, menu]);
-    vi.spyOn(api, "listPanelExtras").mockResolvedValue([]);
-    vi.spyOn(api, "onPanelsChanged").mockResolvedValue(() => undefined);
-    vi.spyOn(api, "listOutsideChanges").mockResolvedValue({ panels: { p1: Date.now() }, menus: { editing: Date.now() } });
-    render(<Page />);
+    openPage([panel, { ...panel, id: "p2", name: "Evening" }], [{ ...menu, kind: "home", name: "Home" }, menu], { panels: { p1: Date.now() }, menus: { editing: Date.now() } });
     const changed = await screen.findByRole("button", { name: /^Morning, 1 tiles, Changed by another app today at / });
     expect(changed).toHaveTextContent(/Changed by another app today at/);
     expect(screen.getByRole("button", { name: "Evening, 1 tiles" })).toBeInTheDocument();
@@ -43,14 +50,8 @@ describe("changes other apps made", () => {
   });
 
   it("shows a mark that lands after the panels reloaded", async () => {
-    vi.spyOn(api, "listPanels").mockResolvedValue([panel]);
-    vi.spyOn(api, "listBuiltinPanels").mockResolvedValue([]);
-    vi.spyOn(api, "listPanelExtras").mockResolvedValue([]);
-    vi.spyOn(api, "onPanelsChanged").mockResolvedValue(() => undefined);
-    let announce: () => void = () => undefined;
-    vi.spyOn(api, "onOutsideChanges").mockImplementation(async (handler) => { announce = handler; return () => undefined; });
-    const marks = vi.spyOn(api, "listOutsideChanges").mockResolvedValue({ panels: {}, menus: {} });
-    render(<Page />);
+    const announce = captureHandler("onOutsideChanges");
+    const marks = openPage([panel], [], { panels: {}, menus: {} });
     await screen.findByRole("button", { name: "Morning, 1 tiles" });
     marks.mockResolvedValue({ panels: { p1: Date.now() }, menus: {} });
     announce();

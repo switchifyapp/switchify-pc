@@ -1,9 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolView, CustomPanel, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 export type ProfileExitAction = "hide" | "quit";
 export type NavigationTarget = "home" | "settings" | "profiles";
+
+/** A build without the command-line tool, such as the browser preview. */
+export const noCommandLineTool: CommandLineToolView = { included: false, installed: false, folder: null, reachable: true };
 
 export const browserState: AppState = {
   bluetooth: "initializing",
@@ -231,10 +234,10 @@ export const api = {
     : Promise.resolve<OutsideChanges>({ panels: {}, menus: {} }),
   getCommandLineTool: () => "__TAURI_INTERNALS__" in window
     ? call<CommandLineToolView>("get_command_line_tool")
-    : Promise.resolve<CommandLineToolView>({ included: false, installed: false, folder: null, reachable: true }),
-  setCommandLineTool: (on: boolean) => "__TAURI_INTERNALS__" in window
-    ? call<CommandLineToolView>("set_command_line_tool", { on })
-    : Promise.resolve<CommandLineToolView>({ included: false, installed: false, folder: null, reachable: true }),
+    : Promise.resolve({ ...noCommandLineTool }),
+  setCommandLineTool: (change: CommandLineToolChange) => "__TAURI_INTERNALS__" in window
+    ? call<CommandLineToolView>("set_command_line_tool", { change })
+    : Promise.resolve({ ...noCommandLineTool }),
   /** Opens a panel in the scanner and puts the window away. */
   tryPanel: (target: TrialTarget) => "__TAURI_INTERNALS__" in window
     ? call<void>("try_panel", { target })

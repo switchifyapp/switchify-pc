@@ -333,7 +333,7 @@ fn write(app: &AppHandle, contents: &Contents) -> Result<(), String> {
 
 /// Why a guarded change to the store was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Refusal {
+pub(crate) enum Refusal {
     /// The change is not valid; the text says why and never echoes typed text.
     Invalid(String),
     /// No panel has that id.
@@ -347,7 +347,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// The sentence the in-app editor shows.
-    pub fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             Self::Invalid(message) | Self::Failed(message) => message.clone(),
             Self::NotFound => "That panel no longer exists.".into(),
@@ -358,7 +358,7 @@ impl Refusal {
 
 /// What a guarded change expects of the saved copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Expect {
+pub(crate) enum Expect {
     /// Whatever is saved, as the in-app editor saves.
     Anything,
     /// Nothing is saved with that id yet.
@@ -368,7 +368,7 @@ pub enum Expect {
 }
 
 /// Checks `expect` against the saved copy's version, if there is one.
-pub fn check_expectation(expect: Expect, saved: Option<u32>) -> Result<(), Refusal> {
+pub(crate) fn check_expectation(expect: Expect, saved: Option<u32>) -> Result<(), Refusal> {
     match (expect, saved) {
         (Expect::Anything, _) | (Expect::Absent, None) => Ok(()),
         (Expect::Absent, Some(current)) => Err(Refusal::Conflict { current }),
@@ -381,7 +381,7 @@ pub fn check_expectation(expect: Expect, saved: Option<u32>) -> Result<(), Refus
 /// Plans adding or replacing one panel in `panels`: returns the new set and
 /// the panel as saved. The version becomes one above the saved copy's,
 /// whatever the caller sent, so a stale editor can never lower it.
-pub fn plan_save(
+pub(crate) fn plan_save(
     panels: &[CustomPanel],
     panel: CustomPanel,
     expect: Expect,
@@ -391,7 +391,7 @@ pub fn plan_save(
 
 /// As [`plan_save`]; a new panel starts above `floor`, the highest version
 /// a deleted panel with its id reached.
-pub fn plan_save_above(
+pub(crate) fn plan_save_above(
     panels: &[CustomPanel],
     panel: CustomPanel,
     expect: Expect,
@@ -420,7 +420,7 @@ pub fn plan_save_above(
 }
 
 /// Plans removing one panel from `panels`.
-pub fn plan_delete(
+pub(crate) fn plan_delete(
     panels: &[CustomPanel],
     id: &str,
     expect: Expect,
@@ -441,7 +441,7 @@ pub fn plan_delete(
 /// `None` to save over whatever is there, as the in-app editor does.
 /// `floor` is the highest version the menu reached before it was last put
 /// back as shipped; the new version goes above it, so versions never repeat.
-pub fn plan_override_save(
+pub(crate) fn plan_override_save(
     overrides: &BTreeMap<String, CustomPanel>,
     kind: crate::scan_menu::Kind,
     panel: CustomPanel,
@@ -462,7 +462,7 @@ pub fn plan_override_save(
 
 /// Checks putting a built-in menu back as shipped: `expected` as for
 /// [`plan_override_save`].
-pub fn plan_override_reset(
+pub(crate) fn plan_override_reset(
     overrides: &BTreeMap<String, CustomPanel>,
     kind: crate::scan_menu::Kind,
     expected: Option<u32>,
@@ -475,7 +475,7 @@ pub fn plan_override_reset(
 }
 
 /// The version of a menu's rearranged copy, or 0 for the menu as shipped.
-pub fn override_version(
+pub(crate) fn override_version(
     overrides: &BTreeMap<String, CustomPanel>,
     kind: crate::scan_menu::Kind,
 ) -> u32 {
@@ -518,7 +518,7 @@ pub fn save(app: &AppHandle, panel: CustomPanel) -> Result<Vec<CustomPanel>, Str
 
 /// Adds or replaces one panel if the saved copy is as `expect` says.
 /// Returns the panel as saved.
-pub fn save_expecting(
+pub(crate) fn save_expecting(
     app: &AppHandle,
     panel: CustomPanel,
     expect: Expect,
@@ -540,7 +540,7 @@ pub fn delete(app: &AppHandle, id: &str) -> Result<Vec<CustomPanel>, String> {
 }
 
 /// Removes one panel if the saved copy is as `expect` says.
-pub fn delete_expecting(app: &AppHandle, id: &str, expect: Expect) -> Result<(), Refusal> {
+pub(crate) fn delete_expecting(app: &AppHandle, id: &str, expect: Expect) -> Result<(), Refusal> {
     let current = lock(app);
     let panels = plan_delete(&current.panels, id, expect)?;
     let mut panel_floors = current.panel_floors.clone();
@@ -603,7 +603,7 @@ pub fn save_override(
 
 /// Saves a rearranged built-in menu if it is still at `expected` (see
 /// [`plan_override_save`]). The version rises above the saved copy's.
-pub fn save_override_expecting(
+pub(crate) fn save_override_expecting(
     app: &AppHandle,
     kind: crate::scan_menu::Kind,
     panel: CustomPanel,
@@ -629,7 +629,7 @@ pub fn reset_override(app: &AppHandle, kind: crate::scan_menu::Kind) -> Result<(
 
 /// Puts a built-in menu back as shipped if it is still at `expected`.
 /// Returns whether it was rearranged, so anything changed.
-pub fn reset_override_expecting(
+pub(crate) fn reset_override_expecting(
     app: &AppHandle,
     kind: crate::scan_menu::Kind,
     expected: Option<u32>,
