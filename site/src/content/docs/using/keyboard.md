@@ -44,9 +44,9 @@ After a full stop, comma, question mark or exclamation mark on the Letters or Sy
 
 The **Dictation** key on the Letters page starts the computer's own dictation, so you can speak instead of typing. It sits at the end of the row with Space and the modifier keys; with the common letters layout, at the end of the modifier row. It works the same as **Dictation** in the Editing menu: see [Dictation](/using/home-menu/#dictation) for what it does on Windows and on a Mac. Choose it again to stop listening.
 
-On a Mac, if dictation can't start, for example because no text box has the cursor, a short message above the keyboard says why; press Select to carry on typing. On Windows, any problem with voice typing shows in Windows' own voice typing box.
+On a Mac, if dictation can't start, for example because no text box has the cursor, a short message above the keyboard says why; press Select to carry on typing. On Windows, problems with voice typing itself show in Windows' own voice typing box.
 
-Word suggestions don't see what you dictate. After dictating, they start again once you type a space or other mark that ends a word.
+Word suggestions don't see what you dictate. After you choose Dictation, they start again once you type a space or other mark that ends a word. Stop dictation before you type with the keyboard: if dictation adds words while you are partway through a word, choosing a suggestion can replace the wrong letters.
 
 ## Repeating keys
 
