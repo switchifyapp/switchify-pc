@@ -1,5 +1,7 @@
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::{Condvar, Mutex};
 
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
 use winreg::{RegKey, RegValue};
@@ -14,6 +16,15 @@ const LAUNCHER_NAME: &str = "switchify-pc-startup.exe";
 const STARTUP_APPROVED_ENABLED: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const STARTUP_APPROVED_DISABLED: [u8; 12] = [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+/// Starts console tools such as schtasks without a console window. Without
+/// it Windows creates a console for each and may hand it to a terminal,
+/// which can take seconds (#1663).
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// Whether the launch repair is still running.
+static REPAIRING: Mutex<bool> = Mutex::new(false);
+static REPAIRED: Condvar = Condvar::new();
+
 #[derive(Debug, PartialEq, Eq)]
 enum RegistrationState {
     Enabled,
@@ -25,7 +36,45 @@ pub fn apply(enabled: bool) -> Result<(), String> {
     apply_for_executable(&executable, enabled)
 }
 
-pub fn repair(configured_enabled: bool) -> Result<bool, String> {
+/// Repairs the registration at launch on its own thread, because it can
+/// run schtasks, and then hands the startup choice it found to `done`.
+/// Call [`wait_for_repair`] before reading or changing the startup setting.
+pub fn repair_in_background(
+    configured_enabled: bool,
+    done: impl FnOnce(Result<bool, String>) + Send + 'static,
+) {
+    run_in_background(move || done(repair(configured_enabled)));
+}
+
+/// Waits until the launch repair, if any, has finished and its choice has
+/// been taken on, so a settings change cannot be overwritten by it.
+pub fn wait_for_repair() {
+    let mut repairing = REPAIRING.lock().unwrap_or_else(|p| p.into_inner());
+    while *repairing {
+        repairing = REPAIRED.wait(repairing).unwrap_or_else(|p| p.into_inner());
+    }
+}
+
+fn run_in_background(work: impl FnOnce() + Send + 'static) {
+    struct Finished;
+    impl Drop for Finished {
+        fn drop(&mut self) {
+            *REPAIRING.lock().unwrap_or_else(|p| p.into_inner()) = false;
+            REPAIRED.notify_all();
+        }
+    }
+    *REPAIRING.lock().unwrap_or_else(|p| p.into_inner()) = true;
+    let finished = Finished;
+    // If the thread cannot start, dropping the closure ends the wait.
+    let _ = std::thread::Builder::new()
+        .name("startup-repair".into())
+        .spawn(move || {
+            let _finished = finished;
+            work();
+        });
+}
+
+fn repair(configured_enabled: bool) -> Result<bool, String> {
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let launcher = launcher_for(&executable)?;
     if !launcher.is_file() {
@@ -206,6 +255,8 @@ fn delete_value_if_present(key: &RegKey, name: &str) -> Result<(), String> {
 fn legacy_task_state() -> Option<RegistrationState> {
     let output = Command::new("schtasks.exe")
         .args(["/Query", "/TN", LEGACY_TASK_NAME, "/XML"])
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .ok()?;
     if !output.status.success() {
@@ -225,6 +276,10 @@ fn remove_legacy_task_if_owned() {
     if legacy_task_state().is_some() {
         let _ = Command::new("schtasks.exe")
             .args(["/Delete", "/TN", LEGACY_TASK_NAME, "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
 }
@@ -232,6 +287,35 @@ fn remove_legacy_task_if_owned() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // One test, because the repair state is shared by the whole process.
+    #[test]
+    fn settings_wait_for_the_launch_repair_to_finish() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{mpsc, Arc};
+
+        let (release, released) = mpsc::channel::<()>();
+        let finished = Arc::new(AtomicBool::new(false));
+        let flag = finished.clone();
+        run_in_background(move || {
+            released.recv().unwrap();
+            flag.store(true, Ordering::SeqCst);
+        });
+        let waiter = std::thread::spawn(move || {
+            wait_for_repair();
+            finished.load(Ordering::SeqCst)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!waiter.is_finished());
+        release.send(()).unwrap();
+        assert!(waiter.join().unwrap());
+        // Nothing is pending afterwards, so a later wait returns at once.
+        wait_for_repair();
+
+        // A repair that panics still ends the wait.
+        run_in_background(|| panic!("repair failed"));
+        wait_for_repair();
+    }
 
     #[test]
     fn recognizes_only_switchify_hidden_start_commands() {

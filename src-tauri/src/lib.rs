@@ -706,6 +706,7 @@ fn save_settings(
 /// Validates, persists and applies app settings with their side effects
 /// (startup registration, telemetry consent, dwell, repeats, cursor overlay).
 fn apply_app_settings(app: &AppHandle, settings: AppSettings) -> Result<(), String> {
+    wait_for_startup_repair();
     let model = app.state::<AppModel>();
     let overlay = app.state::<overlay::CursorOverlay>();
     let settings = settings.normalized()?;
@@ -798,6 +799,7 @@ fn complete_setup(
     start_with_system: bool,
     share_diagnostics: bool,
 ) -> Result<AppState, String> {
+    wait_for_startup_repair();
     let mut settings = model.snapshot().settings;
     let previous_start = settings.start_with_system;
     if previous_start != start_with_system {
@@ -823,6 +825,13 @@ fn complete_setup(
             Err(error)
         }
     }
+}
+
+/// The launch repair can change the startup setting, so a settings change
+/// waits for it rather than reading the setting from before it.
+fn wait_for_startup_repair() {
+    #[cfg(target_os = "windows")]
+    windows_startup::wait_for_repair();
 }
 
 #[cfg(target_os = "windows")]
@@ -2263,30 +2272,35 @@ pub fn run() {
                     .state
                     .settings
                     .start_with_system;
-                match windows_startup::repair(start_with_system) {
-                    Ok(repaired_enabled) if repaired_enabled != start_with_system => {
-                        let settings = {
-                            let mut data = shared
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
-                            data.state.settings.start_with_system = repaired_enabled;
-                            data.state.settings.clone()
-                        };
-                        if let Err(error) = app.state::<AppModel>().persist_settings(&settings) {
-                            state::set_activity(
-                                &shared,
-                                ActivityKind::Error,
-                                format!("Startup preference could not be migrated: {error}"),
-                            );
+                // Off the main thread: it can run schtasks, which stalled
+                // launch for seconds (#1663).
+                let repair_app = app.handle().clone();
+                let repair_shared = shared.clone();
+                windows_startup::repair_in_background(
+                    start_with_system,
+                    move |result| match result {
+                        Ok(repaired_enabled) if repaired_enabled != start_with_system => {
+                            let model = repair_app.state::<AppModel>();
+                            if let Err(error) = model.adopt_start_with_system(repaired_enabled) {
+                                state::set_activity(
+                                    &repair_shared,
+                                    ActivityKind::Error,
+                                    format!("Startup preference could not be migrated: {error}"),
+                                );
+                            }
+                            state::emit_state(&repair_app, &repair_shared);
                         }
-                    }
-                    Err(error) => state::set_activity(
-                        &shared,
-                        ActivityKind::Error,
-                        format!("Startup registration could not be repaired: {error}"),
-                    ),
-                    _ => {}
-                }
+                        Err(error) => {
+                            state::set_activity(
+                                &repair_shared,
+                                ActivityKind::Error,
+                                format!("Startup registration could not be repaired: {error}"),
+                            );
+                            state::emit_state(&repair_app, &repair_shared);
+                        }
+                        _ => {}
+                    },
+                );
             }
             if has_start_hidden_argument(&std::env::args().collect::<Vec<_>>()) {
                 if let Some(window) = app.get_webview_window("main") {

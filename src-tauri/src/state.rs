@@ -639,13 +639,32 @@ impl AppModel {
             .insert(device_id.to_owned(), received_order);
         Ok(true)
     }
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg(test)]
     pub fn persist_settings(&self, settings: &AppSettings) -> Result<(), String> {
         let _transaction = self
             .persistence_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.persist_settings_unlocked(settings, None)
+    }
+    /// Takes on the startup choice found by the launch repair. Memory follows
+    /// the registration even when saving fails, so the app shows what
+    /// Windows will do.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn adopt_start_with_system(&self, enabled: bool) -> Result<(), String> {
+        let _transaction = self
+            .persistence_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let settings = {
+            let mut data = self
+                .shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            data.state.settings.start_with_system = enabled;
+            data.state.settings.clone()
+        };
+        self.persist_settings_unlocked(&settings, None)
     }
     fn persist_settings_unlocked(
         &self,
@@ -955,6 +974,30 @@ mod tests {
 
         let restored = AppModel::with_storage_for_test(AppStorage::at(path));
         assert_eq!(restored.snapshot().settings.text_size_percent, 0);
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn adopting_the_startup_choice_keeps_other_settings() {
+        let root = std::env::temp_dir().join(format!("switchify-startup-{}", uuid::Uuid::new_v4()));
+        let path = root.join("state.json");
+        let model = AppModel::with_storage_for_test(AppStorage::at(path.clone()));
+        let settings = AppSettings {
+            start_with_system: false,
+            pointer_scale_percent: 150,
+            ..AppSettings::default()
+        };
+        model.persist_settings(&settings).unwrap();
+        model.shared.lock().unwrap().state.settings = settings.clone();
+
+        model.adopt_start_with_system(true).unwrap();
+
+        let expected = AppSettings {
+            start_with_system: true,
+            ..settings
+        };
+        assert_eq!(model.snapshot().settings, expected);
+        let restored = AppModel::with_storage_for_test(AppStorage::at(path));
+        assert_eq!(restored.snapshot().settings, expected);
         let _ = fs::remove_dir_all(root);
     }
     #[test]
