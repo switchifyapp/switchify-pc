@@ -25,11 +25,12 @@ if (endpointUrl.protocol !== "https:") throw new Error("SWITCHIFY_UPDATER_ENDPOI
 
 const config = {
   plugins: { updater: { endpoints: [endpoint], pubkey } },
-  bundle: { createUpdaterArtifacts: true },
+  // The switchify command-line tool ships beside the app on both systems.
+  bundle: { createUpdaterArtifacts: true, externalBin: ["binaries/switchify"] },
 };
 
 if (windows) {
-  config.bundle.externalBin = ["binaries/switchify-pc-startup"];
+  config.bundle.externalBin = ["binaries/switchify-pc-startup", "binaries/switchify"];
   config.bundle.windows = {
     signCommand: {
       cmd: "powershell.exe",

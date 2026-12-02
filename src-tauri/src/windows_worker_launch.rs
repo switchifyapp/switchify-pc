@@ -224,13 +224,20 @@ fn command_line(args: &[OsString]) -> Vec<u16> {
 /// A security descriptor that lets only the current user and SYSTEM open
 /// the pipe. The default one also lets everyone read, so another local
 /// user could connect first and stop the worker from starting.
-struct OwnerOnly(PSECURITY_DESCRIPTOR);
+pub(crate) struct OwnerOnly(PSECURITY_DESCRIPTOR);
+impl OwnerOnly {
+    pub(crate) fn descriptor(&self) -> PSECURITY_DESCRIPTOR {
+        self.0
+    }
+}
 impl Drop for OwnerOnly {
     fn drop(&mut self) {
         unsafe { LocalFree(self.0) };
     }
 }
-fn owner_only() -> io::Result<OwnerOnly> {
+
+/// The current user's security identifier, as text such as `S-1-5-21-...`.
+pub(crate) fn current_user_sid() -> io::Result<String> {
     unsafe {
         let mut token = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
@@ -259,19 +266,26 @@ fn owner_only() -> io::Result<OwnerOnly> {
         let length = (0..).take_while(|&i| *sid.add(i) != 0).count();
         let sid_text = String::from_utf16_lossy(std::slice::from_raw_parts(sid, length));
         LocalFree(sid.cast());
-        let sddl = wide(OsStr::new(&format!("D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)")));
-        let mut descriptor = std::ptr::null_mut();
-        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        Ok(sid_text)
+    }
+}
+
+pub(crate) fn owner_only() -> io::Result<OwnerOnly> {
+    let sid_text = current_user_sid()?;
+    let sddl = wide(OsStr::new(&format!("D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)")));
+    let mut descriptor = std::ptr::null_mut();
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
             SDDL_REVISION_1,
             &mut descriptor,
             std::ptr::null_mut(),
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(OwnerOnly(descriptor))
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
     }
+    Ok(OwnerOnly(descriptor))
 }
 
 /// Duplex even though each pipe carries one direction: switching an inbound

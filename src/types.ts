@@ -48,6 +48,8 @@ export type AppSettings = {
   syncSwitches: boolean;
   /** Main window text size as a percentage, or 0 to match the system. */
   textSizePercent: number;
+  /** Other apps on this computer, such as the switchify command-line tool, may read and change panels. */
+  otherAppsEditPanels: boolean;
 };
 
 export type PlatformCapabilities = {
@@ -168,6 +170,12 @@ export type CustomPanel = {
 };
 
 /** A built-in menu as the Panels page shows it: as shipped, and as rearranged if it was. */
+/** When another app last changed each panel or menu that still stands as it left it, in milliseconds since 1970. */
+export type OutsideChanges = { panels: Record<string, number>; menus: Record<string, number> };
+
+/** The switchify command-line tool: whether this build has it and whether a terminal finds it. */
+export type CommandLineToolView = { included: boolean; installed: boolean; folder: string | null };
+
 export type BuiltinPanelView = {
   /** The menu's name in the backend, such as "home" or "editing". */
   kind: string;

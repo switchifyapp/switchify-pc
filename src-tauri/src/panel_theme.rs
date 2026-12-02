@@ -58,7 +58,6 @@ pub enum TileColor {
     Grey,
 }
 impl TileColor {
-    #[cfg(test)]
     pub(crate) const ALL: [Self; 8] = [
         Self::Red,
         Self::Orange,

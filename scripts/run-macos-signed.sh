@@ -17,7 +17,12 @@ fi
 pkill -x switchify-pc 2>/dev/null || true
 
 cd "$project_directory"
-npm run tauri -- build --debug --bundles app
+# The switchify command-line tool, bundled beside the app as in a release.
+host_triple="$(rustc -vV | sed -n 's/^host: //p')"
+cargo build --manifest-path src-tauri/cli/Cargo.toml
+mkdir -p src-tauri/binaries
+cp src-tauri/cli/target/debug/switchify "src-tauri/binaries/switchify-${host_triple}"
+npm run tauri -- build --debug --bundles app --config '{"bundle":{"externalBin":["binaries/switchify"]}}'
 
 codesign --verify --deep --strict --verbose=2 "$app_path"
 signing_details="$(codesign -dvv "$app_path" 2>&1)"

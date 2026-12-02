@@ -1,0 +1,685 @@
+use super::*;
+use crate::custom_panels::sample;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
+
+/// The store in memory, changed through the same plans the app's store uses,
+/// so these tests exercise the real checks.
+#[derive(Default)]
+struct Fake {
+    allowed: AtomicBool,
+    panels: Mutex<Vec<CustomPanel>>,
+    overrides: Mutex<BTreeMap<String, CustomPanel>>,
+}
+
+impl Fake {
+    fn allowed() -> Self {
+        let fake = Self::default();
+        fake.allowed.store(true, Ordering::SeqCst);
+        fake
+    }
+    fn with(panels: Vec<CustomPanel>) -> Self {
+        let fake = Self::allowed();
+        *fake.panels.lock().unwrap() = panels;
+        fake
+    }
+    fn saved(&self) -> Vec<CustomPanel> {
+        self.panels.lock().unwrap().clone()
+    }
+}
+
+impl Store for Fake {
+    fn allowed(&self) -> bool {
+        self.allowed.load(Ordering::SeqCst)
+    }
+    fn app_version(&self) -> String {
+        "9.9.9".into()
+    }
+    fn panels(&self) -> Vec<CustomPanel> {
+        self.saved()
+    }
+    fn overrides(&self) -> BTreeMap<String, CustomPanel> {
+        self.overrides.lock().unwrap().clone()
+    }
+    fn save_panel(&self, panel: CustomPanel, expect: Expect) -> Result<CustomPanel, Refusal> {
+        let mut panels = self.panels.lock().unwrap();
+        let (next, saved) = custom_panels::plan_save(&panels, panel, expect)?;
+        *panels = next;
+        Ok(saved)
+    }
+    fn delete_panel(&self, id: &str, expect: Expect) -> Result<(), Refusal> {
+        let mut panels = self.panels.lock().unwrap();
+        *panels = custom_panels::plan_delete(&panels, id, expect)?;
+        Ok(())
+    }
+    fn save_menu(
+        &self,
+        kind: Kind,
+        panel: CustomPanel,
+        expected: u32,
+    ) -> Result<CustomPanel, Refusal> {
+        let mut overrides = self.overrides.lock().unwrap();
+        let saved = custom_panels::plan_override_save(&overrides, kind, panel, Some(expected))?;
+        overrides.insert(builtin_panels::key(kind), saved.clone());
+        Ok(saved)
+    }
+    fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal> {
+        let mut overrides = self.overrides.lock().unwrap();
+        custom_panels::plan_override_reset(&overrides, kind, expected)?;
+        overrides.remove(&builtin_panels::key(kind));
+        Ok(())
+    }
+}
+
+fn call(store: &dyn Store, request: Value) -> Value {
+    handle(store, &serde_json::to_vec(&request).unwrap())
+}
+
+fn ok(reply: Value) -> Value {
+    assert_eq!(reply["ok"], true, "{reply}");
+    reply["result"].clone()
+}
+
+fn code(reply: &Value) -> &str {
+    assert_eq!(reply["ok"], false, "{reply}");
+    reply["error"]["code"].as_str().unwrap()
+}
+
+fn simple_panel(name: &str) -> Value {
+    json!({
+        "name": name,
+        "rows": [
+            [{ "label": "Copy", "action": { "type": "command", "command": "copy" } }],
+            [{ "action": { "type": "back" } }, { "label": "Close", "action": { "type": "close" }, "span": 2 }],
+        ],
+    })
+}
+
+#[test]
+fn status_answers_without_permission_and_says_whether_it_is_given() {
+    let fake = Fake::default();
+    let status = ok(call(&fake, json!({ "op": "status" })));
+    assert_eq!(status["allowed"], false);
+    assert_eq!(status["protocol"], PROTOCOL);
+    assert_eq!(status["version"], "9.9.9");
+    fake.allowed.store(true, Ordering::SeqCst);
+    assert_eq!(ok(call(&fake, json!({ "op": "status" })))["allowed"], true);
+}
+
+#[test]
+fn reading_or_changing_panels_needs_permission_and_changes_nothing() {
+    let fake = Fake::with(vec![sample("a", "Mine")]);
+    fake.allowed.store(false, Ordering::SeqCst);
+    let requests = [
+        json!({ "op": "listPanels" }),
+        json!({ "op": "getPanel", "id": "a" }),
+        json!({ "op": "createPanel", "panel": simple_panel("New") }),
+        json!({ "op": "updatePanel", "id": "a", "ifVersion": 1, "panel": simple_panel("New") }),
+        json!({ "op": "deletePanel", "id": "a", "ifVersion": 1 }),
+        json!({ "op": "listMenus" }),
+        json!({ "op": "getMenu", "kind": "editing" }),
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": simple_panel("Editing") }),
+        json!({ "op": "resetMenu", "kind": "editing" }),
+    ];
+    for request in requests {
+        let reply = call(&fake, request.clone());
+        assert_eq!(code(&reply), "notAllowed", "{request}");
+        // The refusal never carries panel contents.
+        assert!(!reply.to_string().contains("Hello there"));
+    }
+    assert_eq!(fake.saved(), vec![sample("a", "Mine")]);
+    assert!(fake.overrides().is_empty());
+}
+
+#[test]
+fn the_reference_is_built_from_the_checks_and_needs_no_permission() {
+    let fake = Fake::default();
+    let reference = ok(call(&fake, json!({ "op": "reference" })));
+    assert_eq!(reference["limits"]["rows"], custom_panels::MAX_ROWS);
+    assert_eq!(reference["limits"]["panels"], custom_panels::MAX_PANELS);
+    assert_eq!(reference["tileColors"].as_array().unwrap().len(), 8);
+    assert!(reference["keys"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("Enter")));
+    let menus = reference["menus"].as_array().unwrap();
+    assert_eq!(menus.len(), builtin_panels::EDITABLE.len());
+    // Every complete action it lists is one a tile may hold.
+    let actions = reference["actions"].as_array().unwrap();
+    assert!(actions.len() > 20);
+    for entry in actions
+        .iter()
+        .filter(|entry| entry.get("parameter").is_none())
+    {
+        let action: PanelAction = serde_json::from_value(entry["action"].clone()).unwrap();
+        action.validate().unwrap();
+    }
+    // The schema's limits are the store's.
+    let rows = &reference["panel"]["properties"]["rows"];
+    assert_eq!(rows["maxItems"], custom_panels::MAX_ROWS);
+    assert_eq!(rows["items"]["maxItems"], custom_panels::MAX_CELLS_PER_ROW);
+}
+
+#[test]
+fn checking_a_panel_needs_no_permission_and_with_it_checks_names_too() {
+    let fake = Fake::default();
+    let checked = ok(call(
+        &fake,
+        json!({ "op": "validatePanel", "panel": simple_panel("  Mine  ") }),
+    ));
+    assert_eq!(checked["valid"], true);
+    assert_eq!(checked["panel"]["name"], "Mine");
+    assert_eq!(checked["panel"]["rows"][1][0]["label"], "Back");
+    let fake = Fake::with(vec![sample("a", "Mine")]);
+    let clash = call(
+        &fake,
+        json!({ "op": "validatePanel", "panel": simple_panel("mine") }),
+    );
+    assert_eq!(code(&clash), "invalid");
+    assert!(clash["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unique"));
+    assert_eq!(fake.saved().len(), 1, "checking never saves");
+}
+
+#[test]
+fn creating_makes_an_id_and_version_one_and_fills_in_the_usual_parts() {
+    let fake = Fake::allowed();
+    let saved = ok(call(
+        &fake,
+        json!({ "op": "createPanel", "panel": simple_panel("Mine") }),
+    ));
+    let id = saved["id"].as_str().unwrap();
+    assert!(uuid::Uuid::parse_str(id).is_ok());
+    assert_eq!(saved["version"], 1);
+    assert_eq!(saved["description"], "");
+    assert_eq!(saved["rows"][0][0]["span"], 1);
+    assert_eq!(saved["rows"][1][0]["label"], "Back");
+    assert_eq!(saved["rows"][1][1]["span"], 2);
+    assert_eq!(fake.saved().len(), 1);
+    // Got back exactly as listed.
+    let listed = ok(call(&fake, json!({ "op": "listPanels" })));
+    assert_eq!(listed[0], saved);
+    assert_eq!(
+        ok(call(&fake, json!({ "op": "getPanel", "id": id }))),
+        saved
+    );
+}
+
+#[test]
+fn creating_keeps_a_chosen_id_ignores_a_sent_version_and_never_replaces() {
+    let fake = Fake::allowed();
+    let mut panel = simple_panel("Mine");
+    panel["id"] = json!("my-panel");
+    panel["version"] = json!(40);
+    let saved = ok(call(&fake, json!({ "op": "createPanel", "panel": panel })));
+    assert_eq!(saved["id"], "my-panel");
+    assert_eq!(saved["version"], 1);
+    let mut again = simple_panel("Other");
+    again["id"] = json!("my-panel");
+    let reply = call(&fake, json!({ "op": "createPanel", "panel": again }));
+    assert_eq!(code(&reply), "conflict");
+    assert_eq!(reply["error"]["currentVersion"], 1);
+    assert_eq!(fake.saved()[0].name, "Mine");
+}
+
+#[test]
+fn updating_needs_the_version_that_was_read() {
+    let fake = Fake::with(vec![sample("a", "Mine")]);
+    let changed = ok(call(
+        &fake,
+        json!({ "op": "updatePanel", "id": "a", "ifVersion": 1, "panel": simple_panel("Renamed") }),
+    ));
+    assert_eq!(changed["version"], 2);
+    assert_eq!(changed["id"], "a");
+    // A second tool still holding version 1 is refused, and told where it is.
+    let stale = call(
+        &fake,
+        json!({ "op": "updatePanel", "id": "a", "ifVersion": 1, "panel": simple_panel("Lost") }),
+    );
+    assert_eq!(code(&stale), "conflict");
+    assert_eq!(stale["error"]["currentVersion"], 2);
+    assert_eq!(fake.saved()[0].name, "Renamed");
+    // Nothing with that id.
+    let missing = call(
+        &fake,
+        json!({ "op": "updatePanel", "id": "b", "ifVersion": 1, "panel": simple_panel("B") }),
+    );
+    assert_eq!(code(&missing), "notFound");
+    // The body may repeat the id, but not name another.
+    let mut other = simple_panel("Other");
+    other["id"] = json!("b");
+    let mismatch = call(
+        &fake,
+        json!({ "op": "updatePanel", "id": "a", "ifVersion": 2, "panel": other }),
+    );
+    assert_eq!(code(&mismatch), "invalid");
+    let bad_id = call(
+        &fake,
+        json!({ "op": "updatePanel", "id": "A B", "ifVersion": 1, "panel": simple_panel("B") }),
+    );
+    assert_eq!(code(&bad_id), "badRequest");
+}
+
+#[test]
+fn deleting_needs_the_version_and_names_panels_that_linked_to_it() {
+    let mut linker = sample("b", "Start");
+    linker.rows[0][0].action = PanelAction::OpenCustomPanel { id: "a".into() };
+    let fake = Fake::with(vec![sample("a", "Mine"), linker, sample("c", "Plain")]);
+    let stale = call(
+        &fake,
+        json!({ "op": "deletePanel", "id": "a", "ifVersion": 7 }),
+    );
+    assert_eq!(code(&stale), "conflict");
+    assert_eq!(fake.saved().len(), 3);
+    let deleted = ok(call(
+        &fake,
+        json!({ "op": "deletePanel", "id": "a", "ifVersion": 1 }),
+    ));
+    assert_eq!(deleted["deleted"], "a");
+    let warnings = deleted["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].as_str().unwrap().starts_with("Start "));
+    assert_eq!(fake.saved().len(), 2);
+    let again = call(
+        &fake,
+        json!({ "op": "deletePanel", "id": "a", "ifVersion": 1 }),
+    );
+    assert_eq!(code(&again), "notFound");
+}
+
+#[test]
+fn invalid_panels_say_why_without_echoing_typed_text() {
+    let fake = Fake::allowed();
+    let cases = [
+        (json!({ "name": "No rows", "rows": [] }), "rows"),
+        (
+            json!({ "name": "", "rows": [[{ "action": { "type": "close" } }]] }),
+            "name",
+        ),
+        (
+            json!({ "name": "Unknown", "rows": [[{ "action": { "type": "launchRockets" } }]] }),
+            "shape",
+        ),
+        (
+            json!({ "name": "Extra", "colour": "red", "rows": [[{ "action": { "type": "close" } }]] }),
+            "shape",
+        ),
+        (
+            json!({ "name": "Wide", "rows": [[{ "action": { "type": "close" }, "span": 9 }]] }),
+            "width",
+        ),
+        (
+            json!({ "name": "Keys", "rows": [[{ "action": { "type": "key", "keys": ["Ctrl"] } }]] }),
+            "modifiers",
+        ),
+    ];
+    for (panel, about) in cases {
+        let reply = call(
+            &fake,
+            json!({ "op": "createPanel", "panel": panel.clone() }),
+        );
+        assert_eq!(code(&reply), "invalid", "{panel}");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(message.contains(about), "{message} should mention {about}");
+    }
+    let secret = json!({ "name": "Typing", "rows": [[{ "label": "Pin", "action": { "type": "text", "text": "secret\u{7}4321" } }]] });
+    let reply = call(&fake, json!({ "op": "createPanel", "panel": secret }));
+    assert_eq!(code(&reply), "invalid");
+    assert!(!reply.to_string().contains("secret"));
+    assert!(
+        call(
+            &fake,
+            json!({ "op": "createPanel", "panel": "not a panel" })
+        )["error"]["code"]
+            == "invalid"
+    );
+    assert!(fake.saved().is_empty());
+}
+
+#[test]
+fn names_stay_unique_and_the_panel_limit_holds() {
+    let fake = Fake::allowed();
+    ok(call(
+        &fake,
+        json!({ "op": "createPanel", "panel": simple_panel("Mine") }),
+    ));
+    let clash = call(
+        &fake,
+        json!({ "op": "createPanel", "panel": simple_panel("MINE") }),
+    );
+    assert_eq!(code(&clash), "invalid");
+    for n in 1..custom_panels::MAX_PANELS {
+        ok(call(
+            &fake,
+            json!({ "op": "createPanel", "panel": simple_panel(&format!("Panel {n}")) }),
+        ));
+    }
+    let full = call(
+        &fake,
+        json!({ "op": "createPanel", "panel": simple_panel("One more") }),
+    );
+    assert_eq!(code(&full), "invalid");
+    assert_eq!(fake.saved().len(), custom_panels::MAX_PANELS);
+}
+
+#[test]
+fn menus_are_read_rearranged_and_put_back_with_versions() {
+    let fake = Fake::allowed();
+    let menus = ok(call(&fake, json!({ "op": "listMenus" })));
+    assert_eq!(
+        menus.as_array().unwrap().len(),
+        builtin_panels::EDITABLE.len()
+    );
+    let editing = ok(call(&fake, json!({ "op": "getMenu", "kind": "editing" })));
+    assert_eq!(editing["version"], 0);
+    assert_eq!(editing["rearranged"], false);
+    assert_eq!(editing["panel"], editing["default"]);
+
+    // Rearrange: reverse the rows of the menu as shipped.
+    let mut panel = editing["panel"].clone();
+    let mut rows = panel["rows"].as_array().unwrap().clone();
+    rows.reverse();
+    panel["rows"] = json!(rows);
+    panel.as_object_mut().unwrap().remove("id");
+    let stale = call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 3, "panel": panel.clone() }),
+    );
+    assert_eq!(code(&stale), "conflict");
+    assert_eq!(stale["error"]["currentVersion"], 0);
+    let set = ok(call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": panel.clone() }),
+    ));
+    assert_eq!(set["version"], 1);
+    assert_eq!(set["rearranged"], true);
+    assert_eq!(set["panel"]["id"], builtin_panels::id(Kind::Editing));
+    let read = ok(call(&fake, json!({ "op": "getMenu", "kind": "editing" })));
+    assert_eq!(read["panel"]["rows"], json!(rows));
+
+    // Put back, guarded and not.
+    let stale = call(
+        &fake,
+        json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 0 }),
+    );
+    assert_eq!(code(&stale), "conflict");
+    let reset = ok(call(
+        &fake,
+        json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 1 }),
+    ));
+    assert_eq!(reset["version"], 0);
+    assert!(fake.overrides().is_empty());
+    ok(call(&fake, json!({ "op": "resetMenu", "kind": "editing" })));
+}
+
+#[test]
+fn menus_keep_their_rules_and_unknown_menus_are_named_as_such() {
+    let fake = Fake::allowed();
+    let no_way_out = json!({ "name": "Editing", "rows": [[{ "action": { "type": "command", "command": "copy" } }]] });
+    let reply = call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": no_way_out }),
+    );
+    assert_eq!(code(&reply), "invalid");
+    assert!(reply["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Back or Close"));
+    let home = json!({ "name": "Home", "rows": [[{ "action": { "type": "back" } }]] });
+    let reply = call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "home", "ifVersion": 0, "panel": home }),
+    );
+    assert_eq!(code(&reply), "invalid");
+    for kind in ["nonsense", "more", ""] {
+        let reply = call(&fake, json!({ "op": "getMenu", "kind": kind }));
+        assert_eq!(code(&reply), "notFound", "{kind}");
+    }
+    assert!(fake.overrides().is_empty());
+}
+
+#[test]
+fn requests_it_cannot_read_are_bad_requests() {
+    let fake = Fake::allowed();
+    for bytes in [
+        b"not json".as_slice(),
+        br#"{"op":"launch"}"#,
+        br#"{"id":"a"}"#,
+        br#"{"op":"getPanel"}"#,
+        br#"{"op":"getPanel","id":"a","extra":1}"#,
+        br#"{"op":"updatePanel","id":"a","panel":{}}"#,
+        br#"{"op":"deletePanel","id":"a"}"#,
+        br#"{"op":"setMenu","kind":"editing","panel":{}}"#,
+    ] {
+        let reply = handle(&fake, bytes);
+        assert_eq!(
+            code(&reply),
+            "badRequest",
+            "{}",
+            String::from_utf8_lossy(bytes)
+        );
+    }
+}
+
+fn frame(bytes: &[u8]) -> Vec<u8> {
+    let mut out = (bytes.len() as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(bytes);
+    out
+}
+
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, request: &[u8]) -> Value {
+    stream.write_all(request).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut size = [0u8; 4];
+    stream.read_exact(&mut size).await.unwrap();
+    let mut reply = vec![0u8; u32::from_be_bytes(size) as usize];
+    stream.read_exact(&mut reply).await.unwrap();
+    serde_json::from_slice(&reply).unwrap()
+}
+
+#[tokio::test]
+async fn a_connection_carries_one_request_and_one_reply() {
+    let store: Arc<dyn Store> = Arc::new(Fake::allowed());
+    let (mut client, server) = tokio::io::duplex(64 * 1024);
+    let served = tokio::spawn(serve_connection(
+        server,
+        store.clone(),
+        Duration::from_secs(5),
+    ));
+    let request = frame(
+        &serde_json::to_vec(&json!({ "op": "createPanel", "panel": simple_panel("Mine") }))
+            .unwrap(),
+    );
+    let reply = exchange(&mut client, &request).await;
+    assert_eq!(reply["result"]["name"], "Mine");
+    served.await.unwrap().unwrap();
+    assert_eq!(store.panels().len(), 1);
+}
+
+#[tokio::test]
+async fn empty_or_oversized_requests_are_refused_unread() {
+    for size in [0u32, (MAX_REQUEST + 1) as u32] {
+        let store: Arc<dyn Store> = Arc::new(Fake::allowed());
+        let (mut client, server) = tokio::io::duplex(1024);
+        let served = tokio::spawn(serve_connection(server, store, Duration::from_secs(5)));
+        let reply = exchange(&mut client, &size.to_be_bytes()).await;
+        assert_eq!(reply["error"]["code"], "badRequest");
+        served.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_never_sends_is_let_go() {
+    let store: Arc<dyn Store> = Arc::new(Fake::allowed());
+    let (_client, server) = tokio::io::duplex(1024);
+    let served = serve_connection(server, store, Duration::from_millis(50)).await;
+    assert_eq!(served.unwrap_err().kind(), io::ErrorKind::TimedOut);
+}
+
+#[cfg(windows)]
+mod pipe {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn test_pipe() -> String {
+        format!(
+            r"\\.\pipe\com.enaboapps.switchify.pc.panels.test-{}",
+            uuid::Uuid::new_v4()
+        )
+    }
+
+    /// Talks to the pipe as the `switchify` tool does: a plain file handle,
+    /// trying again while every instance is busy with another tool.
+    fn ask(name: &str, request: &Value) -> Value {
+        const ERROR_PIPE_BUSY: i32 = 231;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut file = loop {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(name)
+            {
+                Ok(file) => break file,
+                Err(error)
+                    if error.raw_os_error() == Some(ERROR_PIPE_BUSY)
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        file.write_all(&frame(&serde_json::to_vec(request).unwrap()))
+            .unwrap();
+        let mut size = [0u8; 4];
+        file.read_exact(&mut size).unwrap();
+        let mut reply = vec![0u8; u32::from_be_bytes(size) as usize];
+        file.read_exact(&mut reply).unwrap();
+        serde_json::from_slice(&reply).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_pipe_answers_requests_one_after_another_and_at_once() {
+        let name = test_pipe();
+        let store: Arc<dyn Store> = Arc::new(Fake::allowed());
+        let listening = tokio::spawn({
+            let (name, store) = (name.clone(), store.clone());
+            async move { super::super::pipe::listen(&name, store, Duration::from_secs(5)).await }
+        });
+        // Wait for the first instance.
+        for _ in 0..100 {
+            if std::fs::metadata(&name).is_ok() || std::path::Path::new(&name).exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let asked = {
+            let name = name.clone();
+            tokio::task::spawn_blocking(move || {
+                let first = ask(&name, &json!({ "op": "createPanel", "panel": simple_panel("One") }));
+                let second = ask(&name, &json!({ "op": "createPanel", "panel": simple_panel("Two") }));
+                // Several tools at once.
+                let together: Vec<_> = (0..4)
+                    .map(|n| {
+                        let name = name.clone();
+                        std::thread::spawn(move || {
+                            ask(&name, &json!({ "op": "createPanel", "panel": simple_panel(&format!("At once {n}")) }))
+                        })
+                    })
+                    .collect();
+                let together: Vec<Value> = together.into_iter().map(|t| t.join().unwrap()).collect();
+                (first, second, together)
+            })
+            .await
+            .unwrap()
+        };
+        assert_eq!(asked.0["ok"], true, "{}", asked.0);
+        assert_eq!(asked.1["ok"], true, "{}", asked.1);
+        assert!(asked.2.iter().all(|reply| reply["ok"] == true));
+        assert_eq!(store.panels().len(), 6);
+        listening.abort();
+    }
+
+    #[tokio::test]
+    async fn the_app_never_answers_on_a_pipe_another_program_made_first() {
+        let name = test_pipe();
+        let squatter = super::super::pipe::create(&name, true).unwrap();
+        let store: Arc<dyn Store> = Arc::new(Fake::allowed());
+        let listening = super::super::pipe::listen(&name, store, Duration::from_secs(1)).await;
+        assert!(listening.is_err());
+        drop(squatter);
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod socket {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn ask(path: &std::path::Path, request: &Value) -> Value {
+        let mut stream = std::os::unix::net::UnixStream::connect(path).unwrap();
+        stream
+            .write_all(&frame(&serde_json::to_vec(request).unwrap()))
+            .unwrap();
+        let mut size = [0u8; 4];
+        stream.read_exact(&mut size).unwrap();
+        let mut reply = vec![0u8; u32::from_be_bytes(size) as usize];
+        stream.read_exact(&mut reply).unwrap();
+        serde_json::from_slice(&reply).unwrap()
+    }
+
+    fn folder() -> std::path::PathBuf {
+        // Short, since a socket path is limited to about 100 bytes.
+        let folder = std::path::PathBuf::from(format!(
+            "/tmp/sw-{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_socket_is_this_users_alone_and_answers_requests() {
+        let folder = folder();
+        let path = folder.join(SOCKET_NAME);
+        // A socket left by a copy that quit is replaced.
+        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        let store: Arc<dyn Store> = Arc::new(Fake::allowed());
+        let listening = tokio::spawn({
+            let (path, store) = (path.clone(), store.clone());
+            async move { super::super::socket::listen(&path, store, Duration::from_secs(5)).await }
+        });
+        for _ in 0..100 {
+            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let reply = {
+            let path = path.clone();
+            tokio::task::spawn_blocking(move || {
+                ask(
+                    &path,
+                    &json!({ "op": "createPanel", "panel": simple_panel("One") }),
+                )
+            })
+            .await
+            .unwrap()
+        };
+        assert_eq!(reply["ok"], true, "{reply}");
+        // One still answering is left alone.
+        let second =
+            super::super::socket::listen(&path, store.clone(), Duration::from_secs(1)).await;
+        assert_eq!(second.unwrap_err().kind(), io::ErrorKind::AddrInUse);
+        assert_eq!(store.panels().len(), 1);
+        listening.abort();
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}

@@ -10,6 +10,7 @@ $windowsTarget = Resolve-WindowsTarget $Target (Find-Rustc)
 $releaseDirectory = Join-Path $root "src-tauri\target\$($windowsTarget.ReleaseRelative)"
 $main = Join-Path $releaseDirectory 'switchify-pc.exe'
 $launcher = Join-Path $releaseDirectory 'switchify-pc-startup.exe'
+$cli = Join-Path $releaseDirectory 'switchify.exe'
 $generatedInstaller = Join-Path $releaseDirectory "nsis\$($windowsTarget.Nsis)\installer.nsi"
 $installer = Get-ChildItem (Join-Path $releaseDirectory 'bundle\nsis') -Filter "*_$($windowsTarget.Nsis)-setup.exe" |
   Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
@@ -52,6 +53,7 @@ Assert-Manifest $main 'asInvoker' 'true'
 Assert-Manifest $launcher 'asInvoker' 'false'
 Assert-Signature $main
 Assert-Signature $launcher
+Assert-Signature $cli
 Assert-Signature $installer
 
 if (-not (Test-Path -LiteralPath $generatedInstaller -PathType Leaf)) {
@@ -61,6 +63,7 @@ $installerScript = Get-Content -LiteralPath $generatedInstaller -Raw
 foreach ($expected in @(
   '!define INSTALLMODE "perMachine"',
   'switchify-pc-startup.exe',
+  'switchify.exe',
   'installer-hooks.nsh',
   'bridge.py'
 )) {
@@ -94,6 +97,15 @@ try {
   foreach ($binary in $runtimeBinaries) { Assert-Signature $binary.FullName }
   & node (Join-Path $PSScriptRoot 'check-textslinger-runtime.mjs') $unpacked
   if ($LASTEXITCODE -ne 0) { throw 'The installed TextSlinger runtime failed its check.' }
+  # The installed switchify command-line tool runs and names its version.
+  $installedCli = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter 'switchify.exe')
+  if ($installedCli.Count -ne 1) { throw 'Expected one installed switchify command-line tool' }
+  Assert-Signature $installedCli[0].FullName
+  $expectedVersion = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+  $cliVersion = & $installedCli[0].FullName --version
+  if ($LASTEXITCODE -ne 0 -or $cliVersion -ne "switchify $expectedVersion (protocol 1)") {
+    throw "The installed switchify tool did not report version $expectedVersion`: $cliVersion"
+  }
 } finally {
   $resolved = [IO.Path]::GetFullPath($unpacked)
   $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

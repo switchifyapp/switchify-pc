@@ -26,7 +26,7 @@ Signing in is optional. It uses the same Switchify account as the Android app: e
 
 **What syncs** between your computers: pointer, repeat, dwell and cursor settings; your switches and what they do; scanning preferences; keyboard layout; Switch Forwarding profiles; remote switch slots; and your [panels](/using/panels/), including rearranged built-in menus and the tiles you add around the mouse panel's and the keyboard's keys.
 
-**What never syncs:** paired devices and their pairing tokens, the **Approve phones on this account automatically** setting, the **Sync switches** setting, your diagnostics choice, setup progress, text size and start with system.
+**What never syncs:** paired devices and their pairing tokens, the **Approve phones on this account automatically** setting, the **Sync switches** setting, the **Let other apps edit my panels** setting, your diagnostics choice, setup progress, text size and start with system.
 
 ### Keep switches on one computer
 

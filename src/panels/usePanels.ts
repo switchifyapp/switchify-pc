@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { BuiltinPanelView, CustomPanel, PanelCell, PanelExtrasView, TrialTarget } from "../types";
+import type { BuiltinPanelView, CustomPanel, OutsideChanges, PanelCell, PanelExtrasView, TrialTarget } from "../types";
 
 /** The user's panels, kept current while settings sync changes them. A
  *  refresh never lands while an edit is open, which it would discard. */
@@ -8,6 +8,7 @@ export function usePanels() {
   const [panels, setPanels] = useState<CustomPanel[] | null>(null);
   const [builtins, setBuiltins] = useState<BuiltinPanelView[]>([]);
   const [extras, setExtras] = useState<PanelExtrasView[]>([]);
+  const [outside, setOutside] = useState<OutsideChanges>({ panels: {}, menus: {} });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = useRef(false);
@@ -17,6 +18,7 @@ export function usePanels() {
   const load = useCallback(() => {
     const mine = ++generation.current;
     void api.listBuiltinPanels().then((list) => { if (mine === generation.current) setBuiltins(list); }).catch((reason) => { if (mine === generation.current) setError(String(reason)); });
+    void api.listOutsideChanges().then((changes) => { if (mine === generation.current) setOutside(changes); }).catch(() => undefined);
     void api.listPanelExtras().then((list) => { if (mine === generation.current) setExtras(list); }).catch((reason) => { if (mine === generation.current) setError(String(reason)); });
     return api.listPanels().then((list) => { if (mine === generation.current) setPanels(list); }).catch((reason) => {
       if (mine !== generation.current) return;
@@ -43,6 +45,8 @@ export function usePanels() {
     panels,
     builtins,
     extras,
+    /** When another app last changed each panel and menu that still stands as it left it. */
+    outside,
     busy,
     error,
     clearError: () => setError(null),

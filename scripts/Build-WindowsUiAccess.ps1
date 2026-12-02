@@ -14,6 +14,9 @@ $launcherManifest = Join-Path $root 'src-tauri\startup-launcher\Cargo.toml'
 $launcherSource = Join-Path $root "src-tauri\startup-launcher\target\$triple\release\switchify-pc-startup.exe"
 $sidecarDirectory = Join-Path $root 'src-tauri\binaries'
 $sidecar = Join-Path $sidecarDirectory "switchify-pc-startup-$triple.exe"
+$cliManifest = Join-Path $root 'src-tauri\cli\Cargo.toml'
+$cliSource = Join-Path $root "src-tauri\cli\target\$triple\release\switchify.exe"
+$cliSidecar = Join-Path $sidecarDirectory "switchify-$triple.exe"
 $main = Join-Path $root "src-tauri\target\$($windowsTarget.ReleaseRelative)\switchify-pc.exe"
 $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
 if (-not $cargo) { $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
@@ -32,8 +35,13 @@ try {
   & $cargo build --locked --manifest-path $launcherManifest --release --target $triple
   if ($LASTEXITCODE -ne 0) { throw "Startup launcher build failed with exit code $LASTEXITCODE." }
 
+  # The switchify command-line tool, installed beside the app.
+  & $cargo build --locked --manifest-path $cliManifest --release --target $triple
+  if ($LASTEXITCODE -ne 0) { throw "Command-line tool build failed with exit code $LASTEXITCODE." }
+
   New-Item -ItemType Directory -Path $sidecarDirectory -Force | Out-Null
   Copy-Item -LiteralPath $launcherSource -Destination $sidecar -Force
+  Copy-Item -LiteralPath $cliSource -Destination $cliSidecar -Force
 
   # The app runs the bundled TextSlinger runtime. Sign its programs and
   # libraries like the app's own, since Smart App Control can block unsigned
@@ -47,6 +55,7 @@ try {
     $env:SWITCHIFY_ALLOW_UNSIGNED_UIACCESS_PACKAGE = '1'
   } else {
     & (Join-Path $PSScriptRoot 'Sign-Windows.ps1') $sidecar
+    & (Join-Path $PSScriptRoot 'Sign-Windows.ps1') $cliSidecar
     Get-ChildItem -LiteralPath $runtime -Recurse -File |
       Where-Object { $_.Extension -in '.exe', '.dll', '.pyd' } |
       Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' } |

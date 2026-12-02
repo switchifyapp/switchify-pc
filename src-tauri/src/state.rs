@@ -106,6 +106,12 @@ pub struct AppSettings {
     /// system text size. Local to this install, since screens differ.
     #[serde(default)]
     pub text_size_percent: u16,
+    /// Whether other apps on this computer, such as the `switchify`
+    /// command-line tool an AI agent runs, may read and change panels. Off
+    /// until the user turns it on. Local to this install, so allowing it on
+    /// one computer never opens another.
+    #[serde(default)]
+    pub other_apps_edit_panels: bool,
 }
 
 /// Fixed text sizes the main window offers besides matching the system.
@@ -148,6 +154,7 @@ impl Default for AppSettings {
             auto_approve_account_devices: default_auto_approve_account_devices(),
             sync_switches: default_sync_switches(),
             text_size_percent: 0,
+            other_apps_edit_panels: false,
         }
     }
 }

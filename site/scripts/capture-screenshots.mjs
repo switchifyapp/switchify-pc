@@ -15,7 +15,7 @@ const chrome = process.env.CHROME_PATH ?? {
 }[process.platform] ?? "/usr/bin/google-chrome";
 // Only the screenshots the docs use are written.
 const keep = new Set(process.env.ONLY ? process.env.ONLY.split(",") : ["setup-input-access-macos", "setup-connect", "setup-connect-phone", "setup-add-switch-saved", "setup-pace", "setup-try", "setup-last-choices", "setup-ready", "home",
-  "add-switch-waiting", "add-switch-learned", "switch-editor", "pairing-request", "panels", "panel-editor", "panel-chooser", "builtin-menu-editor", "panel-extras-editor", "find", "settings-categories"]);
+  "add-switch-waiting", "add-switch-learned", "switch-editor", "pairing-request", "panels", "panel-editor", "panel-chooser", "builtin-menu-editor", "panel-extras-editor", "find", "settings-categories", "other-apps"]);
 fs.mkdirSync(outDir, { recursive: true });
 
 const bridge = (platform) => {
@@ -189,6 +189,8 @@ const bridge = (platform) => {
         case "list_builtin_panels": case "save_builtin_panel": case "reset_builtin_panel": return clone(builtins);
         case "list_panel_extras": case "save_panel_extras": return clone(extras);
         case "save_custom_panel": return clone(panels);
+        case "list_outside_changes": return { panels: {}, menus: {} };
+        case "get_command_line_tool": return { included: true, installed: false, folder: "C:\\Program Files\\Switchify PC" };
         case "get_panel_actions": return clone(actions);
         case "check_panel_action": return "";
         case "get_account": case "get_account_status":
@@ -363,6 +365,16 @@ if (keep.has("settings-categories")) {
   const page = await open("windows", { width: 1280, height: 900 });
   await click(page, "Settings");
   await shot(page, "settings-categories");
+  await page.close();
+}
+
+if (keep.has("other-apps")) {
+  const page = await open("windows", { width: 1100, height: 1000 });
+  await click(page, "Settings");
+  await click(page, "Other apps");
+  await click(page, "Let other apps edit my panels", "label");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, "other-apps");
   await page.close();
 }
 

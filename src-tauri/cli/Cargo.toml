@@ -1,0 +1,27 @@
+[package]
+name = "switchify-cli"
+version = "1.23.0"
+description = "Command-line tool that reads and changes Switchify PC panels"
+edition = "2021"
+rust-version = "1.100.1"
+publish = false
+
+[[bin]]
+name = "switchify"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Pipes",
+  "Win32_System_Threading"
+] }
+
+[profile.release]
+strip = true

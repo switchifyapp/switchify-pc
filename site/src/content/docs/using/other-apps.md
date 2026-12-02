@@ -1,0 +1,114 @@
+---
+title: Other apps and AI agents
+description: Let an AI agent or another app on the computer build and change panels through the switchify command-line tool, and see which panels it changed.
+---
+
+Switchify PC can let other apps on the same computer read and change [panels](/using/panels/). This is for an AT professional, such as a therapist or teacher, who uses an AI agent like Claude Code or Codex, or a script of their own, to build panels for someone. The agent runs on the switch user's computer and uses the **switchify** command-line tool that comes with Switchify PC.
+
+It is off until someone turns it on.
+
+## Turn it on
+
+1. Open **Settings**, then **Other apps**.
+2. Turn on **Let other apps edit my panels**.
+
+While it is on, other apps on this computer can:
+
+- see your panels, including the text that **Type text** tiles type
+- make new panels
+- change or delete your panels
+- rearrange the built-in menus or put them back as they came
+
+They can't change your switches, your settings, or this setting itself. They can't use the computer for you either: a tile only does something when you choose it.
+
+![Settings, Other apps: the Let other apps edit my panels switch turned on with a note saying what other apps can do, and below it the Command-line tool section with an Add to PATH button.](../../../assets/screenshots/other-apps.png)
+
+This setting stays on this computer. Turning it on here doesn't turn it on on your other computers. If you are [signed in](/account-and-privacy/#account), panels another app changes sync to your other computers in the same way as panels you change yourself.
+
+The switch user can turn it off again whenever they like, as with any other setting.
+
+## See what another app changed
+
+On the **Panels** page, a panel another app changed says **Changed by another app** and when it happened. A built-in menu shows the same note on its row. The note goes away once the panel or menu is saved again, by you or by sync from another computer.
+
+## Install the command-line tool
+
+The tool is installed with Switchify PC. To make it easy for a terminal or an agent to find:
+
+1. Open **Settings**, then **Other apps**.
+2. Under **Command-line tool**, choose **Add to PATH** on Windows, or **Add the link** on a Mac.
+
+On Windows this adds the Switchify PC folder to your own PATH. Open a new terminal afterwards. On a Mac it adds a link called `switchify` to `~/.local/bin`. If your terminal can't find `switchify`, add `~/.local/bin` to your PATH. Neither needs an administrator. Choose the button again to take it away.
+
+Check it works:
+
+```sh
+switchify status
+```
+
+If it says `"allowed": true`, the tool can reach Switchify PC and edits are turned on.
+
+## Commands
+
+Switchify PC must be running. Every command prints JSON. Run `switchify --help` for the full list.
+
+| Command | What it does |
+| --- | --- |
+| `switchify status` | Says whether Switchify PC is running and whether other apps may edit panels |
+| `switchify reference` | The limits, the shape of a panel, every action a tile can have, the key names, the tile colours and the built-in menus |
+| `switchify panels list` | Every panel, in full |
+| `switchify panels get <id>` | One panel |
+| `switchify panels create --file panel.json` | Makes a new panel |
+| `switchify panels update <id> --if-version <n> --file panel.json` | Replaces a panel |
+| `switchify panels delete <id> --if-version <n>` | Deletes a panel |
+| `switchify panels validate --file panel.json` | Checks a panel without saving it |
+| `switchify menus list` | The built-in menus that can be rearranged |
+| `switchify menus get <kind>` | One built-in menu, as it is now and as it came |
+| `switchify menus set <kind> --if-version <n> --file menu.json` | Rearranges a built-in menu |
+| `switchify menus reset <kind>` | Puts a built-in menu back as it came |
+
+Leave out `--file` to read the panel from standard input. `reference` and `validate` work while the setting is off. Every other command needs it on.
+
+## A panel
+
+```json
+{
+  "name": "Morning",
+  "description": "Email and news",
+  "rows": [
+    [
+      { "label": "Copy", "action": { "type": "command", "command": "copy" } },
+      { "action": { "type": "text", "text": "Thank you" }, "span": 2 }
+    ],
+    [
+      { "action": { "type": "back" } },
+      { "action": { "type": "close" } }
+    ]
+  ]
+}
+```
+
+Switchify PC gives a new panel its id. A tile without a label gets the usual label for its action, and a tile without a `span` is one tile wide. Switchify PC checks a panel from another app in the same way as one made in the editor: names must be different from each other, every panel needs a **Back** or **Close** tile, and the limits on rows, tiles and text are the same. If a panel is refused, the message says why.
+
+## Versions
+
+A panel or menu gets a new version number each time it is saved. `update`, `delete` and `menus set` need `--if-version` with the version the agent read. A built-in menu that hasn't been rearranged is version 0. If someone changed the panel since then, in the editor or from another computer, the change is refused and the reply gives the current version. Read the panel again and make the change again, so nobody's edit is lost.
+
+Deleting a panel that other panels open succeeds. The reply lists those panels, because their tiles will now show that the panel is missing.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | Something went wrong |
+| 2 | The command was not used the right way |
+| 3 | Switchify PC is not running |
+| 4 | **Let other apps edit my panels** is off |
+| 5 | The panel or menu was refused; the message says why |
+| 6 | No panel or menu has that id |
+| 7 | It changed since it was read; see [Versions](#versions) |
+
+## Privacy
+
+Only apps running as the same user on the same computer can reach Switchify PC. The tool can't be used from another computer. Switchify PC never logs panel contents, including the text tiles type.
