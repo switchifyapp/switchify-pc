@@ -400,7 +400,21 @@ fn shape_errors_never_repeat_the_values_they_were_sent() {
     );
     assert_eq!(code(&reply), "badRequest");
     assert!(!reply.to_string().contains("secret"), "{reply}");
-    assert_eq!(without_values(r#"a "b \" c" d "e""#), r#"a "…" d "…""#);
+    assert_eq!(without_values(r#"a "b \" c" d "e""#), r#"a "…""#);
+    // A quote inside a value never lets part of it through.
+    assert_eq!(
+        without_values("unknown variant `te`secret`xt`, expected one of `key`"),
+        "unknown variant \"…\", expected one of `key`"
+    );
+    let reply = call(
+        &fake,
+        json!({ "op": "createPanel", "panel": { "name": "A", "rows": [[{ "action": { "type": "te`my secret`xt" } }]] } }),
+    );
+    assert!(!reply.to_string().contains("secret"), "{reply}");
+    assert_eq!(
+        without_values("duplicate field `id` at line 1 column 30"),
+        "duplicate field `id` at line 1 column 30"
+    );
     // Missing fields are named, so an agent knows what to add.
     assert_eq!(
         without_values("missing field `name`"),

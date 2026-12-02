@@ -496,19 +496,27 @@ fn panel_input(
 /// says it expected, and the name of a missing or repeated field, are the
 /// app's own and stay.
 fn without_values(message: &str) -> String {
-    // serde names what it expected after "expected"; those names are the
-    // app's own and help, so they stay. Anything quoted before it came from
-    // the request.
     // serde names a missing or repeated field from the panel's own shape.
     if message.starts_with("missing field `") || message.starts_with("duplicate field `") {
         return redact(message, &['"']);
     }
-    // The last " expected" is serde's, even if a value contains the words.
+    // serde names what it expected after the last " expected" (a value may
+    // contain the words too); those names are the app's own and help, so
+    // they stay. Before it, everything from the first quote of either kind
+    // came from the request and goes, quotes inside it and all.
     let (sent, wanted) = match message.rfind(" expected") {
         Some(at) => message.split_at(at),
         None => (message, ""),
     };
-    let mut out = redact(sent, &['"', '`']);
+    let mut out = match sent.find(['"', '`']) {
+        // serde ends the sentence part with a comma; keep it.
+        Some(at) => format!(
+            "{}\"…\"{}",
+            &sent[..at],
+            if sent.ends_with(',') { "," } else { "" }
+        ),
+        None => sent.to_string(),
+    };
     out.push_str(&redact(wanted, &['"']));
     out
 }
