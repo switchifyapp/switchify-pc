@@ -31,12 +31,8 @@ use windows_sys::Win32::{
         INVALID_HANDLE_VALUE, STILL_ACTIVE, WAIT_OBJECT_0,
     },
     Security::{
-        Authorization::{
-            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-            SDDL_REVISION_1,
-        },
-        GetTokenInformation, TokenUIAccess, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
-        TOKEN_QUERY, TOKEN_USER,
+        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+        GetTokenInformation, TokenUIAccess, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
     },
     Storage::FileSystem::{
         CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
@@ -252,64 +248,50 @@ fn command_line(args: &[OsString]) -> Vec<u16> {
 /// A security descriptor that lets only the current user and SYSTEM open
 /// the pipe. The default one also lets everyone read, so another local
 /// user could connect first and stop the worker from starting.
-struct OwnerOnly(PSECURITY_DESCRIPTOR);
+pub(crate) struct OwnerOnly(PSECURITY_DESCRIPTOR);
+impl OwnerOnly {
+    pub(crate) fn descriptor(&self) -> PSECURITY_DESCRIPTOR {
+        self.0
+    }
+}
 impl Drop for OwnerOnly {
     fn drop(&mut self) {
-        // SAFETY: `self.0` is the descriptor that
-        // ConvertStringSecurityDescriptorToSecurityDescriptorW allocated with
-        // LocalAlloc; it is freed once, here.
+        // SAFETY: the descriptor was allocated by
+        // ConvertStringSecurityDescriptorToSecurityDescriptorW and is freed once.
         unsafe { LocalFree(self.0) };
     }
 }
-fn owner_only() -> io::Result<OwnerOnly> {
-    // SAFETY: OpenProcessToken gets this process's pseudo-handle and a live out
-    // pointer, and the token is closed by `Owned`. The first GetTokenInformation only
-    // reports the size; the second gets a buffer of at least `size` bytes, held in u64s so
-    // TOKEN_USER is aligned, and the reference to it is read only after that call succeeds.
-    // ConvertSidToStringSidW returns a NUL-terminated string that is scanned up to its NUL,
-    // copied, then freed with LocalFree once. `sddl` is NUL-terminated and outlives the
-    // descriptor call, which writes into the live local `descriptor`.
-    unsafe {
-        let mut token = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let token = Owned(token);
-        let mut size = 0;
-        GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut size);
-        // u64 storage keeps TOKEN_USER aligned.
-        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-        if GetTokenInformation(
-            token.0,
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            size,
-            &mut size,
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let user = &*(buffer.as_ptr() as *const TOKEN_USER);
-        let mut sid = std::ptr::null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut sid) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let length = (0..).take_while(|&i| *sid.add(i) != 0).count();
-        let sid_text = String::from_utf16_lossy(std::slice::from_raw_parts(sid, length));
-        LocalFree(sid.cast());
-        let sddl = wide(OsStr::new(&format!("D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)")));
-        let mut descriptor = std::ptr::null_mut();
-        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+
+pub(crate) fn owner_only() -> io::Result<OwnerOnly> {
+    let sid_text = switchify_panel_ipc::windows::current_user_sid()?;
+    descriptor(&format!("D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)"))
+}
+
+/// As [`owner_only`], and owned by the current user even when this
+/// process runs elevated, whose new objects would otherwise belong to the
+/// Administrators group. A client checks the owner to know who made it.
+pub(crate) fn owned_by_user() -> io::Result<OwnerOnly> {
+    let sid_text = switchify_panel_ipc::windows::current_user_sid()?;
+    descriptor(&format!("O:{sid_text}D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)"))
+}
+
+fn descriptor(sddl: &str) -> io::Result<OwnerOnly> {
+    let sddl = wide(OsStr::new(sddl));
+    let mut descriptor = std::ptr::null_mut();
+    // SAFETY: `sddl` is a zero-terminated wide string that outlives the call;
+    // `descriptor` is a writable out pointer, owned by OwnerOnly on success.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
             SDDL_REVISION_1,
             &mut descriptor,
             std::ptr::null_mut(),
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(OwnerOnly(descriptor))
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
     }
+    Ok(OwnerOnly(descriptor))
 }
 
 /// Duplex even though each pipe carries one direction: switching an inbound

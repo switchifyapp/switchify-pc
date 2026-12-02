@@ -27,7 +27,7 @@ Home shows whether switch control is ready, followed by common tasks such as cha
 
 **Settings** opens a menu of categories: **General**, **Input**, **Privacy**, **Updates**, **Account and licence**, and **About**. Choose a large category button to see its controls. Only that category is shown. Choose **Back to settings** to return to the menu; keyboard focus returns to the category you opened. Choosing **Settings** in the sidebar also returns to the menu. Builds without accounts show **Licence** instead of **Account and licence**. Changes save as you make them.
 
-![Settings with six large category buttons for General, Input, Privacy, Updates, Account and licence, and About.](../../assets/screenshots/settings-categories.png)
+![Settings with seven large category buttons for General, Input, Privacy, Other apps, Updates, Account and licence, and About.](../../assets/screenshots/settings-categories.png)
 
 Type into **Find a setting** to find a control by name or meaning. While meaning-based search starts, the window shows **Finding settings…** if there are no keyword matches yet. Choose a result to open its setting, including the right Settings category. Clearing the search returns to the category you were viewing and keeps keyboard focus in Find.
 

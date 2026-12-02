@@ -18,6 +18,7 @@
     "mouseRepeatAccelerationDurationMs": 1000,
     "mouseRepeatEnabled": true,
     "moveRepeatIntervalMs": 250,
+    "otherAppsEditPanels": false,
     "pointerScalePercent": 100,
     "scanKeyRepeatEnabled": false,
     "scrollRepeatIntervalMs": 250,

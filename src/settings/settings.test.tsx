@@ -566,7 +566,7 @@ describe("Switchify PC settings", () => {
 
     const menu = screen.getByRole("navigation", { name: "Settings categories" });
     expect(within(menu).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
-      .toEqual(["General", "Input", "Privacy", "Updates", "Licence", "About"]);
+      .toEqual(["General", "Input", "Privacy", "Other apps", "Updates", "Licence", "About"]);
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Updates" })).not.toBeInTheDocument();
     openSection("General");
@@ -588,6 +588,7 @@ describe("Switchify PC settings", () => {
     ["font size", "Text size", "text-size", "General"],
     ["dwell", "Click when I stop", "dwell", "Input"],
     ["privacy", "Anonymous diagnostics", "privacy", "Privacy"],
+    ["ai agent", "Let other apps edit my panels", "other-apps", "Other apps"],
     ["licence", "Licence", "licence", "Licence"],
   ])("opens the exact %s setting from Find and returns to its category", async (query, label, setting, category) => {
     render(<App />);

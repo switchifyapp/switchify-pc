@@ -79,7 +79,7 @@ export const sections: Record<Page, Section[]> = {
     { id: "cursor", label: "Cursor overlay", when: (c) => c.state.capabilities.cursorOverlay },
   ],
   settings: [
-    { id: "general", label: "General" }, { id: "input", label: "Input" }, { id: "privacy", label: "Privacy" }, { id: "updates", label: "Updates" },
+    { id: "general", label: "General" }, { id: "input", label: "Input" }, { id: "privacy", label: "Privacy" }, { id: "other-apps", label: "Other apps" }, { id: "updates", label: "Updates" },
     { id: "licence", label: "Licence" }, { id: "about", label: "About" }, { id: "account", label: "Account", when: (c) => c.account?.available !== false },
   ],
   support: [{ id: "setup", label: "Setup" }, { id: "fix", label: "Fix a problem" }],
@@ -177,6 +177,8 @@ const catalogue = [
     value: (c) => c.settings ? `Scanned keyboard ${c.settings.scanKeyRepeatEnabled ? "on" : "off"}, held keys ${c.settings.keyRepeatEnabled ? "on" : "off"}` : null, related: ["repeat"] },
   { id: "privacy", label: "Anonymous diagnostics", words: ["telemetry", "privacy", "share", "data", "analytics", "error reports", "don't share"], page: "settings", section: "privacy",
     value: (c) => ({ undecided: "Not decided yet", enabled: "Sharing", disabled: "Not sharing" })[c.state.telemetry.consent], related: ["diagnostics"] },
+  { id: "other-apps", label: "Let other apps edit my panels", words: ["ai agent", "agent", "other apps", "command line", "command-line tool", "cli", "terminal", "script", "automation", "switchify command", "path", "therapist", "teacher"], page: "settings", section: "other-apps",
+    value: (c) => c.settings ? (c.settings.otherAppsEditPanels ? "On" : "Off") : null, related: ["your-panels", "builtin-menus"] },
   { id: "updates", label: "Updates", words: ["version", "new version", "check for updates", "install", "download", "what version", "update"], page: "settings", section: "updates", status: true,
     value: (c) => `Switchify PC ${c.state.version}, ${({ unconfigured: "updates unavailable in this build", idle: "automatic checks on", checking: "checking", available: "an update is available", downloading: "downloading", readyToInstall: "ready to install", applying: "installing", current: "up to date", failed: "the last check failed", cancelled: "download cancelled" })[c.state.updater.status]}`, related: ["about", "startup"] },
   { id: "licence", label: "Licence", words: ["license", "buy", "trial", "key", "pay", "purchase", "activate", "days left", "expired", "transfer"], page: "settings", section: "licence", status: true,

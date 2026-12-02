@@ -57,11 +57,22 @@ export function plainPanel(panel: CustomPanel): CustomPanel {
   return { ...panel, rows: panel.rows.map((row) => row.map(({ color: _color, ...cell }) => cell)) };
 }
 
-/** The small text under a built-in menu's name: its state, then where else it lives. */
-export function builtinSummary(menu: BuiltinPanelView) {
+/** When another app changed something, as the Panels page says it: today's time, or the date and time. */
+export function changedByAnotherApp(atMs: number, now = new Date()) {
+  const at = new Date(atMs);
+  const today = at.toDateString() === now.toDateString();
+  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  // No commas: the row's summary splits its parts at commas.
+  const when = today ? `today at ${time}` : `on ${at.toLocaleDateString(undefined, { day: "numeric", month: "short" }).replace(/,/g, "")} at ${time}`;
+  return `changed by another app ${when}`;
+}
+
+/** The small text under a built-in menu's name: its state, then where else it lives, then whether another app changed it. */
+export function builtinSummary(menu: BuiltinPanelView, outsideAt?: number) {
   const state = menu.override ? "rearranged" : "not changed";
   const place = INSIDE[menu.kind] ? "in Browser" : ALSO[menu.kind] ?? null;
-  return place ? `${state}, ${place}` : state;
+  const parts = [state, place, outsideAt === undefined ? null : changedByAnotherApp(outsideAt)].filter((part): part is string => part !== null);
+  return parts.join(", ");
 }
 
 /** The summary as the row shows it: each part capitalised, with a dot between. */
@@ -72,7 +83,7 @@ function sentence(text: string) {
 export function PanelsView({ controller, theme, panelColors = scanPreferenceDefaults.panelColors, onDirtyChange, strip, alsoSee }: { controller: PanelsController; theme?: PanelTheme;
   /** Built-in panels wear their own colour; off, a menu as shipped is plain. */
   panelColors?: boolean; onDirtyChange: (dirty: boolean) => void; strip?: ReactNode; alsoSee?: ReactNode }) {
-  const { panels, builtins, extras, busy, error, clearError, save, remove, saveBuiltin, resetBuiltin, saveExtras, tryPanel, setEditing } = controller;
+  const { panels, builtins, extras, outside, busy, error, clearError, save, remove, saveBuiltin, resetBuiltin, saveExtras, tryPanel, setEditing } = controller;
   const [open, setOpen] = useState<CustomPanel | null>(null);
   const [builtin, setBuiltin] = useState<BuiltinEditing | null>(null);
   const [accent, setAccent] = useState<TileColor | null>(null);
@@ -108,8 +119,8 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
     if (!view) return null;
     const inside = builtins.filter((candidate) => INSIDE[candidate.kind] === kind);
     return <li key={kind}>
-      {row(`builtin-${kind}`, view.name, builtinSummary(view), () => openBuiltin(view))}
-      {inside.length > 0 && <ul className="menu-list-inside" aria-label={`Inside ${view.name}`}>{inside.map((child) => <li key={child.kind}>{row(`builtin-${child.kind}`, child.name, builtinSummary(child), () => openBuiltin(child))}</li>)}</ul>}
+      {row(`builtin-${kind}`, view.name, builtinSummary(view, outside.menus[kind]), () => openBuiltin(view))}
+      {inside.length > 0 && <ul className="menu-list-inside" aria-label={`Inside ${view.name}`}>{inside.map((child) => <li key={child.kind}>{row(`builtin-${child.kind}`, child.name, builtinSummary(child, outside.menus[child.kind]), () => openBuiltin(child))}</li>)}</ul>}
     </li>;
   };
   const extrasItem = (view: PanelExtrasView) => <li key={view.target}>{row(`extras-${view.target}`, view.name, extrasSummary(view), () => openExtras(view))}</li>;
@@ -125,12 +136,15 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
     <section className="panel-group panel-group-yours" data-section="yours" data-setting="your-panels" aria-label="Your panels">
     {panels === null ? <p className="capability-note">Loading your panels...</p>
       : panels.length === 0 ? <section className="empty-state" aria-label="No panels yet"><PageIcon page="panels" size={32} /><h2>Your first panel starts here</h2><p>Put the actions you use together on one panel. Start with Keyboard, Mouse, Back and Close, then make it your own.</p><Button className="primary" disabled={busy} onClick={() => void create()}>Create your first panel</Button></section>
-      : <ul className="panel-grid" aria-label="Your panels">{panels.map((panel) => <li key={panel.id}>
-        <Button className="panel-card" data-opener={panel.id} onClick={() => openPanel(panel, panel.id)} aria-label={`${panel.name}, ${tileCount(panel)} tiles`}>
-          <PanelPicture panel={panel} theme={theme} />
-          <span className="panel-card-text"><strong>{panel.name}</strong><small>{panel.description.trim() || `${tileCount(panel)} ${tileCount(panel) === 1 ? "tile" : "tiles"}`}</small></span>
-        </Button>
-      </li>)}</ul>}
+      : <ul className="panel-grid" aria-label="Your panels">{panels.map((panel) => {
+        const changed = outside.panels[panel.id] === undefined ? null : sentence(changedByAnotherApp(outside.panels[panel.id]));
+        return <li key={panel.id}>
+          <Button className="panel-card" data-opener={panel.id} onClick={() => openPanel(panel, panel.id)} aria-label={`${panel.name}, ${tileCount(panel)} tiles${changed ? `, ${changed}` : ""}`}>
+            <PanelPicture panel={panel} theme={theme} />
+            <span className="panel-card-text"><strong>{panel.name}</strong><small>{panel.description.trim() || `${tileCount(panel)} ${tileCount(panel) === 1 ? "tile" : "tiles"}`}</small>{changed && <small className="panel-card-changed">{changed}</small>}</span>
+          </Button>
+        </li>;
+      })}</ul>}
     </section>
     {(onHome || afterPoint || unplaced.length > 0) && <section className="panel-group" data-section="builtin" data-setting="builtin-menus" aria-labelledby="builtin-heading">
       <SectionHeader headingId="builtin-heading" title="Built-in menus and panels" description="Listed under the page that opens them. Home holds every app menu; More clicks opens from the page after you choose a point. Rearrange a menu or put it back the way it came, or add tiles of your own around the mouse panel's and the keyboard's keys." />

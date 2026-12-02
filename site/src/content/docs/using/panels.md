@@ -89,6 +89,10 @@ The rows appear on the mouse panel's Movement page and on every keyboard page, j
 
 Added tiles are saved on this computer and, if you sign in to your account, go to your other computers with your settings.
 
+## Panels from other apps
+
+An AI agent or another app on the computer can build and change panels for you if you turn on **Let other apps edit my panels** in **Settings**, then **Other apps**. Panels it changes say **Changed by another app** on this page. See [Other apps and AI agents](/using/other-apps/).
+
 ## Open a panel
 
 Press Select to open Home. Once you have made a panel, Home has a **My panels** item beside Scanning. Choose it to see your panels by name, then choose one to open it. The same item sits beside Close menu on the page that opens after you choose a point. From the mouse panel, choose **Home**, then **My panels**.

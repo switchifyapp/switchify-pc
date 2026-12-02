@@ -35,6 +35,7 @@ export default defineConfig({
             { label: 'Keyboard', slug: 'using/keyboard' },
             { label: 'Word prediction', slug: 'using/word-prediction' },
             { label: 'Scanning settings', slug: 'using/scanning-settings' },
+            { label: 'Other apps and AI agents', slug: 'using/other-apps' },
           ],
         },
         {

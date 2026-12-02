@@ -44,6 +44,14 @@ if [[ ! -x "$main_executable" ]]; then
   exit 1
 fi
 
+# The switchify command-line tool ships beside the app and names its version.
+command_line_tool="${app_path}/Contents/MacOS/switchify"
+expected_tool_version="switchify ${release_tag#v} (protocol 1)"
+if [[ ! -x "$command_line_tool" ]] || [[ "$("$command_line_tool" --version)" != "$expected_tool_version" ]]; then
+  echo "The switchify command-line tool is missing or is not $expected_tool_version." >&2
+  exit 1
+fi
+
 # The packaged TextSlinger runtime answers through its bridge; every nested
 # Mach-O file's signature is checked below.
 node "${project_directory}/scripts/check-textslinger-runtime.mjs" "$app_path"

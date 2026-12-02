@@ -1,6 +1,6 @@
 {
   "bundle": {
-    "externalBin": ["binaries/switchify-pc-startup"],
+    "externalBin": ["binaries/switchify-pc-startup", "binaries/switchify"],
     "windows": {
       "signCommand": {
         "cmd": "powershell.exe",

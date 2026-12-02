@@ -3,6 +3,7 @@ import type { AppSettings, AppState, UpdateState } from "../types";
 import { GeneralSection } from "./GeneralSection";
 import { InputSection } from "./InputSection";
 import { PrivacySection } from "./PrivacySection";
+import { OtherAppsSection } from "./OtherAppsSection";
 import { UpdatesSection, type UpdateAction } from "./UpdatesSection";
 import { LicenceSection } from "./LicenceSection";
 import { AboutSection } from "./AboutSection";
@@ -15,6 +16,7 @@ const categories = [
   { id: "general", title: "General", description: "Starting Switchify with your computer, and text size." },
   { id: "input", title: "Input", description: "Dwell clicking and repeating held keys." },
   { id: "privacy", title: "Privacy", description: "Choose whether to share anonymous diagnostics." },
+  { id: "other-apps", title: "Other apps", description: "Let an AI agent or another app build and change your panels." },
   { id: "updates", title: "Updates", description: "Check, download and install app updates." },
   { id: "account", title: "Account and licence", description: "Sign in, sync settings and manage this computer's licence." },
   { id: "about", title: "About", description: "App version, source code and credits." },
@@ -65,6 +67,7 @@ export function SettingsView({ section, onSectionChange, arriving, state, update
     <div><Button className="secondary" onClick={() => onSectionChange(null)}>Back to settings</Button></div>
     {category === "general" && <GeneralSection settings={settings} update={update} platform={state.capabilities.platform} />}
     {category === "input" && <InputSection settings={settings} update={update} />}
+    {category === "other-apps" && <OtherAppsSection settings={settings} update={update} platform={state.capabilities.platform} />}
     {category === "privacy" && <PrivacySection state={state} settings={settings} update={update} chooseTelemetry={chooseTelemetry} busy={busy} />}
     {category === "updates" && <UpdatesSection state={state} update={updater} run={updateAction} cancel={cancelUpdate} sectionRef={updatesRef} />}
     {category === "about" && <AboutSection state={state} />}

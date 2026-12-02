@@ -12,6 +12,26 @@ fn updater_configuration_deserializes() {
         .expect("valid updater configuration");
 }
 
+/// The bundled programs ship at the app's version, which the release checks
+/// once the installers are signed; catch a missed bump here instead.
+#[test]
+fn bundled_programs_share_the_app_version() {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid Tauri config");
+    let version = config["version"].as_str().expect("app version");
+    for manifest in [
+        include_str!("../cli/Cargo.toml"),
+        include_str!("../panel-ipc/Cargo.toml"),
+        include_str!("../startup-launcher/Cargo.toml"),
+    ] {
+        let line = manifest
+            .lines()
+            .find(|line| line.starts_with("version = "))
+            .expect("package version");
+        assert_eq!(line, format!("version = \"{version}\""));
+    }
+}
+
 #[test]
 fn application_configuration_uses_the_promoted_identity() {
     let config: serde_json::Value =

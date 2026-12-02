@@ -44,6 +44,7 @@ fn local() -> Local {
             share_diagnostics: true,
             auto_approve_account_devices: false,
             text_size_percent: 150,
+            other_apps_edit_panels: true,
             ..AppSettings::default()
         },
         profiles,
@@ -1181,7 +1182,21 @@ fn plan_keeps_local_only_settings() {
     assert!(settings.share_diagnostics);
     assert!(!settings.auto_approve_account_devices);
     assert_eq!(settings.text_size_percent, 150);
+    assert!(settings.other_apps_edit_panels);
     assert!(plan.switches.is_none() && plan.point_scan.is_none() && plan.remote.is_none());
+}
+
+#[test]
+fn letting_other_apps_edit_panels_never_leaves_this_computer() {
+    let local = local();
+    assert!(local.settings.other_apps_edit_panels);
+    let sent = serde_json::to_value(local.document()).unwrap();
+    assert!(sent["app"].get("otherAppsEditPanels").is_none());
+    assert!(!sent.to_string().contains("otherApps"));
+    // A document that tries to carry it is refused.
+    let mut incoming = sent;
+    incoming["app"]["otherAppsEditPanels"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<Document>(incoming).is_err());
 }
 
 #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-command-line-tool"
+description = "Enables the set_command_line_tool command without any pre-configured scope."
+commands.allow = ["set_command_line_tool"]
+
+[[permission]]
+identifier = "deny-set-command-line-tool"
+description = "Denies the set_command_line_tool command without any pre-configured scope."
+commands.deny = ["set_command_line_tool"]

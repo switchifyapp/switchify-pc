@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, BuiltinPanelView, CustomPanel, LicenceView, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, LicenceView, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, SwitchProfile, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 import type { ModifierOverlaySnapshot } from "./ModifierOverlay";
 import type { PracticeView } from "./scanning/SwitchPractice";
 import type { RemoteConfig } from "./scanning/useRemoteSwitches";
@@ -13,6 +13,12 @@ export const hasBackend = () => "__TAURI_INTERNALS__" in window;
 export type { UnlistenFn };
 export type ProfileExitAction = "hide" | "quit";
 export type NavigationTarget = "home" | "settings" | "profiles";
+
+/** No panel or menu changed by another app, as the page has in a plain browser and before it loads. */
+export const noOutsideChanges: OutsideChanges = { panels: {}, menus: {} };
+
+/** A build without the command-line tool, such as the page in a plain browser. */
+export const noCommandLineTool: CommandLineToolView = { included: false, installed: false, folder: null, reachable: true };
 
 export const browserState: AppState = {
   bluetooth: "initializing",
@@ -31,7 +37,7 @@ export const browserState: AppState = {
     dwellClickEnabled: false, dwellClickDelayMs: 1000,
     cursorOverlayEnabled: true, cursorOverlaySize: "medium", cursorOverlayColor: "red",
     cursorOverlayVisibility: "whileControlling",
-    cursorCrosshairs: false, shareDiagnostics: false, autoApproveAccountDevices: true, syncSwitches: true, textSizePercent: 0,
+    cursorCrosshairs: false, shareDiagnostics: false, autoApproveAccountDevices: true, syncSwitches: true, textSizePercent: 0, otherAppsEditPanels: false,
   },
   capabilities: {
     platform: navigator.userAgent.includes("Mac") ? "macos" : "windows",
@@ -240,10 +246,21 @@ export const api = {
     browserExtras = browserExtras.map((view) => view.target === target ? { ...view, rows: structuredClone(rows), columns: structuredClone(columns) } : view);
     return Promise.resolve(structuredClone(browserExtras));
   },
+  /** Panels and menus another app changed, for the Panels page. */
+  listOutsideChanges: () => hasBackend()
+    ? call<OutsideChanges>("list_outside_changes")
+    : Promise.resolve({ ...noOutsideChanges }),
+  getCommandLineTool: () => hasBackend()
+    ? call<CommandLineToolView>("get_command_line_tool")
+    : Promise.resolve({ ...noCommandLineTool }),
+  setCommandLineTool: (change: CommandLineToolChange) => hasBackend()
+    ? call<CommandLineToolView>("set_command_line_tool", { change })
+    : Promise.resolve({ ...noCommandLineTool }),
   /** Opens a panel in the scanner and puts the window away. */
   tryPanel: (target: TrialTarget) => hasBackend()
     ? call<void>("try_panel", { target })
     : Promise.resolve(),
+  onOutsideChanges: (handler: () => void) => subscribe("outside-changes-changed", () => handler()),
   onPanelsChanged: (handler: () => void) => subscribe("custom-panels-changed", () => handler()),
   completeProfileExit: () => hasBackend()
     ? invoke<void>("complete_profile_exit")

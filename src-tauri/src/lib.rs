@@ -1,6 +1,7 @@
 mod account;
 mod ble_lifecycle;
 mod builtin_panels;
+mod cli_install;
 mod custom_panels;
 mod diagnostics;
 mod dictation;
@@ -15,6 +16,8 @@ mod licence_activation;
 pub mod licence_key;
 pub mod licence_lease;
 mod licensing;
+mod outside_changes;
+mod panel_cli;
 mod panel_extras;
 use licensing::{
     check_licence, paste_licence, redeem_licence, remove_licence, set_licence_recovery,
@@ -893,7 +896,11 @@ fn save_custom_panel(
     panel: custom_panels::CustomPanel,
 ) -> Result<Vec<custom_panels::CustomPanel>, String> {
     require_main(&window)?;
-    custom_panels::save(&app, panel)
+    let id = panel.id.clone();
+    let saved = custom_panels::save(&app, panel)?;
+    // The user's own edit: the panel no longer stands as another app left it.
+    outside_changes::forget_panel(&app, &id);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -903,7 +910,37 @@ fn delete_custom_panel(
     panel_id: String,
 ) -> Result<Vec<custom_panels::CustomPanel>, String> {
     require_main(&window)?;
-    custom_panels::delete(&app, &panel_id)
+    let left = custom_panels::delete(&app, &panel_id)?;
+    outside_changes::forget_panel(&app, &panel_id);
+    Ok(left)
+}
+
+/// When another app last changed each panel or menu that still stands as it
+/// left it, for the Panels page.
+#[tauri::command]
+fn list_outside_changes(app: AppHandle) -> outside_changes::View {
+    outside_changes::view(&app)
+}
+
+/// Whether this build includes the `switchify` command-line tool and
+/// whether a terminal finds it.
+#[tauri::command]
+fn get_command_line_tool() -> cli_install::View {
+    cli_install::view()
+}
+
+/// Puts the command-line tool where a terminal finds it, or takes it away.
+/// Off the main thread: announcing a PATH change waits on every top-level
+/// window.
+#[tauri::command]
+async fn set_command_line_tool(
+    window: tauri::WebviewWindow,
+    change: cli_install::Change,
+) -> Result<cli_install::View, String> {
+    require_main(&window)?;
+    tauri::async_runtime::spawn_blocking(move || cli_install::set(change))
+        .await
+        .map_err(|_| "Switchify PC could not change the command-line tool.".to_string())?
 }
 
 /// A built-in menu as the Panels page shows it: as shipped, and as rearranged if it was.
@@ -953,6 +990,7 @@ fn save_builtin_panel(
 ) -> Result<Vec<BuiltinPanelView>, String> {
     require_main(&window)?;
     custom_panels::save_override(&app, builtin_kind(&kind)?, panel)?;
+    outside_changes::forget_menu(&app, &kind);
     Ok(list_builtin_panels(app))
 }
 
@@ -964,6 +1002,7 @@ fn reset_builtin_panel(
 ) -> Result<Vec<BuiltinPanelView>, String> {
     require_main(&window)?;
     custom_panels::reset_override(&app, builtin_kind(&kind)?)?;
+    outside_changes::forget_menu(&app, &kind);
     Ok(list_builtin_panels(app))
 }
 
@@ -2236,10 +2275,13 @@ pub fn run() {
             switch_runtime::install(app.handle());
             remote_scan::install(app.handle());
             custom_panels::install(app.handle());
+            outside_changes::install(app.handle());
             prediction::delete_learned_words(app.handle());
             point_scan_runtime::install(app.handle());
             settings_sync::install(app.handle());
             text_size::install(app.handle());
+            // Last of the panel parts: a request may refresh the scanner.
+            panel_cli::install(app.handle());
             install_tray(app)?;
             if updater_is_configured(app.config().plugins.0.get("updater")) {
                 let model = app.state::<AppModel>();
@@ -2394,6 +2436,9 @@ pub fn run() {
             list_custom_panels,
             save_custom_panel,
             delete_custom_panel,
+            list_outside_changes,
+            get_command_line_tool,
+            set_command_line_tool,
             list_builtin_panels,
             save_builtin_panel,
             reset_builtin_panel,

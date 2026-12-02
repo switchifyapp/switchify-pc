@@ -192,6 +192,14 @@ struct Contents {
     panels: Vec<CustomPanel>,
     overrides: BTreeMap<String, CustomPanel>,
     extras: crate::panel_extras::Extras,
+    /// The highest version each menu reached before it was put back as
+    /// shipped, so the next rearrangement goes above it and a copy read
+    /// before the reset never matches a newer one. Kept while the app runs;
+    /// not saved.
+    reset_floors: BTreeMap<String, u32>,
+    /// The same for panels deleted, by id, so one made again with the same
+    /// id never matches a version read from the one before.
+    panel_floors: BTreeMap<String, u32>,
 }
 
 impl Contents {
@@ -261,6 +269,8 @@ fn load(bytes: &[u8]) -> Option<Contents> {
         panels: store.panels,
         overrides: store.overrides,
         extras: store.extras,
+        reset_floors: BTreeMap::new(),
+        panel_floors: BTreeMap::new(),
     })
 }
 
@@ -321,67 +331,256 @@ fn write(app: &AppHandle, contents: &Contents) -> Result<(), String> {
     crate::storage::replace_file(&temp, &p)
 }
 
-/// Adds or replaces one panel. The version becomes one above the saved
-/// copy's, whatever the caller sent, so a stale editor can never lower it.
-pub fn save(app: &AppHandle, panel: CustomPanel) -> Result<Vec<CustomPanel>, String> {
+/// Why a guarded change to the store was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The change is not valid; the text says why and never echoes typed text.
+    Invalid(String),
+    /// No panel has that id.
+    NotFound,
+    /// The saved copy is not the one the caller read. `current` is its
+    /// version, or 0 when there is none.
+    Conflict { current: u32 },
+    /// The change could not be written.
+    Failed(String),
+}
+
+impl Refusal {
+    /// The sentence the in-app editor shows.
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::Invalid(message) | Self::Failed(message) => message.clone(),
+            Self::NotFound => "That panel no longer exists.".into(),
+            Self::Conflict { .. } => "That panel changed since it was read.".into(),
+        }
+    }
+}
+
+/// What a guarded change expects of the saved copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Expect {
+    /// Whatever is saved, as the in-app editor saves.
+    Anything,
+    /// Nothing is saved with that id yet.
+    Absent,
+    /// The saved copy is at this version.
+    Version(u32),
+}
+
+/// Counts `version` as reached by `key`, so a later copy starts above it.
+pub(crate) fn raise_floor(floors: &mut BTreeMap<String, u32>, key: &str, version: u32) {
+    let floor = floors.entry(key.to_string()).or_insert(0);
+    *floor = (*floor).max(version);
+}
+
+/// Checks `expect` against the saved copy's version, if there is one.
+fn check_expectation(expect: Expect, saved: Option<u32>) -> Result<(), Refusal> {
+    match (expect, saved) {
+        (Expect::Anything, _) | (Expect::Absent, None) => Ok(()),
+        (Expect::Absent, Some(current)) => Err(Refusal::Conflict { current }),
+        (Expect::Version(_), None) => Err(Refusal::NotFound),
+        (Expect::Version(wanted), Some(current)) if wanted == current => Ok(()),
+        (Expect::Version(_), Some(current)) => Err(Refusal::Conflict { current }),
+    }
+}
+
+/// Plans adding or replacing one panel in `panels`: returns the new set and
+/// the panel as saved. The version becomes one above the saved copy's,
+/// whatever the caller sent, so a stale editor can never lower it.
+pub(crate) fn plan_save(
+    panels: &[CustomPanel],
+    panel: CustomPanel,
+    expect: Expect,
+) -> Result<(Vec<CustomPanel>, CustomPanel), Refusal> {
+    plan_save_above(panels, panel, expect, 0)
+}
+
+/// As [`plan_save`]; a new panel starts above `floor`, the highest version
+/// a deleted panel with its id reached.
+pub(crate) fn plan_save_above(
+    panels: &[CustomPanel],
+    panel: CustomPanel,
+    expect: Expect,
+    floor: u32,
+) -> Result<(Vec<CustomPanel>, CustomPanel), Refusal> {
     let mut panel = panel.normalized();
-    let controller = app.state::<Controller>();
-    let mut current = controller
+    let existing = panels.iter().position(|candidate| candidate.id == panel.id);
+    check_expectation(expect, existing.map(|index| panels[index].version))?;
+    // The store owns the version, so the editor may send any value.
+    panel.version = existing.map_or(floor.saturating_add(1), |index| {
+        panels[index].version.saturating_add(1)
+    });
+    panel.validate().map_err(Refusal::Invalid)?;
+    if existing.is_none() && panels.len() >= MAX_PANELS {
+        return Err(Refusal::Invalid(format!(
+            "No more than {MAX_PANELS} panels can be saved."
+        )));
+    }
+    let mut next = panels.to_vec();
+    match existing {
+        Some(index) => next[index] = panel.clone(),
+        None => next.push(panel.clone()),
+    }
+    validate_set(&next).map_err(Refusal::Invalid)?;
+    Ok((next, panel))
+}
+
+/// Plans removing one panel from `panels`.
+pub(crate) fn plan_delete(
+    panels: &[CustomPanel],
+    id: &str,
+    expect: Expect,
+) -> Result<Vec<CustomPanel>, Refusal> {
+    let Some(saved) = panels.iter().find(|panel| panel.id == id) else {
+        return Err(Refusal::NotFound);
+    };
+    check_expectation(expect, Some(saved.version))?;
+    Ok(panels
+        .iter()
+        .filter(|panel| panel.id != id)
+        .cloned()
+        .collect())
+}
+
+/// Plans saving a rearranged built-in menu. `expected` is the version of
+/// the rearranged copy the caller read, 0 for the menu as shipped, or
+/// `None` to save over whatever is there, as the in-app editor does.
+/// `floor` is the highest version the menu reached before it was last put
+/// back as shipped; the new version goes above it, so versions never repeat.
+pub(crate) fn plan_override_save(
+    overrides: &BTreeMap<String, CustomPanel>,
+    kind: crate::scan_menu::Kind,
+    panel: CustomPanel,
+    expected: Option<u32>,
+    floor: u32,
+) -> Result<CustomPanel, Refusal> {
+    let mut panel = panel.normalized();
+    let current = override_version(overrides, kind);
+    if let Some(wanted) = expected {
+        if wanted != current {
+            return Err(Refusal::Conflict { current });
+        }
+    }
+    panel.version = current.max(floor).saturating_add(1);
+    crate::builtin_panels::validate_edit(kind, &panel).map_err(Refusal::Invalid)?;
+    Ok(panel)
+}
+
+/// Checks putting a built-in menu back as shipped: `expected` as for
+/// [`plan_override_save`].
+pub(crate) fn plan_override_reset(
+    overrides: &BTreeMap<String, CustomPanel>,
+    kind: crate::scan_menu::Kind,
+    expected: Option<u32>,
+) -> Result<(), Refusal> {
+    let current = override_version(overrides, kind);
+    match expected {
+        Some(wanted) if wanted != current => Err(Refusal::Conflict { current }),
+        _ => Ok(()),
+    }
+}
+
+/// The version of a menu's rearranged copy, or 0 for the menu as shipped.
+pub(crate) fn override_version(
+    overrides: &BTreeMap<String, CustomPanel>,
+    kind: crate::scan_menu::Kind,
+) -> u32 {
+    overrides
+        .get(&crate::builtin_panels::key(kind))
+        .map_or(0, |saved| saved.version)
+}
+
+fn lock(app: &AppHandle) -> std::sync::MutexGuard<'_, Contents> {
+    app.state::<Controller>()
+        .inner()
         .contents
         .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    let panels = &current.panels;
-    let existing = panels.iter().position(|candidate| candidate.id == panel.id);
-    // The store owns the version, so the editor may send any value.
-    panel.version = existing.map_or(1, |index| panels[index].version.saturating_add(1));
-    panel.validate()?;
-    if existing.is_none() && panels.len() >= MAX_PANELS {
-        return Err(format!("No more than {MAX_PANELS} panels can be saved."));
+        .unwrap_or_else(|p| p.into_inner())
+}
+
+/// Writes `next` as the store's contents, then lets the scan runtime, the
+/// window and settings sync know, as every local edit does.
+fn commit(
+    app: &AppHandle,
+    mut current: std::sync::MutexGuard<'_, Contents>,
+    next: Contents,
+) -> Result<(), Refusal> {
+    if next == *current {
+        return Ok(());
     }
-    let mut next = current.clone();
-    match existing {
-        Some(index) => next.panels[index] = panel,
-        None => next.panels.push(panel),
-    }
-    validate_set(&next.panels)?;
-    write(app, &next)?;
+    write(app, &next).map_err(Refusal::Failed)?;
     *current = next;
     drop(current);
     crate::scanning_runtime::refresh_custom_panels(app);
     let _ = app.emit(EVENT, ());
+    Ok(())
+}
+
+/// Adds or replaces one panel, as the in-app editor saves.
+pub fn save(app: &AppHandle, panel: CustomPanel) -> Result<Vec<CustomPanel>, String> {
+    save_expecting(app, panel, Expect::Anything).map_err(|refusal| refusal.message())?;
     Ok(list(app))
 }
 
+/// Adds or replaces one panel if the saved copy is as `expect` says.
+/// Returns the panel as saved.
+pub(crate) fn save_expecting(
+    app: &AppHandle,
+    panel: CustomPanel,
+    expect: Expect,
+) -> Result<CustomPanel, Refusal> {
+    let current = lock(app);
+    let floor = current.panel_floors.get(&panel.id).copied().unwrap_or(0);
+    let (panels, saved) = plan_save_above(&current.panels, panel, expect, floor)?;
+    let next = Contents {
+        panels,
+        ..current.clone()
+    };
+    commit(app, current, next)?;
+    Ok(saved)
+}
+
 pub fn delete(app: &AppHandle, id: &str) -> Result<Vec<CustomPanel>, String> {
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    if !current.panels.iter().any(|panel| panel.id == id) {
-        return Err("That panel no longer exists.".into());
-    }
-    let mut next = current.clone();
-    next.panels.retain(|panel| panel.id != id);
-    write(app, &next)?;
-    *current = next;
-    drop(current);
-    crate::scanning_runtime::refresh_custom_panels(app);
-    let _ = app.emit(EVENT, ());
+    delete_expecting(app, id, Expect::Anything).map_err(|refusal| refusal.message())?;
     Ok(list(app))
+}
+
+/// Removes one panel if the saved copy is as `expect` says.
+pub(crate) fn delete_expecting(app: &AppHandle, id: &str, expect: Expect) -> Result<(), Refusal> {
+    let current = lock(app);
+    let panels = plan_delete(&current.panels, id, expect)?;
+    let mut panel_floors = current.panel_floors.clone();
+    if let Some(gone) = current.panels.iter().find(|panel| panel.id == id) {
+        raise_floor(&mut panel_floors, id, gone.version);
+    }
+    let next = Contents {
+        panels,
+        panel_floors,
+        ..current.clone()
+    };
+    commit(app, current, next)
 }
 
 /// Replaces every panel with a synced set that `plan_replacement` prepared.
 /// Settings sync announces the change itself once the whole apply is done.
 pub fn replace(app: &AppHandle, panels: Vec<CustomPanel>) -> Result<(), String> {
     validate_set(&panels)?;
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let mut current = lock(app);
+    // Panels sync takes away, or takes back to an earlier version, stay
+    // counted, so one made again never reuses a version.
+    let mut panel_floors = current.panel_floors.clone();
+    for old in &current.panels {
+        if panels
+            .iter()
+            .find(|panel| panel.id == old.id)
+            .is_none_or(|panel| panel.version < old.version)
+        {
+            raise_floor(&mut panel_floors, &old.id, old.version);
+        }
+    }
     let next = Contents {
         panels,
+        panel_floors,
         ..current.clone()
     };
     write(app, &next)?;
@@ -391,54 +590,61 @@ pub fn replace(app: &AppHandle, panels: Vec<CustomPanel>) -> Result<(), String> 
     Ok(())
 }
 
-/// Saves a rearranged built-in menu. The version rises above the saved
-/// copy's, as for a panel.
+/// Saves a rearranged built-in menu, as the in-app editor saves.
 pub fn save_override(
     app: &AppHandle,
     kind: crate::scan_menu::Kind,
     panel: CustomPanel,
 ) -> Result<(), String> {
-    let mut panel = panel.normalized();
+    save_override_expecting(app, kind, panel, None)
+        .map(|_| ())
+        .map_err(|refusal| refusal.message())
+}
+
+/// Saves a rearranged built-in menu if it is still at `expected` (see
+/// [`plan_override_save`]). The version rises above the saved copy's.
+pub(crate) fn save_override_expecting(
+    app: &AppHandle,
+    kind: crate::scan_menu::Kind,
+    panel: CustomPanel,
+    expected: Option<u32>,
+) -> Result<CustomPanel, Refusal> {
+    let current = lock(app);
     let key = crate::builtin_panels::key(kind);
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    panel.version = current
-        .overrides
-        .get(&key)
-        .map_or(1, |saved| saved.version.saturating_add(1));
-    crate::builtin_panels::validate_edit(kind, &panel)?;
+    let floor = current.reset_floors.get(&key).copied().unwrap_or(0);
+    let saved = plan_override_save(&current.overrides, kind, panel, expected, floor)?;
     let mut next = current.clone();
-    next.overrides.insert(key, panel);
-    write(app, &next)?;
-    *current = next;
-    drop(current);
-    crate::scanning_runtime::refresh_custom_panels(app);
-    let _ = app.emit(EVENT, ());
-    Ok(())
+    next.overrides
+        .insert(crate::builtin_panels::key(kind), saved.clone());
+    commit(app, current, next)?;
+    Ok(saved)
 }
 
 /// Puts a built-in menu back as shipped.
 pub fn reset_override(app: &AppHandle, kind: crate::scan_menu::Kind) -> Result<(), String> {
-    let key = crate::builtin_panels::key(kind);
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    if !current.overrides.contains_key(&key) {
-        return Ok(());
-    }
+    reset_override_expecting(app, kind, None)
+        .map(|_| ())
+        .map_err(|refusal| refusal.message())
+}
+
+/// Puts a built-in menu back as shipped if it is still at `expected`.
+/// Returns whether it was rearranged, so anything changed.
+pub(crate) fn reset_override_expecting(
+    app: &AppHandle,
+    kind: crate::scan_menu::Kind,
+    expected: Option<u32>,
+) -> Result<bool, Refusal> {
+    let current = lock(app);
+    plan_override_reset(&current.overrides, kind, expected)?;
     let mut next = current.clone();
-    next.overrides.remove(&key);
-    write(app, &next)?;
-    *current = next;
-    drop(current);
-    crate::scanning_runtime::refresh_custom_panels(app);
-    let _ = app.emit(EVENT, ());
-    Ok(())
+    let key = crate::builtin_panels::key(kind);
+    let removed = next.overrides.remove(&key);
+    let changed = removed.is_some();
+    if let Some(removed) = removed {
+        raise_floor(&mut next.reset_floors, &key, removed.version);
+    }
+    commit(app, current, next)?;
+    Ok(changed)
 }
 
 /// Replaces every rearranged menu with a synced set. Settings sync
@@ -448,13 +654,21 @@ pub fn replace_overrides(
     overrides: BTreeMap<String, CustomPanel>,
 ) -> Result<(), String> {
     crate::builtin_panels::validate_overrides(&overrides)?;
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let mut current = lock(app);
+    // Versions a synced change takes away stay counted, so a menu
+    // rearranged again later never reuses one.
+    let mut reset_floors = current.reset_floors.clone();
+    for (key, panel) in &current.overrides {
+        if overrides
+            .get(key)
+            .is_none_or(|next| next.version < panel.version)
+        {
+            raise_floor(&mut reset_floors, key, panel.version);
+        }
+    }
     let next = Contents {
         overrides,
+        reset_floors,
         ..current.clone()
     };
     write(app, &next)?;
@@ -1006,6 +1220,112 @@ mod tests {
         .unwrap();
         assert!(load(&misplaced).is_none());
         assert!(load(b"not json").is_none());
+    }
+
+    #[test]
+    fn expectations_match_only_the_copy_the_caller_read() {
+        use Expect::*;
+        assert_eq!(check_expectation(Anything, None), Ok(()));
+        assert_eq!(check_expectation(Anything, Some(4)), Ok(()));
+        assert_eq!(check_expectation(Absent, None), Ok(()));
+        assert_eq!(
+            check_expectation(Absent, Some(4)),
+            Err(Refusal::Conflict { current: 4 })
+        );
+        assert_eq!(check_expectation(Version(4), None), Err(Refusal::NotFound));
+        assert_eq!(check_expectation(Version(4), Some(4)), Ok(()));
+        assert_eq!(
+            check_expectation(Version(3), Some(4)),
+            Err(Refusal::Conflict { current: 4 })
+        );
+    }
+
+    #[test]
+    fn a_guarded_save_raises_the_version_and_leaves_the_set_alone_when_refused() {
+        let saved = vec![sample("a", "First"), sample("b", "Second")];
+        let mut edit = sample("a", "  Renamed  ");
+        edit.version = 99;
+        let (next, panel) = plan_save(&saved, edit.clone(), Expect::Version(1)).unwrap();
+        assert_eq!(panel.version, 2);
+        assert_eq!(panel.name, "Renamed");
+        assert_eq!(next[0], panel);
+        assert_eq!(next[1], saved[1]);
+        assert_eq!(
+            plan_save(&next, edit.clone(), Expect::Version(1)).unwrap_err(),
+            Refusal::Conflict { current: 2 }
+        );
+        assert_eq!(
+            plan_save(&saved, edit, Expect::Absent).unwrap_err(),
+            Refusal::Conflict { current: 1 }
+        );
+        let clash = sample("c", "second");
+        assert!(matches!(
+            plan_save(&saved, clash, Expect::Absent),
+            Err(Refusal::Invalid(_))
+        ));
+        let (next, panel) = plan_save(&saved, sample("c", "Third"), Expect::Absent).unwrap();
+        // Made again after a delete from version 4, it starts at 5.
+        let (_, again) = plan_save_above(&saved, sample("d", "Fourth"), Expect::Absent, 4).unwrap();
+        assert_eq!(again.version, 5);
+        assert_eq!((next.len(), panel.version), (3, 1));
+    }
+
+    #[test]
+    fn a_guarded_delete_needs_the_panel_at_the_version_read() {
+        let saved = vec![sample("a", "First"), sample("b", "Second")];
+        assert_eq!(
+            plan_delete(&saved, "z", Expect::Anything).unwrap_err(),
+            Refusal::NotFound
+        );
+        assert_eq!(
+            plan_delete(&saved, "a", Expect::Version(2)).unwrap_err(),
+            Refusal::Conflict { current: 1 }
+        );
+        assert_eq!(
+            plan_delete(&saved, "a", Expect::Version(1)).unwrap(),
+            vec![saved[1].clone()]
+        );
+    }
+
+    #[test]
+    fn a_guarded_menu_change_needs_the_version_read() {
+        use crate::scan_menu::Kind;
+        let shipped = crate::builtin_panels::default_document(Kind::Editing);
+        let none = BTreeMap::new();
+        assert_eq!(override_version(&none, Kind::Editing), 0);
+        assert_eq!(
+            plan_override_save(&none, Kind::Editing, shipped.clone(), Some(1), 0).unwrap_err(),
+            Refusal::Conflict { current: 0 }
+        );
+        let saved = plan_override_save(&none, Kind::Editing, shipped.clone(), Some(0), 0).unwrap();
+        // After a reset from version 5, the next rearrangement is version 6.
+        assert_eq!(
+            plan_override_save(&none, Kind::Editing, shipped.clone(), Some(0), 5)
+                .unwrap()
+                .version,
+            6
+        );
+        assert_eq!(saved.version, 1);
+        let rearranged = BTreeMap::from([(crate::builtin_panels::key(Kind::Editing), saved)]);
+        assert_eq!(override_version(&rearranged, Kind::Editing), 1);
+        assert_eq!(
+            plan_override_save(&rearranged, Kind::Editing, shipped.clone(), None, 0)
+                .unwrap()
+                .version,
+            2
+        );
+        assert_eq!(
+            plan_override_reset(&rearranged, Kind::Editing, Some(0)).unwrap_err(),
+            Refusal::Conflict { current: 1 }
+        );
+        assert!(plan_override_reset(&rearranged, Kind::Editing, Some(1)).is_ok());
+        assert!(plan_override_reset(&rearranged, Kind::Editing, None).is_ok());
+        let mut wrong = shipped;
+        wrong.id = "builtin-home".into();
+        assert!(matches!(
+            plan_override_save(&none, Kind::Editing, wrong, Some(0), 0),
+            Err(Refusal::Invalid(_))
+        ));
     }
 
     #[test]

@@ -44,6 +44,11 @@ const NAMED: [&str; 30] = [
     "F12",
 ];
 
+/// The keys a chord may name besides a single ASCII letter or digit.
+pub fn named_keys() -> &'static [&'static str] {
+    &NAMED
+}
+
 /// One key of a chord.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Key {
