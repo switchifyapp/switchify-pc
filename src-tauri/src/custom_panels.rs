@@ -273,11 +273,13 @@ fn lift(floor: Option<u32>, panel: &mut CustomPanel) {
     }
 }
 
-/// Keeps only the floors still needed: one whose panel or menu is saved
-/// above it adds nothing, since deleting or resetting that copy raises it
-/// again. Over [`MAX_FLOORS`], the lowest go.
+/// Keeps only the floors still needed: one whose panel or menu is saved at
+/// or above it adds nothing, since the next save goes above the saved
+/// version anyway and deleting or resetting that copy raises the floor
+/// again. Only a floor above the saved version, or with nothing saved,
+/// stays. Over [`MAX_FLOORS`], the lowest go.
 fn keep_needed(floors: &mut BTreeMap<String, u32>, saved: impl Fn(&str) -> Option<u32>) {
-    floors.retain(|key, floor| saved(key).is_none_or(|version| version <= *floor));
+    floors.retain(|key, floor| saved(key).is_none_or(|version| version < *floor));
     cap(floors);
 }
 
@@ -1816,23 +1818,73 @@ mod tests {
         let mut floors: BTreeMap<String, u32> = (0..MAX_FLOORS + 2)
             .map(|n| (format!("p{n}"), u32::try_from(n).unwrap() + 10))
             .collect();
-        floors.insert("kept".into(), 1);
+        floors.insert("saved-at".into(), 1);
         floors.insert("saved-above".into(), 3);
         keep_needed(&mut floors, |key| match key {
             "saved-above" => Some(4),
-            "kept" => Some(1),
+            "saved-at" => Some(1),
             _ => None,
         });
         assert_eq!(floors.len(), MAX_FLOORS);
+        // A panel saved at or above its floor no longer needs it.
         assert!(!floors.contains_key("saved-above"));
+        assert!(!floors.contains_key("saved-at"));
         // Over the limit, the lowest go first.
-        assert!(!floors.contains_key("kept"));
         assert!(!floors.contains_key("p0"));
+        assert!(!floors.contains_key("p1"));
         assert!(floors.contains_key(&format!("p{}", MAX_FLOORS + 1)));
-        // A version at or under its floor still needs it.
+        // Only a version under its floor still needs it.
         let mut floors = BTreeMap::from([("a".to_string(), 5)]);
         keep_needed(&mut floors, |_| Some(5));
+        assert!(floors.is_empty());
+        let mut floors = BTreeMap::from([("a".to_string(), 5)]);
+        keep_needed(&mut floors, |_| Some(4));
         assert_eq!(floors["a"], 5);
+    }
+
+    #[test]
+    fn a_crash_after_a_sync_wrote_floors_keeps_the_ones_still_needed() {
+        let folder = test_folder();
+        // R is saved at 50, and the cap's worth of panels were deleted.
+        let deleted: BTreeMap<String, u32> = (0..MAX_FLOORS)
+            .map(|n| (format!("d{n}"), u32::try_from(n).unwrap() + 1))
+            .collect();
+        let current = Contents {
+            panels: vec![at("r", 50)],
+            floors: Floors {
+                panels: deleted,
+                menus: BTreeMap::new(),
+            },
+            ..Contents::default()
+        };
+        persist(&folder, &Contents::default(), &current).unwrap();
+        // Sync takes R away and brings back the newest deleted panel.
+        let last = format!("d{}", MAX_FLOORS - 1);
+        let synced = current.replacing_panels(vec![at(&last, 3)]);
+        assert_eq!(synced.panels[0].version, 1025);
+        assert_eq!(synced.floors.panels["r"], 50);
+        assert!(!synced.floors.panels.contains_key(&last));
+        // The app stops after the floors are written and before
+        // panels.json is: the old panels file is read with the new floors.
+        let old_panels = std::fs::read(folder.join(STORE_FILE)).unwrap();
+        std::fs::remove_file(folder.join(STORE_FILE)).unwrap();
+        std::fs::create_dir(folder.join(STORE_FILE)).unwrap();
+        assert!(persist(&folder, &current, &synced).is_err());
+        std::fs::remove_dir(folder.join(STORE_FILE)).unwrap();
+        std::fs::write(folder.join(STORE_FILE), old_panels).unwrap();
+        let on_disk = std::fs::read(folder.join(FLOORS_FILE)).unwrap();
+        assert_eq!(Floors::load(&on_disk).unwrap().panels.len(), MAX_FLOORS + 1);
+        let loaded = read_folder(&folder);
+        assert_eq!(loaded.panels, current.panels);
+        // R's floor equals its saved version, so it goes, and every floor of
+        // a panel still deleted stays, the lowest included.
+        assert!(!loaded.floors.panels.contains_key("r"));
+        assert_eq!(loaded.floors.panels.len(), MAX_FLOORS);
+        assert_eq!(loaded.floors.panels["d0"], 1);
+        assert_eq!(
+            loaded.floors.panels[&last],
+            u32::try_from(MAX_FLOORS).unwrap()
+        );
     }
 
     #[test]
