@@ -65,10 +65,11 @@ impl Store for Fake {
             .map(|panel| panel.version);
         *panels = custom_panels::plan_delete(&panels, id, expect)?;
         if let Some(version) = gone {
-            self.floors
-                .lock()
-                .unwrap()
-                .insert(format!("panel:{id}"), version);
+            custom_panels::raise_floor(
+                &mut self.floors.lock().unwrap(),
+                &format!("panel:{id}"),
+                version,
+            );
         }
         Ok(())
     }
@@ -95,9 +96,11 @@ impl Store for Fake {
         let mut overrides = self.overrides.lock().unwrap();
         custom_panels::plan_override_reset(&overrides, kind, expected)?;
         if let Some(removed) = overrides.remove(&builtin_panels::key(kind)) {
-            let mut floors = self.floors.lock().unwrap();
-            let floor = floors.entry(builtin_panels::key(kind)).or_insert(0);
-            *floor = (*floor).max(removed.version);
+            custom_panels::raise_floor(
+                &mut self.floors.lock().unwrap(),
+                &builtin_panels::key(kind),
+                removed.version,
+            );
         }
         Ok(())
     }
@@ -696,12 +699,6 @@ fn requests_it_cannot_read_are_bad_requests() {
     }
 }
 
-fn frame(bytes: &[u8]) -> Vec<u8> {
-    let mut out = (bytes.len() as u32).to_be_bytes().to_vec();
-    out.extend_from_slice(bytes);
-    out
-}
-
 /// Sends one request and reads its reply over a blocking stream, as the
 /// `switchify` tool does over the pipe or the socket.
 #[cfg_attr(
@@ -710,11 +707,11 @@ fn frame(bytes: &[u8]) -> Vec<u8> {
 )]
 fn ask_over(stream: &mut (impl std::io::Read + std::io::Write), request: &Value) -> Value {
     stream
-        .write_all(&frame(&serde_json::to_vec(request).unwrap()))
+        .write_all(&frame(&serde_json::to_vec(request).unwrap()).unwrap())
         .unwrap();
     let mut size = [0u8; 4];
     stream.read_exact(&mut size).unwrap();
-    let mut reply = vec![0u8; u32::from_be_bytes(size) as usize];
+    let mut reply = vec![0u8; frame_length(size)];
     stream.read_exact(&mut reply).unwrap();
     serde_json::from_slice(&reply).unwrap()
 }
@@ -724,7 +721,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, request: &[
     stream.flush().await.unwrap();
     let mut size = [0u8; 4];
     stream.read_exact(&mut size).await.unwrap();
-    let mut reply = vec![0u8; u32::from_be_bytes(size) as usize];
+    let mut reply = vec![0u8; frame_length(size)];
     stream.read_exact(&mut reply).await.unwrap();
     serde_json::from_slice(&reply).unwrap()
 }
@@ -741,7 +738,8 @@ async fn a_connection_carries_one_request_and_one_reply() {
     let request = frame(
         &serde_json::to_vec(&json!({ "op": "createPanel", "panel": simple_panel("Mine") }))
             .unwrap(),
-    );
+    )
+    .unwrap();
     let reply = exchange(&mut client, &request).await;
     assert_eq!(reply["result"]["name"], "Mine");
     served.await.unwrap().unwrap();
@@ -937,7 +935,7 @@ mod pipe {
         // Read from the client's end, as the tool reads it.
         assert_eq!(
             super::super::pipe::owner_of(&client),
-            Some(crate::windows_worker_launch::current_user_sid().unwrap())
+            Some(switchify_panel_ipc::windows::current_user_sid().unwrap())
         );
         drop(client);
         drop(server);
@@ -950,7 +948,7 @@ mod pipe {
     #[tokio::test]
     async fn a_later_instance_never_joins_a_pipe_the_user_does_not_own() {
         use windows_sys::Win32::{
-            Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+            Foundation::INVALID_HANDLE_VALUE,
             Storage::FileSystem::PIPE_ACCESS_DUPLEX,
             System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE},
         };
@@ -970,21 +968,13 @@ mod pipe {
             )
         };
         assert_ne!(first, INVALID_HANDLE_VALUE);
-        struct Close(windows_sys::Win32::Foundation::HANDLE);
-        impl std::os::windows::io::AsRawHandle for Close {
-            fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
-                self.0
-            }
-        }
-        impl Drop for Close {
-            fn drop(&mut self) {
-                // SAFETY: the handle came from CreateNamedPipeW and is closed once.
-                unsafe { CloseHandle(self.0) };
-            }
-        }
-        let first = Close(first);
+        // SAFETY: the handle came from CreateNamedPipeW, is valid, and is
+        // owned by nothing else, so OwnedHandle may close it.
+        let first = unsafe {
+            <std::os::windows::io::OwnedHandle as std::os::windows::io::FromRawHandle>::from_raw_handle(first)
+        };
         let owner = super::super::pipe::owner_of(&first).unwrap();
-        let user = crate::windows_worker_launch::current_user_sid().unwrap();
+        let user = switchify_panel_ipc::windows::current_user_sid().unwrap();
         let joined = super::super::pipe::create(&name, super::super::pipe::Instance::Next);
         if owner == user {
             assert!(joined.is_ok());
@@ -1038,7 +1028,7 @@ mod socket {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_socket_is_this_users_alone_and_answers_requests() {
         let folder = folder();
-        let path = folder.join(SOCKET_NAME);
+        let path = folder.join(switchify_panel_ipc::macos::SOCKET_NAME);
         // A socket left by a copy that quit is replaced.
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
         let store: Arc<dyn Store> = Arc::new(Fake::allowed());

@@ -83,7 +83,7 @@ function sentence(text: string) {
 export function PanelsView({ controller, theme, panelColors = scanPreferenceDefaults.panelColors, onDirtyChange, strip, alsoSee }: { controller: PanelsController; theme?: PanelTheme;
   /** Built-in panels wear their own colour; off, a menu as shipped is plain. */
   panelColors?: boolean; onDirtyChange: (dirty: boolean) => void; strip?: ReactNode; alsoSee?: ReactNode }) {
-  const { panels, builtins, extras, outside = { panels: {}, menus: {} }, busy, error, clearError, save, remove, saveBuiltin, resetBuiltin, saveExtras, tryPanel, setEditing } = controller;
+  const { panels, builtins, extras, outside, busy, error, clearError, save, remove, saveBuiltin, resetBuiltin, saveExtras, tryPanel, setEditing } = controller;
   const [open, setOpen] = useState<CustomPanel | null>(null);
   const [builtin, setBuiltin] = useState<BuiltinEditing | null>(null);
   const [accent, setAccent] = useState<TileColor | null>(null);

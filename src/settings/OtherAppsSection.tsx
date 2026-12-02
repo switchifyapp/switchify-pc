@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, noCommandLineTool } from "../api";
+import { api } from "../api";
 import { Button } from "../ui/controls";
 import { FeedbackMessage } from "../ui/patterns";
 import type { AppSettings, CommandLineToolChange, CommandLineToolView, PlatformCapabilities } from "../types";
@@ -14,14 +14,15 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    void api.getCommandLineTool().then((view) => { if (live) setTool(view); }, () => { if (live) setTool(noCommandLineTool); });
+    void api.getCommandLineTool().then((view) => { if (live) setTool(view); }, (reason) => { if (live) setError(String(reason)); });
     return () => { live = false; };
   }, []);
   const change = (next: CommandLineToolChange) => {
     setBusy(true); setError(null);
     api.setCommandLineTool(next).then(setTool, (reason) => setError(String(reason))).finally(() => setBusy(false));
   };
-  const toolNote = !tool ? "Checking for the command-line tool..."
+  // Until the tool is known, say it is being checked, unless checking failed: the error says so.
+  const toolNote = !tool ? (error ? null : "Checking for the command-line tool...")
     : !tool.included ? "This copy of Switchify PC does not include the command-line tool."
     : tool.installed ? `Terminals you open from now on can run switchify.${platform === "macos" ? " If yours can't find it, add ~/.local/bin to your PATH." : ""}`
     : `${platform === "macos" ? "Adds a link to it in ~/.local/bin" : "Adds the Switchify PC folder to your PATH"}, so a terminal or an AI agent can run switchify. No administrator needed.`;
@@ -32,7 +33,7 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
     </SettingGroup>
     <SettingGroup section="other-apps" title="Command-line tool" description="The switchify command reads and changes panels while Switchify PC is running. To see how, run switchify help in a terminal.">
       {tool?.included && <div><Button className="secondary" type="button" disabled={busy} onClick={() => change(tool.installed ? "remove" : "add")}>{tool.installed ? (platform === "macos" ? "Remove the link" : "Remove from PATH") : (platform === "macos" ? "Add the link" : "Add to PATH")}</Button></div>}
-      <p className="setting-note">{toolNote}</p>
+      {toolNote && <p className="setting-note">{toolNote}</p>}
       {error && <FeedbackMessage>{error}</FeedbackMessage>}
     </SettingGroup>
   </>;

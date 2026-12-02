@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, noOutsideChanges } from "../api";
 import type { BuiltinPanelView, CustomPanel, OutsideChanges, PanelCell, PanelExtrasView, TrialTarget } from "../types";
 
 /** The user's panels, kept current while settings sync changes them. A
@@ -8,7 +8,7 @@ export function usePanels() {
   const [panels, setPanels] = useState<CustomPanel[] | null>(null);
   const [builtins, setBuiltins] = useState<BuiltinPanelView[]>([]);
   const [extras, setExtras] = useState<PanelExtrasView[]>([]);
-  const [outside, setOutside] = useState<OutsideChanges>({ panels: {}, menus: {} });
+  const [outside, setOutside] = useState<OutsideChanges>(noOutsideChanges);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editing = useRef(false);
@@ -20,7 +20,10 @@ export function usePanels() {
   const marksGeneration = useRef(0);
   const loadMarks = useCallback(() => {
     const mine = ++marksGeneration.current;
-    void api.listOutsideChanges().then((changes) => { if (mine === marksGeneration.current) setOutside(changes); }).catch(() => undefined);
+    void api.listOutsideChanges().then((changes) => { if (mine === marksGeneration.current) setOutside(changes); })
+      // The marks are notes beside the panels; the page works without them,
+      // and the next change or reload fetches them again.
+      .catch(() => undefined);
   }, []);
   const load = useCallback(() => {
     const mine = ++generation.current;

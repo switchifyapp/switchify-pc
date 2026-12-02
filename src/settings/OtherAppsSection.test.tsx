@@ -59,6 +59,14 @@ describe("OtherAppsSection", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("shows why the tool could not be checked", async () => {
+    vi.spyOn(api, "getCommandLineTool").mockRejectedValue("Switchify PC could not read your PATH.");
+    render(<OtherAppsSection settings={browserState.settings} update={vi.fn()} platform="windows" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not read your PATH");
+    expect(screen.queryByText(/does not include the command-line tool/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Checking for the command-line tool/)).not.toBeInTheDocument();
+  });
+
   it("shows why the tool could not be added", async () => {
     start({ included: true, installed: false, folder: "/Users/me/.local/bin", reachable: true }, "macos");
     vi.spyOn(api, "setCommandLineTool").mockRejectedValue("There is already a file called switchify in ~/.local/bin. Move it, then try again.");

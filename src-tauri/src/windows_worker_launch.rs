@@ -31,12 +31,8 @@ use windows_sys::Win32::{
         INVALID_HANDLE_VALUE, STILL_ACTIVE, WAIT_OBJECT_0,
     },
     Security::{
-        Authorization::{
-            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-            GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
-        },
-        GetTokenInformation, TokenUIAccess, TokenUser, OWNER_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+        GetTokenInformation, TokenUIAccess, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
     },
     Storage::FileSystem::{
         CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
@@ -238,90 +234,8 @@ impl Drop for OwnerOnly {
     }
 }
 
-/// The current user's security identifier, as text such as `S-1-5-21-...`.
-pub(crate) fn current_user_sid() -> io::Result<String> {
-    let mut token = std::ptr::null_mut();
-    // SAFETY: the current-process pseudo handle is always valid, and `token`
-    // is a writable out pointer.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let token = Owned(token);
-    let mut size = 0;
-    // SAFETY: a null buffer of length 0 only asks for the size needed.
-    unsafe { GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut size) };
-    // u64 storage keeps TOKEN_USER aligned.
-    let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-    // SAFETY: `buffer` holds at least `size` bytes and stays alive while read.
-    if unsafe {
-        GetTokenInformation(
-            token.0,
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            size,
-            &mut size,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the call succeeded, so `buffer` starts with an aligned
-    // TOKEN_USER whose SID points inside `buffer`, which is still alive.
-    unsafe { sid_text((*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid) }
-}
-
-/// A security identifier as text, such as `S-1-5-21-...`.
-///
-/// # Safety
-/// `sid` must point to a valid SID for the length of the call.
-pub(crate) unsafe fn sid_text(sid: PSID) -> io::Result<String> {
-    let mut text = std::ptr::null_mut();
-    // SAFETY: `sid` is valid by this function's contract; `text` is a
-    // writable out pointer.
-    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: on success `text` is a zero-terminated UTF-16 string that the
-    // system allocated, read up to its terminator and then freed once.
-    unsafe {
-        let length = (0..).take_while(|&i| *text.add(i) != 0).count();
-        let owned = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
-        LocalFree(text.cast());
-        Ok(owned)
-    }
-}
-
-/// The user who owns a kernel object such as a pipe, as SID text. For a
-/// pipe instance this is the owner its first instance set.
-pub(crate) fn owner_of(object: HANDLE) -> Option<String> {
-    let mut owner = std::ptr::null_mut();
-    let mut descriptor = std::ptr::null_mut();
-    // SAFETY: `object` is an open handle the caller holds for the call; the
-    // out pointers are writable and the descriptor is freed below.
-    let status = unsafe {
-        GetSecurityInfo(
-            object,
-            SE_KERNEL_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    if status != 0 {
-        return None;
-    }
-    // SAFETY: `owner` points into `descriptor`, which is still alive.
-    let text = unsafe { sid_text(owner) }.ok();
-    // SAFETY: `descriptor` was allocated by GetSecurityInfo and is freed once.
-    unsafe { LocalFree(descriptor) };
-    text
-}
-
 pub(crate) fn owner_only() -> io::Result<OwnerOnly> {
-    let sid_text = current_user_sid()?;
+    let sid_text = switchify_panel_ipc::windows::current_user_sid()?;
     descriptor(&format!("D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)"))
 }
 
@@ -329,7 +243,7 @@ pub(crate) fn owner_only() -> io::Result<OwnerOnly> {
 /// process runs elevated, whose new objects would otherwise belong to the
 /// Administrators group. A client checks the owner to know who made it.
 pub(crate) fn owned_by_user() -> io::Result<OwnerOnly> {
-    let sid_text = current_user_sid()?;
+    let sid_text = switchify_panel_ipc::windows::current_user_sid()?;
     descriptor(&format!("O:{sid_text}D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)"))
 }
 

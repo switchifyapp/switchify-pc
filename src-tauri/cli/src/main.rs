@@ -9,13 +9,7 @@ use serde_json::{json, Value};
 use std::io::{self, IsTerminal, Read, Write};
 use std::time::Duration;
 
-/// The request and reply format this tool speaks; `switchify status` shows
-/// the app's.
-const PROTOCOL: u32 = 1;
-/// Largest reply read. A full set of panels is well under a megabyte.
-const MAX_REPLY: usize = 64 * 1024 * 1024;
-/// Largest panel file read, the same as the app accepts.
-const MAX_INPUT: usize = 1024 * 1024;
+use switchify_panel_ipc::{frame, frame_length, Code, MAX_REPLY, MAX_REQUEST, PROTOCOL};
 /// How long to wait for the app before giving up.
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -93,26 +87,28 @@ enum Exit {
 
 impl Exit {
     /// The exit code for a failure the app reported.
-    fn from_code(code: &str) -> Self {
-        match code {
-            "badRequest" => Self::Usage,
-            "notAllowed" => Self::NotAllowed,
-            "invalid" => Self::Invalid,
-            "notFound" => Self::NotFound,
-            "conflict" => Self::Conflict,
-            _ => Self::Failed,
+    fn from_code(name: &str) -> Self {
+        match Code::from_name(name) {
+            Some(Code::BadRequest) => Self::Usage,
+            Some(Code::NotAllowed) => Self::NotAllowed,
+            Some(Code::Invalid) => Self::Invalid,
+            Some(Code::NotFound) => Self::NotFound,
+            Some(Code::Conflict) => Self::Conflict,
+            Some(Code::Failed) | None => Self::Failed,
         }
     }
+    /// The name an error carries: the app's own for failures it also
+    /// reports, and this tool's for the ones only it finds.
     fn code(self) -> &'static str {
         match self {
             Self::Done => "done",
-            Self::Failed => "failed",
             Self::Usage => "usage",
             Self::NotRunning => "notRunning",
-            Self::NotAllowed => "notAllowed",
-            Self::Invalid => "invalid",
-            Self::NotFound => "notFound",
-            Self::Conflict => "conflict",
+            Self::Failed => Code::Failed.name(),
+            Self::NotAllowed => Code::NotAllowed.name(),
+            Self::Invalid => Code::Invalid.name(),
+            Self::NotFound => Code::NotFound.name(),
+            Self::Conflict => Code::Conflict.name(),
         }
     }
 }
@@ -122,6 +118,13 @@ impl Exit {
 struct Problem {
     exit: Exit,
     message: String,
+}
+
+impl Problem {
+    /// The error as the tool prints it.
+    fn to_json(&self) -> Value {
+        json!({ "code": self.exit.code(), "message": self.message })
+    }
 }
 
 fn problem(exit: Exit, message: impl Into<String>) -> Problem {
@@ -286,15 +289,15 @@ fn read_panel(
             ))
         }
         Source::Stdin => stdin
-            .take(MAX_INPUT as u64 + 1)
+            .take(MAX_REQUEST as u64 + 1)
             .read_to_end(&mut bytes)
             .map(|_| ()),
         Source::File(path) => std::fs::File::open(path)
-            .and_then(|file| file.take(MAX_INPUT as u64 + 1).read_to_end(&mut bytes))
+            .and_then(|file| file.take(MAX_REQUEST as u64 + 1).read_to_end(&mut bytes))
             .map(|_| ()),
     };
     read.map_err(|error| problem(Exit::Usage, format!("Could not read the panel: {error}")))?;
-    if bytes.len() > MAX_INPUT {
+    if bytes.len() > MAX_REQUEST {
         return Err(problem(Exit::Usage, "The panel is larger than 1 MB."));
     }
     // A file saved by Notepad may start with a byte order mark.
@@ -305,14 +308,12 @@ fn read_panel(
 
 /// Sends one request frame and reads the reply frame.
 fn exchange<S: Read + Write>(stream: &mut S, request: &[u8]) -> io::Result<Vec<u8>> {
-    let size = u32::try_from(request.len()).map_err(|_| io::Error::other("request too large"))?;
-    let mut frame = size.to_be_bytes().to_vec();
-    frame.extend_from_slice(request);
-    stream.write_all(&frame)?;
+    let framed = frame(request).ok_or_else(|| io::Error::other("request too large"))?;
+    stream.write_all(&framed)?;
     stream.flush()?;
-    let mut size = [0u8; 4];
-    stream.read_exact(&mut size)?;
-    let size = u32::from_be_bytes(size) as usize;
+    let mut header = [0u8; 4];
+    stream.read_exact(&mut header)?;
+    let size = frame_length(header);
     if size > MAX_REPLY {
         return Err(io::Error::other("reply too large"));
     }
@@ -342,144 +343,47 @@ const NOT_RUNNING: &str = "Switchify PC is not running. Open it, then try again.
 #[cfg(windows)]
 mod transport {
     use super::*;
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use std::os::windows::{
+        fs::OpenOptionsExt,
+        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
+    };
+    use switchify_panel_ipc::windows::{current_user_sid, owner_of, pipe_name, user_of};
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, LocalFree, ERROR_PIPE_BUSY, HANDLE},
-        Security::{
-            Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
-            GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY,
-            TOKEN_USER,
-        },
+        Foundation::ERROR_PIPE_BUSY,
         Storage::FileSystem::SECURITY_IDENTIFICATION,
         System::{
             Pipes::GetNamedPipeServerProcessId,
             Threading::{
-                GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
-                PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION,
             },
         },
     };
 
-    struct Owned(HANDLE);
-    impl Drop for Owned {
-        fn drop(&mut self) {
-            // SAFETY: the handle was opened by this module and is closed once.
-            unsafe { CloseHandle(self.0) };
-        }
-    }
-
-    /// The security identifier of the user a process runs as.
-    fn user_of(process: HANDLE) -> io::Result<String> {
-        let mut token = std::ptr::null_mut();
-        // SAFETY: `process` is an open process handle; `token` is a writable
-        // out pointer.
-        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let token = Owned(token);
-        let mut size = 0;
-        // SAFETY: a null buffer of length 0 only asks for the size needed.
-        unsafe { GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut size) };
-        // u64 storage keeps TOKEN_USER aligned.
-        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-        // SAFETY: `buffer` holds at least `size` bytes and stays alive while read.
-        if unsafe {
-            GetTokenInformation(
-                token.0,
-                TokenUser,
-                buffer.as_mut_ptr().cast(),
-                size,
-                &mut size,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: the call succeeded, so `buffer` starts with an aligned
-        // TOKEN_USER whose SID points inside `buffer`, which is still alive.
-        unsafe { sid_text((*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid) }
-    }
-
-    /// A security identifier as text, such as `S-1-5-21-...`.
-    ///
-    /// # Safety
-    /// `sid` must point to a valid SID for the length of the call.
-    unsafe fn sid_text(sid: PSID) -> io::Result<String> {
-        let mut text = std::ptr::null_mut();
-        // SAFETY: `sid` is valid by this function's contract; `text` is a
-        // writable out pointer.
-        if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: on success `text` is a zero-terminated UTF-16 string the
-        // system allocated, read up to its terminator and then freed once.
-        unsafe {
-            let length = (0..).take_while(|&i| *text.add(i) != 0).count();
-            let owned = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
-            LocalFree(text.cast());
-            Ok(owned)
-        }
-    }
-
-    /// The user who owns the pipe: whoever created it. Read from the pipe
-    /// itself, so it works when the app runs above this tool's integrity
-    /// level, as the installed app does with UIAccess.
-    fn pipe_owner(pipe: &std::fs::File) -> Option<String> {
-        let mut owner: PSID = std::ptr::null_mut();
-        let mut descriptor = std::ptr::null_mut();
-        // SAFETY: the pipe handle is open for the call; the out pointers are
-        // writable and the descriptor is freed below.
-        let status = unsafe {
-            GetSecurityInfo(
-                pipe.as_raw_handle(),
-                SE_KERNEL_OBJECT,
-                OWNER_SECURITY_INFORMATION,
-                &mut owner,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut descriptor,
-            )
-        };
-        if status != 0 {
-            return None;
-        }
-        // SAFETY: `owner` points into `descriptor`, which is still alive.
-        let text = unsafe { sid_text(owner) }.ok();
-        // SAFETY: `descriptor` was allocated by GetSecurityInfo and is freed once.
-        unsafe { LocalFree(descriptor) };
-        text
-    }
-
     /// Whether this user made the pipe, so a tool never sends a panel to a
     /// pipe another user made under this user's name. Changing a pipe's
-    /// owner to someone else takes an administrator. Falls back to the
-    /// user the serving process runs as.
+    /// owner to someone else takes an administrator. Falls back to the user
+    /// the serving process runs as.
     fn served_by(pipe: &std::fs::File, user: &str) -> bool {
-        let owned = pipe_owner(pipe).is_some_and(|owner| owner == user)
-            || server(pipe)
-                .is_some_and(|process| user_of(process.0).is_ok_and(|owner| owner == user));
+        let owned = owner_of(pipe.as_handle()).is_some_and(|owner| owner == user)
+            || server(pipe).is_some_and(|process| {
+                user_of(process.as_handle()).is_ok_and(|owner| owner == user)
+            });
         owned && served_by_the_app_beside(pipe)
     }
 
-    /// This process, by its pseudo handle.
-    fn current_process() -> HANDLE {
-        // SAFETY: GetCurrentProcess has no preconditions and its pseudo
-        // handle needs no closing.
-        unsafe { GetCurrentProcess() }
-    }
-
     /// The process serving the pipe.
-    fn server(pipe: &std::fs::File) -> Option<Owned> {
+    fn server(pipe: &std::fs::File) -> Option<OwnedHandle> {
         let mut pid = 0;
         // SAFETY: the pipe handle is open for the call; `pid` is writable.
         if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
             return None;
         }
         // SAFETY: opening a process by id has no preconditions; a null
-        // result is checked below.
+        // result is checked before the handle is owned.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        (!process.is_null()).then(|| Owned(process))
+        // SAFETY: a non-null handle from OpenProcess is valid and ours to close.
+        (!process.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(process) })
     }
 
     /// When this tool is installed beside Switchify PC, the pipe must be
@@ -503,7 +407,7 @@ mod transport {
         // handle is open for the call.
         if unsafe {
             QueryFullProcessImageNameW(
-                process.0,
+                process.as_raw_handle(),
                 PROCESS_NAME_WIN32,
                 path.as_mut_ptr(),
                 &mut length,
@@ -557,18 +461,18 @@ mod transport {
             )
         };
         assert_ne!(server, INVALID_HANDLE_VALUE);
-        let server = Owned(server);
+        // SAFETY: the handle came from CreateNamedPipeW and nothing else owns it.
+        let server = unsafe { OwnedHandle::from_raw_handle(server) };
         let client = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .security_qos_flags(SECURITY_IDENTIFICATION)
             .open(&name)
             .unwrap();
-        let me = user_of(current_process()).unwrap();
-        assert!(me.starts_with("S-1-"));
+        let me = current_user_sid().unwrap();
         // Run elevated, as CI runners are, an administrator's new objects
         // belong to the Administrators group; the process check covers that.
-        let owner = pipe_owner(&client).expect("the pipe has an owner");
+        let owner = owner_of(client.as_handle()).expect("the pipe has an owner");
         assert!(owner == me || owner == "S-1-5-32-544", "{owner}");
         assert!(served_by(&client, &me));
         assert!(!served_by(&client, "S-1-5-21-0-0-0-1001"));
@@ -577,9 +481,9 @@ mod transport {
     }
 
     pub(super) fn connect() -> Result<std::fs::File, Problem> {
-        let user = user_of(current_process())
+        let user = current_user_sid()
             .map_err(|_| problem(Exit::Failed, "Could not tell which user this is."))?;
-        let name = format!(r"\\.\pipe\com.enaboapps.switchify.pc.panels.{user}");
+        let name = pipe_name(&user);
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             // The server may identify this tool but not act as it.
@@ -621,35 +525,14 @@ mod transport {
     use super::*;
     use std::os::unix::net::UnixStream;
 
-    /// The socket in the user's private temporary folder, as the app makes
-    /// it. Found through the system, not the environment.
-    fn socket_path() -> Result<std::path::PathBuf, Problem> {
-        use std::os::unix::ffi::OsStringExt;
-        let mut buffer = vec![0u8; 1024];
-        // SAFETY: the buffer is writable for its whole length.
-        let length = unsafe {
-            libc::confstr(
-                libc::_CS_DARWIN_USER_TEMP_DIR,
-                buffer.as_mut_ptr().cast(),
-                buffer.len(),
-            )
-        };
-        if length == 0 || length > buffer.len() {
-            return Err(problem(
-                Exit::Failed,
-                "Could not find your private temporary folder.",
-            ));
-        }
-        buffer.truncate(length - 1);
-        Ok(
-            std::path::PathBuf::from(std::ffi::OsString::from_vec(buffer))
-                .join("com.enaboapps.switchify.pc.panels.sock"),
-        )
-    }
-
     pub(super) fn connect() -> Result<UnixStream, Problem> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};
-        let path = socket_path()?;
+        let path = switchify_panel_ipc::macos::socket_path().map_err(|_| {
+            problem(
+                Exit::Failed,
+                "Could not find your private temporary folder.",
+            )
+        })?;
         // Only a socket this user owns: nothing is sent anywhere else.
         if let Ok(meta) = std::fs::symlink_metadata(&path) {
             // SAFETY: geteuid has no preconditions.
@@ -674,16 +557,11 @@ mod transport {
 
 /// Asks the app and returns its result, or the exit code and error to show.
 fn ask(request: &Value) -> Result<Value, (Exit, Value)> {
-    let failure = |problem: Problem| {
-        (
-            problem.exit,
-            json!({ "code": problem.exit.code(), "message": problem.message }),
-        )
-    };
+    let failure = |problem: Problem| (problem.exit, problem.to_json());
     let bytes = serde_json::to_vec(request).expect("a request is JSON");
     // The app reads at most this much; say so here rather than have it
     // hang up part way through.
-    if bytes.len() > MAX_INPUT {
+    if bytes.len() > MAX_REQUEST {
         return Err(failure(problem(
             Exit::Usage,
             "The request is larger than 1 MB. Make the panel smaller.",
@@ -707,7 +585,7 @@ fn run(args: &[String]) -> Exit {
     let command = match parse(args) {
         Ok(command) => command,
         Err(problem) => {
-            print_error(&json!({ "code": problem.exit.code(), "message": problem.message }));
+            print_error(&problem.to_json());
             return problem.exit;
         }
     };
@@ -731,7 +609,7 @@ fn run(args: &[String]) -> Exit {
         match read_panel(&source, &mut stdin.lock(), terminal) {
             Ok(panel) => request["panel"] = panel,
             Err(problem) => {
-                print_error(&json!({ "code": problem.exit.code(), "message": problem.message }));
+                print_error(&problem.to_json());
                 return problem.exit;
             }
         }
@@ -886,7 +764,7 @@ mod tests {
         );
         assert_eq!(read(b"{nope", false).unwrap_err().exit, Exit::Usage);
         assert!(read(b"{}", true).unwrap_err().message.contains("--file"));
-        let large = vec![b' '; MAX_INPUT + 1];
+        let large = vec![b' '; MAX_REQUEST + 1];
         assert!(read(&large, false).unwrap_err().message.contains("larger"));
         let missing = read_panel(
             &Source::File("no/such/file.json".into()),
@@ -918,9 +796,7 @@ mod tests {
     }
 
     fn framed(bytes: &[u8]) -> Vec<u8> {
-        let mut out = (bytes.len() as u32).to_be_bytes().to_vec();
-        out.extend_from_slice(bytes);
-        out
+        frame(bytes).unwrap()
     }
 
     #[test]

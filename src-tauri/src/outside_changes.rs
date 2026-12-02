@@ -184,19 +184,25 @@ pub(crate) fn record(app: &AppHandle, change: Change) {
     let _ = app.emit(EVENT, ());
 }
 
-/// Drops the mark on something the user changed themselves, if it has one.
-pub(crate) fn forget(app: &AppHandle, change: Change) {
-    let has_mark = app.try_state::<Controller>().is_some_and(|controller| {
-        let marks = controller.marks.lock().unwrap_or_else(|p| p.into_inner());
-        match &change {
-            Change::PanelForgotten { id } => marks.panels.contains_key(id),
-            Change::MenuForgotten { key } => marks.menus.contains_key(key),
-            _ => false,
-        }
-    });
-    if has_mark {
-        record(app, change);
+/// Drops the mark on a panel the user changed or deleted themselves, if it
+/// has one.
+pub(crate) fn forget_panel(app: &AppHandle, id: &str) {
+    if has_mark(app, |marks| marks.panels.contains_key(id)) {
+        record(app, Change::PanelForgotten { id: id.into() });
     }
+}
+
+/// Drops the mark on a menu the user changed themselves, if it has one.
+pub(crate) fn forget_menu(app: &AppHandle, key: &str) {
+    if has_mark(app, |marks| marks.menus.contains_key(key)) {
+        record(app, Change::MenuForgotten { key: key.into() });
+    }
+}
+
+fn has_mark(app: &AppHandle, marked: impl FnOnce(&Marks) -> bool) -> bool {
+    app.try_state::<Controller>().is_some_and(|controller| {
+        marked(&controller.marks.lock().unwrap_or_else(|p| p.into_inner()))
+    })
 }
 
 pub(crate) fn view(app: &AppHandle) -> View {

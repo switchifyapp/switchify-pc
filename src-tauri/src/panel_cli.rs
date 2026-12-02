@@ -28,48 +28,12 @@ use std::{
     },
     time::Duration,
 };
+use switchify_panel_ipc::{frame, frame_length, Code, MAX_REQUEST, PROTOCOL};
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-/// Raised when a request or reply changes in a way an older tool would
-/// misread. The tool reports it with `switchify status`.
-pub(crate) const PROTOCOL: u32 = 1;
-/// Largest request frame. A full panel is a few tens of kilobytes.
-pub(crate) const MAX_REQUEST: usize = 1024 * 1024;
 /// How long a connected tool has to send its request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// The socket's file name in the user's private temporary folder (macOS).
-#[cfg(target_os = "macos")]
-pub(crate) const SOCKET_NAME: &str = "com.enaboapps.switchify.pc.panels.sock";
-
-/// Where the socket lives on macOS: the user's private temporary folder,
-/// which the system makes for each user and no one else can write to. The
-/// tool finds it the same way. It is short, unlike the app's configuration
-/// folder, so the path stays inside a socket path's 104 bytes.
-#[cfg(target_os = "macos")]
-pub(crate) fn socket_path() -> io::Result<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    let mut buffer = vec![0u8; 1024];
-    // SAFETY: the buffer is writable for its whole length.
-    let length = unsafe {
-        libc::confstr(
-            libc::_CS_DARWIN_USER_TEMP_DIR,
-            buffer.as_mut_ptr().cast(),
-            buffer.len(),
-        )
-    };
-    if length == 0 || length > buffer.len() {
-        return Err(io::Error::other("no private temporary folder"));
-    }
-    buffer.truncate(length - 1);
-    Ok(std::path::PathBuf::from(std::ffi::OsString::from_vec(buffer)).join(SOCKET_NAME))
-}
-
-/// The pipe's name for a user, by their security identifier (Windows).
-#[cfg(windows)]
-pub(crate) fn pipe_name(sid: &str) -> String {
-    format!(r"\\.\pipe\com.enaboapps.switchify.pc.panels.{sid}")
-}
 
 /// One request. `ifVersion` is the version the caller read; a change is
 /// refused when the saved copy has moved on since.
@@ -129,25 +93,19 @@ impl Request {
     }
 }
 
-/// Why a request failed, as the tool maps it to an exit code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum Code {
-    BadRequest,
-    NotAllowed,
-    Invalid,
-    NotFound,
-    Conflict,
-    Failed,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Failure {
+    /// Named as the shared protocol names it, which the tool reads back.
+    #[serde(serialize_with = "code_name")]
     pub(crate) code: Code,
     pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) current_version: Option<u32>,
+}
+
+fn code_name<S: serde::Serializer>(code: &Code, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(code.name())
 }
 
 fn fail(code: Code, message: impl Into<String>) -> Failure {
@@ -705,9 +663,9 @@ async fn read_frame<S: AsyncRead + Unpin>(
     stream: &mut S,
     limit: usize,
 ) -> io::Result<Option<Vec<u8>>> {
-    let mut size = [0u8; 4];
-    stream.read_exact(&mut size).await?;
-    let size = u32::from_be_bytes(size) as usize;
+    let mut header = [0u8; 4];
+    stream.read_exact(&mut header).await?;
+    let size = frame_length(header);
     if size == 0 || size > limit {
         return Ok(None);
     }
@@ -717,9 +675,8 @@ async fn read_frame<S: AsyncRead + Unpin>(
 }
 
 async fn write_frame<S: AsyncWrite + Unpin>(stream: &mut S, bytes: &[u8]) -> io::Result<()> {
-    let size = u32::try_from(bytes.len()).map_err(|_| io::Error::other("reply too large"))?;
-    stream.write_all(&size.to_be_bytes()).await?;
-    stream.write_all(bytes).await?;
+    let framed = frame(bytes).ok_or_else(|| io::Error::other("reply too large"))?;
+    stream.write_all(&framed).await?;
     stream.flush().await
 }
 
@@ -774,32 +731,38 @@ pub(crate) fn listening() -> bool {
 /// the request goes with it, so nothing a panel holds is ever logged.
 const UNREACHABLE: &str = "Switchify PC: other apps cannot reach the panels on this computer.";
 
+/// Notes that listening stopped, for Settings and the log. Only ever an
+/// error: a listener that is running never returns.
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    expect(dead_code, reason = "only Windows and macOS listen")
+)]
+fn report(listening: io::Result<()>) {
+    if listening.is_err() {
+        LISTENING.store(false, Ordering::SeqCst);
+        eprintln!("{UNREACHABLE}");
+    }
+}
+
 /// Starts answering the command-line tool. Failing to listen, such as when
 /// another copy of the app is already answering, leaves the app working.
 pub(crate) fn install(app: &AppHandle) {
     let store: Arc<dyn Store> = Arc::new(AppStore(app.clone()));
     #[cfg(windows)]
     tauri::async_runtime::spawn(async move {
-        let listening = match crate::windows_worker_launch::current_user_sid() {
+        use switchify_panel_ipc::windows::{current_user_sid, pipe_name};
+        report(match current_user_sid() {
             Ok(sid) => pipe::listen(&pipe_name(&sid), store, REQUEST_TIMEOUT).await,
             Err(error) => Err(error),
-        };
-        if listening.is_err() {
-            LISTENING.store(false, Ordering::SeqCst);
-            eprintln!("{UNREACHABLE}");
-        }
+        });
     });
     #[cfg(target_os = "macos")]
     {
         tauri::async_runtime::spawn(async move {
-            let listening = match socket_path() {
+            report(match switchify_panel_ipc::macos::socket_path() {
                 Ok(path) => socket::listen(&path, store, REQUEST_TIMEOUT).await,
                 Err(error) => Err(error),
-            };
-            if listening.is_err() {
-                LISTENING.store(false, Ordering::SeqCst);
-                eprintln!("{UNREACHABLE}");
-            }
+            });
         });
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -812,12 +775,6 @@ mod pipe {
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 
-    /// One pipe instance that only this user and SYSTEM can open, refusing
-    /// clients on other computers. The first instance must be new, so the
-    /// app never answers on a pipe another program made first. A later
-    /// instance joins whatever pipe has the name, whose security its first
-    /// instance set; if the name was lost for a moment and another user made
-    /// it, the pipe is theirs, so it is refused.
     /// Which instance of the pipe is being made.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(super) enum Instance {
@@ -827,6 +784,12 @@ mod pipe {
         Next,
     }
 
+    /// One pipe instance that only this user and SYSTEM can open, refusing
+    /// clients on other computers. The first instance must be new, so the
+    /// app never answers on a pipe another program made first. A later
+    /// instance joins whatever pipe has the name, whose security its first
+    /// instance set; if the name was lost for a moment and another user made
+    /// it, the pipe is theirs, so it is refused.
     pub(super) fn create(name: &str, instance: Instance) -> io::Result<NamedPipeServer> {
         let security = crate::windows_worker_launch::owned_by_user()?;
         let mut attributes = SECURITY_ATTRIBUTES {
@@ -841,7 +804,7 @@ mod pipe {
                 .reject_remote_clients(true)
                 .create_with_security_attributes_raw(name, (&raw mut attributes).cast())
         }?;
-        let user = crate::windows_worker_launch::current_user_sid()?;
+        let user = switchify_panel_ipc::windows::current_user_sid()?;
         if owner_of(&server).as_deref() != Some(user.as_str()) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -852,8 +815,8 @@ mod pipe {
     }
 
     /// The user who owns the pipe an instance belongs to.
-    pub(super) fn owner_of(pipe: &impl std::os::windows::io::AsRawHandle) -> Option<String> {
-        crate::windows_worker_launch::owner_of(pipe.as_raw_handle())
+    pub(super) fn owner_of(pipe: &impl std::os::windows::io::AsHandle) -> Option<String> {
+        switchify_panel_ipc::windows::owner_of(pipe.as_handle())
     }
 
     pub(super) async fn listen(
@@ -914,6 +877,34 @@ mod socket {
     use std::path::Path;
     use tokio::net::UnixListener;
 
+    /// Makes room for the socket at `path`: only a socket of this user's
+    /// that no one answers is replaced, never a file or someone else's
+    /// socket, and never a copy of the app that is still answering.
+    fn clear_the_way(path: &Path) -> io::Result<()> {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let Ok(existing) = std::fs::symlink_metadata(path) else {
+            return Ok(());
+        };
+        // SAFETY: geteuid has no preconditions.
+        let own = existing.uid() == unsafe { libc::geteuid() };
+        if !existing.file_type().is_socket() || !own {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "something else has the socket's name",
+            ));
+        }
+        if std::os::unix::net::UnixStream::connect(path).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "another copy is answering",
+            ));
+        }
+        std::fs::remove_file(path)
+    }
+
     /// Listens on `path`, readable and writable by this user alone, and
     /// answers only processes running as this user. A socket left by a copy
     /// of the app that has quit is replaced; one still answering is not.
@@ -922,30 +913,13 @@ mod socket {
         store: Arc<dyn Store>,
         timeout: Duration,
     ) -> io::Result<()> {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        if let Ok(existing) = std::fs::symlink_metadata(path) {
-            use std::os::unix::fs::{FileTypeExt, MetadataExt};
-            // Only a socket of this user's that no one answers is replaced.
-            // SAFETY: geteuid has no preconditions.
-            let own = existing.uid() == unsafe { libc::geteuid() };
-            if !existing.file_type().is_socket() || !own {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "something else has the socket's name",
-                ));
-            }
-            if std::os::unix::net::UnixStream::connect(path).is_ok() {
-                return Err(io::Error::new(
-                    io::ErrorKind::AddrInUse,
-                    "another copy is answering",
-                ));
-            }
-            std::fs::remove_file(path)?;
-        }
+        // Checking what has the name blocks, so it runs off the async threads.
+        let checked = path.to_owned();
+        tokio::task::spawn_blocking(move || clear_the_way(&checked))
+            .await
+            .map_err(io::Error::other)??;
         let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await?;
         let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
         LISTENING.store(true, Ordering::SeqCst);
         // SAFETY: geteuid has no preconditions.

@@ -21,6 +21,7 @@ fn bundled_programs_share_the_app_version() {
     let version = config["version"].as_str().expect("app version");
     for manifest in [
         include_str!("../cli/Cargo.toml"),
+        include_str!("../panel-ipc/Cargo.toml"),
         include_str!("../startup-launcher/Cargo.toml"),
     ] {
         let line = manifest

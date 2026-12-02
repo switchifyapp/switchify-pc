@@ -367,8 +367,14 @@ pub(crate) enum Expect {
     Version(u32),
 }
 
+/// Counts `version` as reached by `key`, so a later copy starts above it.
+pub(crate) fn raise_floor(floors: &mut BTreeMap<String, u32>, key: &str, version: u32) {
+    let floor = floors.entry(key.to_string()).or_insert(0);
+    *floor = (*floor).max(version);
+}
+
 /// Checks `expect` against the saved copy's version, if there is one.
-pub(crate) fn check_expectation(expect: Expect, saved: Option<u32>) -> Result<(), Refusal> {
+fn check_expectation(expect: Expect, saved: Option<u32>) -> Result<(), Refusal> {
     match (expect, saved) {
         (Expect::Anything, _) | (Expect::Absent, None) => Ok(()),
         (Expect::Absent, Some(current)) => Err(Refusal::Conflict { current }),
@@ -545,8 +551,7 @@ pub(crate) fn delete_expecting(app: &AppHandle, id: &str, expect: Expect) -> Res
     let panels = plan_delete(&current.panels, id, expect)?;
     let mut panel_floors = current.panel_floors.clone();
     if let Some(gone) = current.panels.iter().find(|panel| panel.id == id) {
-        let floor = panel_floors.entry(id.to_string()).or_insert(0);
-        *floor = (*floor).max(gone.version);
+        raise_floor(&mut panel_floors, id, gone.version);
     }
     let next = Contents {
         panels,
@@ -560,11 +565,7 @@ pub(crate) fn delete_expecting(app: &AppHandle, id: &str, expect: Expect) -> Res
 /// Settings sync announces the change itself once the whole apply is done.
 pub fn replace(app: &AppHandle, panels: Vec<CustomPanel>) -> Result<(), String> {
     validate_set(&panels)?;
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let mut current = lock(app);
     // Panels sync takes away, or takes back to an earlier version, stay
     // counted, so one made again never reuses a version.
     let mut panel_floors = current.panel_floors.clone();
@@ -574,8 +575,7 @@ pub fn replace(app: &AppHandle, panels: Vec<CustomPanel>) -> Result<(), String> 
             .find(|panel| panel.id == old.id)
             .is_none_or(|panel| panel.version < old.version)
         {
-            let floor = panel_floors.entry(old.id.clone()).or_insert(0);
-            *floor = (*floor).max(old.version);
+            raise_floor(&mut panel_floors, &old.id, old.version);
         }
     }
     let next = Contents {
@@ -641,8 +641,7 @@ pub(crate) fn reset_override_expecting(
     let removed = next.overrides.remove(&key);
     let changed = removed.is_some();
     if let Some(removed) = removed {
-        let floor = next.reset_floors.entry(key).or_insert(0);
-        *floor = (*floor).max(removed.version);
+        raise_floor(&mut next.reset_floors, &key, removed.version);
     }
     commit(app, current, next)?;
     Ok(changed)
@@ -655,11 +654,7 @@ pub fn replace_overrides(
     overrides: BTreeMap<String, CustomPanel>,
 ) -> Result<(), String> {
     crate::builtin_panels::validate_overrides(&overrides)?;
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let mut current = lock(app);
     // Versions a synced change takes away stay counted, so a menu
     // rearranged again later never reuses one.
     let mut reset_floors = current.reset_floors.clone();
@@ -668,8 +663,7 @@ pub fn replace_overrides(
             .get(key)
             .is_none_or(|next| next.version < panel.version)
         {
-            let floor = reset_floors.entry(key.clone()).or_insert(0);
-            *floor = (*floor).max(panel.version);
+            raise_floor(&mut reset_floors, key, panel.version);
         }
     }
     let next = Contents {

@@ -1,0 +1,23 @@
+[package]
+name = "switchify-panel-ipc"
+version = "1.23.1"
+description = "What Switchify PC and its switchify tool share about how they talk"
+edition = "2021"
+rust-version = "1.100.1"
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Threading"
+] }
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

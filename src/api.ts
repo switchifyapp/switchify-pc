@@ -5,6 +5,9 @@ import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineT
 export type ProfileExitAction = "hide" | "quit";
 export type NavigationTarget = "home" | "settings" | "profiles";
 
+/** No panel or menu changed by another app, as the browser preview and a fresh page start. */
+export const noOutsideChanges: OutsideChanges = { panels: {}, menus: {} };
+
 /** A build without the command-line tool, such as the browser preview. */
 export const noCommandLineTool: CommandLineToolView = { included: false, installed: false, folder: null, reachable: true };
 
@@ -231,7 +234,7 @@ export const api = {
   /** Panels and menus another app changed, for the Panels page. */
   listOutsideChanges: () => "__TAURI_INTERNALS__" in window
     ? call<OutsideChanges>("list_outside_changes")
-    : Promise.resolve<OutsideChanges>({ panels: {}, menus: {} }),
+    : Promise.resolve({ ...noOutsideChanges }),
   getCommandLineTool: () => "__TAURI_INTERNALS__" in window
     ? call<CommandLineToolView>("get_command_line_tool")
     : Promise.resolve({ ...noCommandLineTool }),

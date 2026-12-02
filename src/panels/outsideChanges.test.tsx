@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../api";
+import { api, noOutsideChanges } from "../api";
 import { captureHandler } from "../test-utils";
 import type { BuiltinPanelView, CustomPanel, OutsideChanges } from "../types";
 import { builtinSummary, changedByAnotherApp, PanelsView } from "./PanelsView";
@@ -51,7 +51,7 @@ describe("changes other apps made", () => {
 
   it("shows a mark that lands after the panels reloaded", async () => {
     const announce = captureHandler("onOutsideChanges");
-    const marks = openPage([panel], [], { panels: {}, menus: {} });
+    const marks = openPage([panel], [], noOutsideChanges);
     await screen.findByRole("button", { name: "Morning, 1 tiles" });
     marks.mockResolvedValue({ panels: { p1: Date.now() }, menus: {} });
     announce();

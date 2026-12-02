@@ -52,8 +52,7 @@ pub(crate) fn set(change: Change) -> Result<View, String> {
     Ok(view())
 }
 
-/// Folders in a PATH value, compared the way Windows compares them: case
-/// aside, and with or without a trailing separator.
+/// Editing a PATH value, which only Windows does; the tests run everywhere.
 #[cfg_attr(
     not(windows),
     allow(
@@ -61,57 +60,45 @@ pub(crate) fn set(change: Change) -> Result<View, String> {
         reason = "only Windows edits PATH; the tests run everywhere"
     )
 )]
-fn same_folder(a: &str, b: &str) -> bool {
-    let trim = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
-    !a.trim().is_empty() && trim(a) == trim(b)
-}
-
-#[cfg_attr(
-    not(windows),
-    allow(
-        dead_code,
-        reason = "only Windows edits PATH; the tests run everywhere"
-    )
-)]
-fn path_has(value: &str, folder: &str) -> bool {
-    value.split(';').any(|entry| same_folder(entry, folder))
-}
-
-/// `value` with `folder` at the end, unless it is there already.
-#[cfg_attr(
-    not(windows),
-    allow(
-        dead_code,
-        reason = "only Windows edits PATH; the tests run everywhere"
-    )
-)]
-fn path_with(value: &str, folder: &str) -> String {
-    if path_has(value, folder) {
-        return value.into();
+mod path_entries {
+    /// Folders in a PATH value, compared the way Windows compares them: case
+    /// aside, and with or without a trailing separator.
+    pub(super) fn same_folder(a: &str, b: &str) -> bool {
+        let trim = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
+        !a.trim().is_empty() && trim(a) == trim(b)
     }
-    let kept = value.trim_end_matches(';');
-    if kept.is_empty() {
-        folder.into()
-    } else {
-        format!("{kept};{folder}")
+
+    pub(super) fn path_has(value: &str, folder: &str) -> bool {
+        value.split(';').any(|entry| same_folder(entry, folder))
+    }
+
+    /// `value` with `folder` at the end, unless it is there already.
+    pub(super) fn path_with(value: &str, folder: &str) -> String {
+        if path_has(value, folder) {
+            return value.into();
+        }
+        let kept = value.trim_end_matches(';');
+        if kept.is_empty() {
+            folder.into()
+        } else {
+            format!("{kept};{folder}")
+        }
+    }
+
+    /// `value` without `folder`, keeping every other entry as it was.
+    pub(super) fn path_without(value: &str, folder: &str) -> String {
+        value
+            .split(';')
+            .filter(|entry| !same_folder(entry, folder))
+            .collect::<Vec<_>>()
+            .join(";")
     }
 }
-
-/// `value` without `folder`, keeping every other entry as it was.
 #[cfg_attr(
     not(windows),
-    allow(
-        dead_code,
-        reason = "only Windows edits PATH; the tests run everywhere"
-    )
+    allow(unused_imports, reason = "only Windows edits PATH")
 )]
-fn path_without(value: &str, folder: &str) -> String {
-    value
-        .split(';')
-        .filter(|entry| !same_folder(entry, folder))
-        .collect::<Vec<_>>()
-        .join(";")
-}
+use path_entries::{path_has, path_with, path_without};
 
 #[cfg(windows)]
 mod platform {

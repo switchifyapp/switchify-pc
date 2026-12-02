@@ -104,6 +104,7 @@ jobs:
           cargo audit --file src-tauri/Cargo.lock
           cargo audit --file src-tauri/startup-launcher/Cargo.lock
           cargo audit --file src-tauri/cli/Cargo.lock
+          cargo audit --file src-tauri/panel-ipc/Cargo.lock
           cargo audit --file tools/updater-signature-verifier/Cargo.lock
 
       - name: Fetch find model
@@ -187,6 +188,9 @@ jobs:
           cargo fmt --manifest-path src-tauri/cli/Cargo.toml --check
           cargo clippy --locked --manifest-path src-tauri/cli/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path src-tauri/cli/Cargo.toml
+          cargo fmt --manifest-path src-tauri/panel-ipc/Cargo.toml --check
+          cargo clippy --locked --manifest-path src-tauri/panel-ipc/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path src-tauri/panel-ipc/Cargo.toml
 
       - name: Verify macOS release configuration
         shell: bash
@@ -410,6 +414,9 @@ jobs:
           cargo fmt --manifest-path src-tauri/cli/Cargo.toml --check
           cargo clippy --locked --manifest-path src-tauri/cli/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path src-tauri/cli/Cargo.toml
+          cargo fmt --manifest-path src-tauri/panel-ipc/Cargo.toml --check
+          cargo clippy --locked --manifest-path src-tauri/panel-ipc/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path src-tauri/panel-ipc/Cargo.toml
 
       - name: Verify Windows release configuration
         shell: powershell
@@ -533,6 +540,9 @@ jobs:
           cargo fmt --manifest-path src-tauri/cli/Cargo.toml --check
           cargo clippy --locked --manifest-path src-tauri/cli/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path src-tauri/cli/Cargo.toml
+          cargo fmt --manifest-path src-tauri/panel-ipc/Cargo.toml --check
+          cargo clippy --locked --manifest-path src-tauri/panel-ipc/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path src-tauri/panel-ipc/Cargo.toml
 
   windows-arm64:
     name: Sign Windows ARM64 installer
