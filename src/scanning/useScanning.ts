@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
 import { defaultScanPreferences } from "./preferences";
 import type { KeyboardLayout, PointScanConfig, PointScanState, ScannerColor } from "../types";
-export const scannerColors = ["red", "green", "blue", "yellow"] as const satisfies readonly ScannerColor[];
+const scannerColorList = ["red", "green", "blue", "yellow"] as const satisfies readonly ScannerColor[];
+/** `never` while a `ScannerColor` is missing from the list, so the colour picker cannot silently drop one. */
+type EveryScannerColor = [Exclude<ScannerColor, (typeof scannerColorList)[number]>] extends [never] ? typeof scannerColorList : never;
+export const scannerColors: EveryScannerColor = scannerColorList;
 /** Select opens Home unless it continues after an action or the user chose the last mode. */
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";

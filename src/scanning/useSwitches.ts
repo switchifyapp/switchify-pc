@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
 import type { NamedSwitchAction, SwitchAction, SwitchSettings, SwitchState } from "../types";
-export const actions: Record<NamedSwitchAction, string> = {
+export const actions = {
   select: "Select",
   openKeyboard: "Open keyboard",
   openPoint: "Open point",
@@ -14,7 +14,7 @@ export const actions: Record<NamedSwitchAction, string> = {
   toggleMouseBlocks: "Move in blocks on / off",
   toggleAutoSelect: "Auto select on / off",
   clickAtPointer: "Left click at the pointer",
-};
+} as const satisfies Record<NamedSwitchAction, string>;
 export const panelMenus = {
   home: "Home", navigation: "Navigation", mouse: "More clicks", editing: "Editing", windows: "Apps and windows", moveWindow: "Move window",
   browser: "Browser", tabs: "Tabs", zoom: "Zoom", media: "Media", displays: "Displays", scanning: "Scanning",

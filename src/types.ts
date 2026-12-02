@@ -261,8 +261,7 @@ export type SwitchState = {
   unavailableKeys: string[];
 };
 
-// Switches forwarded from Switchify Remote. Slots are positional: slot N is
-// the Nth switch on the phone's Forwarding screen.
+/** A switch forwarded from Switchify Remote. Slots are positional: slot N is the Nth switch on the phone's Forwarding screen. */
 export type RemoteSlot = {
   pressAction: SwitchAction | null;
   holdActions: SwitchAction[];
