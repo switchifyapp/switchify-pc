@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -546,16 +545,41 @@ fn take_runtime() {
     drop(old);
 }
 
-fn tasklist_has_other_switchify_process(output: &str, current_pid: u32) -> bool {
-    output.lines().any(|line| {
-        let mut fields = line.split(',');
-        let image_name = fields.next().map(|field| field.trim_matches('"'));
-        let process_id = fields
-            .next()
-            .and_then(|field| field.trim_matches('"').parse::<u32>().ok());
-        image_name.is_some_and(|name| name.eq_ignore_ascii_case("Switchify PC.exe"))
-            && process_id.is_some_and(|pid| pid != current_pid)
+/// Whether a process named like the frozen C# app, other than this one, is
+/// among `processes` (image name and process id).
+fn has_other_switchify_process(processes: &[(String, u32)], current_pid: u32) -> bool {
+    processes.iter().any(|(image_name, process_id)| {
+        image_name.eq_ignore_ascii_case("Switchify PC.exe") && *process_id != current_pid
     })
+}
+
+/// Image names and process ids of the running processes, read from a
+/// snapshot in this process rather than by starting `tasklist`.
+fn running_processes() -> std::io::Result<Vec<(String, u32)>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut processes = Vec::new();
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    while more {
+        let name = &entry.szExeFile;
+        let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        processes.push((
+            String::from_utf16_lossy(&name[..length]),
+            entry.th32ProcessID,
+        ));
+        more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+    unsafe { CloseHandle(snapshot) };
+    Ok(processes)
 }
 
 /// Held by the copy of Switchify PC that runs Bluetooth. It is in the
@@ -623,13 +647,11 @@ fn claim_bluetooth() -> bool {
 }
 
 /// The frozen C# app, which also serves the Switchify Bluetooth service.
+/// Starting `tasklist` here made Windows create a console for it, which
+/// could hold the main thread for seconds at launch (#1663).
 fn another_switchify_app_is_running() -> bool {
-    Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq Switchify PC.exe", "/FO", "CSV", "/NH"])
-        .output()
-        .ok()
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .is_some_and(|output| tasklist_has_other_switchify_process(&output, std::process::id()))
+    running_processes()
+        .is_ok_and(|processes| has_other_switchify_process(&processes, std::process::id()))
 }
 
 pub fn install(app: AppHandle, shared: SharedModel) -> Result<(), String> {
@@ -2675,8 +2697,8 @@ mod tests {
     }
     use super::{
         advertisement_startup_decision, advertisement_status_needs_recovery,
-        pointer_profile_for_display, run_notification_worker, select_notification_bytes,
-        should_cancel_pending_pairings, tasklist_has_other_switchify_process,
+        has_other_switchify_process, pointer_profile_for_display, run_notification_worker,
+        running_processes, select_notification_bytes, should_cancel_pending_pairings,
         validate_notification_statuses, wait_for_advertising_readiness,
         AdvertisementStartupDecision, NotificationDispatcher, NOTIFICATION_BYTES,
         NOTIFICATION_DELIVERY_ERROR,
@@ -3763,30 +3785,50 @@ mod tests {
         assert!(matches!(own(&name), Own::Mine(_)));
     }
 
+    fn processes(entries: &[(&str, u32)]) -> Vec<(String, u32)> {
+        entries
+            .iter()
+            .map(|(name, id)| ((*name).to_string(), *id))
+            .collect()
+    }
+
     #[test]
     fn conflict_check_ignores_the_current_process() {
-        let output = r#""Switchify PC.exe","4242","Console","1","20,000 K""#;
-        assert!(!tasklist_has_other_switchify_process(output, 4242));
+        assert!(!has_other_switchify_process(
+            &processes(&[("Switchify PC.exe", 4242)]),
+            4242
+        ));
     }
 
     #[test]
     fn conflict_check_detects_another_switchify_process() {
-        let output = concat!(
-            r#""Switchify PC.exe","4242","Console","1","20,000 K""#,
-            "\r\n",
-            r#""SWITCHIFY PC.EXE","7331","Console","1","18,000 K""#,
-        );
-        assert!(tasklist_has_other_switchify_process(output, 4242));
+        assert!(has_other_switchify_process(
+            &processes(&[("Switchify PC.exe", 4242), ("SWITCHIFY PC.EXE", 7331)]),
+            4242
+        ));
     }
 
     #[test]
-    fn conflict_check_ignores_unrelated_and_malformed_rows() {
-        let output = concat!(
-            r#""Other App.exe","7331","Console","1","18,000 K""#,
-            "\r\n",
-            r#""Switchify PC.exe","not-a-pid","Console","1","20,000 K""#,
-        );
-        assert!(!tasklist_has_other_switchify_process(output, 4242));
+    fn conflict_check_ignores_unrelated_processes() {
+        assert!(!has_other_switchify_process(
+            &processes(&[
+                ("Other App.exe", 7331),
+                ("switchify-pc.exe", 7332),
+                ("Switchify PC.exe.bak", 7333),
+            ]),
+            4242
+        ));
+    }
+
+    #[test]
+    fn process_snapshot_lists_this_process_by_its_image_name() {
+        let me = std::process::id();
+        let image = std::env::current_exe().unwrap();
+        let image = image.file_name().unwrap().to_string_lossy().into_owned();
+        let snapshot = running_processes().unwrap();
+        assert!(snapshot
+            .iter()
+            .any(|(name, id)| *id == me && name.eq_ignore_ascii_case(&image)));
     }
 
     #[test]
