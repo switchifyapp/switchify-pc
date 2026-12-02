@@ -2276,9 +2276,11 @@ pub fn run() {
                 // launch for seconds (#1663).
                 let repair_app = app.handle().clone();
                 let repair_shared = shared.clone();
-                windows_startup::repair_in_background(
-                    start_with_system,
-                    move |result| match result {
+                windows_startup::repair_in_background(start_with_system, move |result| {
+                    // Settings changes wait only for this part. Emitting can
+                    // wait on the main thread (tray menu updates), so it runs
+                    // after they are released.
+                    let changed = match result {
                         Ok(repaired_enabled) if repaired_enabled != start_with_system => {
                             let model = repair_app.state::<AppModel>();
                             if let Err(error) = model.adopt_start_with_system(repaired_enabled) {
@@ -2288,7 +2290,7 @@ pub fn run() {
                                     format!("Startup preference could not be migrated: {error}"),
                                 );
                             }
-                            state::emit_state(&repair_app, &repair_shared);
+                            true
                         }
                         Err(error) => {
                             state::set_activity(
@@ -2296,11 +2298,16 @@ pub fn run() {
                                 ActivityKind::Error,
                                 format!("Startup registration could not be repaired: {error}"),
                             );
+                            true
+                        }
+                        _ => false,
+                    };
+                    move || {
+                        if changed {
                             state::emit_state(&repair_app, &repair_shared);
                         }
-                        _ => {}
-                    },
-                );
+                    }
+                });
             }
             if has_start_hidden_argument(&std::env::args().collect::<Vec<_>>()) {
                 if let Some(window) = app.get_webview_window("main") {

@@ -37,13 +37,17 @@ pub fn apply(enabled: bool) -> Result<(), String> {
 }
 
 /// Repairs the registration at launch on its own thread, because it can
-/// run schtasks, and then hands the startup choice it found to `done`.
-/// Call [`wait_for_repair`] before reading or changing the startup setting.
-pub fn repair_in_background(
+/// run schtasks. `adopt` takes on the startup choice it found while
+/// settings changes still wait; the closure it returns then runs after they
+/// are released, so it may wait on the main thread (to emit state, say)
+/// without deadlocking a command waiting in [`wait_for_repair`].
+pub fn repair_in_background<F>(
     configured_enabled: bool,
-    done: impl FnOnce(Result<bool, String>) + Send + 'static,
-) {
-    run_in_background(move || done(repair(configured_enabled)));
+    adopt: impl FnOnce(Result<bool, String>) -> F + Send + 'static,
+) where
+    F: FnOnce(),
+{
+    run_in_background(move || adopt(repair(configured_enabled)));
 }
 
 /// Waits until the launch repair, if any, has finished and its choice has
@@ -55,7 +59,7 @@ pub fn wait_for_repair() {
     }
 }
 
-fn run_in_background(work: impl FnOnce() + Send + 'static) {
+fn run_in_background<F: FnOnce()>(work: impl FnOnce() -> F + Send + 'static) {
     struct Finished;
     impl Drop for Finished {
         fn drop(&mut self) {
@@ -69,8 +73,11 @@ fn run_in_background(work: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new()
         .name("startup-repair".into())
         .spawn(move || {
-            let _finished = finished;
-            work();
+            let after = {
+                let _finished = finished;
+                work()
+            };
+            after();
         });
 }
 
@@ -297,9 +304,15 @@ mod tests {
         let (release, released) = mpsc::channel::<()>();
         let finished = Arc::new(AtomicBool::new(false));
         let flag = finished.clone();
+        let (after_started, after_running) = mpsc::channel::<()>();
+        let (finish_after, after_released) = mpsc::channel::<()>();
         run_in_background(move || {
             released.recv().unwrap();
             flag.store(true, Ordering::SeqCst);
+            move || {
+                after_started.send(()).unwrap();
+                after_released.recv().unwrap();
+            }
         });
         let waiter = std::thread::spawn(move || {
             wait_for_repair();
@@ -308,12 +321,16 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(!waiter.is_finished());
         release.send(()).unwrap();
+        // Waiters are released before the follow-up runs, so a follow-up
+        // that needs the main thread cannot deadlock a waiting command.
+        after_running.recv().unwrap();
         assert!(waiter.join().unwrap());
+        finish_after.send(()).unwrap();
         // Nothing is pending afterwards, so a later wait returns at once.
         wait_for_repair();
 
         // A repair that panics still ends the wait.
-        run_in_background(|| panic!("repair failed"));
+        run_in_background(|| -> fn() { panic!("repair failed") });
         wait_for_repair();
     }
 
