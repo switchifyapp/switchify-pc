@@ -50,7 +50,15 @@ describe("code standards check", () => {
     assert.match(violations[0].message, /@ts-ignore/);
   });
 
-  it("finds TypeScript sources and skips declarations and dependencies", () => {
+  it("ignores directive names outside comments", () => {
+    assert.deepEqual(lines("const help = \"@ts-ignore hides errors\";"), []);
+  });
+
+  it("reports columns from the first character after a byte order mark", () => {
+    assert.deepEqual(findViolations("﻿const a: any = 1;", "example.ts").map(({ column }) => column), [10]);
+  });
+
+  it("finds TypeScript sources and declarations and skips dependencies", () => {
     const root = mkdtempSync(join(tmpdir(), "code-standards-"));
     try {
       mkdirSync(join(root, "feature"));
@@ -59,7 +67,7 @@ describe("code standards check", () => {
         writeFileSync(join(root, file), "");
       }
       const found = typeScriptFiles(root).map((file) => file.slice(root.length + 1).replaceAll("\\", "/")).sort();
-      assert.deepEqual(found, ["a.ts", "feature/b.tsx"]);
+      assert.deepEqual(found, ["a.ts", "feature/b.tsx", "types.d.ts"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

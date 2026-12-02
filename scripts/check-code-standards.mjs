@@ -4,13 +4,14 @@
 // typescript-eslint does not support TypeScript 7 yet, so this parses with the
 // Oxc parser that Vite already ships (through rolldown). Parsing finds `any`
 // only where it is a type, so UI text such as "press any switch" never matches.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAst } from "rolldown/parseAst";
 
 const typeScriptExtensions = new Set([".ts", ".tsx", ".mts", ".cts"]);
-const bannedDirective = /@ts-(ignore|nocheck)\b/g;
+// Matches a directive inside a `//` or `/* */` comment, which is where TypeScript reads it.
+const bannedDirective = /(?:\/\/|\/\*)[^\n]*?(@ts-(?:ignore|nocheck))\b/g;
 
 function lineAndColumn(source, offset) {
   const before = source.slice(0, offset);
@@ -31,7 +32,8 @@ function collectAnyKeywords(node, offsets) {
 }
 
 /** Returns every code standards violation in one TypeScript source file. */
-export function findViolations(source, fileName) {
+export function findViolations(text, fileName) {
+  const source = text.startsWith("﻿") ? text.slice(1) : text;
   const lang = fileName.endsWith(".tsx") ? "tsx" : "ts";
   const violations = [];
   const anyOffsets = [];
@@ -40,19 +42,20 @@ export function findViolations(source, fileName) {
     violations.push({ ...lineAndColumn(source, offset), message: "Use a specific type or `unknown` instead of `any`." });
   }
   for (const match of source.matchAll(bannedDirective)) {
-    violations.push({ ...lineAndColumn(source, match.index), message: `Fix the type error instead of using \`${match[0]}\`.` });
+    const offset = match.index + match[0].length - match[1].length;
+    violations.push({ ...lineAndColumn(source, offset), message: `Fix the type error instead of using \`${match[1]}\`.` });
   }
   return violations.sort((a, b) => a.line - b.line || a.column - b.column);
 }
 
-/** Lists TypeScript files under a directory, skipping generated and vendored folders. */
+/** Lists TypeScript files, including declarations, under a directory, skipping dependencies and build output. */
 export function typeScriptFiles(directory) {
   const files = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (entry.name === "node_modules" || entry.name === "dist") continue;
     const path = join(directory, entry.name);
     if (entry.isDirectory()) files.push(...typeScriptFiles(path));
-    else if (typeScriptExtensions.has(extname(entry.name)) && !entry.name.endsWith(".d.ts")) files.push(path);
+    else if (typeScriptExtensions.has(extname(entry.name))) files.push(path);
   }
   return files;
 }
@@ -74,4 +77,5 @@ function main() {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+// Resolve symlinks so a linked checkout still runs the check instead of exiting silently.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();

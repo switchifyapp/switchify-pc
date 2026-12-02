@@ -4,17 +4,19 @@ These rules apply to every change in this repository, by people and by agents. R
 
 "Must" rules always hold. "Should" rules hold unless the pull request explains why not.
 
+Some existing code was written before these rules and does not follow them yet. The rules apply to all new and changed code. When a change touches code that breaks a rule, bring that code up to standard in the same pull request where it is in scope; otherwise leave it to the tracked clean-up issues.
+
 ## What is enforced automatically
 
 | Rule | Check |
 | --- | --- |
 | TypeScript compiles in strict mode with no unused locals or parameters | `npm run lint` (`tsc --noEmit`) |
-| No `any` type and no `@ts-ignore` or `@ts-nocheck` in `src/` | `npm run lint` (`scripts/check-code-standards.mjs`) |
+| No written `any` type, and no `@ts-ignore` or `@ts-nocheck` comment, in `src/` (including `.d.ts` files) and `vite.config.ts` | `npm run lint` (`scripts/check-code-standards.mjs`) |
 | Rust is formatted | `cargo fmt --check` |
 | Clippy warnings fail the build | `cargo clippy --all-targets -- -D warnings` |
 | No `dbg!`, `todo!` or `unimplemented!` in Rust | `[lints.clippy]` in `src-tauri/Cargo.toml` |
 
-Everything else here is checked in review. A rule that review keeps catching should become a check.
+Everything else here is checked in review, including `any` that arrives untyped from an API such as `JSON.parse`. A rule that review keeps catching should become a check. The docs site in `site/` is a separate project and is not covered by these checks.
 
 ## Reuse and deduplication
 
@@ -24,7 +26,7 @@ Duplicated code is a defect. Two copies drift apart, and the next fix lands in o
 - You must not copy and adapt a block of logic, markup or test setup. When a second place needs the same behaviour, extract it into a shared function, component, hook or module and make both places use it, in the same pull request.
 - Shared code lives where its callers can reach it:
   - UI components and patterns: `src/ui/` (see `src/ui/README.md`).
-  - Calls to Tauri commands and events: `src/api.ts`. Components never call `invoke` or `listen` directly.
+  - Calls to Tauri commands and events: `src/api.ts`. Components and hooks must not call `invoke` or `listen` directly. Existing direct calls are tracked in #1678.
   - Types shared between screens or with the backend: `src/types.ts`.
   - Rust behaviour shared by macOS and Windows: a platform-neutral module, with only the platform calls behind the adapters.
 - You should express repeated cases as data (a table, map or array of entries) and one piece of code that reads it, instead of repeating a branch per case.
@@ -45,7 +47,7 @@ Duplicated code is a defect. Two copies drift apart, and the next fix lands in o
 
 ### Types
 
-- You must not use `any`, written or implied. Use a specific type, a union, a generic, or `unknown` followed by narrowing.
+- You must not use `any`, whether you write it or it arrives untyped from an API. Use a specific type, a union, a generic, or `unknown` followed by narrowing.
 - Data from outside the type system (Tauri responses, `JSON.parse`, `localStorage`, events) enters as `unknown` or a declared type in `src/types.ts`, and is checked before use where it can be wrong.
 - You must not use `@ts-ignore` or `@ts-nocheck`. Fix the type error. If a third-party type is wrong, use `@ts-expect-error` with a comment saying why.
 - You should avoid `as` casts and the non-null `!` operator. Narrow with checks or type guards instead. Casts are acceptable in tests when building fixtures.
@@ -92,6 +94,8 @@ Duplicated code is a defect. Two copies drift apart, and the next fix lands in o
 - Fix a Clippy warning rather than allowing it. If a lint must be silenced, use `#[expect(lint, reason = "...")]` on the smallest item, so the attribute fails once the reason no longer applies. Use `allow` only for `cfg`-dependent cases where `expect` would fail on one platform, and still give a `reason`.
 
 ### Unsafe code
+
+Existing `unsafe` blocks without `// SAFETY:` comments, and lint allows without a reason, are tracked in #1679.
 
 - Keep `unsafe` inside the platform adapters and wrap it in a safe function.
 - Every `unsafe` block must have a `// SAFETY:` comment that states why each requirement of the call holds.
