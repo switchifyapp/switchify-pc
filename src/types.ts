@@ -169,6 +169,10 @@ export type CustomPanel = {
   rows: PanelCell[][];
 };
 
+/** What a save, delete or reset from the panel editor came to, with the list as it stands now either way.
+ *  `changed`: the panel or menu changed, or was deleted, after the editor opened it, so nothing was changed. */
+export type EditorOutcome<T> = { outcome: "done"; list: T } | { outcome: "changed"; list: T };
+
 /** When another app last changed each panel or menu that still stands as it left it, in milliseconds since 1970. */
 export type OutsideChanges = { panels: Record<string, number>; menus: Record<string, number> };
 

@@ -31,6 +31,8 @@ The switch user can turn it off again whenever they like, as with any other sett
 
 On the **Panels** page, a panel another app changed says **Changed by another app** and when it happened. A built-in menu shows the same note on its row. The note goes away once the panel or menu is saved again, by you or by sync from another computer.
 
+If another app changes a panel while you have it open in the editor, Switchify PC asks before your save replaces its change. See [If the panel changes while you edit it](/using/panels/#if-the-panel-changes-while-you-edit-it).
+
 ## Install the command-line tool
 
 The tool is installed with Switchify PC. To make it easy for a terminal or an agent to find:

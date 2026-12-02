@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, noOutsideChanges } from "../api";
-import type { BuiltinPanelView, CustomPanel, OutsideChanges, PanelCell, PanelExtrasView, TrialTarget } from "../types";
+import type { BuiltinPanelView, CustomPanel, EditorOutcome, OutsideChanges, PanelCell, PanelExtrasView, TrialTarget } from "../types";
+
+/** Publishes the list an editor change brought back, whatever it came to. */
+const listOf = <T,>(publish: (list: T) => void) => (result: EditorOutcome<T>) => publish(result.list);
 
 /** The user's panels, kept current while settings sync changes them. A
  *  refresh never lands while an edit is open, which it would discard. */
@@ -63,10 +66,13 @@ export function usePanels() {
     error,
     clearError: () => setError(null),
     setEditing,
-    save: (panel: CustomPanel) => run(() => api.savePanel(panel), setPanels),
-    remove: (panelId: string) => run(() => api.deletePanel(panelId), setPanels),
-    saveBuiltin: (kind: string, panel: CustomPanel) => run(() => api.saveBuiltinPanel(kind, panel), setBuiltins),
-    resetBuiltin: (kind: string) => run(() => api.resetBuiltinPanel(kind), setBuiltins),
+    // The panel and menu changes pass the version the editor opened. Either
+    // way the list comes back as it stands, so the page shows it.
+    create: (panel: CustomPanel) => run(() => api.createPanel(panel), listOf(setPanels)),
+    save: (panel: CustomPanel, expectedVersion: number) => run(() => api.savePanel(panel, expectedVersion), listOf(setPanels)),
+    remove: (panelId: string, expectedVersion: number) => run(() => api.deletePanel(panelId, expectedVersion), listOf(setPanels)),
+    saveBuiltin: (kind: string, panel: CustomPanel, expectedVersion: number) => run(() => api.saveBuiltinPanel(kind, panel, expectedVersion), listOf(setBuiltins)),
+    resetBuiltin: (kind: string, expectedVersion: number) => run(() => api.resetBuiltinPanel(kind, expectedVersion), listOf(setBuiltins)),
     saveExtras: (target: string, rows: PanelCell[][], columns: PanelCell[][]) => run(() => api.savePanelExtras(target, rows, columns), setExtras),
     tryPanel: (target: TrialTarget) => run(() => api.tryPanel(target), () => undefined),
   };

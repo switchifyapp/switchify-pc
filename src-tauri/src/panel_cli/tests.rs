@@ -1,18 +1,16 @@
 use super::*;
-use crate::custom_panels::sample;
+use crate::custom_panels::{sample, Contents};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
 
-/// The store in memory, changed through the same plans the app's store uses,
-/// so these tests exercise the real checks.
+/// The store in memory, changed through the same plans the app's store
+/// uses, floors included, so these tests exercise the real checks.
 #[derive(Default)]
 struct Fake {
     allowed: AtomicBool,
-    panels: Mutex<Vec<CustomPanel>>,
-    overrides: Mutex<BTreeMap<String, CustomPanel>>,
-    floors: Mutex<BTreeMap<String, u32>>,
+    contents: Mutex<Contents>,
 }
 
 impl Fake {
@@ -23,11 +21,11 @@ impl Fake {
     }
     fn with(panels: Vec<CustomPanel>) -> Self {
         let fake = Self::allowed();
-        *fake.panels.lock().unwrap() = panels;
+        *fake.contents.lock().unwrap() = Contents::with_panels(panels);
         fake
     }
     fn saved(&self) -> Vec<CustomPanel> {
-        self.panels.lock().unwrap().clone()
+        self.contents.lock().unwrap().panels().to_vec()
     }
 }
 
@@ -42,35 +40,17 @@ impl Store for Fake {
         self.saved()
     }
     fn overrides(&self) -> BTreeMap<String, CustomPanel> {
-        self.overrides.lock().unwrap().clone()
+        self.contents.lock().unwrap().overrides().clone()
     }
     fn save_panel(&self, panel: CustomPanel, expect: Expect) -> Result<CustomPanel, Refusal> {
-        let mut panels = self.panels.lock().unwrap();
-        let floor = self
-            .floors
-            .lock()
-            .unwrap()
-            .get(&format!("panel:{}", panel.id))
-            .copied()
-            .unwrap_or(0);
-        let (next, saved) = custom_panels::plan_save_above(&panels, panel, expect, floor)?;
-        *panels = next;
+        let mut contents = self.contents.lock().unwrap();
+        let (next, saved) = contents.saving(panel, expect)?;
+        *contents = next;
         Ok(saved)
     }
     fn delete_panel(&self, id: &str, expect: Expect) -> Result<(), Refusal> {
-        let mut panels = self.panels.lock().unwrap();
-        let gone = panels
-            .iter()
-            .find(|panel| panel.id == id)
-            .map(|panel| panel.version);
-        *panels = custom_panels::plan_delete(&panels, id, expect)?;
-        if let Some(version) = gone {
-            custom_panels::raise_floor(
-                &mut self.floors.lock().unwrap(),
-                &format!("panel:{id}"),
-                version,
-            );
-        }
+        let mut contents = self.contents.lock().unwrap();
+        *contents = contents.deleting(id, expect)?;
         Ok(())
     }
     fn save_menu(
@@ -79,29 +59,14 @@ impl Store for Fake {
         panel: CustomPanel,
         expected: u32,
     ) -> Result<CustomPanel, Refusal> {
-        let mut overrides = self.overrides.lock().unwrap();
-        let floor = self
-            .floors
-            .lock()
-            .unwrap()
-            .get(&builtin_panels::key(kind))
-            .copied()
-            .unwrap_or(0);
-        let saved =
-            custom_panels::plan_override_save(&overrides, kind, panel, Some(expected), floor)?;
-        overrides.insert(builtin_panels::key(kind), saved.clone());
+        let mut contents = self.contents.lock().unwrap();
+        let (next, saved) = contents.saving_override(kind, panel, Some(expected))?;
+        *contents = next;
         Ok(saved)
     }
     fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal> {
-        let mut overrides = self.overrides.lock().unwrap();
-        custom_panels::plan_override_reset(&overrides, kind, expected)?;
-        if let Some(removed) = overrides.remove(&builtin_panels::key(kind)) {
-            custom_panels::raise_floor(
-                &mut self.floors.lock().unwrap(),
-                &builtin_panels::key(kind),
-                removed.version,
-            );
-        }
+        let mut contents = self.contents.lock().unwrap();
+        *contents = contents.resetting_override(kind, expected)?.0;
         Ok(())
     }
 }
