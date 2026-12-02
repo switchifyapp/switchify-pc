@@ -4,6 +4,7 @@ use crate::panel_actions::{self, PanelAction};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -218,6 +219,18 @@ impl Floors {
     fn load(bytes: &[u8]) -> Option<Self> {
         let floors: Self = serde_json::from_slice(bytes).ok()?;
         (floors.panels.len() <= MAX_FLOORS && floors.menus.len() <= MAX_FLOORS).then_some(floors)
+    }
+
+    /// Every floor in either set, at the higher of the two.
+    fn highest_with(&self, other: &Self) -> Self {
+        let mut merged = self.clone();
+        for (key, &floor) in &other.panels {
+            raise_floor(&mut merged.panels, key, floor);
+        }
+        for (key, &floor) in &other.menus {
+            raise_floor(&mut merged.menus, key, floor);
+        }
+        merged
     }
 }
 
@@ -454,12 +467,9 @@ pub struct Controller {
     contents: Mutex<Contents>,
 }
 
-fn path(app: &AppHandle, file: &str) -> Result<std::path::PathBuf, String> {
-    Ok(app
-        .path()
-        .app_config_dir()
-        .map_err(|e| e.to_string())?
-        .join(file))
+/// The folder the panels and their floors are saved in.
+fn folder(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_config_dir().map_err(|e| e.to_string())
 }
 
 /// Reads the saved panels, dropping the file's contents if any panel is
@@ -498,27 +508,33 @@ fn load(bytes: &[u8]) -> Option<Contents> {
 /// `panels.json.bad` rather than overwritten by the next save, so nothing is
 /// lost for good. A floors file it cannot use is ignored.
 pub fn install(app: &AppHandle) {
-    let contents = path(app, STORE_FILE).ok().and_then(|p| {
-        let bytes = std::fs::read(&p).ok()?;
-        let loaded = load(&bytes);
-        if loaded.is_none() {
-            let _ = std::fs::rename(&p, p.with_extension("json.bad"));
-        }
-        loaded
-    });
-    let floors = path(app, FLOORS_FILE)
-        .ok()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|bytes| Floors::load(&bytes))
+    let contents = folder(app)
+        .map(|folder| read_folder(&folder))
         .unwrap_or_default();
-    let contents = Contents {
-        floors,
-        ..contents.unwrap_or_default()
-    }
-    .tidied();
     app.manage(Controller {
         contents: Mutex::new(contents),
     });
+}
+
+/// Reads the store from `folder`, as [`install`] describes.
+fn read_folder(folder: &Path) -> Contents {
+    let store = folder.join(STORE_FILE);
+    let contents = std::fs::read(&store).ok().and_then(|bytes| {
+        let loaded = load(&bytes);
+        if loaded.is_none() {
+            let _ = std::fs::rename(&store, store.with_extension("json.bad"));
+        }
+        loaded
+    });
+    let floors = std::fs::read(folder.join(FLOORS_FILE))
+        .ok()
+        .and_then(|bytes| Floors::load(&bytes))
+        .unwrap_or_default();
+    Contents {
+        floors,
+        ..contents.unwrap_or_default()
+    }
+    .tidied()
 }
 
 fn contents(app: &AppHandle) -> Contents {
@@ -539,13 +555,11 @@ pub fn extras(app: &AppHandle) -> crate::panel_extras::Extras {
     contents(app).extras
 }
 
-/// Writes `value` to `file` in the app's folder through a temporary file,
-/// so a crash never leaves half a file.
-fn write_json(app: &AppHandle, file: &str, value: &impl Serialize) -> Result<(), String> {
-    let p = path(app, file)?;
-    if let Some(folder) = p.parent() {
-        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    }
+/// Writes `value` to `file` in `folder` through a temporary file, so a
+/// crash never leaves half a file.
+fn write_json(folder: &Path, file: &str, value: &impl Serialize) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let p = folder.join(file);
     let temp = p.with_extension("json.tmp");
     std::fs::write(
         &temp,
@@ -566,8 +580,25 @@ fn store_file(contents: &Contents) -> Store {
     }
 }
 
-fn write(app: &AppHandle, contents: &Contents) -> Result<(), String> {
-    write_json(app, STORE_FILE, &store_file(contents))
+/// Writes the change from `current` to `next` into `folder`. A floor is
+/// never missing on disk while its panel or menu is gone: floors that rise
+/// are written before `panels.json`, and floors dropped because a panel or
+/// menu was saved above them only after it, so a failure between the two
+/// files leaves floors higher than needed, never lower.
+fn persist(folder: &Path, current: &Contents, next: &Contents) -> Result<(), String> {
+    let raised = current.floors.highest_with(&next.floors);
+    if raised != current.floors {
+        write_json(folder, FLOORS_FILE, &raised)?;
+    }
+    if !next.same_store(current) {
+        write_json(folder, STORE_FILE, &store_file(next))?;
+    }
+    if next.floors != raised {
+        // This only drops floors no longer needed. If it fails, the extra
+        // floors left on disk are harmless and dropped at the next load.
+        let _ = write_json(folder, FLOORS_FILE, &next.floors);
+    }
+    Ok(())
 }
 
 /// Why a guarded change to the store was refused.
@@ -675,8 +706,8 @@ pub(crate) fn plan_save(
     plan_save_above(panels, panel, expect, 0)
 }
 
-/// As [`plan_save`]; a new panel starts above `floor`, the highest version
-/// a deleted panel with its id reached.
+/// As [`plan_save`]; the version also goes above `floor`, the highest
+/// version a deleted panel with its id reached.
 fn plan_save_above(
     panels: &[CustomPanel],
     panel: CustomPanel,
@@ -686,10 +717,13 @@ fn plan_save_above(
     let mut panel = panel.normalized();
     let existing = panels.iter().position(|candidate| candidate.id == panel.id);
     check_expectation(expect, existing.map(|index| panels[index].version))?;
-    // The store owns the version, so the editor may send any value.
-    panel.version = existing.map_or(floor.saturating_add(1), |index| {
-        panels[index].version.saturating_add(1)
-    });
+    // The store owns the version, so the editor may send any value. It goes
+    // above the floor too, so a panel left at or under one (after a
+    // rollback, say) never takes a version from before its deletion.
+    panel.version = existing
+        .map_or(0, |index| panels[index].version)
+        .max(floor)
+        .saturating_add(1);
     panel.validate().map_err(Refusal::Invalid)?;
     if existing.is_none() && panels.len() >= MAX_PANELS {
         return Err(Refusal::Invalid(format!(
@@ -779,9 +813,7 @@ fn lock(app: &AppHandle) -> std::sync::MutexGuard<'_, Contents> {
 }
 
 /// Writes `next` as the store's contents and refreshes the scan runtime.
-/// Returns whether anything changed. The floors are written first, so a
-/// failure between the two files leaves them higher than needed, never
-/// lower.
+/// Returns whether anything changed.
 fn store(
     app: &AppHandle,
     mut current: std::sync::MutexGuard<'_, Contents>,
@@ -790,12 +822,7 @@ fn store(
     if next == *current {
         return Ok(false);
     }
-    if next.floors != current.floors {
-        write_json(app, FLOORS_FILE, &next.floors)?;
-    }
-    if !next.same_store(&current) {
-        write(app, &next)?;
-    }
+    persist(&folder(app)?, &current, &next)?;
     *current = next;
     drop(current);
     crate::scanning_runtime::refresh_custom_panels(app);
@@ -1818,6 +1845,98 @@ mod tests {
         assert!(!deleted.same_store(&Contents::default()));
         let bytes = serde_json::to_vec(&store_file(&deleted)).unwrap();
         assert_eq!(load(&bytes).unwrap(), without);
+    }
+
+    #[test]
+    fn a_panel_at_or_under_its_floor_saves_above_it() {
+        // As after a rollback: the panel is back at 3, but 5 was reached
+        // before it was deleted.
+        let contents = Contents {
+            panels: vec![at("a", 3)],
+            floors: Floors {
+                panels: BTreeMap::from([("a".to_string(), 5)]),
+                menus: BTreeMap::new(),
+            },
+            ..Contents::default()
+        }
+        .tidied();
+        assert_eq!(contents.floors.panels["a"], 5);
+        let (next, saved) = contents.saving(at("a", 3), Expect::Version(3)).unwrap();
+        assert_eq!(saved.version, 6);
+        assert!(next.floors.panels.is_empty());
+    }
+
+    /// A new, empty folder for one test's files.
+    fn test_folder() -> PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("switchify-panels-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn the_store_is_saved_and_read_back_from_its_folder() {
+        let folder = test_folder();
+        assert_eq!(read_folder(&folder), Contents::default());
+        let start = Contents::with_panels(vec![at("a", 4), at("b", 2)]);
+        persist(&folder, &Contents::default(), &start).unwrap();
+        let deleted = start.deleting("a", Expect::Version(4)).unwrap();
+        persist(&folder, &start, &deleted).unwrap();
+        assert_eq!(read_folder(&folder), deleted);
+        // A floor no longer needed is dropped from the file too.
+        let (again, _) = deleted.saving(at("a", 1), Expect::Absent).unwrap();
+        persist(&folder, &deleted, &again).unwrap();
+        assert_eq!(read_folder(&folder), again);
+        assert!(!std::fs::read_to_string(folder.join(FLOORS_FILE))
+            .unwrap()
+            .contains("\"a\""));
+        // A floor the file still has for a panel saved above it is dropped
+        // on load.
+        std::fs::write(folder.join(FLOORS_FILE), br#"{"panels":{"b":1}}"#).unwrap();
+        assert!(read_folder(&folder).floors.panels.is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_failed_save_never_leaves_a_deleted_panel_without_its_floor() {
+        let folder = test_folder();
+        let start = Contents::with_panels(vec![at("a", 4)]);
+        persist(&folder, &Contents::default(), &start).unwrap();
+        let deleted = start.deleting("a", Expect::Version(4)).unwrap();
+        persist(&folder, &start, &deleted).unwrap();
+        // Making it again drops its floor, but writing the panels fails, so
+        // the panel is still deleted on disk and its floor must stay.
+        let (again, _) = deleted.saving(at("a", 1), Expect::Absent).unwrap();
+        std::fs::remove_file(folder.join(STORE_FILE)).unwrap();
+        std::fs::create_dir(folder.join(STORE_FILE)).unwrap();
+        assert!(persist(&folder, &deleted, &again).is_err());
+        assert_eq!(read_folder(&folder).floors.panels["a"], 4);
+        std::fs::remove_dir(folder.join(STORE_FILE)).unwrap();
+        // A floor that rises is on disk before the panels file is written.
+        let deleting = again.deleting("a", Expect::Version(5)).unwrap();
+        std::fs::create_dir(folder.join(STORE_FILE)).unwrap();
+        assert!(persist(&folder, &again, &deleting).is_err());
+        assert_eq!(read_folder(&folder).floors.panels["a"], 5);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn unusable_files_are_set_aside_or_ignored_when_read() {
+        let folder = test_folder();
+        std::fs::write(folder.join(STORE_FILE), b"not json").unwrap();
+        std::fs::write(folder.join(FLOORS_FILE), b"not json").unwrap();
+        assert_eq!(read_folder(&folder), Contents::default());
+        // The damaged panels file is kept aside; the floors file only held
+        // floors, so it is left to be replaced.
+        assert_eq!(
+            std::fs::read(folder.join("panels.json.bad")).unwrap(),
+            b"not json"
+        );
+        assert!(!folder.join(STORE_FILE).exists());
+        // Floors without a panels file still load.
+        std::fs::write(folder.join(FLOORS_FILE), br#"{"menus":{"home":3}}"#).unwrap();
+        assert_eq!(read_folder(&folder).floors.menus["home"], 3);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

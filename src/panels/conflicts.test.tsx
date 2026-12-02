@@ -51,7 +51,7 @@ describe("the panel editor when the saved copy changed", () => {
     renameAndSave("Mine");
     const prompt = await screen.findByRole("alertdialog", { name: "Morning has changed" });
     fireEvent.click(within(prompt).getByRole("button", { name: "Load newer copy" }));
-    expect(onLoad).toHaveBeenCalledWith(changed);
+    expect(onLoad).toHaveBeenCalledWith({ panel: newer, version: 4 });
     expect(screen.getByRole("textbox", { name: "Panel name" })).toHaveValue("Morning routine");
     // The next save expects the newer copy's version.
     renameAndSave("Mine again");
@@ -64,6 +64,8 @@ describe("the panel editor when the saved copy changed", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Keep editing" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Panel name" })).toHaveValue("Mine");
+    // Focus goes back to the button that found the change.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save panel" })).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "Save panel" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
     expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Mine" }), 3);
@@ -96,6 +98,58 @@ describe("the panel editor when the saved copy changed", () => {
     expect(within(prompt).getAllByRole("button").map((button) => button.textContent)).toEqual(["Keep editing", "Load newer copy", "Delete anyway"]);
     fireEvent.click(within(prompt).getByRole("button", { name: "Delete anyway" }));
     await waitFor(() => expect(onDelete).toHaveBeenLastCalledWith(4));
+  });
+
+  it("returns focus to Delete panel when the user keeps the panel", async () => {
+    const { onDelete } = openEditor(changed);
+    fireEvent.click(screen.getByRole("button", { name: "Delete panel" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Delete Morning?" })).getByRole("button", { name: "Delete panel" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Morning has changed" })).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete panel" })).toHaveFocus());
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes ahead without asking when only the version moved", async () => {
+    const { onSave, onDelete } = openEditor({ kind: "changed", panel: { ...panel, version: 7 }, version: 7 });
+    renameAndSave("Mine");
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+    expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Mine" }), 7);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    // A delete does the same.
+    onDelete.mockReset().mockResolvedValueOnce({ kind: "changed", panel: { ...panel, version: 8 }, version: 8 }).mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Delete panel" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Delete Morning?" })).getByRole("button", { name: "Delete panel" }));
+    await waitFor(() => expect(onDelete).toHaveBeenLastCalledWith(8));
+    expect(screen.queryByRole("alertdialog", { name: "Morning has changed" })).not.toBeInTheDocument();
+  });
+
+  it("says so when a menu was reset to default elsewhere and can load it as it came", async () => {
+    vi.spyOn(api, "panelActions").mockResolvedValue([]);
+    const menu: CustomPanel = { id: "builtin-editing", version: 2, name: "Editing", description: "", rows: [[{ label: "Copy", action: { type: "command", command: "copy" }, span: 1 }], [{ label: "Back", action: { type: "back" }, span: 1 }]] };
+    const shipped: CustomPanel = { ...menu, version: 1, rows: [[{ label: "Paste", action: { type: "command", command: "paste" }, span: 1 }], ...menu.rows.slice(1)] };
+    const onSave = vi.fn<(saved: CustomPanel, expected: number | null) => Promise<PanelChange | undefined>>().mockResolvedValueOnce({ kind: "reset", panel: shipped }).mockResolvedValue(undefined);
+    const onLoad = vi.fn();
+    render(<PanelEditor panel={menu} panels={[]} busy={false} error={null} builtin={{ kind: "editing", version: 2 }} onClose={vi.fn()} onSave={onSave} onDelete={vi.fn(async () => undefined)} onLoad={onLoad} onDirtyChange={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove row 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onSave).toHaveBeenLastCalledWith(expect.anything(), 2);
+    const prompt = await screen.findByRole("alertdialog", { name: "Editing was reset to default" });
+    expect(prompt).toHaveAccessibleDescription(/put this menu back the way it came/);
+    expect(within(prompt).getAllByRole("button").map((button) => button.textContent)).toEqual(["Keep editing", "Load default menu", "Save my changes"]);
+    fireEvent.click(within(prompt).getByRole("button", { name: "Load default menu" }));
+    expect(onLoad).toHaveBeenCalledWith({ panel: shipped, version: 0 });
+    expect(screen.getByRole("button", { name: /^Row 1, tile 1: Paste/ })).toBeInTheDocument();
+  });
+
+  it("saves over a menu reset elsewhere as a new rearrangement", async () => {
+    vi.spyOn(api, "panelActions").mockResolvedValue([]);
+    const menu: CustomPanel = { id: "builtin-editing", version: 2, name: "Editing", description: "", rows: [[{ label: "Copy", action: { type: "command", command: "copy" }, span: 1 }], [{ label: "Back", action: { type: "back" }, span: 1 }]] };
+    const onSave = vi.fn<(saved: CustomPanel, expected: number | null) => Promise<PanelChange | undefined>>().mockResolvedValueOnce({ kind: "reset", panel: { ...menu, rows: menu.rows.slice(1) } }).mockResolvedValue(undefined);
+    render(<PanelEditor panel={menu} panels={[]} busy={false} error={null} builtin={{ kind: "editing", version: 2 }} onClose={vi.fn()} onSave={onSave} onDelete={vi.fn(async () => undefined)} onDirtyChange={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Move row 1 down" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Editing was reset to default" })).getByRole("button", { name: "Save my changes" }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(expect.anything(), 0));
   });
 });
 
@@ -181,7 +235,7 @@ describe("the Panels page when another app changes an open panel", () => {
     await screen.findByRole("heading", { name: "Editing", level: 1 });
     const [, editing] = await api.listBuiltinPanels();
     if (!editing.override) throw new Error("Editing is not rearranged");
-    await api.saveBuiltinPanel("editing", editing.override, 1);
+    await api.saveBuiltinPanel("editing", { ...editing.override, rows: editing.override.rows.slice(1) }, 1);
     fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "Reset Editing to default?" })).getByRole("button", { name: "Reset to default" }));
     const prompt = await screen.findByRole("alertdialog", { name: "Editing has changed" });

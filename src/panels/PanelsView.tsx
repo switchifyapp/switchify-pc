@@ -127,20 +127,22 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
   };
   const menuNow = (kind: string) => (list: BuiltinPanelView[]): PanelChange => {
     const menu = list.find((candidate) => candidate.kind === kind);
-    return menu ? { kind: "changed", ...menuCopy(menu) } : { kind: "deleted" };
+    if (!menu) return { kind: "deleted" };
+    const copy = menuCopy(menu);
+    return menu.override ? { kind: "changed", ...copy } : { kind: "reset", panel: copy.panel };
   };
   const extrasDone = () => { closePanel(); return undefined; };
   if (open && extra) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} extras={extra} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => saveExtras(extra.target, panel.rows, extra.columns).then(extrasDone, failed)} onSaveExtras={(rows, columns) => saveExtras(extra.target, rows, columns).then(closePanel, () => undefined)} onDelete={() => saveExtras(extra.target, [], []).then(extrasDone, failed)} onTry={() => tryPanel({ kind: "native", panel: extra.target as "mouse" | "keyboard" }).then(() => undefined, () => undefined)} />;
   if (open && builtin) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} builtin={builtin} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
     onSave={(panel, expected) => saveBuiltin(builtin.kind, panel, expected ?? 0).then(settle(menuNow(builtin.kind)), failed)}
     onDelete={(expected) => resetBuiltin(builtin.kind, expected).then(settle(menuNow(builtin.kind)), failed)}
-    onLoad={(change) => { setBuiltin({ kind: builtin.kind, version: change.version }); setOpen(change.panel); }}
+    onLoad={(copy) => { setBuiltin({ kind: builtin.kind, version: copy.version }); setOpen(copy.panel); }}
     onTry={() => tryPanel({ kind: "menu", menu: builtin.kind }).then(() => undefined, () => undefined)} />;
   if (open) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} busy={busy} error={error} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
     // No expected version: the panel was deleted meanwhile and the user chose to save it again.
     onSave={(panel, expected) => (expected === null ? create(panel) : save(panel, expected)).then(settle(panelNow(panel.id)), failed)}
     onDelete={(expected) => remove(open.id, expected).then(settle(panelNow(open.id)), failed)}
-    onLoad={(change) => setOpen(change.panel)}
+    onLoad={(copy) => setOpen(copy.panel)}
     onTry={() => tryPanel({ kind: "panel", id: open.id }).then(() => undefined, () => undefined)} />;
   // The built-in menus and panels are a list, one row each, under the menu that opens them.
   const menu = (kind: string) => builtins.find((candidate) => candidate.kind === kind);

@@ -35,7 +35,7 @@ If something stops the panel saving, such as a tile with no label or a link to a
 
 ## If the panel changes while you edit it
 
-Another app, or settings sync from one of your other computers, can change or delete a panel while you have it open in the editor. Switchify PC checks for this when you save, delete or reset, and never saves over the newer copy without asking. Instead it asks what to do, with three buttons. **Keep editing** is focused first and changes nothing.
+Another app, or settings sync from one of your other computers, can change or delete a panel while you have it open in the editor. Switchify PC checks for this when you save, delete or reset, and asks before replacing a change you have not seen. The prompt has three buttons. **Keep editing** is focused first and changes nothing.
 
 If the panel changed:
 
@@ -47,7 +47,14 @@ If the panel was deleted:
 - **Save it again** brings the panel back with your changes.
 - **Discard changes** closes the editor and leaves the panel deleted.
 
-If you chose **Delete panel** or **Reset to default** and the panel or menu changed first, the choices are **Delete anyway** or **Reset anyway**, and **Load newer copy**. Rearranged built-in menus work in the same way as your own panels.
+If a built-in menu you are rearranging was reset to default:
+
+- **Save my changes** saves your arrangement again.
+- **Load default menu** shows the menu as it came in the editor instead. Your unsaved changes are lost.
+
+If you chose **Delete panel** or **Reset to default** and the panel or menu changed first, the choices are **Delete anyway** or **Reset anyway**, and **Load newer copy**. If the panel was already deleted, or the menu already reset, Switchify PC does what you asked without a prompt.
+
+If the newer copy has exactly the same tiles, name and description as the one you opened, nothing you could lose has changed, so Switchify PC goes ahead without asking.
 
 ## Try a panel
 
