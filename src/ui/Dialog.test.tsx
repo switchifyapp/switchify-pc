@@ -107,6 +107,19 @@ it("keeps focus inside a busy confirmation with no enabled controls", () => {
   fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" }); expect(cancel).not.toHaveBeenCalled(); view.unmount();
 });
 
+it("offers a third choice between cancelling and the action, off while busy", () => {
+  const choose = vi.fn();
+  const view = render(<ConfirmDialog title="Changed" action="Save mine" alternative={{ label: "Load theirs", onChoose: choose }} onCancel={vi.fn()} onConfirm={vi.fn()} />);
+  const dialog = screen.getByRole("alertdialog", { name: "Changed" });
+  expect(within(dialog).getAllByRole("button").map((button) => button.textContent)).toEqual(["Keep editing", "Load theirs", "Save mine"]);
+  expect(within(dialog).getByRole("button", { name: "Keep editing" })).toHaveFocus();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Load theirs" }));
+  expect(choose).toHaveBeenCalledOnce();
+  view.rerender(<ConfirmDialog title="Changed" action="Save mine" alternative={{ label: "Load theirs", onChoose: choose }} busy onCancel={vi.fn()} onConfirm={vi.fn()} />);
+  expect(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Load theirs" })).toBeDisabled();
+  view.unmount();
+});
+
 it("restores a capture opener after its parent dialog resumes", async () => {
   function Example() {
     const [capture, setCapture] = useState(false);

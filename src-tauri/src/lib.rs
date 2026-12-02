@@ -889,30 +889,49 @@ fn list_custom_panels(app: AppHandle) -> Vec<custom_panels::CustomPanel> {
     custom_panels::list(&app)
 }
 
+/// Saves a panel from the editor. `expected_version` is the version the
+/// editor opened, or none for a new panel, which must not exist yet, so a
+/// stale editor never overwrites another app's change or makes a deleted
+/// panel again.
 #[tauri::command]
 fn save_custom_panel(
     window: tauri::WebviewWindow,
     app: AppHandle,
     panel: custom_panels::CustomPanel,
-) -> Result<Vec<custom_panels::CustomPanel>, String> {
+    expected_version: Option<u32>,
+) -> Result<custom_panels::EditorOutcome<Vec<custom_panels::CustomPanel>>, String> {
     require_main(&window)?;
     let id = panel.id.clone();
-    let saved = custom_panels::save(&app, panel)?;
-    // The user's own edit: the panel no longer stands as another app left it.
-    outside_changes::forget_panel(&app, &id);
-    Ok(saved)
+    let expect = expected_version.map_or(
+        custom_panels::Expect::Absent,
+        custom_panels::Expect::Version,
+    );
+    let result = custom_panels::save_expecting(&app, panel, expect).map(|_| ());
+    if result.is_ok() {
+        // The user's own edit: the panel no longer stands as another app left it.
+        outside_changes::forget_panel(&app, &id);
+    }
+    custom_panels::editor_outcome(result, || custom_panels::list(&app))
 }
 
+/// Deletes a panel the editor opened at `expected_version`.
 #[tauri::command]
 fn delete_custom_panel(
     window: tauri::WebviewWindow,
     app: AppHandle,
     panel_id: String,
-) -> Result<Vec<custom_panels::CustomPanel>, String> {
+    expected_version: u32,
+) -> Result<custom_panels::EditorOutcome<Vec<custom_panels::CustomPanel>>, String> {
     require_main(&window)?;
-    let left = custom_panels::delete(&app, &panel_id)?;
-    outside_changes::forget_panel(&app, &panel_id);
-    Ok(left)
+    let result = custom_panels::already_deleted_is_done(custom_panels::delete_expecting(
+        &app,
+        &panel_id,
+        custom_panels::Expect::Version(expected_version),
+    ));
+    if result.is_ok() {
+        outside_changes::forget_panel(&app, &panel_id);
+    }
+    custom_panels::editor_outcome(result, || custom_panels::list(&app))
 }
 
 /// When another app last changed each panel or menu that still stands as it
@@ -984,29 +1003,48 @@ fn builtin_kind(kind: &str) -> Result<scan_menu::Kind, String> {
     builtin_panels::kind_from_key(kind).ok_or_else(|| "That menu cannot be changed.".into())
 }
 
+/// Saves a rearranged menu from the editor. `expected_version` is the
+/// version the editor opened: the rearranged copy's, or 0 as shipped.
 #[tauri::command]
 fn save_builtin_panel(
     window: tauri::WebviewWindow,
     app: AppHandle,
     kind: String,
     panel: custom_panels::CustomPanel,
-) -> Result<Vec<BuiltinPanelView>, String> {
+    expected_version: u32,
+) -> Result<custom_panels::EditorOutcome<Vec<BuiltinPanelView>>, String> {
     require_main(&window)?;
-    custom_panels::save_override(&app, builtin_kind(&kind)?, panel)?;
-    outside_changes::forget_menu(&app, &kind);
-    Ok(list_builtin_panels(app))
+    let result = custom_panels::save_override_expecting(
+        &app,
+        builtin_kind(&kind)?,
+        panel,
+        Some(expected_version),
+    )
+    .map(|_| ());
+    if result.is_ok() {
+        outside_changes::forget_menu(&app, &kind);
+    }
+    custom_panels::editor_outcome(result, || list_builtin_panels(app.clone()))
 }
 
+/// Puts a menu the editor opened at `expected_version` back as shipped.
 #[tauri::command]
 fn reset_builtin_panel(
     window: tauri::WebviewWindow,
     app: AppHandle,
     kind: String,
-) -> Result<Vec<BuiltinPanelView>, String> {
+    expected_version: u32,
+) -> Result<custom_panels::EditorOutcome<Vec<BuiltinPanelView>>, String> {
     require_main(&window)?;
-    custom_panels::reset_override(&app, builtin_kind(&kind)?)?;
-    outside_changes::forget_menu(&app, &kind);
-    Ok(list_builtin_panels(app))
+    let result = custom_panels::already_shipped_is_done(custom_panels::reset_override_expecting(
+        &app,
+        builtin_kind(&kind)?,
+        Some(expected_version),
+    ));
+    if result.is_ok() {
+        outside_changes::forget_menu(&app, &kind);
+    }
+    custom_panels::editor_outcome(result, || list_builtin_panels(app.clone()))
 }
 
 /// A native panel as the Panels page shows it: its keys, and the extra

@@ -185,21 +185,86 @@ impl Default for Store {
     }
 }
 
-/// What the store holds: the user's panels, the rearranged menus and the
-/// extra rows on the native panels.
+/// The highest version each panel and menu reached before it was deleted
+/// or put back as shipped, so one made again, or brought back by sync, goes
+/// above it and a copy read before never matches a newer one.
+///
+/// Saved in a file of its own beside the panels, not in `panels.json`: that
+/// file's shape refuses fields it does not know, so an older build would set
+/// a file with floors aside after a rollback. Older builds never read this
+/// file, and without it the floors start empty, as they always did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Floors {
+    /// Deleted panels, by id.
+    #[serde(default)]
+    panels: BTreeMap<String, u32>,
+    /// Menus put back as shipped, by menu key (`builtin_panels::key`).
+    #[serde(default)]
+    menus: BTreeMap<String, u32>,
+}
+
+const STORE_FILE: &str = "panels.json";
+const FLOORS_FILE: &str = "panel-floors.json";
+
+/// Most floors kept of each kind. Only panels deleted and never made again
+/// keep one, so this is reached only after a great many deletions; then the
+/// lowest go first, as the least likely to be read again.
+const MAX_FLOORS: usize = 1024;
+
+impl Floors {
+    /// Reads saved floors. A damaged or oversized file reads as none, which
+    /// is how every build before floors were saved started.
+    fn load(bytes: &[u8]) -> Option<Self> {
+        let floors: Self = serde_json::from_slice(bytes).ok()?;
+        (floors.panels.len() <= MAX_FLOORS && floors.menus.len() <= MAX_FLOORS).then_some(floors)
+    }
+}
+
+/// Counts `version` as reached by `key`, so a later copy starts above it.
+fn raise_floor(floors: &mut BTreeMap<String, u32>, key: &str, version: u32) {
+    let floor = floors.entry(key.to_string()).or_insert(0);
+    *floor = (*floor).max(version);
+}
+
+/// Gives a copy that sync brings back a version above `floor`, the one its
+/// key has here, so a tool still holding a version from before the deletion
+/// or reset can never change it.
+fn lift(floor: Option<u32>, panel: &mut CustomPanel) {
+    if let Some(floor) = floor {
+        if panel.version <= floor {
+            panel.version = floor.saturating_add(1);
+        }
+    }
+}
+
+/// Keeps only the floors still needed: one whose panel or menu is saved
+/// above it adds nothing, since deleting or resetting that copy raises it
+/// again. Over [`MAX_FLOORS`], the lowest go.
+fn keep_needed(floors: &mut BTreeMap<String, u32>, saved: impl Fn(&str) -> Option<u32>) {
+    floors.retain(|key, floor| saved(key).is_none_or(|version| version <= *floor));
+    while floors.len() > MAX_FLOORS {
+        let Some(lowest) = floors
+            .iter()
+            .min_by_key(|(_, floor)| **floor)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        floors.remove(&lowest);
+    }
+}
+
+/// What the store holds: the user's panels, the rearranged menus, the
+/// extra rows on the native panels, and the version floors. Each change is
+/// planned here without touching the app, so the command-line tool's tests
+/// run the same checks the app does.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Contents {
+pub(crate) struct Contents {
     panels: Vec<CustomPanel>,
     overrides: BTreeMap<String, CustomPanel>,
     extras: crate::panel_extras::Extras,
-    /// The highest version each menu reached before it was put back as
-    /// shipped, so the next rearrangement goes above it and a copy read
-    /// before the reset never matches a newer one. Kept while the app runs;
-    /// not saved.
-    reset_floors: BTreeMap<String, u32>,
-    /// The same for panels deleted, by id, so one made again with the same
-    /// id never matches a version read from the one before.
-    panel_floors: BTreeMap<String, u32>,
+    floors: Floors,
 }
 
 impl Contents {
@@ -228,18 +293,173 @@ impl Contents {
             2
         }
     }
+
+    /// Whether `other` writes the same `panels.json`.
+    fn same_store(&self, other: &Self) -> bool {
+        self.panels == other.panels
+            && self.overrides == other.overrides
+            && self.extras == other.extras
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_panels(panels: Vec<CustomPanel>) -> Self {
+        Self {
+            panels,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn panels(&self) -> &[CustomPanel] {
+        &self.panels
+    }
+
+    #[cfg(test)]
+    pub(crate) fn overrides(&self) -> &BTreeMap<String, CustomPanel> {
+        &self.overrides
+    }
+
+    /// These contents with only the floors still needed.
+    fn tidied(mut self) -> Self {
+        let panels = &self.panels;
+        keep_needed(&mut self.floors.panels, |id| {
+            panels
+                .iter()
+                .find(|panel| panel.id == id)
+                .map(|panel| panel.version)
+        });
+        let overrides = &self.overrides;
+        keep_needed(&mut self.floors.menus, |key| {
+            overrides.get(key).map(|panel| panel.version)
+        });
+        self
+    }
+
+    /// Adds or replaces one panel if the saved copy is as `expect` says.
+    /// Returns the contents after, and the panel as saved.
+    pub(crate) fn saving(
+        &self,
+        panel: CustomPanel,
+        expect: Expect,
+    ) -> Result<(Self, CustomPanel), Refusal> {
+        let floor = self.floors.panels.get(&panel.id).copied().unwrap_or(0);
+        let (panels, saved) = plan_save_above(&self.panels, panel, expect, floor)?;
+        let next = Self {
+            panels,
+            ..self.clone()
+        };
+        Ok((next.tidied(), saved))
+    }
+
+    /// Removes one panel if the saved copy is as `expect` says.
+    pub(crate) fn deleting(&self, id: &str, expect: Expect) -> Result<Self, Refusal> {
+        let panels = plan_delete(&self.panels, id, expect)?;
+        let mut next = Self {
+            panels,
+            ..self.clone()
+        };
+        if let Some(gone) = self.panels.iter().find(|panel| panel.id == id) {
+            raise_floor(&mut next.floors.panels, id, gone.version);
+        }
+        Ok(next.tidied())
+    }
+
+    /// Takes a synced set that `plan_replacement` prepared. Panels sync
+    /// takes away, or takes back to an earlier version, stay counted, so one
+    /// made again never reuses a version; a panel sync brings back after it
+    /// was deleted here goes above the version it had. Sync compared the
+    /// sets before this, and reads the result back as what it applied.
+    fn replacing_panels(&self, mut panels: Vec<CustomPanel>) -> Self {
+        let mut floors = self.floors.clone();
+        for old in &self.panels {
+            if panels
+                .iter()
+                .find(|panel| panel.id == old.id)
+                .is_none_or(|panel| panel.version < old.version)
+            {
+                raise_floor(&mut floors.panels, &old.id, old.version);
+            }
+        }
+        for panel in &mut panels {
+            lift(floors.panels.get(&panel.id).copied(), panel);
+        }
+        Self {
+            panels,
+            floors,
+            ..self.clone()
+        }
+        .tidied()
+    }
+
+    /// Saves a rearranged built-in menu if it is still at `expected` (see
+    /// [`plan_override_save`]). Returns the contents after, and the menu as
+    /// saved.
+    pub(crate) fn saving_override(
+        &self,
+        kind: crate::scan_menu::Kind,
+        panel: CustomPanel,
+        expected: Option<u32>,
+    ) -> Result<(Self, CustomPanel), Refusal> {
+        let key = crate::builtin_panels::key(kind);
+        let floor = self.floors.menus.get(&key).copied().unwrap_or(0);
+        let saved = plan_override_save(&self.overrides, kind, panel, expected, floor)?;
+        let mut next = self.clone();
+        next.overrides.insert(key, saved.clone());
+        Ok((next.tidied(), saved))
+    }
+
+    /// Puts a built-in menu back as shipped if it is still at `expected`.
+    /// Returns the contents after, and whether the menu was rearranged.
+    pub(crate) fn resetting_override(
+        &self,
+        kind: crate::scan_menu::Kind,
+        expected: Option<u32>,
+    ) -> Result<(Self, bool), Refusal> {
+        plan_override_reset(&self.overrides, kind, expected)?;
+        let key = crate::builtin_panels::key(kind);
+        let mut next = self.clone();
+        let removed = next.overrides.remove(&key);
+        let changed = removed.is_some();
+        if let Some(removed) = removed {
+            raise_floor(&mut next.floors.menus, &key, removed.version);
+        }
+        Ok((next.tidied(), changed))
+    }
+
+    /// Takes a synced set of rearranged menus, as [`Self::replacing_panels`]
+    /// takes panels.
+    fn replacing_overrides(&self, mut overrides: BTreeMap<String, CustomPanel>) -> Self {
+        let mut floors = self.floors.clone();
+        for (key, panel) in &self.overrides {
+            if overrides
+                .get(key)
+                .is_none_or(|next| next.version < panel.version)
+            {
+                raise_floor(&mut floors.menus, key, panel.version);
+            }
+        }
+        for (key, panel) in &mut overrides {
+            lift(floors.menus.get(key).copied(), panel);
+        }
+        Self {
+            overrides,
+            floors,
+            ..self.clone()
+        }
+        .tidied()
+    }
 }
 
 pub struct Controller {
     contents: Mutex<Contents>,
 }
 
-fn path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+fn path(app: &AppHandle, file: &str) -> Result<std::path::PathBuf, String> {
     Ok(app
         .path()
         .app_config_dir()
         .map_err(|e| e.to_string())?
-        .join("panels.json"))
+        .join(file))
 }
 
 /// Reads the saved panels, dropping the file's contents if any panel is
@@ -269,16 +489,16 @@ fn load(bytes: &[u8]) -> Option<Contents> {
         panels: store.panels,
         overrides: store.overrides,
         extras: store.extras,
-        reset_floors: BTreeMap::new(),
-        panel_floors: BTreeMap::new(),
+        floors: Floors::default(),
     })
 }
 
-/// Loads the saved panels. A file this build cannot use (damaged, or
-/// written by a newer build) is set aside as `panels.json.bad` rather than
-/// overwritten by the next save, so nothing is lost for good.
+/// Loads the saved panels and their floors. A panels file this build cannot
+/// use (damaged, or written by a newer build) is set aside as
+/// `panels.json.bad` rather than overwritten by the next save, so nothing is
+/// lost for good. A floors file it cannot use is ignored.
 pub fn install(app: &AppHandle) {
-    let contents = path(app).ok().and_then(|p| {
+    let contents = path(app, STORE_FILE).ok().and_then(|p| {
         let bytes = std::fs::read(&p).ok()?;
         let loaded = load(&bytes);
         if loaded.is_none() {
@@ -286,17 +506,23 @@ pub fn install(app: &AppHandle) {
         }
         loaded
     });
+    let floors = path(app, FLOORS_FILE)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|bytes| Floors::load(&bytes))
+        .unwrap_or_default();
+    let contents = Contents {
+        floors,
+        ..contents.unwrap_or_default()
+    }
+    .tidied();
     app.manage(Controller {
-        contents: Mutex::new(contents.unwrap_or_default()),
+        contents: Mutex::new(contents),
     });
 }
 
 fn contents(app: &AppHandle) -> Contents {
-    app.state::<Controller>()
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone()
+    lock(app).clone()
 }
 
 pub fn list(app: &AppHandle) -> Vec<CustomPanel> {
@@ -313,22 +539,35 @@ pub fn extras(app: &AppHandle) -> crate::panel_extras::Extras {
     contents(app).extras
 }
 
-fn write(app: &AppHandle, contents: &Contents) -> Result<(), String> {
-    let p = path(app)?;
-    std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
-    let store = Store {
+/// Writes `value` to `file` in the app's folder through a temporary file,
+/// so a crash never leaves half a file.
+fn write_json(app: &AppHandle, file: &str, value: &impl Serialize) -> Result<(), String> {
+    let p = path(app, file)?;
+    if let Some(folder) = p.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    let temp = p.with_extension("json.tmp");
+    std::fs::write(
+        &temp,
+        serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    crate::storage::replace_file(&temp, &p)
+}
+
+/// What `panels.json` holds for `contents`: everything but the floors, in
+/// the lowest schema that can hold it.
+fn store_file(contents: &Contents) -> Store {
+    Store {
         schema_version: contents.schema(),
         panels: contents.panels.clone(),
         overrides: contents.overrides.clone(),
         extras: contents.extras.clone(),
-    };
-    let temp = p.with_extension("json.tmp");
-    std::fs::write(
-        &temp,
-        serde_json::to_vec_pretty(&store).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    crate::storage::replace_file(&temp, &p)
+    }
+}
+
+fn write(app: &AppHandle, contents: &Contents) -> Result<(), String> {
+    write_json(app, STORE_FILE, &store_file(contents))
 }
 
 /// Why a guarded change to the store was refused.
@@ -359,7 +598,7 @@ impl Refusal {
 /// What a guarded change expects of the saved copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Expect {
-    /// Whatever is saved, as the in-app editor saves.
+    /// Whatever is saved, as checking a panel without saving it does.
     Anything,
     /// Nothing is saved with that id yet.
     Absent,
@@ -367,10 +606,51 @@ pub(crate) enum Expect {
     Version(u32),
 }
 
-/// Counts `version` as reached by `key`, so a later copy starts above it.
-pub(crate) fn raise_floor(floors: &mut BTreeMap<String, u32>, key: &str, version: u32) {
-    let floor = floors.entry(key.to_string()).or_insert(0);
-    *floor = (*floor).max(version);
+/// What a save, delete or reset from the in-app editor came to, with the
+/// list as it stands now either way.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub(crate) enum EditorOutcome<T> {
+    Done {
+        list: T,
+    },
+    /// The panel or menu changed, or went, after the editor opened it, so
+    /// nothing was changed. The editor asks the user what to do.
+    Changed {
+        list: T,
+    },
+}
+
+/// The editor's outcome for a guarded change: changed when the saved copy
+/// is not the one the editor opened. Any other refusal is an error the
+/// editor shows.
+pub(crate) fn editor_outcome<T>(
+    result: Result<(), Refusal>,
+    list: impl FnOnce() -> T,
+) -> Result<EditorOutcome<T>, String> {
+    match result {
+        Ok(()) => Ok(EditorOutcome::Done { list: list() }),
+        Err(Refusal::Conflict { .. } | Refusal::NotFound) => {
+            Ok(EditorOutcome::Changed { list: list() })
+        }
+        Err(refusal) => Err(refusal.message()),
+    }
+}
+
+/// A panel already deleted is what deleting it asked for.
+pub(crate) fn already_deleted_is_done(result: Result<(), Refusal>) -> Result<(), Refusal> {
+    match result {
+        Err(Refusal::NotFound) => Ok(()),
+        other => other,
+    }
+}
+
+/// A menu already as shipped is what putting it back asked for.
+pub(crate) fn already_shipped_is_done(result: Result<bool, Refusal>) -> Result<(), Refusal> {
+    match result {
+        Ok(_) | Err(Refusal::Conflict { current: 0 }) => Ok(()),
+        Err(refusal) => Err(refusal),
+    }
 }
 
 /// Checks `expect` against the saved copy's version, if there is one.
@@ -397,7 +677,7 @@ pub(crate) fn plan_save(
 
 /// As [`plan_save`]; a new panel starts above `floor`, the highest version
 /// a deleted panel with its id reached.
-pub(crate) fn plan_save_above(
+fn plan_save_above(
     panels: &[CustomPanel],
     panel: CustomPanel,
     expect: Expect,
@@ -426,7 +706,7 @@ pub(crate) fn plan_save_above(
 }
 
 /// Plans removing one panel from `panels`.
-pub(crate) fn plan_delete(
+fn plan_delete(
     panels: &[CustomPanel],
     id: &str,
     expect: Expect,
@@ -444,10 +724,10 @@ pub(crate) fn plan_delete(
 
 /// Plans saving a rearranged built-in menu. `expected` is the version of
 /// the rearranged copy the caller read, 0 for the menu as shipped, or
-/// `None` to save over whatever is there, as the in-app editor does.
+/// `None` to save over whatever is there.
 /// `floor` is the highest version the menu reached before it was last put
 /// back as shipped; the new version goes above it, so versions never repeat.
-pub(crate) fn plan_override_save(
+fn plan_override_save(
     overrides: &BTreeMap<String, CustomPanel>,
     kind: crate::scan_menu::Kind,
     panel: CustomPanel,
@@ -468,7 +748,7 @@ pub(crate) fn plan_override_save(
 
 /// Checks putting a built-in menu back as shipped: `expected` as for
 /// [`plan_override_save`].
-pub(crate) fn plan_override_reset(
+fn plan_override_reset(
     overrides: &BTreeMap<String, CustomPanel>,
     kind: crate::scan_menu::Kind,
     expected: Option<u32>,
@@ -498,28 +778,41 @@ fn lock(app: &AppHandle) -> std::sync::MutexGuard<'_, Contents> {
         .unwrap_or_else(|p| p.into_inner())
 }
 
-/// Writes `next` as the store's contents, then lets the scan runtime, the
-/// window and settings sync know, as every local edit does.
-fn commit(
+/// Writes `next` as the store's contents and refreshes the scan runtime.
+/// Returns whether anything changed. The floors are written first, so a
+/// failure between the two files leaves them higher than needed, never
+/// lower.
+fn store(
     app: &AppHandle,
     mut current: std::sync::MutexGuard<'_, Contents>,
     next: Contents,
-) -> Result<(), Refusal> {
+) -> Result<bool, String> {
     if next == *current {
-        return Ok(());
+        return Ok(false);
     }
-    write(app, &next).map_err(Refusal::Failed)?;
+    if next.floors != current.floors {
+        write_json(app, FLOORS_FILE, &next.floors)?;
+    }
+    if !next.same_store(&current) {
+        write(app, &next)?;
+    }
     *current = next;
     drop(current);
     crate::scanning_runtime::refresh_custom_panels(app);
-    let _ = app.emit(EVENT, ());
-    Ok(())
+    Ok(true)
 }
 
-/// Adds or replaces one panel, as the in-app editor saves.
-pub fn save(app: &AppHandle, panel: CustomPanel) -> Result<Vec<CustomPanel>, String> {
-    save_expecting(app, panel, Expect::Anything).map_err(|refusal| refusal.message())?;
-    Ok(list(app))
+/// Stores `next`, then lets the window and settings sync know, as every
+/// local edit does.
+fn commit(
+    app: &AppHandle,
+    current: std::sync::MutexGuard<'_, Contents>,
+    next: Contents,
+) -> Result<(), Refusal> {
+    if store(app, current, next).map_err(Refusal::Failed)? {
+        let _ = app.emit(EVENT, ());
+    }
+    Ok(())
 }
 
 /// Adds or replaces one panel if the saved copy is as `expect` says.
@@ -530,34 +823,15 @@ pub(crate) fn save_expecting(
     expect: Expect,
 ) -> Result<CustomPanel, Refusal> {
     let current = lock(app);
-    let floor = current.panel_floors.get(&panel.id).copied().unwrap_or(0);
-    let (panels, saved) = plan_save_above(&current.panels, panel, expect, floor)?;
-    let next = Contents {
-        panels,
-        ..current.clone()
-    };
+    let (next, saved) = current.saving(panel, expect)?;
     commit(app, current, next)?;
     Ok(saved)
-}
-
-pub fn delete(app: &AppHandle, id: &str) -> Result<Vec<CustomPanel>, String> {
-    delete_expecting(app, id, Expect::Anything).map_err(|refusal| refusal.message())?;
-    Ok(list(app))
 }
 
 /// Removes one panel if the saved copy is as `expect` says.
 pub(crate) fn delete_expecting(app: &AppHandle, id: &str, expect: Expect) -> Result<(), Refusal> {
     let current = lock(app);
-    let panels = plan_delete(&current.panels, id, expect)?;
-    let mut panel_floors = current.panel_floors.clone();
-    if let Some(gone) = current.panels.iter().find(|panel| panel.id == id) {
-        raise_floor(&mut panel_floors, id, gone.version);
-    }
-    let next = Contents {
-        panels,
-        panel_floors,
-        ..current.clone()
-    };
+    let next = current.deleting(id, expect)?;
     commit(app, current, next)
 }
 
@@ -565,40 +839,9 @@ pub(crate) fn delete_expecting(app: &AppHandle, id: &str, expect: Expect) -> Res
 /// Settings sync announces the change itself once the whole apply is done.
 pub fn replace(app: &AppHandle, panels: Vec<CustomPanel>) -> Result<(), String> {
     validate_set(&panels)?;
-    let mut current = lock(app);
-    // Panels sync takes away, or takes back to an earlier version, stay
-    // counted, so one made again never reuses a version.
-    let mut panel_floors = current.panel_floors.clone();
-    for old in &current.panels {
-        if panels
-            .iter()
-            .find(|panel| panel.id == old.id)
-            .is_none_or(|panel| panel.version < old.version)
-        {
-            raise_floor(&mut panel_floors, &old.id, old.version);
-        }
-    }
-    let next = Contents {
-        panels,
-        panel_floors,
-        ..current.clone()
-    };
-    write(app, &next)?;
-    *current = next;
-    drop(current);
-    crate::scanning_runtime::refresh_custom_panels(app);
-    Ok(())
-}
-
-/// Saves a rearranged built-in menu, as the in-app editor saves.
-pub fn save_override(
-    app: &AppHandle,
-    kind: crate::scan_menu::Kind,
-    panel: CustomPanel,
-) -> Result<(), String> {
-    save_override_expecting(app, kind, panel, None)
-        .map(|_| ())
-        .map_err(|refusal| refusal.message())
+    let current = lock(app);
+    let next = current.replacing_panels(panels);
+    store(app, current, next).map(|_| ())
 }
 
 /// Saves a rearranged built-in menu if it is still at `expected` (see
@@ -610,21 +853,9 @@ pub(crate) fn save_override_expecting(
     expected: Option<u32>,
 ) -> Result<CustomPanel, Refusal> {
     let current = lock(app);
-    let key = crate::builtin_panels::key(kind);
-    let floor = current.reset_floors.get(&key).copied().unwrap_or(0);
-    let saved = plan_override_save(&current.overrides, kind, panel, expected, floor)?;
-    let mut next = current.clone();
-    next.overrides
-        .insert(crate::builtin_panels::key(kind), saved.clone());
+    let (next, saved) = current.saving_override(kind, panel, expected)?;
     commit(app, current, next)?;
     Ok(saved)
-}
-
-/// Puts a built-in menu back as shipped.
-pub fn reset_override(app: &AppHandle, kind: crate::scan_menu::Kind) -> Result<(), String> {
-    reset_override_expecting(app, kind, None)
-        .map(|_| ())
-        .map_err(|refusal| refusal.message())
 }
 
 /// Puts a built-in menu back as shipped if it is still at `expected`.
@@ -635,14 +866,7 @@ pub(crate) fn reset_override_expecting(
     expected: Option<u32>,
 ) -> Result<bool, Refusal> {
     let current = lock(app);
-    plan_override_reset(&current.overrides, kind, expected)?;
-    let mut next = current.clone();
-    let key = crate::builtin_panels::key(kind);
-    let removed = next.overrides.remove(&key);
-    let changed = removed.is_some();
-    if let Some(removed) = removed {
-        raise_floor(&mut next.reset_floors, &key, removed.version);
-    }
+    let (next, changed) = current.resetting_override(kind, expected)?;
     commit(app, current, next)?;
     Ok(changed)
 }
@@ -654,28 +878,9 @@ pub fn replace_overrides(
     overrides: BTreeMap<String, CustomPanel>,
 ) -> Result<(), String> {
     crate::builtin_panels::validate_overrides(&overrides)?;
-    let mut current = lock(app);
-    // Versions a synced change takes away stay counted, so a menu
-    // rearranged again later never reuses one.
-    let mut reset_floors = current.reset_floors.clone();
-    for (key, panel) in &current.overrides {
-        if overrides
-            .get(key)
-            .is_none_or(|next| next.version < panel.version)
-        {
-            raise_floor(&mut reset_floors, key, panel.version);
-        }
-    }
-    let next = Contents {
-        overrides,
-        reset_floors,
-        ..current.clone()
-    };
-    write(app, &next)?;
-    *current = next;
-    drop(current);
-    crate::scanning_runtime::refresh_custom_panels(app);
-    Ok(())
+    let current = lock(app);
+    let next = current.replacing_overrides(overrides);
+    store(app, current, next).map(|_| ())
 }
 
 /// Saves the extra tiles of one native panel. None takes the panel back to
@@ -687,46 +892,26 @@ pub fn save_extras(
 ) -> Result<(), String> {
     let extras = extras.normalized();
     extras.validate()?;
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let current = lock(app);
     let mut next = current.clone();
     if extras.is_empty() {
         next.extras.remove(target.key());
     } else {
         next.extras.insert(target.key().into(), extras);
     }
-    if next == *current {
-        return Ok(());
-    }
-    write(app, &next)?;
-    *current = next;
-    drop(current);
-    crate::scanning_runtime::refresh_custom_panels(app);
-    let _ = app.emit(EVENT, ());
-    Ok(())
+    commit(app, current, next).map_err(|refusal| refusal.message())
 }
 
 /// Replaces the extra tiles of every native panel with a synced set.
 /// Settings sync announces the change itself once the whole apply is done.
 pub fn replace_extras(app: &AppHandle, extras: crate::panel_extras::Extras) -> Result<(), String> {
     crate::panel_extras::validate_all(&extras)?;
-    let controller = app.state::<Controller>();
-    let mut current = controller
-        .contents
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
+    let current = lock(app);
     let next = Contents {
         extras,
         ..current.clone()
     };
-    write(app, &next)?;
-    *current = next;
-    drop(current);
-    crate::scanning_runtime::refresh_custom_panels(app);
-    Ok(())
+    store(app, current, next).map(|_| ())
 }
 
 /// Prepares synced overrides to replace `local`: validates them and keeps
@@ -1466,5 +1651,250 @@ mod tests {
             std::slice::from_ref(&a),
         );
         assert_eq!(merged[1].name, "Desk (2)");
+    }
+
+    /// `id` saved at `version`.
+    fn at(id: &str, version: u32) -> CustomPanel {
+        CustomPanel {
+            version,
+            ..sample(id, &format!("Panel {id}"))
+        }
+    }
+
+    fn home_at(version: u32) -> CustomPanel {
+        CustomPanel {
+            version,
+            ..crate::builtin_panels::default_document(crate::scan_menu::Kind::Home)
+        }
+    }
+
+    fn menus(panel: CustomPanel) -> BTreeMap<String, CustomPanel> {
+        BTreeMap::from([("home".to_string(), panel)])
+    }
+
+    #[test]
+    fn a_deleted_panel_made_again_goes_above_its_old_version() {
+        let contents = Contents::with_panels(vec![at("a", 4)]);
+        let deleted = contents.deleting("a", Expect::Version(4)).unwrap();
+        assert!(deleted.panels.is_empty());
+        assert_eq!(deleted.floors.panels["a"], 4);
+        // A stale editor or tool cannot bring it back by saving over it.
+        assert_eq!(
+            deleted.saving(at("a", 4), Expect::Version(4)).unwrap_err(),
+            Refusal::NotFound
+        );
+        let (again, saved) = deleted.saving(at("a", 1), Expect::Absent).unwrap();
+        assert_eq!(saved.version, 5);
+        // Saved above its floor, the panel no longer needs one.
+        assert!(again.floors.panels.is_empty());
+        // Deleted again, the floor is the newer version.
+        let gone = again.deleting("a", Expect::Version(5)).unwrap();
+        assert_eq!(gone.floors.panels["a"], 5);
+    }
+
+    #[test]
+    fn a_menu_put_back_and_rearranged_again_goes_above_its_old_version() {
+        use crate::scan_menu::Kind;
+        let contents = Contents {
+            overrides: menus(home_at(3)),
+            ..Contents::default()
+        };
+        let (reset, changed) = contents.resetting_override(Kind::Home, Some(3)).unwrap();
+        assert!(changed);
+        assert_eq!(reset.floors.menus["home"], 3);
+        assert_eq!(
+            reset
+                .saving_override(Kind::Home, home_at(3), Some(3))
+                .unwrap_err(),
+            Refusal::Conflict { current: 0 }
+        );
+        let (again, saved) = reset
+            .saving_override(Kind::Home, home_at(1), Some(0))
+            .unwrap();
+        assert_eq!(saved.version, 4);
+        assert!(again.floors.menus.is_empty());
+        // Putting back a menu already as shipped changes nothing.
+        let (same, changed) = reset.resetting_override(Kind::Home, Some(0)).unwrap();
+        assert!(!changed);
+        assert_eq!(same, reset);
+    }
+
+    #[test]
+    fn delete_then_sync_returns_the_same_id_above_the_floor() {
+        let contents = Contents::with_panels(vec![at("a", 4), at("b", 2)]);
+        let deleted = contents.deleting("a", Expect::Version(4)).unwrap();
+        // Another computer still has the panel at version 3 and sync brings
+        // it back. Sync's own plan compares the sets as they are and keeps
+        // the account's version.
+        let incoming = vec![at("b", 2), at("a", 3)];
+        let planned = plan_replacement(&deleted.panels, incoming)
+            .unwrap()
+            .unwrap();
+        assert_eq!(planned[1].version, 3);
+        // Applying it lifts the panel above the version it was deleted at,
+        // so a tool that read version 3 or 4 before cannot change it.
+        let synced = deleted.replacing_panels(planned);
+        assert_eq!(synced.panels[0], at("b", 2));
+        assert_eq!(synced.panels[1].version, 5);
+        assert!(synced.floors.panels.is_empty());
+        assert_eq!(
+            synced.saving(at("a", 1), Expect::Version(4)).unwrap_err(),
+            Refusal::Conflict { current: 5 }
+        );
+        // Brought back above the floor already, it keeps its version.
+        let higher = deleted.replacing_panels(vec![at("b", 2), at("a", 9)]);
+        assert_eq!(higher.panels[1].version, 9);
+        // A panel sync takes away is counted, as before.
+        let taken = contents.replacing_panels(vec![at("a", 4)]);
+        assert_eq!(taken.floors.panels["b"], 2);
+        assert_eq!(taken.panels, vec![at("a", 4)]);
+    }
+
+    #[test]
+    fn reset_then_sync_returns_the_menu_above_the_floor() {
+        use crate::scan_menu::Kind;
+        let contents = Contents {
+            overrides: menus(home_at(6)),
+            ..Contents::default()
+        };
+        let (reset, _) = contents.resetting_override(Kind::Home, Some(6)).unwrap();
+        let planned = plan_override_replacement(&reset.overrides, menus(home_at(2)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(planned["home"].version, 2);
+        let synced = reset.replacing_overrides(planned);
+        assert_eq!(synced.overrides["home"].version, 7);
+        assert!(synced.floors.menus.is_empty());
+        // A menu sync puts back as shipped is counted.
+        let shipped = contents.replacing_overrides(BTreeMap::new());
+        assert_eq!(shipped.floors.menus["home"], 6);
+    }
+
+    #[test]
+    fn floors_keep_to_what_is_needed_and_within_the_limit() {
+        let mut floors: BTreeMap<String, u32> = (0..MAX_FLOORS + 2)
+            .map(|n| (format!("p{n}"), u32::try_from(n).unwrap() + 10))
+            .collect();
+        floors.insert("kept".into(), 1);
+        floors.insert("saved-above".into(), 3);
+        keep_needed(&mut floors, |key| match key {
+            "saved-above" => Some(4),
+            "kept" => Some(1),
+            _ => None,
+        });
+        assert_eq!(floors.len(), MAX_FLOORS);
+        assert!(!floors.contains_key("saved-above"));
+        // Over the limit, the lowest go first.
+        assert!(!floors.contains_key("kept"));
+        assert!(!floors.contains_key("p0"));
+        assert!(floors.contains_key(&format!("p{}", MAX_FLOORS + 1)));
+        // A version at or under its floor still needs it.
+        let mut floors = BTreeMap::from([("a".to_string(), 5)]);
+        keep_needed(&mut floors, |_| Some(5));
+        assert_eq!(floors["a"], 5);
+    }
+
+    #[test]
+    fn floors_are_saved_apart_so_the_panels_file_keeps_its_shape() {
+        let without = Contents::with_panels(vec![at("b", 2)]);
+        let deleted = Contents::with_panels(vec![at("a", 4), at("b", 2)])
+            .deleting("a", Expect::Version(4))
+            .unwrap();
+        assert!(!deleted.floors.panels.is_empty());
+        // `panels.json` is exactly what it would be without floors, so an
+        // older build, which refuses fields it does not know, still reads it.
+        let file = serde_json::to_value(store_file(&deleted)).unwrap();
+        assert_eq!(file, serde_json::to_value(store_file(&without)).unwrap());
+        assert_eq!(
+            file,
+            serde_json::json!({
+                "schemaVersion": 1,
+                "panels": [serde_json::to_value(at("b", 2)).unwrap()],
+                "overrides": {},
+                "extras": {},
+            })
+        );
+        assert!(deleted.same_store(&without));
+        assert!(!deleted.same_store(&Contents::default()));
+        let bytes = serde_json::to_vec(&store_file(&deleted)).unwrap();
+        assert_eq!(load(&bytes).unwrap(), without);
+    }
+
+    #[test]
+    fn the_floors_file_round_trips_and_is_ignored_when_unusable() {
+        let floors = Floors {
+            panels: BTreeMap::from([("a".to_string(), 4)]),
+            menus: BTreeMap::from([("home".to_string(), 6)]),
+        };
+        let value = serde_json::to_value(&floors).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({ "panels": { "a": 4 }, "menus": { "home": 6 } })
+        );
+        assert_eq!(
+            Floors::load(&serde_json::to_vec(&value).unwrap()).unwrap(),
+            floors
+        );
+        // Either half may be missing, and a field a newer build adds is
+        // passed over rather than losing every floor.
+        assert_eq!(Floors::load(b"{}").unwrap(), Floors::default());
+        assert_eq!(
+            Floors::load(br#"{"menus":{"home":6},"later":true}"#)
+                .unwrap()
+                .menus["home"],
+            6
+        );
+        assert!(Floors::load(b"not json").is_none());
+        assert!(Floors::load(br#"{"panels":{"a":-1}}"#).is_none());
+        let many: BTreeMap<String, u32> = (0..=MAX_FLOORS).map(|n| (n.to_string(), 1)).collect();
+        let oversized = serde_json::to_vec(&serde_json::json!({ "panels": many })).unwrap();
+        assert!(Floors::load(&oversized).is_none());
+    }
+
+    #[test]
+    fn the_editor_hears_of_a_change_and_other_refusals_as_errors() {
+        let list = || vec![at("a", 2)];
+        assert_eq!(
+            editor_outcome(Ok(()), list),
+            Ok(EditorOutcome::Done { list: list() })
+        );
+        for refusal in [Refusal::Conflict { current: 2 }, Refusal::NotFound] {
+            assert_eq!(
+                editor_outcome(Err(refusal), list),
+                Ok(EditorOutcome::Changed { list: list() })
+            );
+        }
+        assert_eq!(
+            editor_outcome(Err(Refusal::Invalid("Name it.".into())), list),
+            Err("Name it.".into())
+        );
+        assert_eq!(
+            editor_outcome(Err(Refusal::Failed("Disk full.".into())), list),
+            Err("Disk full.".into())
+        );
+        assert_eq!(
+            serde_json::to_value(EditorOutcome::Changed { list: 1 }).unwrap(),
+            serde_json::json!({ "outcome": "changed", "list": 1 })
+        );
+        assert_eq!(
+            serde_json::to_value(EditorOutcome::Done { list: 1 }).unwrap(),
+            serde_json::json!({ "outcome": "done", "list": 1 })
+        );
+        // Deleting a panel already gone, or putting back a menu already as
+        // shipped, is what was asked for; any other change is still one.
+        assert_eq!(already_deleted_is_done(Err(Refusal::NotFound)), Ok(()));
+        assert_eq!(
+            already_deleted_is_done(Err(Refusal::Conflict { current: 3 })),
+            Err(Refusal::Conflict { current: 3 })
+        );
+        assert_eq!(already_shipped_is_done(Ok(false)), Ok(()));
+        assert_eq!(
+            already_shipped_is_done(Err(Refusal::Conflict { current: 0 })),
+            Ok(())
+        );
+        assert_eq!(
+            already_shipped_is_done(Err(Refusal::Conflict { current: 2 })),
+            Err(Refusal::Conflict { current: 2 })
+        );
     }
 }

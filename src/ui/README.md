@@ -7,7 +7,7 @@ Use these components when adding or changing a screen. Keep feature state and ba
 - `FormField` passes an ID, description IDs, and validation state to its control. Spread those props onto the input, select, or textarea so the label, help, and error stay connected.
 - Use inline feedback for a field error, a notice for an operation error, and a banner for an app-wide error. Errors announce as alerts; ordinary status uses `tone="status"`.
 - `Dialog` owns its portal, background blocking, focus containment, Tab cycling, and focus restoration. Supply an accessible name and an `onEscape` action when the dialog can be dismissed. Pairing needs an explicit Accept or Reject choice, so it has no Escape dismissal.
-- Use `ConfirmDialog` for destructive actions and unsaved changes. It focuses the keep/cancel action first. A busy confirmation cannot be dismissed or submitted again.
+- Use `ConfirmDialog` for destructive actions and unsaved changes. It focuses the keep/cancel action first. A busy confirmation cannot be dismissed or submitted again. Give it an `alternative` when there is a third choice, such as loading a newer copy instead of saving over it; it sits between the two.
 - Setup uses `suspended` while pairing takes over, which also suspends nested dialogs. It uses `active={false}` while native switch learning owns the modal. `captureKeyboard` is reserved for native learning: it swallows keyboard edges, including Tab and Escape, while the native capture service handles cancellation.
 
 Shared keyboard behavior is tested in `Dialog.test.tsx`. Keep feature tests for navigation, native learning, setup, pairing, and practice when moving a screen onto these components.

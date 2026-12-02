@@ -141,8 +141,11 @@ export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, active 
   </div>, document.body);
 }
 
-export function ConfirmDialog({ title, description, action, cancelLabel = "Keep editing", busy = false, destructive = true, error, returnFocus, onCancel, onConfirm }: {
-  title: string; description?: string; action: string; cancelLabel?: string; busy?: boolean; destructive?: boolean; error?: string | null; returnFocus?: HTMLElement | null; onCancel: () => void; onConfirm: () => void;
+export function ConfirmDialog({ title, description, action, cancelLabel = "Keep editing", alternative, busy = false, destructive = true, error, returnFocus, onCancel, onConfirm }: {
+  title: string; description?: string; action: string; cancelLabel?: string;
+  /** A third choice, between cancelling and the action, such as loading a newer copy instead of saving over it. */
+  alternative?: { label: string; onChoose: () => void };
+  busy?: boolean; destructive?: boolean; error?: string | null; returnFocus?: HTMLElement | null; onCancel: () => void; onConfirm: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   // IDs are local to the dialog rather than tied to a particular editor.
@@ -151,6 +154,6 @@ export function ConfirmDialog({ title, description, action, cancelLabel = "Keep 
   return <Dialog className="profile-dialog confirm-dialog" role="alertdialog" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined} initialFocus={cancel} returnFocus={returnFocus} onEscape={() => { if (!busy) onCancel(); }}>
     <header><div><h2 id={titleId}>{title}</h2>{description && <p id={descriptionId}>{description}</p>}</div></header>
     {error && <FeedbackMessage>{error}</FeedbackMessage>}
-    <footer><span /><Button ref={cancel} className="secondary" disabled={busy} onClick={onCancel}>{cancelLabel}</Button><Button className={destructive ? "primary danger" : "primary"} disabled={busy} onClick={onConfirm}>{busy ? "Saving…" : action}</Button></footer>
+    <footer><span /><Button ref={cancel} className="secondary" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>{alternative && <Button className="secondary" disabled={busy} onClick={alternative.onChoose}>{alternative.label}</Button>}<Button className={destructive ? "primary danger" : "primary"} disabled={busy} onClick={onConfirm}>{busy ? "Saving…" : action}</Button></footer>
   </Dialog>;
 }

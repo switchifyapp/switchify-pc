@@ -186,9 +186,10 @@ const bridge = (platform) => {
         case "get_remote_switches": case "save_remote_switches": return clone(remote);
         case "list_switch_profiles": return [];
         case "list_custom_panels": return clone(panels);
-        case "list_builtin_panels": case "save_builtin_panel": case "reset_builtin_panel": return clone(builtins);
+        case "list_builtin_panels": return clone(builtins);
+        case "save_builtin_panel": case "reset_builtin_panel": return { outcome: "done", list: clone(builtins) };
         case "list_panel_extras": case "save_panel_extras": return clone(extras);
-        case "save_custom_panel": return clone(panels);
+        case "save_custom_panel": return { outcome: "done", list: clone(panels) };
         case "list_outside_changes": return { panels: {}, menus: {} };
         case "get_command_line_tool": return { included: true, installed: false, folder: "C:\\Program Files\\Switchify PC", reachable: true };
         case "get_panel_actions": return clone(actions);

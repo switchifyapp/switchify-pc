@@ -33,6 +33,22 @@ A dashed **+** shows each place a new tile can go: at the end of every row with 
 
 If something stops the panel saving, such as a tile with no label or a link to a panel that no longer exists, a note under the buttons says what and where. Choose the note to go to that tile.
 
+## If the panel changes while you edit it
+
+Another app, or settings sync from one of your other computers, can change or delete a panel while you have it open in the editor. Switchify PC checks for this when you save, delete or reset, and never saves over the newer copy without asking. Instead it asks what to do, with three buttons. **Keep editing** is focused first and changes nothing.
+
+If the panel changed:
+
+- **Save my changes** saves your version over the newer copy.
+- **Load newer copy** shows the newer copy in the editor instead. Your unsaved changes are lost.
+
+If the panel was deleted:
+
+- **Save it again** brings the panel back with your changes.
+- **Discard changes** closes the editor and leaves the panel deleted.
+
+If you chose **Delete panel** or **Reset to default** and the panel or menu changed first, the choices are **Delete anyway** or **Reset anyway**, and **Load newer copy**. Rearranged built-in menus work in the same way as your own panels.
+
 ## Try a panel
 
 **Try it** opens the panel in the scanner straight away, as it would open from Home, so you can see and use it without leaving the editor. The Switchify PC window goes out of the way first, because the tiles act on whatever window is in front. Save first: Try it uses the panel as it was last saved, so it is off while there are unsaved changes. To come back to the editor, choose **Switchify** on Home (Back takes you there from a panel), or Switchify PC on the taskbar or in the Dock. Built-in menus, the mouse panel and the keyboard can be tried the same way. If the panel is open in the scanner when you save, it changes there and then, scanning again from the top. The mouse panel and the keyboard take new tiles the same way, unless the pointer is being moved or scrolled at that moment; then they change when the panel is next opened. A panel you delete closes, and the page it opened from is shown instead: Home, when you were trying it.

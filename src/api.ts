@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 /** Whether this window runs in the app. A plain browser build has no backend. */
 export const hasBackend = () => "__TAURI_INTERNALS__" in window;
@@ -146,6 +146,24 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   return invoke<T>(command, args);
 }
 
+/** A plain browser's answer to an editor change: made only when the saved copy is still the one the editor opened, as the backend checks. */
+function browserOutcome<T>(current: boolean, change: () => void, list: () => T): Promise<EditorOutcome<T>> {
+  if (current) change();
+  return Promise.resolve({ outcome: current ? "done" : "changed", list: structuredClone(list()) });
+}
+
+/** The version of a menu's rearranged copy in a plain browser, or 0 as shipped. */
+const browserMenuVersion = (kind: string) => browserBuiltins.find((menu) => menu.kind === kind)?.override?.version ?? 0;
+
+/** Saves a panel the editor opened at `expectedVersion`, or (null) a new one that must not exist yet. */
+function savePanelExpecting(panel: CustomPanel, expectedVersion: number | null) {
+  if (hasBackend()) return call<EditorOutcome<CustomPanel[]>>("save_custom_panel", { panel, expectedVersion });
+  const existing = browserPanels.find((item) => item.id === panel.id);
+  return browserOutcome((existing?.version ?? null) === expectedVersion, () => {
+    browserPanels = [...browserPanels.filter((item) => item.id !== panel.id), { ...structuredClone(panel), version: existing ? existing.version + 1 : 1 }];
+  }, () => browserPanels);
+}
+
 export const api = {
   state: () => call<AppState>("get_app_state"),
   approvePairing: (requestId: string) => call<AppState>("approve_pairing", { requestId }),
@@ -206,31 +224,31 @@ export const api = {
   listPanels: () => hasBackend()
     ? call<CustomPanel[]>("list_custom_panels")
     : Promise.resolve(structuredClone(browserPanels)),
-  savePanel: (panel: CustomPanel) => {
-    if (hasBackend()) return call<CustomPanel[]>("save_custom_panel", { panel });
-    const existing = browserPanels.find((item) => item.id === panel.id);
-    const saved = { ...structuredClone(panel), version: existing ? existing.version + 1 : 1 };
-    browserPanels = [...browserPanels.filter((item) => item.id !== panel.id), saved];
-    return Promise.resolve(structuredClone(browserPanels));
-  },
-  deletePanel: (panelId: string) => {
-    if (hasBackend()) return call<CustomPanel[]>("delete_custom_panel", { panelId });
-    browserPanels = browserPanels.filter((item) => item.id !== panelId);
-    return Promise.resolve(structuredClone(browserPanels));
+  /** Adds a new panel, which must not exist yet. */
+  createPanel: (panel: CustomPanel) => savePanelExpecting(panel, null),
+  /** Saves a panel the editor opened at `expectedVersion`; nothing changes if it moved on since. */
+  savePanel: (panel: CustomPanel, expectedVersion: number) => savePanelExpecting(panel, expectedVersion),
+  /** Deletes a panel the editor opened at `expectedVersion`; one already gone counts as deleted. */
+  deletePanel: (panelId: string, expectedVersion: number) => {
+    if (hasBackend()) return call<EditorOutcome<CustomPanel[]>>("delete_custom_panel", { panelId, expectedVersion });
+    const saved = browserPanels.find((item) => item.id === panelId);
+    return browserOutcome(saved === undefined || saved.version === expectedVersion, () => { browserPanels = browserPanels.filter((item) => item.id !== panelId); }, () => browserPanels);
   },
   /** The built-in menus, as shipped and as rearranged. */
   listBuiltinPanels: () => hasBackend()
     ? call<BuiltinPanelView[]>("list_builtin_panels")
     : Promise.resolve(structuredClone(browserBuiltins)),
-  saveBuiltinPanel: (kind: string, panel: CustomPanel) => {
-    if (hasBackend()) return call<BuiltinPanelView[]>("save_builtin_panel", { kind, panel });
-    browserBuiltins = browserBuiltins.map((menu) => menu.kind === kind ? { ...menu, override: { ...structuredClone(panel), version: (menu.override?.version ?? 0) + 1 } } : menu);
-    return Promise.resolve(structuredClone(browserBuiltins));
+  /** Saves a menu the editor opened at `expectedVersion`, 0 as shipped. */
+  saveBuiltinPanel: (kind: string, panel: CustomPanel, expectedVersion: number) => {
+    if (hasBackend()) return call<EditorOutcome<BuiltinPanelView[]>>("save_builtin_panel", { kind, panel, expectedVersion });
+    const version = browserMenuVersion(kind);
+    return browserOutcome(version === expectedVersion, () => { browserBuiltins = browserBuiltins.map((menu) => menu.kind === kind ? { ...menu, override: { ...structuredClone(panel), version: version + 1 } } : menu); }, () => browserBuiltins);
   },
-  resetBuiltinPanel: (kind: string) => {
-    if (hasBackend()) return call<BuiltinPanelView[]>("reset_builtin_panel", { kind });
-    browserBuiltins = browserBuiltins.map((menu) => menu.kind === kind ? { ...menu, override: null } : menu);
-    return Promise.resolve(structuredClone(browserBuiltins));
+  /** Puts back as shipped a menu the editor opened at `expectedVersion`; one already as shipped counts as put back. */
+  resetBuiltinPanel: (kind: string, expectedVersion: number) => {
+    if (hasBackend()) return call<EditorOutcome<BuiltinPanelView[]>>("reset_builtin_panel", { kind, expectedVersion });
+    const version = browserMenuVersion(kind);
+    return browserOutcome(version === expectedVersion || version === 0, () => { browserBuiltins = browserBuiltins.map((menu) => menu.kind === kind ? { ...menu, override: null } : menu); }, () => browserBuiltins);
   },
   /** The mouse panel and the keyboard with the rows added below their keys. */
   listPanelExtras: () => hasBackend()

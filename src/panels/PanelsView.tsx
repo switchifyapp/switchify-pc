@@ -4,10 +4,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "../ui/controls";
 import { PanelPicture } from "./PanelPicture";
-import { PanelEditor, type BuiltinEditing, type ExtrasEditing } from "./PanelEditor";
+import { PanelEditor, type BuiltinEditing, type ExtrasEditing, type PanelChange } from "./PanelEditor";
 import type { PanelsController } from "./usePanels";
 import { scanPreferenceDefaults } from "../scanning/preferences";
-import type { BuiltinPanelView, CustomPanel, PanelExtrasView, PanelTheme, TileColor } from "../types";
+import type { BuiltinPanelView, CustomPanel, EditorOutcome, PanelExtrasView, PanelTheme, TileColor } from "../types";
 
 /** A first panel to build on: the two panels people open most, then Back and Close. */
 export function starterPanel(existing: CustomPanel[]): CustomPanel {
@@ -83,7 +83,7 @@ function sentence(text: string) {
 export function PanelsView({ controller, theme, panelColors = scanPreferenceDefaults.panelColors, onDirtyChange, strip, alsoSee }: { controller: PanelsController; theme?: PanelTheme;
   /** Built-in panels wear their own colour; off, a menu as shipped is plain. */
   panelColors?: boolean; onDirtyChange: (dirty: boolean) => void; strip?: ReactNode; alsoSee?: ReactNode }) {
-  const { panels, builtins, extras, outside, busy, error, clearError, save, remove, saveBuiltin, resetBuiltin, saveExtras, tryPanel, setEditing } = controller;
+  const { panels, builtins, extras, outside, busy, error, clearError, create, save, remove, saveBuiltin, resetBuiltin, saveExtras, tryPanel, setEditing } = controller;
   const [open, setOpen] = useState<CustomPanel | null>(null);
   const [builtin, setBuiltin] = useState<BuiltinEditing | null>(null);
   const [accent, setAccent] = useState<TileColor | null>(null);
@@ -93,7 +93,9 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
   // Leaving the page by any route lets sync refresh the list again.
   useEffect(() => () => setEditing(false), [setEditing]);
   const openPanel = (panel: CustomPanel, opener: string | null) => { openerRef.current = opener; clearError(); setEditing(true); setBuiltin(null); setExtra(null); setOpen(panel); };
-  const openBuiltin = (menu: BuiltinPanelView) => { openerRef.current = `builtin-${menu.kind}`; clearError(); setEditing(true); setBuiltin({ kind: menu.kind, rearranged: menu.override !== null }); setExtra(null); setOpen(menu.override ?? (panelColors ? menu.default : plainPanel(menu.default))); setAccent(menu.color ?? null); };
+  /** A menu as the editor opens it: rearranged, or as shipped (plain when built-in colours are off), with the version a change expects. */
+  const menuCopy = (menu: BuiltinPanelView) => ({ panel: menu.override ?? (panelColors ? menu.default : plainPanel(menu.default)), version: menu.override?.version ?? 0 });
+  const openBuiltin = (menu: BuiltinPanelView) => { openerRef.current = `builtin-${menu.kind}`; clearError(); setEditing(true); const copy = menuCopy(menu); setBuiltin({ kind: menu.kind, version: copy.version }); setExtra(null); setOpen(copy.panel); setAccent(menu.color ?? null); };
   const openExtras = (view: PanelExtrasView) => { openerRef.current = `extras-${view.target}`; clearError(); setEditing(true); setBuiltin(null); setExtra({ target: view.target, title: view.title, fixed: view.fixed, columns: view.columns, hasTiles: view.rows.length > 0 || view.columns.length > 0 }); setOpen(extrasPanel(view)); setAccent(view.color ?? null); };
   const closePanel = () => {
     setEditing(false);
@@ -102,15 +104,44 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
     setExtra(null);
     requestAnimationFrame(() => (document.querySelector<HTMLButtonElement>(`[data-opener="${openerRef.current ?? "new-panel"}"]`) ?? document.querySelector<HTMLButtonElement>('[data-opener="new-panel"]'))?.focus());
   };
-  const create = async () => {
+  const createPanel = async () => {
     const panel = starterPanel(panels ?? []);
-    const saved = await save(panel).then((list) => list.find((candidate) => candidate.id === panel.id) ?? panel, () => null);
+    const saved = await create(panel).then((result) => result.outcome === "done" ? result.list.find((candidate) => candidate.id === panel.id) ?? panel : null, () => null);
     if (saved === null) return;
     openPanel(saved, null);
   };
-  if (open && extra) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} extras={extra} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => saveExtras(extra.target, panel.rows, extra.columns).then(closePanel, () => undefined)} onSaveExtras={(rows, columns) => saveExtras(extra.target, rows, columns).then(closePanel, () => undefined)} onDelete={() => saveExtras(extra.target, [], []).then(closePanel, () => undefined)} onTry={() => tryPanel({ kind: "native", panel: extra.target as "mouse" | "keyboard" }).then(() => undefined, () => undefined)} />;
-  if (open && builtin) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} builtin={builtin} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => saveBuiltin(builtin.kind, panel).then(closePanel, () => undefined)} onDelete={() => resetBuiltin(builtin.kind).then(closePanel, () => undefined)} onTry={() => tryPanel({ kind: "menu", menu: builtin.kind }).then(() => undefined, () => undefined)} />;
-  if (open) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} busy={busy} error={error} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => save(panel).then(closePanel, () => undefined)} onDelete={() => remove(open.id).then(closePanel, () => undefined)} onTry={() => tryPanel({ kind: "panel", id: open.id }).then(() => undefined, () => undefined)} />;
+  /** Closes the editor once its change is made. When the saved copy changed
+   *  first, resolves with how it is now, for the editor to ask about. */
+  const settle = <T,>(now: (list: T) => PanelChange) => (result: EditorOutcome<T>): PanelChange | undefined => {
+    switch (result.outcome) {
+      case "done": closePanel(); return undefined;
+      case "changed": return now(result.list);
+      default: { const unhandled: never = result; return unhandled; }
+    }
+  };
+  // A failed change shows its error in the editor, which stays open.
+  const failed = () => undefined;
+  const panelNow = (id: string) => (list: CustomPanel[]): PanelChange => {
+    const panel = list.find((candidate) => candidate.id === id);
+    return panel ? { kind: "changed", panel, version: panel.version } : { kind: "deleted" };
+  };
+  const menuNow = (kind: string) => (list: BuiltinPanelView[]): PanelChange => {
+    const menu = list.find((candidate) => candidate.kind === kind);
+    return menu ? { kind: "changed", ...menuCopy(menu) } : { kind: "deleted" };
+  };
+  const extrasDone = () => { closePanel(); return undefined; };
+  if (open && extra) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} extras={extra} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => saveExtras(extra.target, panel.rows, extra.columns).then(extrasDone, failed)} onSaveExtras={(rows, columns) => saveExtras(extra.target, rows, columns).then(closePanel, () => undefined)} onDelete={() => saveExtras(extra.target, [], []).then(extrasDone, failed)} onTry={() => tryPanel({ kind: "native", panel: extra.target as "mouse" | "keyboard" }).then(() => undefined, () => undefined)} />;
+  if (open && builtin) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} builtin={builtin} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
+    onSave={(panel, expected) => saveBuiltin(builtin.kind, panel, expected ?? 0).then(settle(menuNow(builtin.kind)), failed)}
+    onDelete={(expected) => resetBuiltin(builtin.kind, expected).then(settle(menuNow(builtin.kind)), failed)}
+    onLoad={(change) => { setBuiltin({ kind: builtin.kind, version: change.version }); setOpen(change.panel); }}
+    onTry={() => tryPanel({ kind: "menu", menu: builtin.kind }).then(() => undefined, () => undefined)} />;
+  if (open) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} busy={busy} error={error} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
+    // No expected version: the panel was deleted meanwhile and the user chose to save it again.
+    onSave={(panel, expected) => (expected === null ? create(panel) : save(panel, expected)).then(settle(panelNow(panel.id)), failed)}
+    onDelete={(expected) => remove(open.id, expected).then(settle(panelNow(open.id)), failed)}
+    onLoad={(change) => setOpen(change.panel)}
+    onTry={() => tryPanel({ kind: "panel", id: open.id }).then(() => undefined, () => undefined)} />;
   // The built-in menus and panels are a list, one row each, under the menu that opens them.
   const menu = (kind: string) => builtins.find((candidate) => candidate.kind === kind);
   const row = (id: string, name: string, summary: string, onClick: () => void) => <ActionRow className="menu-row" data-opener={id} onClick={onClick} aria-label={`${name}, ${summary}`} title={name} description={sentence(summary)} />;
@@ -130,12 +161,12 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
   const onHome = menu("home") !== undefined || extras.length > 0 || HOME_MENUS.some(menu);
   const afterPoint = POINT_MENUS.some(menu);
   return <div className="view">
-    <PageHeader title="Panels" description="Panels of your own, which Home lists under My panels, then the built-in menus and panels." action={<Button data-opener="new-panel" className="primary" disabled={busy || panels === null} onClick={() => void create()}><Plus size={16} />New panel</Button>} />
+    <PageHeader title="Panels" description="Panels of your own, which Home lists under My panels, then the built-in menus and panels." action={<Button data-opener="new-panel" className="primary" disabled={busy || panels === null} onClick={() => void createPanel()}><Plus size={16} />New panel</Button>} />
     {strip}
     {error && <FeedbackMessage>{error}</FeedbackMessage>}
     <section className="panel-group panel-group-yours" data-section="yours" data-setting="your-panels" aria-label="Your panels">
     {panels === null ? <p className="capability-note">Loading your panels...</p>
-      : panels.length === 0 ? <section className="empty-state" aria-label="No panels yet"><PageIcon page="panels" size={32} /><h2>Your first panel starts here</h2><p>Put the actions you use together on one panel. Start with Keyboard, Mouse, Back and Close, then make it your own.</p><Button className="primary" disabled={busy} onClick={() => void create()}>Create your first panel</Button></section>
+      : panels.length === 0 ? <section className="empty-state" aria-label="No panels yet"><PageIcon page="panels" size={32} /><h2>Your first panel starts here</h2><p>Put the actions you use together on one panel. Start with Keyboard, Mouse, Back and Close, then make it your own.</p><Button className="primary" disabled={busy} onClick={() => void createPanel()}>Create your first panel</Button></section>
       : <ul className="panel-grid" aria-label="Your panels">{panels.map((panel) => {
         const changed = outside.panels[panel.id] === undefined ? null : sentence(changedByAnotherApp(outside.panels[panel.id]));
         return <li key={panel.id}>

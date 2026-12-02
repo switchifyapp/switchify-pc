@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import { api } from "./api";
+import { api, resetBrowserPanels } from "./api";
 import { defaultSwitchSettings } from "./scanning/useSwitches";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -122,24 +122,52 @@ describe("custom panels", () => {
 
   it("saves, lists and deletes through the backend", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
-    vi.mocked(invoke).mockResolvedValue([panel]);
-    await expect(api.savePanel(panel)).resolves.toEqual([panel]);
-    expect(invoke).toHaveBeenCalledWith("save_custom_panel", { panel });
+    const done = { outcome: "done", list: [panel] };
+    vi.mocked(invoke).mockResolvedValue(done);
+    await expect(api.createPanel(panel)).resolves.toEqual(done);
+    expect(invoke).toHaveBeenLastCalledWith("save_custom_panel", { panel, expectedVersion: null });
+    await api.savePanel(panel, 1);
+    expect(invoke).toHaveBeenLastCalledWith("save_custom_panel", { panel, expectedVersion: 1 });
     await api.listPanels();
     expect(invoke).toHaveBeenLastCalledWith("list_custom_panels", undefined);
-    await api.deletePanel("greetings");
-    expect(invoke).toHaveBeenLastCalledWith("delete_custom_panel", { panelId: "greetings" });
+    await api.deletePanel("greetings", 2);
+    expect(invoke).toHaveBeenLastCalledWith("delete_custom_panel", { panelId: "greetings", expectedVersion: 2 });
+    await api.saveBuiltinPanel("home", panel, 0);
+    expect(invoke).toHaveBeenLastCalledWith("save_builtin_panel", { kind: "home", panel, expectedVersion: 0 });
+    await api.resetBuiltinPanel("home", 3);
+    expect(invoke).toHaveBeenLastCalledWith("reset_builtin_panel", { kind: "home", expectedVersion: 3 });
     await api.onPanelsChanged(() => undefined);
     expect(listen).toHaveBeenCalledWith("custom-panels-changed", expect.any(Function));
   });
 
-  it("keeps panels in memory in a plain browser and bumps the version", async () => {
+  it("keeps panels in memory in a plain browser, bumps the version and checks the version read", async () => {
+    resetBrowserPanels();
     await expect(api.listPanels()).resolves.toEqual([]);
-    const saved = await api.savePanel(panel);
-    expect(saved[0].version).toBe(1);
-    const again = await api.savePanel({ ...panel, name: "Hi" });
-    expect(again[0]).toMatchObject({ name: "Hi", version: 2 });
-    await expect(api.deletePanel("greetings")).resolves.toEqual([]);
+    const saved = await api.createPanel(panel);
+    expect(saved).toEqual({ outcome: "done", list: [panel] });
+    await expect(api.createPanel(panel)).resolves.toMatchObject({ outcome: "changed" });
+    const again = await api.savePanel({ ...panel, name: "Hi" }, 1);
+    expect(again.list[0]).toMatchObject({ name: "Hi", version: 2 });
+    // A save or delete from a copy read before that change is refused.
+    await expect(api.savePanel(panel, 1)).resolves.toEqual({ outcome: "changed", list: again.list });
+    await expect(api.deletePanel("greetings", 1)).resolves.toMatchObject({ outcome: "changed" });
+    await expect(api.deletePanel("greetings", 2)).resolves.toEqual({ outcome: "done", list: [] });
+    // One already gone counts as deleted; saving it needs it to exist.
+    await expect(api.deletePanel("greetings", 2)).resolves.toEqual({ outcome: "done", list: [] });
+    await expect(api.savePanel(panel, 2)).resolves.toEqual({ outcome: "changed", list: [] });
+  });
+
+  it("checks the version read of a menu in a plain browser", async () => {
+    resetBrowserPanels();
+    const [home] = await api.listBuiltinPanels();
+    await expect(api.saveBuiltinPanel(home.kind, home.default, 1)).resolves.toMatchObject({ outcome: "changed" });
+    const saved = await api.saveBuiltinPanel(home.kind, home.default, 0);
+    expect(saved.outcome).toBe("done");
+    expect(saved.list[0].override?.version).toBe(1);
+    await expect(api.resetBuiltinPanel(home.kind, 0)).resolves.toMatchObject({ outcome: "changed" });
+    await expect(api.resetBuiltinPanel(home.kind, 1)).resolves.toMatchObject({ outcome: "done" });
+    // Already as shipped counts as put back.
+    await expect(api.resetBuiltinPanel(home.kind, 1)).resolves.toMatchObject({ outcome: "done" });
   });
 });
 
