@@ -40,7 +40,30 @@ pub const MAX_REQUEST: usize = 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// The socket's file name in the app's configuration folder (macOS).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub const SOCKET_NAME: &str = "panels.sock";
+pub const SOCKET_NAME: &str = "com.enaboapps.switchify.pc.panels.sock";
+
+/// Where the socket lives on macOS: the user's private temporary folder,
+/// which the system makes for each user and no one else can write to. The
+/// tool finds it the same way. It is short, unlike the app's configuration
+/// folder, so the path stays inside a socket path's 104 bytes.
+#[cfg(target_os = "macos")]
+pub fn socket_path() -> io::Result<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buffer = vec![0u8; 1024];
+    // SAFETY: the buffer is writable for its whole length.
+    let length = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+        )
+    };
+    if length == 0 || length > buffer.len() {
+        return Err(io::Error::other("no private temporary folder"));
+    }
+    buffer.truncate(length - 1);
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_vec(buffer)).join(SOCKET_NAME))
+}
 
 /// The pipe's name for a user, by their security identifier (Windows).
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -175,6 +198,19 @@ pub trait Store: Send + Sync {
         expected: u32,
     ) -> Result<CustomPanel, Refusal>;
     fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal>;
+    /// The extra rows around the mouse panel's and the keyboard's keys.
+    fn extras(&self) -> crate::panel_extras::Extras {
+        Default::default()
+    }
+    /// Runs `job` where every other panel change runs. The app runs it on
+    /// the main thread, in turn with the in-app editor, settings sync,
+    /// Settings and the scanner, so a request sees and leaves the panels
+    /// as a whole and the permission it checked cannot change under it.
+    /// False when it cannot run, such as while the app closes.
+    fn dispatch(&self, job: Box<dyn FnOnce() + Send>) -> bool {
+        job();
+        true
+    }
 }
 
 /// Answers one request frame with one reply.
@@ -216,7 +252,7 @@ fn respond(store: &dyn Store, request: Request) -> Result<Value, Failure> {
             .map(|panel| json!(panel))
             .ok_or_else(|| fail(Code::NotFound, "No panel has that id.")),
         Request::CreatePanel { panel } => {
-            let panel = panel_input(panel, None, new_panel_id)?;
+            let panel = with_a_way_out(panel_input(panel, None, new_panel_id)?)?;
             let saved = store
                 .save_panel(panel, Expect::Absent)
                 .map_err(|refusal| Failure::from_refusal(refusal, "panel"))?;
@@ -228,31 +264,46 @@ fn respond(store: &dyn Store, request: Request) -> Result<Value, Failure> {
             panel,
         } => {
             panel_actions::validate_panel_id(&id).map_err(|e| fail(Code::BadRequest, e))?;
-            let panel = panel_input(panel, Some(&id), new_panel_id)?;
+            let panel = with_a_way_out(panel_input(panel, Some(&id), new_panel_id)?)?;
             let saved = store
                 .save_panel(panel, Expect::Version(if_version))
                 .map_err(|refusal| Failure::from_refusal(refusal, "panel"))?;
             Ok(json!(saved))
         }
         Request::DeletePanel { id, if_version } => {
+            // Read with the delete, which runs in turn with every other change.
             let before = store.panels();
+            let menus = store.overrides();
+            let extras = store.extras();
             store
                 .delete_panel(&id, Expect::Version(if_version))
                 .map_err(|refusal| Failure::from_refusal(refusal, "panel"))?;
-            let warnings: Vec<String> = before
+            let missing = "has a tile that opened this panel. Selecting it now shows that the panel is missing.";
+            let mut warnings: Vec<String> = before
                 .iter()
-                .filter(|panel| panel.id != id && opens_panel(panel, &id))
-                .map(|panel| {
-                    format!(
-                        "{} has a tile that opened this panel. Selecting it now shows that the panel is missing.",
-                        panel.name
-                    )
-                })
+                .filter(|panel| panel.id != id && opens(&panel.rows, &id))
+                .map(|panel| format!("{} {missing}", panel.name))
                 .collect();
+            for &kind in builtin_panels::EDITABLE.iter() {
+                if menus
+                    .get(&builtin_panels::key(kind))
+                    .is_some_and(|menu| opens(&menu.rows, &id))
+                {
+                    warnings.push(format!("The {} menu {missing}", kind.label()));
+                }
+            }
+            for target in crate::panel_extras::ALL {
+                if extras
+                    .get(target.key())
+                    .is_some_and(|around| opens(&around.rows, &id) || opens(&around.columns, &id))
+                {
+                    warnings.push(format!("The {} {missing}", target.label()));
+                }
+            }
             Ok(json!({ "deleted": id, "warnings": warnings }))
         }
         Request::ValidatePanel { panel } => {
-            let panel = panel_input(panel, None, new_panel_id)?;
+            let panel = with_a_way_out(panel_input(panel, None, new_panel_id)?)?;
             // With permission, check it against the saved set too, so a
             // clashing name shows up before the change is made.
             let checked = if store.allowed() {
@@ -296,17 +347,47 @@ fn respond(store: &dyn Store, request: Request) -> Result<Value, Failure> {
             let saved = store
                 .save_menu(kind, panel, if_version)
                 .map_err(|refusal| Failure::from_refusal(refusal, "menu"))?;
-            let mut view = menu_summary(kind, &store.overrides());
-            view["panel"] = json!(saved);
-            Ok(view)
+            // From the saved copy itself, so the version and the panel match.
+            Ok(json!({
+                "kind": builtin_panels::key(kind),
+                "name": kind.label(),
+                "version": saved.version,
+                "rearranged": true,
+                "panel": saved,
+            }))
         }
         Request::ResetMenu { kind, if_version } => {
             let kind = menu_kind(&kind)?;
             store
                 .reset_menu(kind, if_version)
                 .map_err(|refusal| Failure::from_refusal(refusal, "menu"))?;
-            Ok(menu_summary(kind, &store.overrides()))
+            Ok(menu_summary(kind, &BTreeMap::new()))
         }
+    }
+}
+
+/// A panel from another app must have a way out, a Back or Close tile, so
+/// the switch user is never left on a page they cannot leave. The rule is
+/// for other apps only, so panels already saved still load.
+fn with_a_way_out(panel: CustomPanel) -> Result<CustomPanel, Failure> {
+    // Anything else wrong is said first, as the editor would.
+    panel
+        .clone()
+        .normalized()
+        .validate()
+        .map_err(|error| fail(Code::Invalid, error))?;
+    let leaves = panel
+        .rows
+        .iter()
+        .flatten()
+        .any(|cell| matches!(cell.action, PanelAction::Back | PanelAction::Close));
+    if leaves {
+        Ok(panel)
+    } else {
+        Err(fail(
+            Code::Invalid,
+            "Add a Back or Close tile, so the panel can be left.",
+        ))
     }
 }
 
@@ -333,8 +414,8 @@ fn menu_summary(kind: Kind, overrides: &BTreeMap<String, CustomPanel>) -> Value 
     })
 }
 
-fn opens_panel(panel: &CustomPanel, id: &str) -> bool {
-    panel.rows.iter().flatten().any(
+fn opens(rows: &[Vec<custom_panels::Cell>], id: &str) -> bool {
+    rows.iter().flatten().any(
         |cell| matches!(&cell.action, PanelAction::OpenCustomPanel { id: target } if target == id),
     )
 }
@@ -414,10 +495,24 @@ fn panel_input(
 /// message never repeats text a tile would type. Field and variant names,
 /// which serde quotes with backticks, stay.
 fn without_values(message: &str) -> String {
-    let mut out = String::with_capacity(message.len());
-    let mut chars = message.chars();
+    // serde names what it expected after "expected"; those names are the
+    // app's own and help, so they stay. Anything quoted before it came from
+    // the request.
+    let (sent, wanted) = match message.find(" expected") {
+        Some(at) => message.split_at(at),
+        None => (message, ""),
+    };
+    let mut out = redact(sent, &['"', '`']);
+    out.push_str(&redact(wanted, &['"']));
+    out
+}
+
+/// `text` with each span between a pair of `quotes` replaced by `"…"`.
+fn redact(text: &str, quotes: &[char]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
     while let Some(c) = chars.next() {
-        if c != '"' {
+        if !quotes.contains(&c) {
             out.push(c);
             continue;
         }
@@ -427,7 +522,7 @@ fn without_values(message: &str) -> String {
             match inner {
                 _ if escaped => escaped = false,
                 '\\' => escaped = true,
-                '"' => break,
+                _ if inner == c => break,
                 _ => {}
             }
         }
@@ -568,6 +663,12 @@ impl Store for AppStore {
         );
         Ok(saved)
     }
+    fn extras(&self) -> crate::panel_extras::Extras {
+        custom_panels::extras(&self.0)
+    }
+    fn dispatch(&self, job: Box<dyn FnOnce() + Send>) -> bool {
+        self.0.run_on_main_thread(job).is_ok()
+    }
     fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal> {
         if !custom_panels::reset_override_expecting(&self.0, kind, expected)? {
             // Already as shipped: nothing changed, so nothing to mark.
@@ -618,17 +719,34 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no request"))??;
     let reply = match request {
-        Some(bytes) => tokio::task::spawn_blocking(move || handle(&*store, &bytes))
-            .await
-            .map_err(io::Error::other)?,
+        Some(bytes) => {
+            let (done, answer) = tokio::sync::oneshot::channel();
+            let handler = store.clone();
+            let queued = store.dispatch(Box::new(move || {
+                let _ = done.send(handle(&*handler, &bytes));
+            }));
+            match answer.await {
+                Ok(reply) if queued => reply,
+                _ => json!({
+                    "ok": false,
+                    "error": fail(Code::Failed, "Switchify PC is closing."),
+                }),
+            }
+        }
         None => json!({
             "ok": false,
             "error": fail(Code::BadRequest, "The request is empty or too large."),
         }),
     };
     let bytes = serde_json::to_vec(&reply).map_err(io::Error::other)?;
-    write_frame(&mut stream, &bytes).await
+    // A tool that stops reading is let go too.
+    tokio::time::timeout(timeout, write_frame(&mut stream, &bytes))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "reply not read"))?
 }
+
+/// Most tools served at once; more wait their turn.
+const MAX_CONNECTIONS: usize = 16;
 
 /// Whether the app is answering the command-line tool, for Settings.
 static LISTENING: AtomicBool = AtomicBool::new(false);
@@ -654,14 +772,12 @@ pub fn install(app: &AppHandle) {
     });
     #[cfg(target_os = "macos")]
     {
-        let Ok(folder) = app.path().app_config_dir() else {
-            return;
-        };
         tauri::async_runtime::spawn(async move {
-            if socket::listen(&folder.join(SOCKET_NAME), store, REQUEST_TIMEOUT)
-                .await
-                .is_err()
-            {
+            let listening = match socket_path() {
+                Ok(path) => socket::listen(&path, store, REQUEST_TIMEOUT).await,
+                Err(error) => Err(error),
+            };
+            if listening.is_err() {
                 LISTENING.store(false, Ordering::SeqCst);
                 eprintln!("Switchify PC: other apps cannot reach the panels on this computer.");
             }
@@ -757,6 +873,7 @@ mod pipe {
         timeout: Duration,
     ) -> io::Result<()> {
         let mut server = create(name, true)?;
+        let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
         LISTENING.store(true, Ordering::SeqCst);
         loop {
             let connected = server.connect().await;
@@ -766,8 +883,10 @@ mod pipe {
             // connected, never stops the others: its instance is dropped.
             if connected.is_ok() {
                 let store = store.clone();
+                let permit = limit.clone().acquire_owned().await;
                 tokio::spawn(async move {
                     let _ = serve_connection(server, store, timeout).await;
+                    drop(permit);
                 });
             } else {
                 drop(server);
@@ -817,7 +936,17 @@ mod socket {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        if std::fs::symlink_metadata(path).is_ok() {
+        if let Ok(existing) = std::fs::symlink_metadata(path) {
+            use std::os::unix::fs::{FileTypeExt, MetadataExt};
+            // Only a socket of this user's that no one answers is replaced.
+            // SAFETY: geteuid has no preconditions.
+            let own = existing.uid() == unsafe { libc::geteuid() };
+            if !existing.file_type().is_socket() || !own {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "something else has the socket's name",
+                ));
+            }
             if std::os::unix::net::UnixStream::connect(path).is_ok() {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
@@ -828,6 +957,7 @@ mod socket {
         }
         let listener = UnixListener::bind(path)?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
         LISTENING.store(true, Ordering::SeqCst);
         // SAFETY: geteuid has no preconditions.
         let uid = unsafe { libc::geteuid() };
@@ -842,8 +972,10 @@ mod socket {
                 continue;
             }
             let store = store.clone();
+            let permit = limit.clone().acquire_owned().await;
             tokio::spawn(async move {
                 let _ = serve_connection(stream, store, timeout).await;
+                drop(permit);
             });
         }
     }

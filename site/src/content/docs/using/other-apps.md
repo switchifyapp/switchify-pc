@@ -96,7 +96,7 @@ A tile that opens another of your panels names it by the id that `panels create`
 
 A panel or menu gets a new version number each time it is saved. `update`, `delete` and `menus set` need `--if-version` with the version the agent read. A built-in menu that hasn't been rearranged is version 0. If someone changed the panel since then, in the editor or from another computer, the change is refused and the reply gives the current version. Read the panel again and make the change again, so nobody's edit is lost.
 
-Deleting a panel that other panels open succeeds. The reply lists those panels, because their tiles will now show that the panel is missing.
+Deleting a panel that other panels open succeeds. The reply lists those panels, and any built-in menu or extra row with a tile that opened it, because those tiles will now show that the panel is missing.
 
 ## Exit codes
 

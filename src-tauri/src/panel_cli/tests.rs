@@ -46,13 +46,30 @@ impl Store for Fake {
     }
     fn save_panel(&self, panel: CustomPanel, expect: Expect) -> Result<CustomPanel, Refusal> {
         let mut panels = self.panels.lock().unwrap();
-        let (next, saved) = custom_panels::plan_save(&panels, panel, expect)?;
+        let floor = self
+            .floors
+            .lock()
+            .unwrap()
+            .get(&format!("panel:{}", panel.id))
+            .copied()
+            .unwrap_or(0);
+        let (next, saved) = custom_panels::plan_save_above(&panels, panel, expect, floor)?;
         *panels = next;
         Ok(saved)
     }
     fn delete_panel(&self, id: &str, expect: Expect) -> Result<(), Refusal> {
         let mut panels = self.panels.lock().unwrap();
+        let gone = panels
+            .iter()
+            .find(|panel| panel.id == id)
+            .map(|panel| panel.version);
         *panels = custom_panels::plan_delete(&panels, id, expect)?;
+        if let Some(version) = gone {
+            self.floors
+                .lock()
+                .unwrap()
+                .insert(format!("panel:{id}"), version);
+        }
         Ok(())
     }
     fn save_menu(
@@ -384,7 +401,21 @@ fn shape_errors_never_repeat_the_values_they_were_sent() {
     assert_eq!(code(&reply), "badRequest");
     assert!(!reply.to_string().contains("secret"), "{reply}");
     assert_eq!(without_values(r#"a "b \" c" d "e""#), r#"a "…" d "…""#);
-    assert_eq!(without_values("unknown variant `x`"), "unknown variant `x`");
+    // What was sent is hidden; what serde expected is the app's own and stays.
+    assert_eq!(
+        without_values("unknown variant `my secret`, expected one of `key`, `text`"),
+        "unknown variant \"…\", expected one of `key`, `text`"
+    );
+    let reply = call(
+        &fake,
+        json!({ "op": "createPanel", "panel": { "name": "A", "rows": [[{ "action": { "type": "my secret words" } }]] } }),
+    );
+    assert!(!reply.to_string().contains("secret"), "{reply}");
+    let reply = call(
+        &fake,
+        json!({ "op": "createPanel", "panel": { "name": "A", "my secret words": 1, "rows": [[{ "action": { "type": "close" } }]] } }),
+    );
+    assert!(!reply.to_string().contains("secret"), "{reply}");
 }
 
 #[test]
@@ -411,6 +442,97 @@ fn a_menu_put_back_and_rearranged_again_never_reuses_a_version() {
         json!({ "op": "setMenu", "kind": "editing", "ifVersion": 1, "panel": panel }),
     );
     assert_eq!(code(&stale), "conflict");
+}
+
+#[test]
+fn a_panel_made_again_with_an_old_id_never_reuses_a_version() {
+    let fake = Fake::allowed();
+    let mut panel = simple_panel("Mine");
+    panel["id"] = json!("mine");
+    ok(call(
+        &fake,
+        json!({ "op": "createPanel", "panel": panel.clone() }),
+    ));
+    ok(call(
+        &fake,
+        json!({ "op": "updatePanel", "id": "mine", "ifVersion": 1, "panel": panel.clone() }),
+    ));
+    ok(call(
+        &fake,
+        json!({ "op": "deletePanel", "id": "mine", "ifVersion": 2 }),
+    ));
+    let again = ok(call(
+        &fake,
+        json!({ "op": "createPanel", "panel": panel.clone() }),
+    ));
+    assert_eq!(again["version"], 3);
+    // A tool still holding version 1 or 2 of the first one is refused.
+    for stale in [1, 2] {
+        let reply = call(
+            &fake,
+            json!({ "op": "deletePanel", "id": "mine", "ifVersion": stale }),
+        );
+        assert_eq!(code(&reply), "conflict");
+    }
+}
+
+#[test]
+fn panels_from_other_apps_need_a_way_out() {
+    let fake = Fake::allowed();
+    let trapped =
+        json!({ "name": "Trapped", "rows": [[{ "action": { "type": "text", "text": "Hello" } }]] });
+    for op in ["createPanel", "validatePanel"] {
+        let reply = call(&fake, json!({ "op": op, "panel": trapped.clone() }));
+        assert_eq!(code(&reply), "invalid", "{op}");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Back or Close"));
+    }
+    // Other problems are named first.
+    let both = json!({ "name": "", "rows": [[{ "action": { "type": "text", "text": "Hi" } }]] });
+    let reply = call(&fake, json!({ "op": "createPanel", "panel": both }));
+    assert!(reply["error"]["message"].as_str().unwrap().contains("name"));
+    assert!(fake.saved().is_empty());
+}
+
+#[test]
+fn deleting_warns_about_menus_and_extra_rows_that_opened_it_too() {
+    let fake = Fake::with(vec![sample("a", "Mine")]);
+    let editing = ok(call(&fake, json!({ "op": "getMenu", "kind": "editing" })));
+    let mut panel = editing["panel"].clone();
+    panel["rows"][0][0]["action"] = json!({ "type": "openCustomPanel", "id": "a" });
+    ok(call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": panel }),
+    ));
+    let deleted = ok(call(
+        &fake,
+        json!({ "op": "deletePanel", "id": "a", "ifVersion": 1 }),
+    ));
+    let warnings = deleted["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{deleted}");
+    assert!(warnings[0]
+        .as_str()
+        .unwrap()
+        .starts_with("The Editing menu "));
+}
+
+#[test]
+fn a_menu_reply_is_the_copy_that_was_saved() {
+    let fake = Fake::allowed();
+    let editing = ok(call(&fake, json!({ "op": "getMenu", "kind": "editing" })));
+    let set = ok(call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": editing["panel"].clone() }),
+    ));
+    assert_eq!(set["version"], set["panel"]["version"]);
+    let reset = ok(call(
+        &fake,
+        json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 1 }),
+    ));
+    assert_eq!(reset["version"], 0);
+    assert_eq!(reset["rearranged"], false);
 }
 
 #[test]

@@ -197,6 +197,9 @@ struct Contents {
     /// before the reset never matches a newer one. Kept while the app runs;
     /// not saved.
     reset_floors: BTreeMap<String, u32>,
+    /// The same for panels deleted, by id, so one made again with the same
+    /// id never matches a version read from the one before.
+    panel_floors: BTreeMap<String, u32>,
 }
 
 impl Contents {
@@ -267,6 +270,7 @@ fn load(bytes: &[u8]) -> Option<Contents> {
         overrides: store.overrides,
         extras: store.extras,
         reset_floors: BTreeMap::new(),
+        panel_floors: BTreeMap::new(),
     })
 }
 
@@ -382,11 +386,24 @@ pub fn plan_save(
     panel: CustomPanel,
     expect: Expect,
 ) -> Result<(Vec<CustomPanel>, CustomPanel), Refusal> {
+    plan_save_above(panels, panel, expect, 0)
+}
+
+/// As [`plan_save`]; a new panel starts above `floor`, the highest version
+/// a deleted panel with its id reached.
+pub fn plan_save_above(
+    panels: &[CustomPanel],
+    panel: CustomPanel,
+    expect: Expect,
+    floor: u32,
+) -> Result<(Vec<CustomPanel>, CustomPanel), Refusal> {
     let mut panel = panel.normalized();
     let existing = panels.iter().position(|candidate| candidate.id == panel.id);
     check_expectation(expect, existing.map(|index| panels[index].version))?;
     // The store owns the version, so the editor may send any value.
-    panel.version = existing.map_or(1, |index| panels[index].version.saturating_add(1));
+    panel.version = existing.map_or(floor.saturating_add(1), |index| {
+        panels[index].version.saturating_add(1)
+    });
     panel.validate().map_err(Refusal::Invalid)?;
     if existing.is_none() && panels.len() >= MAX_PANELS {
         return Err(Refusal::Invalid(format!(
@@ -507,7 +524,8 @@ pub fn save_expecting(
     expect: Expect,
 ) -> Result<CustomPanel, Refusal> {
     let current = lock(app);
-    let (panels, saved) = plan_save(&current.panels, panel, expect)?;
+    let floor = current.panel_floors.get(&panel.id).copied().unwrap_or(0);
+    let (panels, saved) = plan_save_above(&current.panels, panel, expect, floor)?;
     let next = Contents {
         panels,
         ..current.clone()
@@ -525,8 +543,14 @@ pub fn delete(app: &AppHandle, id: &str) -> Result<Vec<CustomPanel>, String> {
 pub fn delete_expecting(app: &AppHandle, id: &str, expect: Expect) -> Result<(), Refusal> {
     let current = lock(app);
     let panels = plan_delete(&current.panels, id, expect)?;
+    let mut panel_floors = current.panel_floors.clone();
+    if let Some(gone) = current.panels.iter().find(|panel| panel.id == id) {
+        let floor = panel_floors.entry(id.to_string()).or_insert(0);
+        *floor = (*floor).max(gone.version);
+    }
     let next = Contents {
         panels,
+        panel_floors,
         ..current.clone()
     };
     commit(app, current, next)
@@ -541,8 +565,22 @@ pub fn replace(app: &AppHandle, panels: Vec<CustomPanel>) -> Result<(), String> 
         .contents
         .lock()
         .unwrap_or_else(|p| p.into_inner());
+    // Panels sync takes away, or takes back to an earlier version, stay
+    // counted, so one made again never reuses a version.
+    let mut panel_floors = current.panel_floors.clone();
+    for old in &current.panels {
+        if panels
+            .iter()
+            .find(|panel| panel.id == old.id)
+            .is_none_or(|panel| panel.version < old.version)
+        {
+            let floor = panel_floors.entry(old.id.clone()).or_insert(0);
+            *floor = (*floor).max(old.version);
+        }
+    }
     let next = Contents {
         panels,
+        panel_floors,
         ..current.clone()
     };
     write(app, &next)?;
@@ -1232,6 +1270,9 @@ mod tests {
             Err(Refusal::Invalid(_))
         ));
         let (next, panel) = plan_save(&saved, sample("c", "Third"), Expect::Absent).unwrap();
+        // Made again after a delete from version 4, it starts at 5.
+        let (_, again) = plan_save_above(&saved, sample("d", "Fourth"), Expect::Absent, 4).unwrap();
+        assert_eq!(again.version, 5);
         assert_eq!((next.len(), panel.version), (3, 1));
     }
 

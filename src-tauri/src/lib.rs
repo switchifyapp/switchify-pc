@@ -2279,11 +2279,12 @@ pub fn run() {
             remote_scan::install(app.handle());
             custom_panels::install(app.handle());
             outside_changes::install(app.handle());
-            panel_cli::install(app.handle());
             prediction::delete_learned_words(app.handle());
             point_scan_runtime::install(app.handle());
             settings_sync::install(app.handle());
             text_size::install(app.handle());
+            // Last of the panel parts: a request may refresh the scanner.
+            panel_cli::install(app.handle());
             install_tray(app)?;
             if updater_is_configured(app.config().plugins.0.get("updater")) {
                 let model = app.state::<AppModel>();

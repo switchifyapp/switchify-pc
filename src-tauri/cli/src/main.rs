@@ -155,7 +155,17 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
     let mut file = None;
     let mut if_version = None;
     let mut rest = args.iter();
+    let mut options = true;
     while let Some(arg) = rest.next() {
+        // After --, every argument is a word, such as an id that starts with -.
+        if !options || arg == "--" {
+            if options {
+                options = false;
+            } else {
+                words.push(arg.as_str());
+            }
+            continue;
+        }
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_string())),
             _ => (arg.as_str(), None),
@@ -344,7 +354,8 @@ mod transport {
         System::{
             Pipes::GetNamedPipeServerProcessId,
             Threading::{
-                GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+                GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+                PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             },
         },
     };
@@ -431,19 +442,62 @@ mod transport {
     /// owner to someone else takes an administrator. Falls back to the
     /// user the serving process runs as.
     fn served_by(pipe: &std::fs::File, user: &str) -> bool {
-        if pipe_owner(pipe).is_some_and(|owner| owner == user) {
-            return true;
-        }
+        let owned = pipe_owner(pipe).is_some_and(|owner| owner == user)
+            || server(pipe)
+                .is_some_and(|process| user_of(process.0).is_ok_and(|owner| owner == user));
+        owned && served_by_the_app_beside(pipe)
+    }
+
+    /// The process serving the pipe.
+    fn server(pipe: &std::fs::File) -> Option<Owned> {
         let mut pid = 0;
         if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
-            return false;
+            return None;
         }
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if process.is_null() {
+        (!process.is_null()).then(|| Owned(process))
+    }
+
+    /// When this tool is installed beside Switchify PC, the pipe must be
+    /// served by that very program, so another program of this user's that
+    /// made an instance of the pipe is never sent a panel. Development
+    /// builds, kept apart from the app, skip this.
+    fn served_by_the_app_beside(pipe: &std::fs::File) -> bool {
+        let Some(app) = std::env::current_exe()
+            .ok()
+            .and_then(|tool| Some(tool.parent()?.join("switchify-pc.exe")))
+            .filter(|app| app.is_file())
+        else {
+            return true;
+        };
+        let Some(process) = server(pipe) else {
+            return false;
+        };
+        let mut path = vec![0u16; 32_768];
+        let mut length = path.len() as u32;
+        if unsafe {
+            QueryFullProcessImageNameW(
+                process.0,
+                PROCESS_NAME_WIN32,
+                path.as_mut_ptr(),
+                &mut length,
+            )
+        } == 0
+        {
             return false;
         }
-        let process = Owned(process);
-        user_of(process.0).is_ok_and(|owner| owner == user)
+        let image = std::path::PathBuf::from(String::from_utf16_lossy(&path[..length as usize]));
+        same_file(&image, &app)
+    }
+
+    /// Two paths name the same file, compared as Windows compares paths.
+    fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+        match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(a), Ok(b)) => {
+                a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+            }
+            _ => false,
+        }
     }
 
     #[cfg(test)]
@@ -535,16 +589,50 @@ mod transport {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 mod transport {
     use super::*;
     use std::os::unix::net::UnixStream;
 
+    /// The socket in the user's private temporary folder, as the app makes
+    /// it. Found through the system, not the environment.
+    fn socket_path() -> Result<std::path::PathBuf, Problem> {
+        use std::os::unix::ffi::OsStringExt;
+        let mut buffer = vec![0u8; 1024];
+        // SAFETY: the buffer is writable for its whole length.
+        let length = unsafe {
+            libc::confstr(
+                libc::_CS_DARWIN_USER_TEMP_DIR,
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+            )
+        };
+        if length == 0 || length > buffer.len() {
+            return Err(problem(
+                Exit::Failed,
+                "Could not find your private temporary folder.",
+            ));
+        }
+        buffer.truncate(length - 1);
+        Ok(
+            std::path::PathBuf::from(std::ffi::OsString::from_vec(buffer))
+                .join("com.enaboapps.switchify.pc.panels.sock"),
+        )
+    }
+
     pub(super) fn connect() -> Result<UnixStream, Problem> {
-        let home = std::env::var_os("HOME")
-            .ok_or_else(|| problem(Exit::Failed, "Could not find your home folder."))?;
-        let path = std::path::Path::new(&home)
-            .join("Library/Application Support/com.enaboapps.switchify.pc/panels.sock");
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let path = socket_path()?;
+        // Only a socket this user owns: nothing is sent anywhere else.
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            // SAFETY: geteuid has no preconditions.
+            if !meta.file_type().is_socket() || meta.uid() != unsafe { libc::geteuid() } {
+                return Err(problem(
+                    Exit::Failed,
+                    "Something other than Switchify PC has its socket. Restart your computer, then try again.",
+                ));
+            }
+        }
         UnixStream::connect(path).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
                 problem(Exit::NotRunning, NOT_RUNNING)
@@ -677,6 +765,14 @@ mod tests {
         assert_eq!(
             request("panels get abc"),
             json!({ "op": "getPanel", "id": "abc" })
+        );
+        assert_eq!(
+            request("panels get -- -abc"),
+            json!({ "op": "getPanel", "id": "-abc" })
+        );
+        assert_eq!(
+            request("panels delete --if-version 2 -- -abc"),
+            json!({ "op": "deletePanel", "id": "-abc", "ifVersion": 2 })
         );
         assert_eq!(request("panels create"), json!({ "op": "createPanel" }));
         assert_eq!(

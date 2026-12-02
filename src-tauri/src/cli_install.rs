@@ -268,10 +268,7 @@ mod platform {
     /// Whether a link target is the tool inside a copy of the app, such as
     /// an older one left in Downloads, rather than a tool of the user's own.
     pub(super) fn from_an_app_copy(target: &Path) -> bool {
-        target.ends_with("Contents/MacOS/switchify")
-            && target
-                .ancestors()
-                .any(|folder| folder.extension().is_some_and(|ext| ext == "app"))
+        target.ends_with("Switchify PC.app/Contents/MacOS/switchify")
     }
 
     /// Removes the link if it is this app's.
