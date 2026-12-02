@@ -401,6 +401,28 @@ fn shape_errors_never_repeat_the_values_they_were_sent() {
     assert_eq!(code(&reply), "badRequest");
     assert!(!reply.to_string().contains("secret"), "{reply}");
     assert_eq!(without_values(r#"a "b \" c" d "e""#), r#"a "…" d "…""#);
+    // Missing fields are named, so an agent knows what to add.
+    assert_eq!(
+        without_values("missing field `name`"),
+        "missing field `name`"
+    );
+    let reply = call(
+        &fake,
+        json!({ "op": "createPanel", "panel": { "rows": [[{ "action": { "type": "close" } }]] } }),
+    );
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("missing field `name`"),
+        "{reply}"
+    );
+    // A value with the words in it never splits the message early.
+    let reply = call(
+        &fake,
+        json!({ "op": "createPanel", "panel": { "name": "A", "rows": [[{ "action": { "type": "foo expected my secret" } }]] } }),
+    );
+    assert!(!reply.to_string().contains("secret"), "{reply}");
     // What was sent is hidden; what serde expected is the app's own and stays.
     assert_eq!(
         without_values("unknown variant `my secret`, expected one of `key`, `text`"),

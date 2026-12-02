@@ -491,14 +491,20 @@ fn panel_input(
     Ok(panel)
 }
 
-/// A JSON error with every quoted value it echoes replaced by `"…"`, so a
-/// message never repeats text a tile would type. Field and variant names,
-/// which serde quotes with backticks, stay.
+/// A JSON error with every value it echoes from the request replaced by
+/// `"…"`, so a message never repeats text a tile would type. What serde
+/// says it expected, and the name of a missing or repeated field, are the
+/// app's own and stay.
 fn without_values(message: &str) -> String {
     // serde names what it expected after "expected"; those names are the
     // app's own and help, so they stay. Anything quoted before it came from
     // the request.
-    let (sent, wanted) = match message.find(" expected") {
+    // serde names a missing or repeated field from the panel's own shape.
+    if message.starts_with("missing field `") || message.starts_with("duplicate field `") {
+        return redact(message, &['"']);
+    }
+    // The last " expected" is serde's, even if a value contains the words.
+    let (sent, wanted) = match message.rfind(" expected") {
         Some(at) => message.split_at(at),
         None => (message, ""),
     };
