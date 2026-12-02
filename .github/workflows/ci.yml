@@ -23,6 +23,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: 1.100.1
+      # Restores the pinned cargo-audit binary so it is not rebuilt every run.
+      # Only main saves caches, so pull requests cannot evict them.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - name: Audit npm dependencies
         # Exceptions are documented in docs/dependency-audit.md.
@@ -168,6 +174,17 @@ jobs:
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
+      # Caches compiled dependencies for all three Rust crates. Only main
+      # saves, so pull requests reuse main's cache without evicting it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.changes.outputs.app == 'true'
+        with:
+          key: ${{ matrix.os }}
+          workspaces: |
+            src-tauri -> target
+            src-tauri/startup-launcher -> target
+            tools/updater-signature-verifier -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
         if: needs.changes.outputs.app == 'true'
       - name: Put clang on PATH for ring on ARM64 Windows
