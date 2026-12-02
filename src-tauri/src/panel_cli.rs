@@ -645,7 +645,7 @@ mod pipe {
     ) -> io::Result<()> {
         let mut server = create(name, true)?;
         loop {
-            server.connect().await?;
+            let connected = server.connect().await;
             // A new instance before handing this one over, so a tool never
             // finds the pipe missing between requests.
             let next = loop {
@@ -655,6 +655,11 @@ mod pipe {
                 }
             };
             let client = std::mem::replace(&mut server, next);
+            // One tool going wrong, such as one stopped as it connected,
+            // never stops the others: its instance is dropped and the next waits.
+            if connected.is_err() {
+                continue;
+            }
             let store = store.clone();
             tokio::spawn(async move {
                 let _ = serve_connection(client, store, timeout).await;
@@ -695,7 +700,12 @@ mod socket {
         // SAFETY: geteuid has no preconditions.
         let uid = unsafe { libc::geteuid() };
         loop {
-            let (stream, _) = listener.accept().await?;
+            // A failed accept, such as one aborted by the tool or a brief
+            // shortage of file handles, never stops the others.
+            let Ok((stream, _)) = listener.accept().await else {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            };
             if !stream.peer_cred().is_ok_and(|peer| peer.uid() == uid) {
                 continue;
             }

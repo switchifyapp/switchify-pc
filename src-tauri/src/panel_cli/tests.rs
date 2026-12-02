@@ -604,6 +604,49 @@ mod pipe {
         listening.abort();
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tools_that_leave_early_or_send_nothing_never_stop_the_pipe() {
+        let name = test_pipe();
+        let store: Arc<dyn Store> = Arc::new(Fake::allowed());
+        let listening = tokio::spawn({
+            let (name, store) = (name.clone(), store.clone());
+            async move { super::super::pipe::listen(&name, store, Duration::from_millis(200)).await }
+        });
+        let name2 = name.clone();
+        let reply = tokio::task::spawn_blocking(move || {
+            let open = || loop {
+                match std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&name2)
+                {
+                    Ok(file) => break file,
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            };
+            // Connect and leave at once, many times, racing the server.
+            for _ in 0..50 {
+                drop(open());
+            }
+            // Connect and send half a frame, then leave.
+            {
+                use std::io::Write;
+                let mut half = open();
+                half.write_all(&[0, 0, 0, 10, b'{']).unwrap();
+            }
+            // Connect and send nothing until the server gives up.
+            let silent = open();
+            std::thread::sleep(Duration::from_millis(400));
+            drop(silent);
+            ask(&name2, &json!({ "op": "status" }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(!listening.is_finished());
+        listening.abort();
+    }
+
     #[tokio::test]
     async fn the_app_never_answers_on_a_pipe_another_program_made_first() {
         let name = test_pipe();
