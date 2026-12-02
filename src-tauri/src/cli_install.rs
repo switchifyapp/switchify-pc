@@ -78,6 +78,7 @@ pub(crate) fn set(change: Change) -> Result<View, String> {
 )]
 mod user_path {
     use super::{Change, Installed};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     /// Folders in a PATH value, compared the way Windows compares them: case
     /// aside, and with or without a trailing separator.
@@ -123,15 +124,36 @@ mod user_path {
         fn set_added_folder(&mut self, folder: Option<&str>) -> Result<(), String>;
     }
 
+    /// Held while the PATH and record are read or changed, so a check never
+    /// sees the record an add has just written before the PATH it goes with,
+    /// and clears it as stale.
+    static PATH_AND_RECORD: Mutex<()> = Mutex::new(());
+
+    fn lock() -> MutexGuard<'static, ()> {
+        // The lock guards no data, so one a panic poisoned is still sound.
+        PATH_AND_RECORD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Whether `folder` is on PATH, and whether Switchify PC added it. A
     /// record for a folder that is no longer on PATH, left by a crash or a
     /// failed write, is cleared here, so a folder the user puts back later
     /// is never claimed.
     pub(super) fn installed(store: &mut impl PathStore, folder: &str) -> Result<Installed, String> {
+        let _held = lock();
+        installed_unlocked(store, folder)
+    }
+
+    fn installed_unlocked(store: &mut impl PathStore, folder: &str) -> Result<Installed, String> {
         let by_app = added_by_app(store, folder)?;
         if !path_has(&store.path()?.0, folder) {
             if by_app {
-                store.set_added_folder(None)?;
+                // The state is known either way; a record left behind is
+                // cleared at the next check.
+                if let Err(error) = store.set_added_folder(None) {
+                    eprintln!("[cli_install] could not clear a stale PATH record: {error}");
+                }
             }
             return Ok(Installed::No);
         }
@@ -153,6 +175,7 @@ mod user_path {
         folder: &str,
         change: Change,
     ) -> Result<(), String> {
+        let _held = lock();
         match change {
             Change::Add => add(store, folder),
             Change::Remove => remove(store, folder),
@@ -162,7 +185,7 @@ mod user_path {
     /// Adds `folder` to PATH and records that Switchify PC added it. A folder
     /// already there, whoever put it there, is left as it is and not claimed.
     fn add(store: &mut impl PathStore, folder: &str) -> Result<(), String> {
-        if installed(store, folder)? != Installed::No {
+        if installed_unlocked(store, folder)? != Installed::No {
             return Ok(());
         }
         let (value, expands) = store.path()?;
@@ -183,7 +206,7 @@ mod user_path {
     /// Takes `folder` off PATH only if Switchify PC added it. An entry the
     /// user added stays.
     fn remove(store: &mut impl PathStore, folder: &str) -> Result<(), String> {
-        if installed(store, folder)? != Installed::ByApp {
+        if installed_unlocked(store, folder)? != Installed::ByApp {
             return Ok(());
         }
         let (value, expands) = store.path()?;
@@ -202,15 +225,30 @@ mod platform {
 
     const ENVIRONMENT: &str = "Environment";
 
+    const COULD_NOT_READ_PATH: &str = "Switchify PC could not read your PATH.";
+    const COULD_NOT_CHANGE_PATH: &str = "Switchify PC could not change your PATH.";
+    const COULD_NOT_READ_RECORD: &str =
+        "Switchify PC could not check whether it added itself to your PATH.";
+    const COULD_NOT_RECORD: &str = "Switchify PC could not record its change to your PATH.";
+
     fn folder_of(tool: &Path) -> Option<String> {
         Some(tool.parent()?.to_string_lossy().into_owned())
+    }
+
+    /// Logs the kind of a registry failure, which holds no PATH contents,
+    /// and gives back the message the user sees.
+    fn registry_failure(message: &'static str) -> impl Fn(std::io::Error) -> String {
+        move |error| {
+            eprintln!("[cli_install] {message} ({:?})", error.kind());
+            message.into()
+        }
     }
 
     /// The user's PATH, and whether it is stored to expand `%VARIABLES%`.
     pub(super) fn read_path() -> Result<(String, bool), String> {
         let key = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(ENVIRONMENT, KEY_READ)
-            .map_err(|_| "Switchify PC could not read your PATH.".to_string())?;
+            .map_err(registry_failure(COULD_NOT_READ_PATH))?;
         match key.get_raw_value("Path") {
             Ok(value) => {
                 let expands = value.vtype == RegType::REG_EXPAND_SZ;
@@ -227,14 +265,16 @@ mod platform {
             // No PATH of the user's own yet. Any other failure stops here,
             // so a PATH that could not be read is never written over.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((String::new(), true)),
-            Err(_) => Err("Switchify PC could not read your PATH.".into()),
+            Err(error) => Err(registry_failure(COULD_NOT_READ_PATH)(error)),
         }
     }
 
+    /// Writes the user's PATH. The caller announces the change with
+    /// `announce`, after letting go of the lock on the PATH and record.
     pub(super) fn write_path(value: &str, expands: bool) -> Result<(), String> {
         let key = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(ENVIRONMENT, KEY_SET_VALUE)
-            .map_err(|_| "Switchify PC could not change your PATH.".to_string())?;
+            .map_err(registry_failure(COULD_NOT_CHANGE_PATH))?;
         let bytes: Vec<u8> = value
             .encode_utf16()
             .chain([0])
@@ -251,14 +291,12 @@ mod platform {
                 },
             },
         )
-        .map_err(|_| "Switchify PC could not change your PATH.".to_string())?;
-        announce();
-        Ok(())
+        .map_err(registry_failure(COULD_NOT_CHANGE_PATH))
     }
 
     /// Tells Explorer the environment changed, so terminals opened from now
     /// on see the new PATH without signing out.
-    fn announce() {
+    pub(super) fn announce() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
         };
@@ -295,14 +333,12 @@ mod platform {
             Ok(folder) => Ok(Some(folder)),
             // No record: Switchify PC has not added the folder.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => {
-                Err("Switchify PC could not check whether it added itself to your PATH.".into())
-            }
+            Err(error) => Err(registry_failure(COULD_NOT_READ_RECORD)(error)),
         }
     }
 
     pub(super) fn write_added_folder(folder: Option<&str>) -> Result<(), String> {
-        let failed = |_| "Switchify PC could not record its change to your PATH.".to_string();
+        let failed = registry_failure(COULD_NOT_RECORD);
         let current_user = RegKey::predef(HKEY_CURRENT_USER);
         let Some(folder) = folder else {
             let cleared = current_user
@@ -313,19 +349,25 @@ mod platform {
                 _ => Ok(()),
             };
         };
-        let (key, _) = current_user.create_subkey(RECORD_KEY).map_err(failed)?;
+        let (key, _) = current_user.create_subkey(RECORD_KEY).map_err(&failed)?;
         key.set_value(ADDED_FOLDER, &folder).map_err(failed)
     }
 
     /// The user's PATH and the record beside it, in the registry.
-    struct Registry;
+    #[derive(Default)]
+    struct Registry {
+        /// Whether PATH was written, so the change can be announced.
+        path_written: bool,
+    }
 
     impl PathStore for Registry {
         fn path(&self) -> Result<(String, bool), String> {
             read_path()
         }
         fn set_path(&mut self, value: &str, expands: bool) -> Result<(), String> {
-            write_path(value, expands)
+            write_path(value, expands)?;
+            self.path_written = true;
+            Ok(())
         }
         fn added_folder(&self) -> Result<Option<String>, String> {
             read_added_folder()
@@ -338,7 +380,7 @@ mod platform {
     pub(super) fn view(tool: Option<PathBuf>) -> Result<View, String> {
         let folder = tool.as_deref().and_then(folder_of);
         let installed = match folder.as_deref() {
-            Some(folder) => user_path::installed(&mut Registry, folder)?,
+            Some(folder) => user_path::installed(&mut Registry::default(), folder)?,
             None => Installed::No,
         };
         Ok(View {
@@ -354,7 +396,14 @@ mod platform {
             .as_deref()
             .and_then(folder_of)
             .ok_or("This copy of Switchify PC does not include the command-line tool.")?;
-        user_path::apply(&mut Registry, &folder, change)
+        let mut registry = Registry::default();
+        let applied = user_path::apply(&mut registry, &folder, change);
+        // After `apply` lets go of the lock, so checking the tool never waits
+        // on windows answering the broadcast.
+        if registry.path_written {
+            announce();
+        }
+        applied
     }
 }
 
@@ -453,13 +502,14 @@ mod tests {
     const FOLDER: &str = r"C:\Program Files\Switchify PC";
 
     /// A user PATH and record kept in memory, with a PATH write or a record
-    /// read that can be made to fail.
+    /// read or write that can be made to fail.
     #[derive(Debug, Clone, PartialEq, Eq, Default)]
     struct FakeStore {
         path: String,
         added_folder: Option<String>,
         path_writes_fail: bool,
         record_reads_fail: bool,
+        record_writes_fail: bool,
     }
 
     impl FakeStore {
@@ -489,9 +539,75 @@ mod tests {
             Ok(self.added_folder.clone())
         }
         fn set_added_folder(&mut self, folder: Option<&str>) -> Result<(), String> {
+            if self.record_writes_fail {
+                return Err("could not write the record".into());
+            }
             self.added_folder = folder.map(Into::into);
             Ok(())
         }
+    }
+
+    /// A fake store shared between threads. The first time a record is
+    /// written, it starts a check of the tool on another thread and gives it
+    /// time to run between that write and the PATH write that goes with it.
+    #[derive(Clone, Default)]
+    struct SharedStore {
+        store: std::sync::Arc<std::sync::Mutex<FakeStore>>,
+        check: std::sync::Arc<std::sync::Mutex<Option<Check>>>,
+    }
+
+    /// A check of the tool running on another thread.
+    type Check = std::thread::JoinHandle<Result<Installed, String>>;
+
+    impl SharedStore {
+        fn store(&self) -> std::sync::MutexGuard<'_, FakeStore> {
+            self.store.lock().unwrap()
+        }
+    }
+
+    impl PathStore for SharedStore {
+        fn path(&self) -> Result<(String, bool), String> {
+            self.store().path()
+        }
+        fn set_path(&mut self, value: &str, expands: bool) -> Result<(), String> {
+            self.store().set_path(value, expands)
+        }
+        fn added_folder(&self) -> Result<Option<String>, String> {
+            self.store().added_folder()
+        }
+        fn set_added_folder(&mut self, folder: Option<&str>) -> Result<(), String> {
+            self.store().set_added_folder(folder)?;
+            let mut check = self.check.lock().unwrap();
+            if folder.is_some() && check.is_none() {
+                let mut checker = self.clone();
+                *check = Some(std::thread::spawn(move || installed(&mut checker, FOLDER)));
+                drop(check);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_check_during_an_add_waits_for_it_and_keeps_the_record() {
+        let mut shared = SharedStore::default();
+        *shared.store() = FakeStore::with_path(r"C:\Tools");
+        apply(&mut shared, FOLDER, Change::Add).unwrap();
+        let check = shared.check.lock().unwrap().take().unwrap();
+        assert_eq!(check.join().unwrap(), Ok(Installed::ByApp));
+        assert_eq!(shared.store().added_folder.as_deref(), Some(FOLDER));
+        assert_eq!(shared.store().path, format!(r"C:\Tools;{FOLDER}"));
+    }
+
+    #[test]
+    fn a_stale_record_that_cannot_be_cleared_still_shows_the_right_state() {
+        let mut store = FakeStore {
+            added_folder: Some(FOLDER.into()),
+            record_writes_fail: true,
+            ..FakeStore::with_path(r"C:\Tools")
+        };
+        assert_eq!(installed(&mut store, FOLDER), Ok(Installed::No));
+        assert_eq!(store.added_folder.as_deref(), Some(FOLDER));
     }
 
     #[test]
@@ -666,8 +782,9 @@ mod tests {
     impl Drop for RealPathRestorer {
         fn drop(&mut self) {
             if platform::read_path().ok().as_ref() != Some(&self.path) {
-                if let Err(error) = platform::write_path(&self.path.0, self.path.1) {
-                    eprintln!("could not put the user PATH back: {error}");
+                match platform::write_path(&self.path.0, self.path.1) {
+                    Ok(()) => platform::announce(),
+                    Err(error) => eprintln!("could not put the user PATH back: {error}"),
                 }
             }
             if let Err(error) = platform::write_added_folder(self.record.as_deref()) {
