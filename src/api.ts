@@ -14,10 +14,10 @@ export type { UnlistenFn };
 export type ProfileExitAction = "hide" | "quit";
 export type NavigationTarget = "home" | "settings" | "profiles";
 
-/** No panel or menu changed by another app, as the browser preview and a fresh page start. */
+/** No panel or menu changed by another app, as the page has in a plain browser and before it loads. */
 export const noOutsideChanges: OutsideChanges = { panels: {}, menus: {} };
 
-/** A build without the command-line tool, such as the browser preview. */
+/** A build without the command-line tool, such as the page in a plain browser. */
 export const noCommandLineTool: CommandLineToolView = { included: false, installed: false, folder: null, reachable: true };
 
 export const browserState: AppState = {
