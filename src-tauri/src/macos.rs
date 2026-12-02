@@ -118,7 +118,7 @@ fn resolved_display_name(localized_name: Option<&str>) -> String {
         .to_owned()
 }
 
-#[allow(
+#[expect(
     deprecated,
     reason = "NSHost is deprecated but still gives the computer's localized name"
 )]

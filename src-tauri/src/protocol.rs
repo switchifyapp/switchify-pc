@@ -855,13 +855,6 @@ impl ProtocolEngine {
         &self.desktop_id
     }
 
-    #[cfg_attr(
-        target_os = "windows",
-        allow(
-            dead_code,
-            reason = "only the macOS Bluetooth runtime lists pending pairings"
-        )
-    )]
     pub fn pending_pairings(&self) -> Vec<PendingPairingSummary> {
         let mut pending: Vec<_> = self
             .pending_pairings
