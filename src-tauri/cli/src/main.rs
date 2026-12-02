@@ -298,12 +298,20 @@ fn read_panel(
     };
     read.map_err(|error| problem(Exit::Usage, format!("Could not read the panel: {error}")))?;
     if bytes.len() > MAX_REQUEST {
-        return Err(problem(Exit::Usage, "The panel is larger than 1 MB."));
+        return Err(problem(
+            Exit::Usage,
+            format!("The panel is larger than {}.", size_limit()),
+        ));
     }
     // A file saved by Notepad may start with a byte order mark.
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     serde_json::from_slice(text)
         .map_err(|error| problem(Exit::Usage, format!("The panel is not JSON: {error}")))
+}
+
+/// The largest request the app reads, as people say it.
+fn size_limit() -> String {
+    format!("{} KB", MAX_REQUEST / 1024)
 }
 
 /// Sends one request frame and reads the reply frame.
@@ -564,7 +572,10 @@ fn ask(request: &Value) -> Result<Value, (Exit, Value)> {
     if bytes.len() > MAX_REQUEST {
         return Err(failure(problem(
             Exit::Usage,
-            "The request is larger than 1 MB. Make the panel smaller.",
+            format!(
+                "The request is larger than {}. Make the panel smaller.",
+                size_limit()
+            ),
         )));
     }
     let mut stream = transport::connect().map_err(failure)?;

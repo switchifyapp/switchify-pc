@@ -771,10 +771,7 @@ mod pipe {
     use super::*;
 
     fn test_pipe() -> String {
-        format!(
-            r"\\.\pipe\com.enaboapps.switchify.pc.panels.test-{}",
-            uuid::Uuid::new_v4()
-        )
+        switchify_panel_ipc::windows::pipe_name(&format!("test-{}", uuid::Uuid::new_v4()))
     }
 
     /// Talks to the pipe as the `switchify` tool does: a plain file handle,

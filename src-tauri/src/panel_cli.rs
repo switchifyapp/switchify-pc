@@ -919,7 +919,9 @@ mod socket {
             .await
             .map_err(io::Error::other)??;
         let listener = UnixListener::bind(path)?;
-        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await?;
+        // One call, made before the first accept: the socket is private
+        // before any tool is answered, and the folder is the user's alone.
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
         LISTENING.store(true, Ordering::SeqCst);
         // SAFETY: geteuid has no preconditions.

@@ -48,6 +48,8 @@ updates:
     directories:
       - /src-tauri
       - /src-tauri/startup-launcher
+      - /src-tauri/cli
+      - /src-tauri/panel-ipc
       - /tools/updater-signature-verifier
     schedule:
       interval: weekly

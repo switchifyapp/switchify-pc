@@ -36,7 +36,7 @@ tauri-plugin-updater = "2.10.1"
 semver = "1"
 switchify-panel-ipc = { path = "panel-ipc" }
 tiny-skia = "0.12.0"
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 tauri-plugin-opener = "2.7.2"
 
