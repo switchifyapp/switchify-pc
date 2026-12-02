@@ -110,6 +110,8 @@ Switchify PC checks for an update shortly after it starts, every six hours, and 
 
 On Windows, installing an update needs administrator rights. If the administrator prompt is declined, Switchify PC stays open and the update stays ready, so you can try *Install and restart* again later. After an update, Switchify PC opens again with its window showing, even if it had started hidden.
 
+On a Mac, *Install and restart* stops switch input and closes the Bluetooth connection before quitting. Switchify PC then opens the updated app automatically.
+
 ## Practise safely
 
 Before you rely on a switch, open the switch practice area: the setup guide's **Try it** step, or **Test switches** in **Switches**. Nothing in it clicks, types, or changes settings, so you can try presses, holds and scanning without side effects. Practice follows your Home menu's scanning: with automatic scanning the highlight moves by itself at your auto scan rate, and with manual scanning **Next** and **Previous** move it. It closes itself after two minutes.
