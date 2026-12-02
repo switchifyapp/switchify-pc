@@ -14,6 +14,12 @@ Switchify PC's Help page has **Setup** and **Fix a problem** sections with the s
 - On a school or work computer, security settings can block the switch. See [School and work computers](/get-started/managed-computers/).
 - On Windows, if a switch was unplugged while held, plug it back in (or use the same key on another keyboard), then press and release it once. That press clears the stuck state and does nothing else; press Select to start again.
 
+## Home says Starting switch capture
+
+On Windows, Switchify PC starts a separate switch listener when it opens, after the computer wakes, and when the screen comes back on. Windows can take several seconds to start it. Meanwhile Home shows **Starting switch capture...** and you can keep using the window. Home changes to **Ready** once the listener is running. Your switches do nothing until then.
+
+If the listener cannot start, Home briefly says why and Switchify PC tries again. If Home never reaches **Ready**, restart Switchify PC. If that does not help, see [Get help](#get-help).
+
 ## Scanning stopped by itself
 
 Holding any switch for about 4 seconds is the emergency stop; so is Escape. Press Select to start again. The scan also resets after three passes without a selection, and when the display or the window in front changes during a point scan.

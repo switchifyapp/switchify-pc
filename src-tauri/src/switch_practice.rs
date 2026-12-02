@@ -127,6 +127,8 @@ struct Practice {
     gestures: Gestures,
     settings: Settings,
     generation: u64,
+    /// The capture session practice listens to. It may still be starting.
+    capture: u64,
     remote: bool,
     started: Instant,
     last_tick: Instant,
@@ -156,6 +158,7 @@ impl Practice {
             gestures: Gestures::default(),
             settings,
             generation,
+            capture: generation,
             remote,
             started: Instant::now(),
             last_tick: Instant::now(),
@@ -368,9 +371,14 @@ pub fn begin(app: &AppHandle, remote: bool) -> Result<View, String> {
     } else {
         switches.enable(options.automatic)
     };
-    result?;
+    // The capture worker may still be starting; practice listens for the
+    // session it will run, and a failed start ends practice with its reason.
+    session.capture = match result? {
+        crate::switch_runtime::Begun::Active(generation)
+        | crate::switch_runtime::Begun::Starting(generation) => generation,
+    };
     if !remote {
-        session.generation = switches.generation();
+        session.generation = session.capture;
     }
     *app.state::<Controller>()
         .session
@@ -394,16 +402,21 @@ pub fn tick(app: &AppHandle) -> bool {
         return true;
     }
     let remote = crate::remote_scan::poll(app);
-    let (events, local_now, _) = app.state::<switch_runtime::Controller>().poll(app);
+    let switches = app.state::<switch_runtime::Controller>();
+    let (events, local_now, _) = switches.poll(app);
     let c = app.state::<Controller>();
     let mut lock = c.session.lock().unwrap_or_else(|p| p.into_inner());
     let Some(s) = lock.as_mut() else {
         return true;
     };
-    let mut ended = false;
+    // A capture worker that could not start ends practice with its reason.
+    let failure = switches.take_start_failure(s.capture);
+    let mut ended = failure.is_some();
     for event in events {
         match event {
-            Event::Stopped { .. } => ended = true,
+            // Only a stop of practice's own session ends it: the stop that
+            // made way for practice may arrive while its worker starts.
+            Event::Stopped { generation, .. } if generation == s.capture => ended = true,
             Event::Switch {
                 generation,
                 switch_id,
@@ -446,7 +459,9 @@ pub fn tick(app: &AppHandle) -> bool {
     }
     ended |= !s.view.active;
     drop(lock);
-    if ended {
+    if let Some(error) = failure {
+        stop(app, &error);
+    } else if ended {
         stop(app, "Practice stopped. Exit or start another test. Remote forwarding must be started again after testing.");
     }
     true

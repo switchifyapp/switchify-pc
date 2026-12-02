@@ -195,6 +195,8 @@ struct Data<A: Adapter> {
     input_generation: u64,
     remote: bool,
     remote_hold_started: Option<u64>,
+    /// The remote session whose Escape capture is still starting.
+    remote_starting: Option<u64>,
     last_tick: Instant,
     sound: crate::scan_sound::Follower,
     message: String,
@@ -235,6 +237,7 @@ impl<A: Adapter> Controller<A> {
                 input_generation: 0,
                 remote: false,
                 remote_hold_started: None,
+                remote_starting: None,
                 last_tick: Instant::now(),
                 sound: Default::default(),
                 message: "Starting switch scanning...".into(),
@@ -382,6 +385,7 @@ fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, recover
         d.repeat_stop.clear();
         d.remote = false;
         d.remote_hold_started = None;
+        d.remote_starting = None;
         d.message = message.into();
     }
     let cleanup = A::cleanup(app);
@@ -484,16 +488,34 @@ fn wanted<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<(), String>
 /// Reserves the switch keys and readies the overlay. Leaves nothing behind on
 /// failure: the broker only enables after every key registered. Only failures
 /// here start the retry backoff; environment conditions are re-read each tick.
-fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<(), String> {
-    A::prepare(app)?;
+///
+/// On Windows the capture worker takes seconds to start, so this returns
+/// `Armed::Starting` instead of waiting, and the next tick asks again. The
+/// main thread never waits for the worker.
+fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<Armed, String> {
+    let switches = app.state::<switch_runtime::Controller>();
+    // Prepared before the first attempt, or once the worker that attempt
+    // started is ready, but never each tick while it starts.
+    let prepared = !switches.starting();
+    if prepared {
+        A::prepare(app)?;
+    }
     HOST.with(|slot| {
         if slot.borrow().is_none() {
             *slot.borrow_mut() = Some(Host::new()?);
         }
         Ok::<_, String>(())
     })?;
-    let switches = app.state::<switch_runtime::Controller>();
-    switches.enable(A::switches(config).automatic)?;
+    let generation = match switches.enable(A::switches(config).automatic)? {
+        switch_runtime::Begun::Starting(_) => return Ok(Armed::Starting),
+        switch_runtime::Begun::Active(generation) => generation,
+    };
+    if !prepared {
+        if let Err(error) = A::prepare(app) {
+            switches.stop();
+            return Err(error);
+        }
+    }
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     d.engine = None;
@@ -501,9 +523,29 @@ fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<(), String> {
     d.switches = switches.settings();
     d.pressed = Gestures::default();
     d.repeat_stop.clear();
-    d.input_generation = switches.generation();
+    d.input_generation = generation;
     d.last_tick = Instant::now();
-    Ok(())
+    Ok(Armed::Ready)
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Armed {
+    Ready,
+    /// The capture worker is still starting. Not a failure: no backoff.
+    Starting,
+}
+const STARTING_MESSAGE: &str = "Starting switch capture...";
+/// What `ensure` does with an attempt's outcome: the message to show,
+/// whether to wait before the next attempt, and whether scanning is on.
+fn settle_attempt(outcome: Result<Armed, (String, bool)>) -> (String, bool, bool) {
+    match outcome {
+        Ok(Armed::Ready) => (
+            "Ready. Press the select switch to begin.".into(),
+            false,
+            true,
+        ),
+        Ok(Armed::Starting) => (STARTING_MESSAGE.into(), false, false),
+        Err((message, failed)) => (message, failed, false),
+    }
 }
 /// Arms scanning if it is wanted and not already running. Main thread only.
 fn ensure<A: Adapter>(app: &AppHandle) {
@@ -519,30 +561,30 @@ fn ensure<A: Adapter>(app: &AppHandle) {
         )
     };
     let outcome = match wanted::<A>(app, &config) {
-        Err(reason) => Err((reason, false)),
+        Err(reason) => {
+            // A worker still starting for scanning must not outlive the
+            // reason scanning stopped wanting it.
+            app.state::<switch_runtime::Controller>().abandon_start();
+            Err((reason, false))
+        }
         Ok(()) if !due => return,
         Ok(()) => arm::<A>(app, &config).map_err(|e| (e, true)),
     };
+    let (message, failed, ready) = settle_attempt(outcome);
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-    match outcome {
-        Ok(()) => {
-            d.next_attempt = None;
-            d.message = "Ready. Press the select switch to begin.".into();
-            drop(d);
-            c.enabled.store(true, Ordering::SeqCst);
-            publish::<A>(app);
-        }
-        Err((message, failed)) => {
-            if failed {
-                d.next_attempt = Some(Instant::now() + std::time::Duration::from_millis(RETRY_MS));
-            }
-            let changed = d.message != message;
-            d.message = message;
-            drop(d);
-            if changed {
-                publish::<A>(app);
-            }
-        }
+    if failed {
+        d.next_attempt = Some(Instant::now() + std::time::Duration::from_millis(RETRY_MS));
+    } else if ready {
+        d.next_attempt = None;
+    }
+    let changed = ready || d.message != message;
+    d.message = message;
+    drop(d);
+    if ready {
+        c.enabled.store(true, Ordering::SeqCst);
+    }
+    if changed {
+        publish::<A>(app);
     }
 }
 fn prediction_captured_keys(remote: bool, settings: &Settings) -> Vec<String> {
@@ -1176,7 +1218,15 @@ fn tick<A: Adapter>(app: &AppHandle) {
     let remote = crate::remote_scan::poll(app);
     let (mut events, local_now, _) = app.state::<switch_runtime::Controller>().poll(app);
     let now_ms = remote.as_ref().map_or(local_now, |r| r.3);
-    let was_remote = c.data.lock().unwrap_or_else(|p| p.into_inner()).remote;
+    let was_remote = {
+        let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+        if remote.is_none() {
+            // The session ended before its capture started. Local scanning
+            // below replaces that start.
+            d.remote_starting = None;
+        }
+        d.remote
+    };
     if remote.is_none() && was_remote {
         disable::<A>(app, "Remote scanning stopped. Start forwarding again.");
         return;
@@ -1188,10 +1238,32 @@ fn tick<A: Adapter>(app: &AppHandle) {
         };
         if needs_start {
             events.clear();
-            reset_scanner::<A>(app, "Starting remote scanning...");
-            let start = (|| -> Result<(), String> {
-                A::prepare(app)?;
-                app.state::<switch_runtime::Controller>().enable_escape()?;
+            // A start still under way for this session is asked again, not
+            // reset: resetting would cancel its worker every tick.
+            let resuming = c
+                .data
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remote_starting
+                == Some(generation);
+            if !resuming {
+                reset_scanner::<A>(app, "Starting remote scanning...");
+            }
+            let start = (|| -> Result<bool, String> {
+                if !resuming {
+                    A::prepare(app)?;
+                }
+                let begun = app.state::<switch_runtime::Controller>().enable_escape()?;
+                if let switch_runtime::Begun::Starting(_) = begun {
+                    c.data
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remote_starting = Some(generation);
+                    return Ok(false);
+                }
+                if resuming {
+                    A::prepare(app)?;
+                }
                 HOST.with(|slot| {
                     if slot.borrow().is_none() {
                         *slot.borrow_mut() = Some(Host::new()?);
@@ -1202,16 +1274,26 @@ fn tick<A: Adapter>(app: &AppHandle) {
                 d.switches = settings.clone();
                 d.input_generation = generation;
                 d.remote = true;
+                d.remote_starting = None;
                 d.last_tick = Instant::now();
                 d.message = "Remote scanning ready. Press Select on Remote.".into();
                 c.enabled.store(true, Ordering::SeqCst);
-                Ok(())
+                Ok(true)
             })();
-            if let Err(error) = start {
-                disable::<A>(app, &error);
-                return;
+            match start {
+                Err(error) => {
+                    disable::<A>(app, &error);
+                    return;
+                }
+                // Edges are not scanned until the session is ready.
+                Ok(false) => {
+                    if !resuming {
+                        publish::<A>(app);
+                    }
+                    return;
+                }
+                Ok(true) => publish::<A>(app),
             }
-            publish::<A>(app);
         }
         for edge in edges {
             if matches!(edge, crate::remote_scan::Edge::Reset) {
@@ -1790,6 +1872,35 @@ mod config_file_tests {
         assert_eq!(saved, serde_json::json!({ "speed": 2 }));
         assert!(!path.with_extension("json.tmp").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod arming_tests {
+    use super::{settle_attempt, Armed, STARTING_MESSAGE};
+
+    #[test]
+    fn a_starting_worker_waits_without_backoff_or_enabling() {
+        let (message, backoff, ready) = settle_attempt(Ok(Armed::Starting));
+        assert_eq!(message, STARTING_MESSAGE);
+        assert!(!backoff);
+        assert!(!ready);
+    }
+
+    #[test]
+    fn a_ready_worker_enables_scanning() {
+        let (message, backoff, ready) = settle_attempt(Ok(Armed::Ready));
+        assert_eq!(message, "Ready. Press the select switch to begin.");
+        assert!(!backoff);
+        assert!(ready);
+    }
+
+    #[test]
+    fn only_a_failed_attempt_backs_off() {
+        let failed = settle_attempt(Err(("Could not start.".into(), true)));
+        assert_eq!(failed, ("Could not start.".into(), true, false));
+        let unwanted = settle_attempt(Err(("Licence locked.".into(), false)));
+        assert_eq!(unwanted, ("Licence locked.".into(), false, false));
     }
 }
 

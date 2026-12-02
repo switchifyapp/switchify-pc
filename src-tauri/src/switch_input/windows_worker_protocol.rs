@@ -17,13 +17,29 @@ pub(super) fn worker_failed(core: &mut Core) {
     core.stop(super::StopReason::CaptureLost);
 }
 
+/// A worker start that failed lost its capture, unless it was cancelled:
+/// whoever cancelled it owns the session now.
+pub(super) fn start_failed(core: &mut Core, cancelled: bool) {
+    if !cancelled {
+        core.native_lost = true;
+        core.stop(super::StopReason::CaptureLost);
+    }
+}
+
+/// Makes the worker's session active. Read `cancelled` while the core is
+/// locked: a stop cancels before it locks the core, so a cancelled start can
+/// never make capture active after that stop.
 pub(super) fn ready(
     core: &mut Core,
     snapshot: &Snapshot,
     generation: u64,
     mode: Mode,
     now: u64,
+    cancelled: bool,
 ) -> Result<()> {
+    if cancelled {
+        bail!("Capture startup was cancelled.");
+    }
     if core.worker_failed {
         bail!(WORKER_FAILURE_MESSAGE);
     }
@@ -250,10 +266,45 @@ mod tests {
         core.status.generation = 8;
         assert!(!core.worker_failed);
         worker_failed(&mut core);
-        assert!(ready(&mut core, &snapshot(), 9, Mode::Active, 60_000).is_err());
+        assert!(ready(&mut core, &snapshot(), 9, Mode::Active, 60_000, false).is_err());
         assert_eq!(core.status.mode, Mode::Off);
         assert_eq!(core.status.generation, 8);
         assert!(core.worker_failed);
+    }
+    #[test]
+    fn a_cancelled_start_cannot_make_capture_active() {
+        let mut core = Core::default();
+        core.status.generation = 8;
+        core.stop(StopReason::Disabled);
+        let queued = core.events.len();
+        assert!(ready(&mut core, &snapshot(), 9, Mode::Active, 60_000, true).is_err());
+        assert_eq!(core.status.mode, Mode::Off);
+        assert_eq!(core.status.generation, 8);
+        assert!(core.physical.is_empty());
+        assert_eq!(core.events.len(), queued);
+        // The same start, not cancelled, would have.
+        assert!(ready(&mut core, &snapshot(), 9, Mode::Active, 60_000, false).is_ok());
+        assert_eq!(core.status.mode, Mode::Active);
+        assert_eq!(core.status.generation, 9);
+    }
+    #[test]
+    fn only_an_uncancelled_start_failure_reports_lost_capture() {
+        let mut core = Core::default();
+        start_failed(&mut core, true);
+        assert!(!core.native_lost);
+        assert!(core.events.is_empty());
+        assert_eq!(core.status.reason, None);
+        start_failed(&mut core, false);
+        assert!(core.native_lost);
+        assert!(!core.worker_failed);
+        assert_eq!(core.status.reason, Some(StopReason::CaptureLost));
+        assert!(matches!(
+            core.events.back(),
+            Some(Event::Stopped {
+                reason: StopReason::CaptureLost,
+                ..
+            })
+        ));
     }
     #[test]
     fn bounded_frames_reject_truncation_and_oversized_input_before_allocation() {

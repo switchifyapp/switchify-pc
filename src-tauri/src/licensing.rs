@@ -1056,13 +1056,17 @@ pub fn recovery_tick(app: &AppHandle) -> bool {
             controller.stop();
             data.recovery_armed = false;
         }
+        // While locked nothing else ends a capture worker that scanning or
+        // recovery asked for and that is still starting.
+        controller.abandon_start();
         return true;
     }
     if data.recovery_armed && !controller.active_generation(controller.generation()) {
         data.recovery_armed = false;
     }
     if !data.recovery_armed {
-        if controller.enable(true).is_ok() {
+        // A worker that is still starting is asked again next tick.
+        if let Ok(crate::switch_runtime::Begun::Active(_)) = controller.enable(true) {
             data.recovery_armed = true;
         }
         return true;
