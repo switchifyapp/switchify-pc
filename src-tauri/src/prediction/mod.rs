@@ -497,6 +497,20 @@ pub fn reset() {
         s.accept = None;
     });
 }
+/// Dictation was started or stopped. What it types arrives through the
+/// system's speech input and is never seen here, so the caret is taken to
+/// sit inside text never seen, as after a navigation key: suggestions wait
+/// for the next word boundary, and no accepted suggestion deletes letters
+/// typed before it.
+pub fn dictation_toggled() {
+    SERVICE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.generation = s.generation.wrapping_add(1);
+        s.displaced(true);
+        s.last = None;
+        s.accept = None;
+    });
+}
 /// Letters, digits and apostrophes continue a word; anything else ends it.
 fn word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '\'' || c == '’'
@@ -1577,6 +1591,43 @@ mod tests {
         assert!(s.held);
         s.observe((7, true));
         assert!(!s.held);
+    }
+    #[test]
+    fn dictation_forgets_the_typed_text_and_holds_until_a_word_ends() {
+        stop();
+        let scope = InputScope::capture();
+        for c in "Dear Jo".chars() {
+            record(key(c), true, scope);
+        }
+        let generation = SERVICE.with(|slot| slot.borrow().generation);
+        // Words are dictated after "Jo", out of sight.
+        dictation_toggled();
+        SERVICE.with(|slot| {
+            let s = slot.borrow();
+            assert!(s.held && s.reset && s.edit.is_empty());
+            assert_eq!((s.known, s.shape.len()), (0, 0));
+            assert_ne!(s.generation, generation, "older suggestions are stale");
+            assert!(s.accept.is_none() && s.last.is_none());
+        });
+        // A letter typed now joins unseen text: nothing reaches the worker,
+        // so no suggestion can delete what was dictated.
+        record(key('e'), true, scope);
+        SERVICE.with(|slot| {
+            let s = slot.borrow();
+            assert!(s.held && s.edit.is_empty() && s.known == 0);
+        });
+        // A space ends the word, and suggestions start afresh from there.
+        record(key(' '), true, scope);
+        record(key('t'), true, scope);
+        SERVICE.with(|slot| {
+            let s = slot.borrow();
+            assert!(!s.held);
+            assert_eq!(s.known, 1, "only what was typed after the space");
+        });
+        // Stopping dictation forgets again.
+        dictation_toggled();
+        SERVICE.with(|slot| assert!(slot.borrow().held && slot.borrow().known == 0));
+        stop();
     }
     #[test]
     fn failed_punctuation_holds_inside_a_word() {

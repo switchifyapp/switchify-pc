@@ -200,6 +200,9 @@ impl InputInjector for FakeInjector {
     fn power(&mut self, _action: crate::power::Action) -> Result<(), String> {
         Ok(())
     }
+    fn dictation(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "windows")]

@@ -2861,6 +2861,51 @@ fn extra(label: &str, action: PanelAction, span: u8) -> crate::custom_panels::Ce
     }
 }
 #[test]
+fn the_keyboard_dictation_key_runs_dictation_and_keeps_the_keyboard() {
+    let mut workflow = session(false).technique;
+    workflow.open_home();
+    assert_eq!(
+        workflow.selected(Item::Keyboard),
+        Some(Request::OpenKeyboard)
+    );
+    workflow.execution_succeeded();
+    assert!(matches!(
+        workflow.choose_key(crate::scan_keyboard::Key::Dictation),
+        Some(Request::Command {
+            command: crate::scan_menu::Command::Dictation,
+            ..
+        })
+    ));
+    workflow.execution_succeeded();
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Keyboard));
+    // A failure keeps the keyboard, says why, and Select carries on.
+    let message = |workflow: &Workflow| workflow.frame().label.map(|label| label.text);
+    assert!(workflow
+        .choose_key(crate::scan_keyboard::Key::Dictation)
+        .is_some());
+    workflow.execution_failed("This app has no Start Dictation menu item.".into());
+    assert_eq!(
+        workflow.phase(),
+        Phase::Workflow(WorkflowPhase::KeyboardSuspended)
+    );
+    assert_eq!(
+        message(&workflow).as_deref(),
+        Some("This app has no Start Dictation menu item. · Select to carry on")
+    );
+    workflow.handle(Action::Select);
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Keyboard));
+    assert_eq!(message(&workflow), None);
+    // Another key that fails keeps the general message.
+    assert!(workflow
+        .choose_key(crate::scan_keyboard::Key::Character('a', 'A'))
+        .is_some());
+    workflow.execution_failed("Unsupported key.".into());
+    assert_eq!(
+        message(&workflow).as_deref(),
+        Some("Input failed · Select to try again")
+    );
+}
+#[test]
 fn close_keyboard_shows_where_it_goes_and_goes_there() {
     use crate::point_scan::ControlMode;
     use crate::scan_keyboard::Key;

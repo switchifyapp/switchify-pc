@@ -172,6 +172,8 @@ pub trait InputInjector {
         -> Result<(), String>;
     /// Asks the operating system to shut down or restart; it closes applications itself.
     fn power(&mut self, action: crate::power::Action) -> Result<(), String>;
+    /// Starts or stops dictation where no shortcut does it (macOS).
+    fn dictation(&mut self) -> Result<(), String>;
 }
 
 fn pointer_button(button: MouseButton) -> Button {
@@ -644,6 +646,9 @@ impl InputInjector for Enigo {
     }
     fn power(&mut self, action: crate::power::Action) -> Result<(), String> {
         crate::power::request(action)
+    }
+    fn dictation(&mut self) -> Result<(), String> {
+        crate::dictation::toggle()
     }
 }
 

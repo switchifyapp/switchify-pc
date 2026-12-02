@@ -42,7 +42,7 @@ If something stops the panel saving, such as a tile with no label or a link to a
 ## What a tile can do
 
 - **Typing**: press keys such as Enter, Tab or an arrow, press a shortcut such as Ctrl and S, or type a phrase.
-- **Editing**: copy, cut, paste, select all, undo, redo, save, find.
+- **Editing**: copy, cut, paste, select all, undo, redo, save, find, and [Dictation](/using/home-menu/#dictation), which starts the computer's own dictation.
 - **Apps and windows**: switch app forward or backward, app overview, show desktop, minimise, maximise or restore, close window, move the window in front to a half, a corner, the centre or the next display, and **Start**, which opens the Start menu on Windows (called **Spotlight** on a Mac, where it opens Spotlight search).
 - **Browser**: back, forward, reload, tabs, address bar, zoom.
 - **Media**: play or pause, next and previous track, volume, mute. **Volume up** and **Volume down** keep changing the volume until a switch stops them, as a repeating key does: the tile shows **Repeating**, with the same timing and **Stop repeating** choice.

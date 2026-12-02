@@ -460,6 +460,9 @@ pub enum Command {
     Redo,
     Save,
     Find,
+    /// Starts or stops the system's dictation: Windows+H on Windows, the
+    /// front app's dictation menu item on macOS.
+    Dictation,
     SwitchNext,
     SwitchPrevious,
     Overview,
@@ -650,6 +653,17 @@ const COMMANDS: &[CommandSpec] = {
             .other_keys(&[P, "Y"]),
         S::new(C::Save, "Save", Editing, &["ctrl s"]).keys(&[P, "S"]),
         S::new(C::Find, "Find", Editing, &["search", "ctrl f"]).keys(&[P, "F"]),
+        // macOS has no fixed dictation shortcut, so it presses the front
+        // app's menu item instead. The menu stays open to choose it again
+        // and stop.
+        S::new(
+            C::Dictation,
+            "Dictation",
+            Editing,
+            &["voice typing", "speech", "dictate", "talk", "windows h"],
+        )
+        .other_keys(&["Meta", "H"])
+        .keeps_menu_open(),
         S::new(
             C::SwitchNext,
             "Switch app forward",
@@ -922,6 +936,7 @@ impl Kind {
                 Command(C::Redo),
                 Command(C::Save),
                 Command(C::Find),
+                Command(C::Dictation),
                 Back,
             ],
             Self::Windows => vec![
@@ -1092,13 +1107,13 @@ mod tests {
         use Command::*;
         match Command::Copy {
             MiddleClick | TripleClick | ShiftClick | CtrlClick | AltClick | MetaClick | Copy
-            | Cut | Paste | SelectAll | Undo | Redo | Save | Find | SwitchNext | SwitchPrevious
-            | Overview | Desktop | Minimize | Maximize | CloseWindow | SnapLeft | SnapRight
-            | SnapTop | SnapBottom | SnapTopLeft | SnapTopRight | SnapBottomLeft
-            | SnapBottomRight | CenterWindow | WindowToNextDisplay | BrowserBack
-            | BrowserForward | Reload | NewTab | CloseTab | ReopenTab | NextTab | PreviousTab
-            | Address | ZoomIn | ZoomOut | ZoomReset | PlayPause | NextTrack | PreviousTrack
-            | VolumeUp | VolumeDown | Mute | ShutDown | Restart | Start => 52,
+            | Cut | Paste | SelectAll | Undo | Redo | Save | Find | Dictation | SwitchNext
+            | SwitchPrevious | Overview | Desktop | Minimize | Maximize | CloseWindow
+            | SnapLeft | SnapRight | SnapTop | SnapBottom | SnapTopLeft | SnapTopRight
+            | SnapBottomLeft | SnapBottomRight | CenterWindow | WindowToNextDisplay
+            | BrowserBack | BrowserForward | Reload | NewTab | CloseTab | ReopenTab | NextTab
+            | PreviousTab | Address | ZoomIn | ZoomOut | ZoomReset | PlayPause | NextTrack
+            | PreviousTrack | VolumeUp | VolumeDown | Mute | ShutDown | Restart | Start => 53,
         }
     }
 
@@ -1290,7 +1305,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(commands.len(), 52);
+        assert_eq!(commands.len(), 53);
         assert!(visited.contains(&Kind::Navigation));
         assert!(visited.contains(&Kind::MoveWindow));
         assert!(visited.contains(&Kind::Power));

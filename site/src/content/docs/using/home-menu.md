@@ -12,7 +12,7 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 | **Keyboard** | Open the scanning [keyboard](/using/keyboard/). |
 | **Navigation** | Press the [navigation keys](#navigation) in the app in front: the arrows, Enter, Tab, Shift+Tab, Escape and Start. |
 | **Apps and windows** | Switch app forward or backward, open the app overview, show the desktop, minimise, maximise or restore (toggle full screen on a Mac), [move the window](#move-window), close the window, and **Power**, which leads to shut down and restart. |
-| **Editing** | Copy, cut, paste, select all, undo, redo, save, find. |
+| **Editing** | Copy, cut, paste, select all, undo, redo, save, find, and [Dictation](#dictation). |
 | **Browser** | Back, forward, reload, new tab, close tab, reopen a closed tab, next and previous tab, address bar. |
 | **Media** | Play or pause, next and previous track, volume up and down, mute. **Volume up** and **Volume down** keep changing the volume until a switch stops them, like the [repeating Navigation keys](#navigation). |
 | **Zoom** | Zoom in, zoom out and reset zoom in the app in front, using the Ctrl or Cmd shortcuts with =, - and 0. Browsers, PDF readers, mail apps and many other apps zoom with these keys. Some apps use them for something else; Word, for example, does not zoom. |
@@ -58,6 +58,20 @@ The halves and corners fill that part of the screen. **Centre** keeps the window
 The window stays clear of the taskbar on Windows and of the menu bar and Dock on a Mac. A maximised window is restored first. The menu stays open after each move, so you can try another place; choose **Close menu** when you are done.
 
 Some windows can't be moved. On a Mac, take a window out of full screen first. On Windows, a window that runs as administrator, such as Task Manager, can only be moved by Switchify PC installed with its installer, as with clicking and typing in it. A window whose app isn't responding is left alone. When a window can't be moved, or there is only one display, a short message appears beside the menu; press Select and Move window carries on, so you can try another place.
+
+## Dictation
+
+**Dictation** in Editing starts the computer's own dictation, so you can speak instead of typing into the app in front. The [keyboard](/using/keyboard/#dictation) has a Dictation key that does the same. Before you choose it, put the text cursor where you want the words to go, for example with a click from [point scanning](/using/point-scanning/).
+
+- **On Windows**, it presses Windows+H, which opens voice typing. Choose **Dictation** again to stop listening.
+- **On a Mac**, it chooses **Start Dictation** in the Edit menu of the app in front. Choose **Dictation** again to choose **Stop Dictation**. The first time, macOS may ask whether to turn dictation on.
+
+Editing stays open after you choose **Dictation**, so you can choose it again to stop. Switchify PC does not hear or keep anything you say; the operating system does the dictation.
+
+On a Mac, a short message appears beside the menu when dictation can't start:
+
+- If nothing that takes text has focus, Start Dictation is greyed out. Put the text cursor in a text box, then choose **Dictation** again.
+- Some Mac apps have no Start Dictation item in their menus, so Dictation can't start in them.
 
 ## Shut down or restart
 

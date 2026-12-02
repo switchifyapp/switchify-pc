@@ -274,6 +274,16 @@ impl Adapter for PointScan {
                 crate::prediction::retry();
                 return Ok(None);
             }
+            // From a menu, a tile or the keyboard key alike. Prediction
+            // forgets even when it fails: it may have stopped listening.
+            Request::Command {
+                command: crate::scan_menu::Command::Dictation,
+                ..
+            } => {
+                let result = crate::scan_executor::activate(request);
+                crate::prediction::dictation_toggled();
+                return result.map(|()| None);
+            }
             Request::Keyboard(stroke) => {
                 let scope = crate::prediction::InputScope::capture();
                 let result = crate::scan_executor::activate(request);
