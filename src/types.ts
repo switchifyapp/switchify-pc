@@ -274,7 +274,7 @@ export type RemoteConfig = {
   slots: RemoteSlot[];
 };
 
-export type PracticeBlock = { id: string; label: string; selected: boolean };
+type PracticeBlock = { id: string; label: string; selected: boolean };
 
 export type PracticeView = { active: boolean; source: string; message: string; input: string; action: SwitchAction | null; completed: number; lastChoice?: string | null; automatic?: boolean; stopped?: boolean; blocks: PracticeBlock[] };
 
