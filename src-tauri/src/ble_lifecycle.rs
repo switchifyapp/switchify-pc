@@ -96,17 +96,28 @@ impl RecoveryCoordinator {
         self.generation == generation && matches!(self.phase, Phase::Recovering | Phase::Active)
     }
 
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows Bluetooth runtime checks for an active generation"
+        )
+    )]
     pub fn is_active(&self, generation: u64) -> bool {
         self.generation == generation && self.phase == Phase::Active
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn should_retry(&self, generation: u64) -> bool {
         self.generation == generation && self.phase == Phase::Recovering
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg_attr(
+        target_os = "windows",
+        allow(
+            dead_code,
+            reason = "only the macOS Bluetooth runtime reads the generation directly"
+        )
+    )]
     pub fn current_generation(&self) -> u64 {
         self.generation
     }

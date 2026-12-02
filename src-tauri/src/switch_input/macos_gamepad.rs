@@ -132,6 +132,14 @@ pub(super) struct Monitor {
 impl Monitor {
     /// `None` when HID access is unavailable; keyboard capture carries on.
     pub fn start(driver: Driver) -> Option<Self> {
+        // SAFETY: the manager is checked for null before use and is owned by
+        // `monitor`, whose Drop releases it. The matching array and dictionary
+        // are valid CF objects that the manager copies or retains. `context` is
+        // a leaked Box freed only in Drop, after both callbacks are detached, so
+        // the callbacks never see a dangling pointer; they match the IOKit
+        // callback signatures. The manager is scheduled on this thread's run
+        // loop, and `Monitor` holds raw pointers so it is not Send and is
+        // dropped on this same thread.
         unsafe {
             let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0);
             if manager.is_null() {
@@ -180,6 +188,12 @@ impl Monitor {
 }
 impl Drop for Monitor {
     fn drop(&mut self) {
+        // SAFETY: `manager` and `run_loop` are the ones `start` scheduled
+        // together, and this runs on that thread because `Monitor` is not Send.
+        // Unscheduling and detaching the callbacks first means no callback can
+        // run after `context` is freed. The manager is released once, here,
+        // balancing its Create, and `context` came from Box::into_raw in
+        // `start` and is freed only here.
         unsafe {
             IOHIDManagerUnscheduleFromRunLoop(
                 self.manager,

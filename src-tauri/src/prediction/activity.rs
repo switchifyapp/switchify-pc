@@ -58,11 +58,15 @@ pub fn start() -> bool {
     use windows_sys::Win32::{System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*};
     unsafe extern "system" fn keyboard(code: i32, wp: usize, lp: isize) -> isize {
         if code >= 0 && matches!(wp as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+            // SAFETY: for a WH_KEYBOARD_LL hook with code >= 0, `lp` points to a
+            // KBDLLHOOKSTRUCT that stays valid until this callback returns.
             let key = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
             if !crate::input::own_input(key.dwExtraInfo as i64) && !ignored_key(key.vkCode) {
                 changed();
             }
         }
+        // SAFETY: passes the hook arguments through unchanged; the hook handle
+        // is ignored by CallNextHookEx, so null is allowed.
         unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
     }
     unsafe extern "system" fn mouse(code: i32, wp: usize, lp: isize) -> isize {
@@ -72,14 +76,23 @@ pub fn start() -> bool {
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL
             )
         {
+            // SAFETY: for a WH_MOUSE_LL hook with code >= 0, `lp` points to an
+            // MSLLHOOKSTRUCT that stays valid until this callback returns.
             let event = unsafe { &*(lp as *const MSLLHOOKSTRUCT) };
             if !crate::input::own_input(event.dwExtraInfo as i64) {
                 changed();
             }
         }
+        // SAFETY: passes the hook arguments through unchanged; the hook handle
+        // is ignored by CallNextHookEx, so null is allowed.
         unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
     }
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    // SAFETY: the hooks are installed, pumped and removed on this one thread,
+    // as low-level hooks require; the callbacks are `extern "system"` functions
+    // with the HOOKPROC signature, and GetModuleHandleW(null) names this
+    // executable. `message` is a zeroed MSG (valid as plain data) that outlives
+    // each call, and each handle is unhooked only if it was installed.
     std::thread::spawn(move || unsafe {
         let k = SetWindowsHookExW(
             WH_KEYBOARD_LL,

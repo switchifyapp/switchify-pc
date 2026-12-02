@@ -16,7 +16,13 @@ pub const APP_STATE_EVENT: &str = "app-state-changed";
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(
+    target_os = "windows",
+    allow(
+        dead_code,
+        reason = "Windows never reports some of these Bluetooth states"
+    )
+)]
 pub enum BluetoothState {
     Initializing,
     Advertising,
@@ -31,11 +37,17 @@ pub enum BluetoothState {
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(
+    target_os = "windows",
+    allow(dead_code, reason = "only macOS has an Accessibility permission")
+)]
 pub enum AccessibilityState {
     Granted,
     Required,
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "never constructed; kept to match the accessibility values the frontend accepts"
+    )]
     Unavailable,
 }
 
@@ -657,7 +669,13 @@ impl AppModel {
     /// Takes on the startup choice found by the launch repair. Memory follows
     /// the registration even when saving fails, so the app shows what
     /// Windows will do.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "only the Windows launch repair adopts the startup choice"
+        )
+    )]
     pub fn adopt_start_with_system(&self, enabled: bool) -> Result<(), String> {
         let _transaction = self
             .persistence_lock

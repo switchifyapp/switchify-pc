@@ -71,7 +71,10 @@ static SPACE_CHANGES: AtomicU64 = AtomicU64::new(0);
 static SPACE_CHANGED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 /// The active macOS Space changed: a full-screen app was entered or left, or
 /// another desktop was chosen. Its menu bar and Dock may differ.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "only macOS reports Space changes")
+)]
 pub fn space_changed() {
     *SPACE_CHANGED_AT.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
     SPACE_CHANGES.fetch_add(1, Ordering::SeqCst);

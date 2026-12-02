@@ -13,7 +13,10 @@ use objc2_app_kit::{
     NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceWillSleepNotification,
 };
-#[allow(deprecated)]
+#[allow(
+    deprecated,
+    reason = "NSHost is deprecated but still gives the computer's localized name"
+)]
 use objc2_foundation::{NSHost, NSNotification, NSNotificationCenter, NSString, NSURL};
 use tauri::{AppHandle, Manager};
 
@@ -115,7 +118,10 @@ fn resolved_display_name(localized_name: Option<&str>) -> String {
         .to_owned()
 }
 
-#[allow(deprecated)]
+#[expect(
+    deprecated,
+    reason = "NSHost is deprecated but still gives the computer's localized name"
+)]
 fn system_display_name() -> String {
     let localized_name = NSHost::currentHost()
         .localizedName()
@@ -456,6 +462,12 @@ impl MacRuntime {
         let wake_block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
             dispatch_to_main(&wake_app, |runtime| runtime.handle_system_resume());
         });
+        // SAFETY: the notification names are AppKit's constant NSStrings, a
+        // None queue runs each block on the posting thread, and every block
+        // only does thread-safe work (`dispatch_to_main` with a cloned
+        // AppHandle, or atomics and a mutex in `space_changed`), so it is sound
+        // wherever it runs. The center copies the blocks, and the returned
+        // observers are kept and removed in Drop.
         let sleep_observer = unsafe {
             center.addObserverForName_object_queue_usingBlock(
                 Some(NSWorkspaceWillSleepNotification),
@@ -464,6 +476,7 @@ impl MacRuntime {
                 &sleep_block,
             )
         };
+        // SAFETY: as for `sleep_observer` above.
         let wake_observer = unsafe {
             center.addObserverForName_object_queue_usingBlock(
                 Some(NSWorkspaceDidWakeNotification),
@@ -476,6 +489,7 @@ impl MacRuntime {
         let space_block = RcBlock::new(|_notification: NonNull<NSNotification>| {
             crate::point_scan_runtime::space_changed();
         });
+        // SAFETY: as for `sleep_observer` above.
         let space_observer = unsafe {
             center.addObserverForName_object_queue_usingBlock(
                 Some(NSWorkspaceActiveSpaceDidChangeNotification),
@@ -1748,6 +1762,11 @@ impl Drop for MacRuntime {
             for observer in self.power_observers.drain(..) {
                 let observer: &ProtocolObject<dyn NSObjectProtocol> = &observer;
                 let observer: &AnyObject = AsRef::<AnyObject>::as_ref(observer);
+                // SAFETY: `observer` is a token this center returned from
+                // `addObserverForName_object_queue_usingBlock` and is removed
+                // once, before the center itself (kept alive in
+                // `notification_center`) is dropped. This runs on the main
+                // thread, which owns the thread-local runtime.
                 unsafe { center.removeObserver(observer) };
             }
         }

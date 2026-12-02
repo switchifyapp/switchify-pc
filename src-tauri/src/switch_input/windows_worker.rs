@@ -23,10 +23,19 @@ use windows_sys::Win32::{
 const ARGUMENT: &str = "--switchify-capture-worker";
 
 struct Job(HANDLE);
+// SAFETY: a job object handle is a process-wide kernel handle that any
+// thread may use. `Job` owns it exclusively and closes it only in Drop.
 unsafe impl Send for Job {}
+// SAFETY: the only operations through `&Job` are TerminateJobObject and
+// AssignProcessToJobObject, which Windows synchronises internally.
 unsafe impl Sync for Job {}
 impl Job {
     fn new() -> Result<Self> {
+        // SAFETY: null attributes and name create an unnamed job with
+        // default security, and a null result is checked. `job` takes
+        // ownership straight away, so an early return closes the handle.
+        // `info` is a zero-initialised plain-data struct (valid when zeroed)
+        // that outlives the call, and its exact size is passed.
         unsafe {
             let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if handle.is_null() {
@@ -48,6 +57,8 @@ impl Job {
         }
     }
     fn terminate(&self) {
+        // SAFETY: `self.0` is the open job handle this value owns; it is
+        // closed only in Drop, which cannot run while `&self` is borrowed.
         unsafe {
             TerminateJobObject(self.0, 1);
         }
@@ -55,6 +66,8 @@ impl Job {
 }
 impl Drop for Job {
     fn drop(&mut self) {
+        // SAFETY: `Job::new` only builds a `Job` from a non-null handle it
+        // owns, and this is the one place it is closed.
         unsafe {
             CloseHandle(self.0);
         }
@@ -104,6 +117,7 @@ impl Capture {
             mappings,
             escape_ms,
             parent_ms: driver.now(),
+            // SAFETY: GetTickCount64 takes no arguments and cannot fail.
             sent_ticks: unsafe { GetTickCount64() },
         };
         let job =
@@ -120,6 +134,9 @@ impl Capture {
                     "Capture startup was cancelled.",
                 ));
             }
+            // SAFETY: `job` holds an open job handle for this whole closure,
+            // and `process` is the worker's process handle, which `launch`
+            // keeps open while it calls this.
             if unsafe { AssignProcessToJobObject(job.0, process) } == 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -386,6 +403,7 @@ fn run(pipes: WorkerPipes) -> Result<()> {
     {
         bail!("Invalid keyboard capture worker configuration.");
     }
+    // SAFETY: GetTickCount64 takes no arguments and cannot fail.
     let age_ms = wire::clock_age(request.parent_ms, request.sent_ticks, unsafe {
         GetTickCount64()
     })?;

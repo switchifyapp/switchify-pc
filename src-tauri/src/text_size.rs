@@ -66,7 +66,13 @@ fn watch(app: &AppHandle) {
     use windows::UI::ViewManagement::UISettings;
 
     /// Keeps the settings object, and so its change handler, alive.
-    struct Watcher(#[allow(dead_code)] UISettings);
+    struct Watcher(
+        #[expect(
+            dead_code,
+            reason = "held only so the settings object and its handler stay alive"
+        )]
+        UISettings,
+    );
 
     let Ok(settings) = UISettings::new() else {
         return;

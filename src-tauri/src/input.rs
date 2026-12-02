@@ -269,7 +269,10 @@ fn foreground_layout_scan(unit: u16) -> i16 {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowThreadProcessId,
     };
-    // SAFETY: These calls only read the foreground thread's keyboard layout.
+    // SAFETY: these calls take values and only read the foreground thread's
+    // keyboard layout. A null process-id out-pointer is allowed, and a null
+    // foreground window gives thread 0, for which GetKeyboardLayout returns
+    // the calling thread's layout.
     unsafe {
         let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
         VkKeyScanExW(unit, GetKeyboardLayout(thread))
@@ -390,12 +393,15 @@ impl WindowsCursorPosition for SystemWindowsCursor {
         use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
         let mut point = POINT::default();
+        // SAFETY: `point` is a valid, writable POINT that outlives the call.
         unsafe { GetCursorPos(&mut point) }
             .map(|()| (point.x, point.y))
             .map_err(|_| WINDOWS_POINTER_MOVE_ERROR.into())
     }
 
     fn set_position(&mut self, x: i32, y: i32) -> Result<(), String> {
+        // SAFETY: SetCursorPos takes plain coordinates and has no pointer
+        // arguments.
         unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursorPos(x, y) }
             .map_err(|_| WINDOWS_POINTER_MOVE_ERROR.into())
     }
@@ -489,6 +495,8 @@ impl InputInjector for Enigo {
         }
     }
     fn move_pointer_absolute(&mut self, x: i32, y: i32) -> Result<(), String> {
+        // SAFETY: SetCursorPos takes plain coordinates and has no pointer
+        // arguments.
         #[cfg(target_os = "windows")]
         unsafe {
             // Repeats and scanning use this as well as monitor navigation,
@@ -593,10 +601,13 @@ impl InputInjector for Enigo {
         #[cfg(target_os = "windows")]
         if matches!(action, "minimizeFocused" | "maximizeFocused") {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
+            // SAFETY: GetForegroundWindow takes no arguments; null is handled.
             let window = unsafe { GetForegroundWindow() };
             if window.is_null() {
                 return Err("No foreground window.".into());
             }
+            // SAFETY: `window` is non-null; a window destroyed since it was read
+            // only makes IsZoomed return false.
             let command = if action == "minimizeFocused" {
                 SW_MINIMIZE
             } else if unsafe { IsZoomed(window) } != 0 {
@@ -604,6 +615,8 @@ impl InputInjector for Enigo {
             } else {
                 SW_MAXIMIZE
             };
+            // SAFETY: `window` is non-null and `command` is a valid SW_ value;
+            // a window destroyed since it was read only makes the call fail.
             unsafe {
                 ShowWindow(window, command);
             }
