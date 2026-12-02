@@ -614,6 +614,9 @@ mod pipe {
         });
         let name2 = name.clone();
         let reply = tokio::task::spawn_blocking(move || {
+            // Gives up after a while, so a listener that stopped fails the
+            // test instead of hanging it.
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
             let open = || loop {
                 match std::fs::OpenOptions::new()
                     .read(true)
@@ -621,7 +624,13 @@ mod pipe {
                     .open(&name2)
                 {
                     Ok(file) => break file,
-                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                    Err(error) => {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "the pipe went away: {error}"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                 }
             };
             // Connect and leave at once, many times, racing the server.
@@ -645,6 +654,25 @@ mod pipe {
         assert_eq!(reply["ok"], true, "{reply}");
         assert!(!listening.is_finished());
         listening.abort();
+    }
+
+    /// The case the listener must survive, made certain: a tool opens the
+    /// pipe and leaves before the server waits for it. Waiting then ends
+    /// at once, either way, and the instance can be dropped.
+    #[tokio::test]
+    async fn waiting_on_an_instance_a_tool_already_left_ends_at_once() {
+        let name = test_pipe();
+        let server = super::super::pipe::create(&name, true).unwrap();
+        drop(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&name)
+                .unwrap(),
+        );
+        let waited = tokio::time::timeout(Duration::from_secs(2), server.connect()).await;
+        assert!(waited.is_ok(), "connect waited for a tool that had gone");
+        drop(server);
     }
 
     #[tokio::test]
