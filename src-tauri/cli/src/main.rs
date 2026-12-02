@@ -311,7 +311,7 @@ fn read_panel(
 
 /// The largest request the app reads, as people say it.
 fn size_limit() -> String {
-    format!("{} KB", MAX_REQUEST / 1024)
+    format!("{} MB", MAX_REQUEST / (1024 * 1024))
 }
 
 /// Sends one request frame and reads the reply frame.
