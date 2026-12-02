@@ -160,7 +160,7 @@ fn exited_unreaped(pid: u32) -> std::io::Result<bool> {
     let result = unsafe {
         libc::waitid(
             libc::P_PID,
-            pid as libc::id_t,
+            pid,
             &mut info,
             libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
         )
@@ -178,8 +178,8 @@ struct Client {
     reader: Option<JoinHandle<()>>,
     #[cfg(target_os = "windows")]
     job: Job,
-    /// Set once [`Client::terminate`] has run. The worker is reaped by then,
-    /// so on macOS its pid may already belong to another process group.
+    /// Set once [`Client::terminate`] has run. The worker has been killed and
+    /// waited for by then, so on macOS its pid may belong to another group.
     ended: bool,
 }
 impl Client {
@@ -1929,11 +1929,13 @@ mod tests {
         client.terminate();
         assert!(client.ended);
         assert!(client.child.try_wait().unwrap().is_some());
-        // As `Drop` does after an explicit call.
-        let start = Instant::now();
+        // A second run would join and clear this reader; one that returns
+        // at once, as `Drop` needs after an explicit call, leaves it.
+        client.reader = Some(std::thread::spawn(|| ()));
         client.terminate();
-        assert!(client.ended);
-        assert!(start.elapsed() < Duration::from_secs(1));
+        let reader = client.reader.take();
+        assert!(reader.is_some());
+        reader.unwrap().join().unwrap();
     }
     /// Whether any process, a zombie included, has this pid.
     #[cfg(target_os = "macos")]
