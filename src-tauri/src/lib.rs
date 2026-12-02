@@ -896,7 +896,11 @@ fn save_custom_panel(
     panel: custom_panels::CustomPanel,
 ) -> Result<Vec<custom_panels::CustomPanel>, String> {
     require_main(&window)?;
-    custom_panels::save(&app, panel)
+    let id = panel.id.clone();
+    let saved = custom_panels::save(&app, panel)?;
+    // The user's own edit: the panel no longer stands as another app left it.
+    outside_changes::forget(&app, outside_changes::Change::PanelForgotten { id });
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -906,7 +910,12 @@ fn delete_custom_panel(
     panel_id: String,
 ) -> Result<Vec<custom_panels::CustomPanel>, String> {
     require_main(&window)?;
-    custom_panels::delete(&app, &panel_id)
+    let left = custom_panels::delete(&app, &panel_id)?;
+    outside_changes::forget(
+        &app,
+        outside_changes::Change::PanelForgotten { id: panel_id },
+    );
+    Ok(left)
 }
 
 /// When another app last changed each panel or menu that still stands as it
@@ -984,6 +993,7 @@ fn save_builtin_panel(
 ) -> Result<Vec<BuiltinPanelView>, String> {
     require_main(&window)?;
     custom_panels::save_override(&app, builtin_kind(&kind)?, panel)?;
+    outside_changes::forget(&app, outside_changes::Change::MenuForgotten { key: kind });
     Ok(list_builtin_panels(app))
 }
 
@@ -995,6 +1005,7 @@ fn reset_builtin_panel(
 ) -> Result<Vec<BuiltinPanelView>, String> {
     require_main(&window)?;
     custom_panels::reset_override(&app, builtin_kind(&kind)?)?;
+    outside_changes::forget(&app, outside_changes::Change::MenuForgotten { key: kind });
     Ok(list_builtin_panels(app))
 }
 

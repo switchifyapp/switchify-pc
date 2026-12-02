@@ -15,10 +15,17 @@ export function usePanels() {
   // A load that started before a save or a newer load is ignored, so a stale
   // list never overwrites a fresh one.
   const generation = useRef(0);
+  // Marks load both with the page and on their own event; only the newest
+  // fetch may land.
+  const marksGeneration = useRef(0);
+  const loadMarks = useCallback(() => {
+    const mine = ++marksGeneration.current;
+    void api.listOutsideChanges().then((changes) => { if (mine === marksGeneration.current) setOutside(changes); }).catch(() => undefined);
+  }, []);
   const load = useCallback(() => {
     const mine = ++generation.current;
     void api.listBuiltinPanels().then((list) => { if (mine === generation.current) setBuiltins(list); }).catch((reason) => { if (mine === generation.current) setError(String(reason)); });
-    void api.listOutsideChanges().then((changes) => { if (mine === generation.current) setOutside(changes); }).catch(() => undefined);
+    loadMarks();
     void api.listPanelExtras().then((list) => { if (mine === generation.current) setExtras(list); }).catch((reason) => { if (mine === generation.current) setError(String(reason)); });
     return api.listPanels().then((list) => { if (mine === generation.current) setPanels(list); }).catch((reason) => {
       if (mine !== generation.current) return;
@@ -26,14 +33,14 @@ export function usePanels() {
       // A page that never loaded still offers New panel, with the error beside it.
       setPanels((current) => current ?? []);
     });
-  }, []);
+  }, [loadMarks]);
   useEffect(() => {
     void load();
     const stop = api.onPanelsChanged(() => { if (!editing.current) void load(); });
     // A mark lands just after the change it describes; fetch it on its own.
-    const stopMarks = api.onOutsideChanges(() => { void api.listOutsideChanges().then(setOutside).catch(() => undefined); });
+    const stopMarks = api.onOutsideChanges(loadMarks);
     return () => { void stop.then((unlisten) => unlisten()); void stopMarks.then((unlisten) => unlisten()); };
-  }, [load]);
+  }, [load, loadMarks]);
   // Stable, so the page's unmount cleanup runs once rather than on every render.
   const setEditing = useCallback((open: boolean) => { editing.current = open; if (!open) void load(); }, [load]);
   const run = async <T,>(operation: () => Promise<T>, publish: (result: T) => void) => {

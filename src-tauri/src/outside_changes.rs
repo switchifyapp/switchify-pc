@@ -43,9 +43,22 @@ pub struct View {
 /// A change another app made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    Panel { id: String, version: u32 },
-    PanelDeleted { id: String },
-    Menu { key: String, version: u32 },
+    Panel {
+        id: String,
+        version: u32,
+    },
+    /// The panel was deleted, or the user changed it themselves.
+    PanelForgotten {
+        id: String,
+    },
+    /// The user changed the menu themselves.
+    MenuForgotten {
+        key: String,
+    },
+    Menu {
+        key: String,
+        version: u32,
+    },
 }
 
 /// Most marks kept of each kind; far above the panel limit, so only a
@@ -58,8 +71,11 @@ impl Marks {
             Change::Panel { id, version } => {
                 self.panels.insert(id, Mark { version, at_ms });
             }
-            Change::PanelDeleted { id } => {
+            Change::PanelForgotten { id } => {
                 self.panels.remove(&id);
+            }
+            Change::MenuForgotten { key } => {
+                self.menus.remove(&key);
             }
             Change::Menu { key, version } => {
                 self.menus.insert(key, Mark { version, at_ms });
@@ -163,6 +179,21 @@ pub fn record(app: &AppHandle, change: Change) {
     let _ = app.emit(EVENT, ());
 }
 
+/// Drops the mark on something the user changed themselves, if it has one.
+pub fn forget(app: &AppHandle, change: Change) {
+    let has_mark = app.try_state::<Controller>().is_some_and(|controller| {
+        let marks = controller.marks.lock().unwrap_or_else(|p| p.into_inner());
+        match &change {
+            Change::PanelForgotten { id } => marks.panels.contains_key(id),
+            Change::MenuForgotten { key } => marks.menus.contains_key(key),
+            _ => false,
+        }
+    });
+    if has_mark {
+        record(app, change);
+    }
+}
+
 pub fn view(app: &AppHandle) -> View {
     let Some(controller) = app.try_state::<Controller>() else {
         return View::default();
@@ -241,7 +272,21 @@ mod tests {
                 1,
             );
         }
-        marks.record(Change::PanelDeleted { id: "a".into() }, 2);
+        marks.record(Change::PanelForgotten { id: "a".into() }, 2);
+        marks.record(
+            Change::Menu {
+                key: "editing".into(),
+                version: 0,
+            },
+            3,
+        );
+        marks.record(
+            Change::MenuForgotten {
+                key: "editing".into(),
+            },
+            4,
+        );
+        assert!(marks.menus.is_empty());
         assert!(!marks.panels.contains_key("a"));
         let pruned = marks.pruned(&[at(2, "b")], &BTreeMap::new());
         assert!(pruned.panels.is_empty());

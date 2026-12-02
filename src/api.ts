@@ -231,10 +231,10 @@ export const api = {
     : Promise.resolve<OutsideChanges>({ panels: {}, menus: {} }),
   getCommandLineTool: () => "__TAURI_INTERNALS__" in window
     ? call<CommandLineToolView>("get_command_line_tool")
-    : Promise.resolve<CommandLineToolView>({ included: false, installed: false, folder: null }),
+    : Promise.resolve<CommandLineToolView>({ included: false, installed: false, folder: null, reachable: true }),
   setCommandLineTool: (on: boolean) => "__TAURI_INTERNALS__" in window
     ? call<CommandLineToolView>("set_command_line_tool", { on })
-    : Promise.resolve<CommandLineToolView>({ included: false, installed: false, folder: null }),
+    : Promise.resolve<CommandLineToolView>({ included: false, installed: false, folder: null, reachable: true }),
   /** Opens a panel in the scanner and puts the window away. */
   tryPanel: (target: TrialTarget) => "__TAURI_INTERNALS__" in window
     ? call<void>("try_panel", { target })

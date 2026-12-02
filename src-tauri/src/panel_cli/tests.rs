@@ -12,6 +12,7 @@ struct Fake {
     allowed: AtomicBool,
     panels: Mutex<Vec<CustomPanel>>,
     overrides: Mutex<BTreeMap<String, CustomPanel>>,
+    floors: Mutex<BTreeMap<String, u32>>,
 }
 
 impl Fake {
@@ -61,14 +62,26 @@ impl Store for Fake {
         expected: u32,
     ) -> Result<CustomPanel, Refusal> {
         let mut overrides = self.overrides.lock().unwrap();
-        let saved = custom_panels::plan_override_save(&overrides, kind, panel, Some(expected))?;
+        let floor = self
+            .floors
+            .lock()
+            .unwrap()
+            .get(&builtin_panels::key(kind))
+            .copied()
+            .unwrap_or(0);
+        let saved =
+            custom_panels::plan_override_save(&overrides, kind, panel, Some(expected), floor)?;
         overrides.insert(builtin_panels::key(kind), saved.clone());
         Ok(saved)
     }
     fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal> {
         let mut overrides = self.overrides.lock().unwrap();
         custom_panels::plan_override_reset(&overrides, kind, expected)?;
-        overrides.remove(&builtin_panels::key(kind));
+        if let Some(removed) = overrides.remove(&builtin_panels::key(kind)) {
+            let mut floors = self.floors.lock().unwrap();
+            let floor = floors.entry(builtin_panels::key(kind)).or_insert(0);
+            *floor = (*floor).max(removed.version);
+        }
         Ok(())
     }
 }
@@ -338,6 +351,66 @@ fn invalid_panels_say_why_without_echoing_typed_text() {
             == "invalid"
     );
     assert!(fake.saved().is_empty());
+}
+
+#[test]
+fn ids_of_the_built_in_menus_and_panels_are_kept_for_them() {
+    let fake = Fake::allowed();
+    for id in ["builtin-home", "builtin-editing", "extras-mouse"] {
+        let mut panel = simple_panel("Mine");
+        panel["id"] = json!(id);
+        let reply = call(&fake, json!({ "op": "createPanel", "panel": panel }));
+        assert_eq!(code(&reply), "invalid", "{id}");
+    }
+    assert!(fake.saved().is_empty());
+}
+
+#[test]
+fn shape_errors_never_repeat_the_values_they_were_sent() {
+    let fake = Fake::allowed();
+    for panel in [
+        json!({ "name": "A", "rows": [[{ "action": { "type": "key", "keys": "my secret words" } }]] }),
+        json!({ "name": "A", "rows": [[{ "action": { "type": "close" }, "span": "my secret words" }]] }),
+        json!({ "name": "A", "rows": [[{ "label": ["my secret words"], "action": { "type": "close" } }]] }),
+    ] {
+        let reply = call(&fake, json!({ "op": "createPanel", "panel": panel }));
+        assert_eq!(code(&reply), "invalid");
+        assert!(!reply.to_string().contains("secret"), "{reply}");
+    }
+    let reply = handle(
+        &fake,
+        br#"{"op":"deletePanel","id":"a","ifVersion":"my secret words"}"#,
+    );
+    assert_eq!(code(&reply), "badRequest");
+    assert!(!reply.to_string().contains("secret"), "{reply}");
+    assert_eq!(without_values(r#"a "b \" c" d "e""#), r#"a "…" d "…""#);
+    assert_eq!(without_values("unknown variant `x`"), "unknown variant `x`");
+}
+
+#[test]
+fn a_menu_put_back_and_rearranged_again_never_reuses_a_version() {
+    let fake = Fake::allowed();
+    let editing = ok(call(&fake, json!({ "op": "getMenu", "kind": "editing" })));
+    let panel = editing["panel"].clone();
+    ok(call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": panel.clone() }),
+    ));
+    ok(call(
+        &fake,
+        json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 1 }),
+    ));
+    let again = ok(call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": panel.clone() }),
+    ));
+    assert_eq!(again["version"], 2);
+    // A tool still holding version 1 from before the reset is refused.
+    let stale = call(
+        &fake,
+        json!({ "op": "setMenu", "kind": "editing", "ifVersion": 1, "panel": panel }),
+    );
+    assert_eq!(code(&stale), "conflict");
 }
 
 #[test]
@@ -672,6 +745,61 @@ mod pipe {
         );
         let waited = tokio::time::timeout(Duration::from_secs(2), server.connect()).await;
         assert!(waited.is_ok(), "connect waited for a tool that had gone");
+        drop(server);
+    }
+
+    /// The tool knows the app by the pipe's owner, so the owner must be the
+    /// user even when the app runs elevated, as CI runners do.
+    #[test]
+    fn the_pipe_belongs_to_the_user() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{
+            Foundation::LocalFree,
+            Security::{
+                Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT},
+                OWNER_SECURITY_INFORMATION,
+            },
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let name = test_pipe();
+        let server = super::super::pipe::create(&name, true).unwrap();
+        let client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .unwrap();
+        let mut owner = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        let status = unsafe {
+            GetSecurityInfo(
+                client.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        assert_eq!(status, 0);
+        let mut text = std::ptr::null_mut();
+        assert_ne!(unsafe { ConvertSidToStringSidW(owner, &mut text) }, 0);
+        let length = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
+        let sid = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
+        unsafe {
+            LocalFree(text.cast());
+            LocalFree(descriptor);
+        }
+        assert_eq!(
+            sid,
+            crate::windows_worker_launch::current_user_sid().unwrap()
+        );
+        drop(client);
         drop(server);
     }
 

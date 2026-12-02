@@ -169,13 +169,13 @@ export type CustomPanel = {
   rows: PanelCell[][];
 };
 
-/** A built-in menu as the Panels page shows it: as shipped, and as rearranged if it was. */
 /** When another app last changed each panel or menu that still stands as it left it, in milliseconds since 1970. */
 export type OutsideChanges = { panels: Record<string, number>; menus: Record<string, number> };
 
 /** The switchify command-line tool: whether this build has it and whether a terminal finds it. */
-export type CommandLineToolView = { included: boolean; installed: boolean; folder: string | null };
+export type CommandLineToolView = { included: boolean; installed: boolean; folder: string | null; reachable: boolean };
 
+/** A built-in menu as the Panels page shows it: as shipped, and as rearranged if it was. */
 export type BuiltinPanelView = {
   /** The menu's name in the backend, such as "home" or "editing". */
   kind: string;

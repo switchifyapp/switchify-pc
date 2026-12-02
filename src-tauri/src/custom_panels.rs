@@ -192,6 +192,11 @@ struct Contents {
     panels: Vec<CustomPanel>,
     overrides: BTreeMap<String, CustomPanel>,
     extras: crate::panel_extras::Extras,
+    /// The highest version each menu reached before it was put back as
+    /// shipped, so the next rearrangement goes above it and a copy read
+    /// before the reset never matches a newer one. Kept while the app runs;
+    /// not saved.
+    reset_floors: BTreeMap<String, u32>,
 }
 
 impl Contents {
@@ -261,6 +266,7 @@ fn load(bytes: &[u8]) -> Option<Contents> {
         panels: store.panels,
         overrides: store.overrides,
         extras: store.extras,
+        reset_floors: BTreeMap::new(),
     })
 }
 
@@ -416,11 +422,14 @@ pub fn plan_delete(
 /// Plans saving a rearranged built-in menu. `expected` is the version of
 /// the rearranged copy the caller read, 0 for the menu as shipped, or
 /// `None` to save over whatever is there, as the in-app editor does.
+/// `floor` is the highest version the menu reached before it was last put
+/// back as shipped; the new version goes above it, so versions never repeat.
 pub fn plan_override_save(
     overrides: &BTreeMap<String, CustomPanel>,
     kind: crate::scan_menu::Kind,
     panel: CustomPanel,
     expected: Option<u32>,
+    floor: u32,
 ) -> Result<CustomPanel, Refusal> {
     let mut panel = panel.normalized();
     let current = override_version(overrides, kind);
@@ -429,7 +438,7 @@ pub fn plan_override_save(
             return Err(Refusal::Conflict { current });
         }
     }
-    panel.version = current.saturating_add(1);
+    panel.version = current.max(floor).saturating_add(1);
     crate::builtin_panels::validate_edit(kind, &panel).map_err(Refusal::Invalid)?;
     Ok(panel)
 }
@@ -563,7 +572,9 @@ pub fn save_override_expecting(
     expected: Option<u32>,
 ) -> Result<CustomPanel, Refusal> {
     let current = lock(app);
-    let saved = plan_override_save(&current.overrides, kind, panel, expected)?;
+    let key = crate::builtin_panels::key(kind);
+    let floor = current.reset_floors.get(&key).copied().unwrap_or(0);
+    let saved = plan_override_save(&current.overrides, kind, panel, expected, floor)?;
     let mut next = current.clone();
     next.overrides
         .insert(crate::builtin_panels::key(kind), saved.clone());
@@ -588,10 +599,13 @@ pub fn reset_override_expecting(
     let current = lock(app);
     plan_override_reset(&current.overrides, kind, expected)?;
     let mut next = current.clone();
-    let changed = next
-        .overrides
-        .remove(&crate::builtin_panels::key(kind))
-        .is_some();
+    let key = crate::builtin_panels::key(kind);
+    let removed = next.overrides.remove(&key);
+    let changed = removed.is_some();
+    if let Some(removed) = removed {
+        let floor = next.reset_floors.entry(key).or_insert(0);
+        *floor = (*floor).max(removed.version);
+    }
     commit(app, current, next)?;
     Ok(changed)
 }
@@ -1232,15 +1246,22 @@ mod tests {
         let none = BTreeMap::new();
         assert_eq!(override_version(&none, Kind::Editing), 0);
         assert_eq!(
-            plan_override_save(&none, Kind::Editing, shipped.clone(), Some(1)).unwrap_err(),
+            plan_override_save(&none, Kind::Editing, shipped.clone(), Some(1), 0).unwrap_err(),
             Refusal::Conflict { current: 0 }
         );
-        let saved = plan_override_save(&none, Kind::Editing, shipped.clone(), Some(0)).unwrap();
+        let saved = plan_override_save(&none, Kind::Editing, shipped.clone(), Some(0), 0).unwrap();
+        // After a reset from version 5, the next rearrangement is version 6.
+        assert_eq!(
+            plan_override_save(&none, Kind::Editing, shipped.clone(), Some(0), 5)
+                .unwrap()
+                .version,
+            6
+        );
         assert_eq!(saved.version, 1);
         let rearranged = BTreeMap::from([(crate::builtin_panels::key(Kind::Editing), saved)]);
         assert_eq!(override_version(&rearranged, Kind::Editing), 1);
         assert_eq!(
-            plan_override_save(&rearranged, Kind::Editing, shipped.clone(), None)
+            plan_override_save(&rearranged, Kind::Editing, shipped.clone(), None, 0)
                 .unwrap()
                 .version,
             2
@@ -1254,7 +1275,7 @@ mod tests {
         let mut wrong = shipped;
         wrong.id = "builtin-home".into();
         assert!(matches!(
-            plan_override_save(&none, Kind::Editing, wrong, Some(0)),
+            plan_override_save(&none, Kind::Editing, wrong, Some(0), 0),
             Err(Refusal::Invalid(_))
         ));
     }

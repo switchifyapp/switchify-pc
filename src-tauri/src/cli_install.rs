@@ -14,6 +14,9 @@ pub struct View {
     pub installed: bool,
     /// Where it is put: the folder added to PATH, or the folder holding the link.
     pub folder: Option<String>,
+    /// Whether the app is answering the tool. False when another program
+    /// holds its pipe or socket, until the app is restarted.
+    pub reachable: bool,
 }
 
 #[cfg(windows)]
@@ -28,7 +31,10 @@ fn bundled_tool() -> Option<PathBuf> {
 }
 
 pub fn view() -> View {
-    platform::view(bundled_tool())
+    View {
+        reachable: crate::panel_cli::listening(),
+        ..platform::view(bundled_tool())
+    }
 }
 
 pub fn set(on: bool) -> Result<View, String> {
@@ -168,6 +174,7 @@ mod platform {
             included: tool.is_some(),
             installed,
             folder,
+            reachable: false,
         }
     }
 
@@ -206,6 +213,7 @@ mod platform {
                 _ => false,
             },
             folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
+            reachable: false,
         }
     }
 
@@ -236,6 +244,12 @@ mod platform {
                 if linked(&link, tool) {
                     return Ok(());
                 }
+                if !std::fs::read_link(&link).is_ok_and(|target| from_an_app_copy(&target)) {
+                    return Err(
+                        "There is already a link called switchify in ~/.local/bin to something else. Move it, then try again."
+                            .into(),
+                    );
+                }
                 std::fs::remove_file(&link)
                     .map_err(|_| "Switchify PC could not replace the old link.".to_string())?;
             }
@@ -249,6 +263,15 @@ mod platform {
         }
         std::os::unix::fs::symlink(tool, &link)
             .map_err(|_| "Switchify PC could not add the link.".to_string())
+    }
+
+    /// Whether a link target is the tool inside a copy of the app, such as
+    /// an older one left in Downloads, rather than a tool of the user's own.
+    pub(super) fn from_an_app_copy(target: &Path) -> bool {
+        target.ends_with("Contents/MacOS/switchify")
+            && target
+                .ancestors()
+                .any(|folder| folder.extension().is_some_and(|ext| ext == "app"))
     }
 
     /// Removes the link if it is this app's.
@@ -332,8 +355,12 @@ mod tests {
         platform::link(&folder, &tool).unwrap();
         assert!(platform::linked(&folder.join(TOOL), &tool));
         platform::link(&folder, &tool).unwrap();
-        // A link from an older copy elsewhere is replaced.
-        let old = root.join("old/switchify");
+        // A link of the user's own to another tool is left alone.
+        std::fs::remove_file(folder.join(TOOL)).unwrap();
+        std::os::unix::fs::symlink(root.join("tools/switchify"), folder.join(TOOL)).unwrap();
+        assert!(platform::link(&folder, &tool).is_err());
+        // A link from an older copy of the app elsewhere is replaced.
+        let old = root.join("Old/Switchify PC.app/Contents/MacOS/switchify");
         std::fs::remove_file(folder.join(TOOL)).unwrap();
         std::os::unix::fs::symlink(&old, folder.join(TOOL)).unwrap();
         platform::link(&folder, &tool).unwrap();

@@ -190,7 +190,7 @@ const bridge = (platform) => {
         case "list_panel_extras": case "save_panel_extras": return clone(extras);
         case "save_custom_panel": return clone(panels);
         case "list_outside_changes": return { panels: {}, menus: {} };
-        case "get_command_line_tool": return { included: true, installed: false, folder: "C:\\Program Files\\Switchify PC" };
+        case "get_command_line_tool": return { included: true, installed: false, folder: "C:\\Program Files\\Switchify PC", reachable: true };
         case "get_panel_actions": return clone(actions);
         case "check_panel_action": return "";
         case "get_account": case "get_account_status":

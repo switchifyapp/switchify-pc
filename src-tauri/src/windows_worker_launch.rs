@@ -272,7 +272,19 @@ pub(crate) fn current_user_sid() -> io::Result<String> {
 
 pub(crate) fn owner_only() -> io::Result<OwnerOnly> {
     let sid_text = current_user_sid()?;
-    let sddl = wide(OsStr::new(&format!("D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)")));
+    descriptor(&format!("D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)"))
+}
+
+/// As [`owner_only`], and owned by the current user even when this
+/// process runs elevated, whose new objects would otherwise belong to the
+/// Administrators group. A client checks the owner to know who made it.
+pub(crate) fn owned_by_user() -> io::Result<OwnerOnly> {
+    let sid_text = current_user_sid()?;
+    descriptor(&format!("O:{sid_text}D:P(A;;GA;;;{sid_text})(A;;GA;;;SY)"))
+}
+
+fn descriptor(sddl: &str) -> io::Result<OwnerOnly> {
+    let sddl = wide(OsStr::new(sddl));
     let mut descriptor = std::ptr::null_mut();
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(

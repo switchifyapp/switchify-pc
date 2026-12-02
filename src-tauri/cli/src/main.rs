@@ -565,8 +565,16 @@ fn ask(request: &Value) -> Result<Value, (Exit, Value)> {
             json!({ "code": problem.exit.code(), "message": problem.message }),
         )
     };
-    let mut stream = transport::connect().map_err(failure)?;
     let bytes = serde_json::to_vec(request).expect("a request is JSON");
+    // The app reads at most this much; say so here rather than have it
+    // hang up part way through.
+    if bytes.len() > MAX_INPUT {
+        return Err(failure(problem(
+            Exit::Usage,
+            "The request is larger than 1 MB. Make the panel smaller.",
+        )));
+    }
+    let mut stream = transport::connect().map_err(failure)?;
     let reply = exchange(&mut stream, &bytes).map_err(|error| {
         failure(problem(
             Exit::Failed,

@@ -19,7 +19,15 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -175,7 +183,10 @@ pub fn handle(store: &dyn Store, bytes: &[u8]) -> Value {
         .map_err(|error| {
             fail(
                 Code::BadRequest,
-                format!("Switchify PC did not understand the request: {error}"),
+                format!(
+                    "Switchify PC did not understand the request: {}",
+                    without_values(&error.to_string())
+                ),
             )
         })
         .and_then(|request| respond(store, request));
@@ -354,6 +365,14 @@ fn panel_input(
         (None, None) => {
             fields.insert("id".into(), json!(new_id()));
         }
+        (None, Some(Value::String(given)))
+            if given.starts_with("builtin-") || given.starts_with("extras-") =>
+        {
+            return Err(fail(
+                Code::Invalid,
+                "Panel ids starting builtin- or extras- belong to the built-in menus and panels. Leave the id out and one is made.",
+            ));
+        }
         (None, Some(_)) => {}
     }
     fields.insert("version".into(), json!(1));
@@ -378,7 +397,10 @@ fn panel_input(
     let mut panel: CustomPanel = serde_json::from_value(Value::Object(fields)).map_err(|error| {
         fail(
             Code::Invalid,
-            format!("The panel is not in the shape Switchify PC reads: {error}. Run switchify reference for the shape."),
+            format!(
+                "The panel is not in the shape Switchify PC reads: {}. Run switchify reference for the shape.",
+                without_values(&error.to_string())
+            ),
         )
     })?;
     for (r, c) in unlabelled {
@@ -386,6 +408,31 @@ fn panel_input(
         cell.label = cell.action.label();
     }
     Ok(panel)
+}
+
+/// A JSON error with every quoted value it echoes replaced by `"…"`, so a
+/// message never repeats text a tile would type. Field and variant names,
+/// which serde quotes with backticks, stay.
+fn without_values(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut chars = message.chars();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            out.push(c);
+            continue;
+        }
+        out.push_str("\"…\"");
+        let mut escaped = false;
+        for inner in chars.by_ref() {
+            match inner {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => break,
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 /// What a tool needs to build a panel: the limits, the shape of a panel,
@@ -502,7 +549,7 @@ impl Store for AppStore {
     }
     fn delete_panel(&self, id: &str, expect: Expect) -> Result<(), Refusal> {
         custom_panels::delete_expecting(&self.0, id, expect)?;
-        outside_changes::record(&self.0, Change::PanelDeleted { id: id.into() });
+        outside_changes::record(&self.0, Change::PanelForgotten { id: id.into() });
         Ok(())
     }
     fn save_menu(
@@ -583,6 +630,13 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
     write_frame(&mut stream, &bytes).await
 }
 
+/// Whether the app is answering the command-line tool, for Settings.
+static LISTENING: AtomicBool = AtomicBool::new(false);
+
+pub fn listening() -> bool {
+    LISTENING.load(Ordering::SeqCst)
+}
+
 /// Starts answering the command-line tool. Failing to listen, such as when
 /// another copy of the app is already answering, leaves the app working.
 pub fn install(app: &AppHandle) {
@@ -594,6 +648,7 @@ pub fn install(app: &AppHandle) {
             Err(error) => Err(error),
         };
         if listening.is_err() {
+            LISTENING.store(false, Ordering::SeqCst);
             eprintln!("Switchify PC: other apps cannot reach the panels on this computer.");
         }
     });
@@ -607,6 +662,7 @@ pub fn install(app: &AppHandle) {
                 .await
                 .is_err()
             {
+                LISTENING.store(false, Ordering::SeqCst);
                 eprintln!("Switchify PC: other apps cannot reach the panels on this computer.");
             }
         });
@@ -625,7 +681,7 @@ mod pipe {
     /// clients on other computers. The first instance must be new, so the
     /// app never answers on a pipe another program made first.
     pub(super) fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-        let security = crate::windows_worker_launch::owner_only()?;
+        let security = crate::windows_worker_launch::owned_by_user()?;
         let mut attributes = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: security.descriptor(),
@@ -646,26 +702,36 @@ mod pipe {
         timeout: Duration,
     ) -> io::Result<()> {
         let mut server = create(name, true)?;
+        LISTENING.store(true, Ordering::SeqCst);
         loop {
             let connected = server.connect().await;
-            // A new instance before handing this one over, so a tool never
-            // finds the pipe missing between requests.
-            let next = loop {
+            // Serve this tool first: while it is connected the pipe's name
+            // stays, so others are told to wait rather than that the app is
+            // not running. One tool going wrong, such as one stopped as it
+            // connected, never stops the others: its instance is dropped.
+            if connected.is_ok() {
+                let store = store.clone();
+                tokio::spawn(async move {
+                    let _ = serve_connection(server, store, timeout).await;
+                });
+            } else {
+                drop(server);
+            }
+            let mut failures = 0u32;
+            server = loop {
                 match create(name, false) {
                     Ok(next) => break next,
-                    Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+                    Err(_) => {
+                        failures += 1;
+                        if failures == 20 {
+                            eprintln!(
+                                "Switchify PC: other apps cannot reach the panels at the moment."
+                            );
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
                 }
             };
-            let client = std::mem::replace(&mut server, next);
-            // One tool going wrong, such as one stopped as it connected,
-            // never stops the others: its instance is dropped and the next waits.
-            if connected.is_err() {
-                continue;
-            }
-            let store = store.clone();
-            tokio::spawn(async move {
-                let _ = serve_connection(client, store, timeout).await;
-            });
         }
     }
 }
@@ -699,6 +765,7 @@ mod socket {
         }
         let listener = UnixListener::bind(path)?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        LISTENING.store(true, Ordering::SeqCst);
         // SAFETY: geteuid has no preconditions.
         let uid = unsafe { libc::geteuid() };
         loop {

@@ -14,7 +14,7 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    void api.getCommandLineTool().then((view) => { if (live) setTool(view); }, () => { if (live) setTool({ included: false, installed: false, folder: null }); });
+    void api.getCommandLineTool().then((view) => { if (live) setTool(view); }, () => { if (live) setTool({ included: false, installed: false, folder: null, reachable: true }); });
     return () => { live = false; };
   }, []);
   const change = (on: boolean) => {
@@ -28,6 +28,7 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
   return <>
     <SettingGroup section="other-apps" setting="other-apps" title="Other apps" description="Let other apps, such as an AI agent, build and change your panels.">
       <Toggle label="Let other apps edit my panels" checked={settings.otherAppsEditPanels} onChange={(value) => update("otherAppsEditPanels", value)} note={allowNote} />
+      {settings.otherAppsEditPanels && tool && !tool.reachable && <FeedbackMessage>Other apps can't reach Switchify PC at the moment. Quit Switchify PC and open it again.</FeedbackMessage>}
     </SettingGroup>
     <SettingGroup section="other-apps" title="Command-line tool" description="The switchify command reads and changes panels while Switchify PC is running. To see how, run switchify help in a terminal.">
       {tool?.included && <div><Button className="secondary" type="button" disabled={busy} onClick={() => change(!tool.installed)}>{tool.installed ? (platform === "macos" ? "Remove the link" : "Remove from PATH") : (platform === "macos" ? "Add the link" : "Add to PATH")}</Button></div>}
