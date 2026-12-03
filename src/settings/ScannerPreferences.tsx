@@ -1,7 +1,7 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { afterActionDescription, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
@@ -243,9 +243,9 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
     </div>}
     </SettingGroup>
     <MoreOptions>
-    <div className="scanner-after" data-section="after" role="group" aria-label="After a selection">
-    {field('nextScan', 'After a selection', locked => <OptionGroup<ScanOptions['nextScan']> legend="After a selection" columns={area === 'shared' ? 'three' : undefined} disabled={locked || (area !== 'shared' && area !== 'point' && !effective.automatic)} value={nextScan}
-      options={[...usualOption, { value: 'automatic', label: 'Keep scanning' }, { value: 'wait', label: 'Wait for Select' }]} onChange={value => change('nextScan', value)}
+    <div className="scanner-after" data-section="after" role="group" aria-label={afterSelectionLabels.legend}>
+    {field('nextScan', afterSelectionLabels.legend, locked => <OptionGroup<ScanOptions['nextScan']> legend={afterSelectionLabels.legend} columns={area === 'shared' ? 'three' : undefined} disabled={locked || (area !== 'shared' && area !== 'point' && !effective.automatic)} value={nextScan}
+      options={[...usualOption, { value: 'automatic', label: afterSelectionLabels.automatic }, { value: 'wait', label: afterSelectionLabels.wait }]} onChange={value => change('nextScan', value)}
       note={{ summary: area === 'point' ? 'After a click, the next point scan starts by itself or waits for Select. Scanning still stops at the pass limit.'
         : area !== 'shared' && !effective.automatic ? 'Used in automatic scanning. Your choice is kept while scanning manually.'
         : area === 'shared' ? 'After a selection that does something, such as typing a key or clicking, scanning starts again by itself or waits for Select. Usually, scanning waits after a click and starts again after anything else.' + (savedKeyboardWait(config) ? ' The keyboard waits, as saved earlier.' : '') + ' Waiting applies to scanners that scan automatically.'

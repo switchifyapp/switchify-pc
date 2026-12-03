@@ -25,7 +25,7 @@ Home and the menus it opens can be rearranged in the [Panels](/using/panels/) se
 
 ## Point scanning and Panels
 
-Switchify PC has two modes. **Point scanning** picks a place on the screen and then asks what to do there. In **Panels**, the mouse panel stays open between actions; choose **Mouse** to start it. On the Scanning page, **Select starts** chooses whether Select opens Home or the last mode you used when you start scanning. After an action, scanning stays in the same mode. [After a selection](/using/scanning-settings/#after-a-selection) chooses whether it goes on straight away (**Keep scanning**) or waits for Select (**Wait for Select**).
+Switchify PC has two modes. **Point scanning** picks a place on the screen and then asks what to do there. In **Panels**, the mouse panel stays open between actions; choose **Mouse** to start it. On the Scanning page, **Select starts** chooses whether Select opens Home or the last mode you used when you start scanning. After an action, scanning stays in the same mode. [After a selection](/using/scanning-settings/#after-a-selection) covers what happens next.
 
 ## Navigation
 

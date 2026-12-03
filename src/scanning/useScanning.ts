@@ -21,8 +21,10 @@ const modeWording = {
 export const panelsDescription = `In ${modeWording.mouse.name}, the ${modeCardNames.mouse} stays open between actions.`;
 /** What Point scanning does, beside `panelsDescription`. */
 export const pointDescription = `${modeCardNames.point} picks a place on the screen.`;
+/** The After a selection setting and its options, named the same in the control, Find and help. */
+export const afterSelectionLabels = { legend: "After a selection", automatic: "Keep scanning", wait: "Wait for Select" } as const;
 /** How scanning continues after an action, as opposed to how Select starts it. */
-export const afterActionDescription = "After a click or other action, scanning stays in the same mode. After a selection chooses whether it goes on straight away (Keep scanning) or waits for Select (Wait for Select).";
+export const afterActionDescription = "After a click or other action, scanning stays in the same mode.";
 /** The section holding the mode cards, named the same in Find and on the page. */
 export const modeAreasLabel = `${modeCardNames.point} and ${modeCardNames.mouse}`;
 export function lastModeName(config: PointScanConfig) {

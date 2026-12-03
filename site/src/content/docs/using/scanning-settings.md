@@ -14,7 +14,7 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 - **Home menu** opens [Home](/using/home-menu/), where you choose Point, Mouse, Keyboard or a menu of commands.
 - **Last mode used** goes straight back to the mode you used last. If that was **Point scanning**, Select starts point scanning. If it was **Panels**, Select opens the [mouse panel](/using/mouse-panel/).
 
-**Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) chooses whether it goes on straight away (**Keep scanning**) or waits for Select (**Wait for Select**).
+**Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
 
 Above **Select starts** are two cards, **Point scanning** and **Mouse panel**. Choose one to change scanning settings for just point scanning or just the mouse panel; anything you leave alone follows the shared settings.
 

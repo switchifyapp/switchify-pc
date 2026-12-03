@@ -5,7 +5,7 @@
 import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { lastModeName, modeAreasLabel, selectOpensHome } from "../scanning/useScanning";
+import { afterSelectionLabels, lastModeName, modeAreasLabel, selectOpensHome } from "../scanning/useScanning";
 import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
@@ -69,7 +69,7 @@ export const sections: Record<Page, Section[]> = {
   home: [],
   switches: [{ id: "switches", label: "Your switches" }, { id: "timing", label: "Press timing" }, { id: "hold", label: "Hold timing" }, { id: "practice", label: "Practice" }],
   scanning: [
-    { id: "starting", label: "Starting" }, { id: "areas", label: modeAreasLabel }, { id: "movement", label: "Movement" }, { id: "after", label: "After a selection" },
+    { id: "starting", label: "Starting" }, { id: "areas", label: modeAreasLabel }, { id: "movement", label: "Movement" }, { id: "after", label: afterSelectionLabels.legend },
     { id: "appearance", label: "Appearance" }, { id: "advanced", label: "Menus and keyboard" }, { id: "pointer", label: "Mouse pointer" },
   ],
   panels: [{ id: "yours", label: "Your panels" }, { id: "builtin", label: "Built-in menus", when: (c) => c.builtins.length > 0 }],
@@ -115,7 +115,7 @@ const catalogue = [
     value: (c) => { if (!c.config) return null; const p = resolveScanPreferences(c.config).groupRatePercent; return p === 100 ? "Same rate" : p === 150 ? "1.5 times as long" : "Twice as long"; }, related: ["scan-rate", "first-item", "item-scanning"] },
   { id: "scan-sound", label: "Sound while scanning", words: ["sound", "audio", "tick", "click", "beep", "hear the scan", "auditory", "noise", "audible"], page: "scanning", section: "movement",
     value: (c) => c.config ? (resolveScanPreferences(c.config).scanSound ? "On" : "Off") : null, related: ["scan-rate", "colour"] },
-  { id: "after-selection", label: "After a selection", words: ["keep scanning", "wait for select", "after a click", "start again from", "where i selected", "beginning"], page: "scanning", section: "after",
+  { id: "after-selection", label: afterSelectionLabels.legend, words: ["keep scanning", "wait for select", "after a click", "start again from", "where i selected", "beginning"], page: "scanning", section: "after",
     value: (c) => { if (!c.config) return null; const o = sharedOptions(c.config); return `${o.nextScan === "standard" ? "Usual for each scanner" : o.nextScan === "wait" ? "Wait for Select" : "Keep scanning"}. Start from ${o.startFrom === "standard" ? "the usual place" : o.startFrom === "selection" ? "where I selected" : "the beginning"}`; }, related: ["pass-limit", "item-scanning"] },
   { id: "direction", label: "Initial direction", words: ["forward", "reverse", "backwards", "order"], page: "scanning", section: "after",
     value: (c) => c.config ? cap(sharedOptions(c.config).direction) : null, related: ["item-scanning"] },
