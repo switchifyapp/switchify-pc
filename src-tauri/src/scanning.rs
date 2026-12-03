@@ -407,7 +407,9 @@ pub trait Technique {
     fn steps_back(&self, _action: Action) -> bool {
         false
     }
-    fn start(&mut self);
+    /// Starts a scan when Select is pressed, with anything the runtime must do
+    /// to show it.
+    fn start(&mut self) -> Option<Self::Selection>;
     fn advance(&mut self, elapsed_ms: u64);
     fn handle(&mut self, action: Action) -> Option<Self::Selection>;
     fn reset(&mut self);
@@ -491,7 +493,7 @@ impl<T: Technique> Session<T> {
         if !self.active {
             if action == Action::Select {
                 self.active = true;
-                self.technique.start();
+                return self.technique.start();
             }
             return None;
         }
@@ -599,8 +601,9 @@ mod tests {
     impl Technique for Items {
         type Selection = &'static str;
         type Phase = usize;
-        fn start(&mut self) {
+        fn start(&mut self) -> Option<Self::Selection> {
             self.reset();
+            None
         }
         fn advance(&mut self, ms: u64) {
             self.elapsed += ms;

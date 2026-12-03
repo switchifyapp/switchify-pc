@@ -2,7 +2,7 @@ import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, startPanelLabel, type ScanningController } from '../scanning/useScanning';
-import { MenuOptions, MyPanelOptions } from './panelOptions';
+import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartPanel } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
@@ -12,7 +12,7 @@ import type { SettingId } from '../find/index';
 // `requestedArea` opens a scanning area (or returns to the shared settings) on
 // behalf of a jump from Find; `pointer` is the Mouse pointer section shown
 // after the shared settings.
-export function ScannerPreferences({ controller, panels = [], requestedArea, onAreaOpened, pointer }: { controller: ScanningController; panels?: CustomPanel[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
+export function ScannerPreferences({ controller, panels = null, requestedArea, onAreaOpened, pointer }: { controller: ScanningController; panels?: CustomPanel[] | null; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
   const { config, state, update, chooseKeyboardLayout, pending } = controller;
   const [area, setArea] = useState<'shared' | ScanArea>('shared');
   const heading = useRef<HTMLHeadingElement>(null);
@@ -309,26 +309,35 @@ export function ScannerPreferences({ controller, panels = [], requestedArea, onA
   </div>;
 }
 
-/** A start panel as an option value: its name, or JSON naming a menu or one of the user's panels. */
-const encodeStartPanel = (panel: StartPanel) => typeof panel === 'string' ? panel : JSON.stringify(panel);
-function decodeStartPanel(value: string): StartPanel {
-  if (value === 'mouse' || value === 'keyboard') return value;
-  // Every other option's value is encoded from a start panel.
-  return JSON.parse(value) as StartPanel;
+/** A start panel as an option value: its name, or `menu:` or `custom:` and the menu or panel id. */
+function encodeStartPanel(panel: StartPanel) {
+  if (typeof panel === 'string') return panel;
+  return 'menu' in panel ? `menu:${panel.menu}` : `custom:${panel.custom}`;
 }
+function decodeStartPanel(value: string): StartPanel | null {
+  if (value === 'mouse' || value === 'keyboard') return value;
+  const [kind, ...rest] = value.split(':');
+  const id = rest.join(':');
+  if (kind === 'menu') return isPickerMenu(id) ? { menu: id } : null;
+  return kind === 'custom' ? { custom: id } : null;
+}
+/** More clicks acts at a pointer that a start panel does not track. */
+const notStartMenus = ['mouse'] as const;
 
-function StartPanelPicker({ value, panels, disabled, onChange }: { value: StartPanel; panels: CustomPanel[]; disabled: boolean; onChange: (value: StartPanel) => void }) {
+function StartPanelPicker({ value, panels, disabled, onChange }: { value: StartPanel; panels: CustomPanel[] | null; disabled: boolean; onChange: (value: StartPanel) => void }) {
   const noteId = useId();
-  const missing = typeof value === 'object' && 'custom' in value && !panels.some(panel => panel.id === value.custom);
+  const chosen = typeof value === 'object' && 'custom' in value ? value.custom : null;
+  // Until the panels load, a chosen panel is named but not yet called unavailable.
+  const missing = chosen !== null && !panels?.some(panel => panel.id === chosen);
   return <div className="scanner-preference" data-setting="start-panel">
     <label className="exact-speed">
       <span>{startPanelLabel}</span>
-      <Select disabled={disabled} aria-describedby={noteId} value={encodeStartPanel(value)} onChange={event => onChange(decodeStartPanel(event.target.value))}>
+      <Select disabled={disabled} aria-describedby={noteId} value={encodeStartPanel(value)} onChange={event => { const next = decodeStartPanel(event.target.value); if (next) onChange(next); }}>
         <optgroup label="Panels"><option value="mouse">{modeCardNames.mouse}</option><option value="keyboard">Keyboard</option></optgroup>
-        <optgroup label="Menus"><MenuOptions encode={menu => JSON.stringify({ menu })} /></optgroup>
-        <MyPanelOptions panels={panels} encode={custom => JSON.stringify({ custom })} missing={missing ? encodeStartPanel(value) : undefined} />
+        <optgroup label="Menus"><MenuOptions encode={menu => `menu:${menu}`} except={notStartMenus} /></optgroup>
+        <MyPanelOptions panels={panels ?? []} encode={custom => `custom:${custom}`} missing={missing ? { value: encodeStartPanel(value), label: panels ? undefined : 'Your panel' } : undefined} />
       </Select>
     </label>
-    <p id={noteId} className="setting-note">When scanning starts in {modeNames.mouse}, this opens first. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.</p>
+    <p id={noteId} className="setting-note">With Select starts set to Last mode used, Select opens this when you last used {modeNames.mouse}. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.</p>
   </div>;
 }

@@ -204,6 +204,10 @@ impl KeyRepeat {
 enum ReturnTo {
     Home,
     MousePanel,
+    /// The menu or panel of the user's that Panels started on, above Home.
+    /// While it or a page opened from it shows, actions and failures return
+    /// to it.
+    StartPage,
 }
 pub struct Workflow {
     keyboard: crate::scan_keyboard::Keyboard,
@@ -994,6 +998,10 @@ impl Workflow {
         }
     }
     fn open(&mut self, kind: Kind) {
+        // Home is beneath the start page, so going back to it leaves the start page.
+        if kind == Kind::Home && self.returns_to == Some(ReturnTo::StartPage) {
+            self.returns_to = None;
+        }
         self.menu = self.build(kind);
         self.stage = Stage::Menu;
     }
@@ -1633,6 +1641,7 @@ impl Workflow {
         match self.keyboard_returns_to() {
             Some(ReturnTo::MousePanel) => CloseTo::MousePanel,
             Some(ReturnTo::Home) => CloseTo::Home,
+            Some(ReturnTo::StartPage) => CloseTo::StartPage,
             None if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse => {
                 CloseTo::MousePanel
             }
@@ -1643,69 +1652,74 @@ impl Workflow {
         match self.keyboard_returns_to() {
             Some(ReturnTo::MousePanel) => self.return_to_mouse_panel(),
             Some(ReturnTo::Home) => self.open_home(),
-            None => self.resume_mode(true),
+            Some(ReturnTo::StartPage) => self.back_to_start_page(),
+            None => {
+                let _ = self.resume_mode(true);
+            }
         }
     }
-    /// Starts the mode used last.
-    fn resume_mode(&mut self, selected: bool) {
+    /// Starts the mode used last. Only a keyboard start panel asks the
+    /// runtime for anything: to open the keyboard.
+    fn resume_mode(&mut self, selected: bool) -> Option<Request> {
         let mode = self.point.config.control_mode;
         self.reset();
         if mode == crate::point_scan::ControlMode::Mouse {
-            self.open_start_panel(selected);
+            self.open_start_panel(selected)
         } else {
             self.begin_point();
+            None
         }
     }
     /// Opens the panel Panels starts on. Any but the mouse panel opens as if
     /// chosen from Home, so Back and Close keyboard lead to Home, which always
     /// has Pause and Open Switchify. A deleted panel of the user's opens Home.
-    fn open_start_panel(&mut self, selected: bool) {
+    fn open_start_panel(&mut self, selected: bool) -> Option<Request> {
         use crate::point_scan::StartPanel;
-        let target = match self.point.config.start_panel.clone() {
+        match self.point.config.start_panel {
             StartPanel::Mouse => {
                 let _ = self.open_mouse(selected);
-                return;
+                None
             }
-            StartPanel::Keyboard => TrialTarget::Native {
-                panel: ExtraTarget::Keyboard,
-            },
-            StartPanel::Menu(menu) => TrialTarget::Menu { menu },
-            StartPanel::Custom(id) => TrialTarget::Panel { id },
-        };
-        match self.open_for_trial(&target) {
-            // Opening the keyboard asks nothing of the system, as nothing
-            // is held when scanning starts.
-            Ok(Some(Request::OpenKeyboard)) => self.execution_succeeded(),
-            Ok(_) => {}
-            Err(_) => self.open_home(),
+            StartPanel::Keyboard => {
+                self.open_home();
+                self.selected(Item::Keyboard)
+            }
+            StartPanel::Menu(_) | StartPanel::Custom(_) => {
+                self.back_to_start_page();
+                None
+            }
         }
     }
-    /// The menu or panel of the user's that Panels starts on, when it starts
-    /// on one other than Home. Actions on it, and failures, return to it.
+    /// The menu or panel of the user's that Panels starts on, when it is not
+    /// Home, the mouse panel or the keyboard.
     fn start_page(&self) -> Option<PageRef> {
         use crate::point_scan::StartPanel;
-        if self.point.config.control_mode != crate::point_scan::ControlMode::Mouse {
-            return None;
-        }
         match &self.point.config.start_panel {
-            StartPanel::Mouse
-            | StartPanel::Keyboard
-            | StartPanel::Menu(Kind::Home | Kind::More) => None,
+            StartPanel::Mouse | StartPanel::Keyboard | StartPanel::Menu(Kind::Home) => None,
             StartPanel::Menu(kind) => Some(PageRef::Kind(*kind)),
             StartPanel::Custom(id) => Some(PageRef::Custom(id.clone())),
         }
     }
+    /// Opens the start page above Home, or Home when there is none or it was
+    /// deleted. Only the pages change, so a return after an action keeps the
+    /// rest of the scan as it was.
+    fn back_to_start_page(&mut self) {
+        let start = self.start_page();
+        self.open_home();
+        let next = match start {
+            Some(PageRef::Kind(kind)) => self.build(kind),
+            Some(PageRef::Custom(id)) => match self.panels.iter().find(|panel| panel.id == id) {
+                Some(panel) => Menu::custom(panel, self.point.config.menu_scan),
+                None => return,
+            },
+            None => return,
+        };
+        self.push_menu(next);
+        self.returns_to = Some(ReturnTo::StartPage);
+    }
     /// The start page, or a page opened from it, is showing.
     fn start_page_open(&self) -> bool {
-        let Some(start) = self.start_page() else {
-            return false;
-        };
-        self.stage == Stage::Menu
-            && self.parent_menu.first() == Some(&PageRef::Kind(Kind::Home))
-            && match self.parent_menu.get(1) {
-                Some(page) => *page == start,
-                None => self.menu.page_ref() == start,
-            }
+        self.stage == Stage::Menu && self.returns_to == Some(ReturnTo::StartPage)
     }
     fn selected(&mut self, item: Item) -> Option<Request> {
         match item {
@@ -1725,6 +1739,8 @@ impl Workflow {
                 self.returns_to = if self.mouse_open() {
                     self.mouse.dragging = false;
                     Some(ReturnTo::MousePanel)
+                } else if self.start_page_open() {
+                    Some(ReturnTo::StartPage)
                 } else if self.home_open() {
                     Some(ReturnTo::Home)
                 } else {
@@ -1775,7 +1791,7 @@ impl Workflow {
                 } else if self.start_page_open() {
                     // Panels keeps its start page open between actions, as
                     // it keeps the mouse panel.
-                    self.open_start_panel(false);
+                    self.back_to_start_page();
                 } else if self.home_open() {
                     // Stay in Home so the user can go on, for example to
                     // bring another app forward and then choose a mode.
@@ -1936,16 +1952,17 @@ impl Technique for Workflow {
             self.error = Some(message);
             return;
         }
-        // A failure on the start page returns to it. One in Home, or in a
-        // keyboard opened from it, returns to Home.
-        let start = self.start_page_open();
+        // A failure on the start page, or in a keyboard opened from it,
+        // returns to it. One in Home, or in a keyboard opened from it,
+        // returns to Home.
+        let start = self.returns_to == Some(ReturnTo::StartPage);
         let home = self.home_open() || self.returns_to == Some(ReturnTo::Home) || self.leaving_home;
         self.returns_to = None;
         self.leaving_home = false;
         self.pending = None;
         self.following = false;
         if start {
-            self.open_start_panel(false);
+            self.back_to_start_page();
         } else {
             self.open(if home { Kind::Home } else { Kind::Actions });
             self.parent_menu.clear();
@@ -1996,13 +2013,14 @@ impl Technique for Workflow {
             }
         }
     }
-    fn start(&mut self) {
+    fn start(&mut self) -> Option<Request> {
         if self.resume || self.point.config.start_with == crate::point_scan::StartWith::LastMode {
             // The Select that starts scanning is not waited after.
-            self.resume_mode(false);
+            self.resume_mode(false)
         } else {
             self.reset();
             self.open_home();
+            None
         }
     }
     fn reset(&mut self) {

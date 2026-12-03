@@ -44,6 +44,10 @@ impl StartPanel {
         match self {
             Self::Mouse | Self::Keyboard => Ok(()),
             Self::Menu(crate::scan_menu::Kind::Home) => Ok(()),
+            // More clicks acts at a pointer a start panel does not track.
+            Self::Menu(crate::scan_menu::Kind::Mouse) => {
+                Err("More clicks cannot be a start panel.".into())
+            }
             Self::Menu(kind) if crate::builtin_panels::editable(*kind) => Ok(()),
             Self::Menu(_) => Err("That menu cannot be a start panel.".into()),
             Self::Custom(id) => crate::panel_actions::validate_panel_id(id),
@@ -562,13 +566,14 @@ fn advance(value: f64, start: f64, length: f64, delta: f64) -> (f64, bool) {
 impl Technique for Engine {
     type Selection = (i32, i32);
     type Phase = Phase;
-    fn start(&mut self) {
+    fn start(&mut self) -> Option<Self::Selection> {
         self.reset();
         self.phase = if self.config.mode == Mode::Grid {
             Phase::Row
         } else {
             Phase::X
         };
+        None
     }
     fn advance(&mut self, ms: u64) {
         self.advance_time(ms);
@@ -1259,6 +1264,9 @@ mod tests {
             .validate()
             .is_ok());
         assert!(with(StartPanel::Menu(crate::scan_menu::Kind::Actions))
+            .validate()
+            .is_err());
+        assert!(with(StartPanel::Menu(crate::scan_menu::Kind::Mouse))
             .validate()
             .is_err());
         assert!(with(StartPanel::Custom(String::new())).validate().is_err());

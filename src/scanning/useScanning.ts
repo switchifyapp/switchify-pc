@@ -26,7 +26,9 @@ export function startPanelTitle(panel: StartPanel | undefined, panels?: NamedPan
   if (panel === undefined || panel === "mouse") return modeCardNames.mouse;
   if (panel === "keyboard") return "Keyboard";
   if ("menu" in panel) return menuName(panel.menu);
-  return panels?.find((p) => p.id === panel.custom)?.name ?? "your panel";
+  // A deleted panel starts on Home. Until the panels load, it is only "your panel".
+  if (!panels) return "your panel";
+  return panels.find((p) => p.id === panel.custom)?.name ?? menuName("home");
 }
 /** The start panel as a sentence names it: "the Mouse panel", "the keyboard", or its title. */
 export function startPanelName(panel: StartPanel | undefined, panels?: NamedPanels): string {

@@ -74,7 +74,7 @@ function ActionSelect({
         <MenuOptions encode={(menu) => JSON.stringify({ openMenu: menu })} />
         {typeof value !== "string" && "openMenu" in value && value.openMenu in retiredMenus && <option value={JSON.stringify(value)}>{menuName(value.openMenu)}</option>}
       </optgroup>
-      <MyPanelOptions panels={panels} encode={(id) => JSON.stringify({ openCustomPanel: id })} missing={missingPanel ? JSON.stringify(value) : undefined} />
+      <MyPanelOptions panels={panels} encode={(id) => JSON.stringify({ openCustomPanel: id })} missing={missingPanel ? { value: JSON.stringify(value) } : undefined} />
     </Select>
   );
 }

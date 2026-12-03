@@ -265,7 +265,10 @@ fn a_keyboard_that_does_not_open_leaves_its_opener_showing() {
 fn panels_on(panel: crate::point_scan::StartPanel) -> Workflow {
     let mut workflow = scanning_in(ControlMode::Mouse, StartWith::LastMode);
     workflow.point.config.start_panel = panel;
-    workflow.start();
+    // The runtime opens a keyboard start panel, then reports it open.
+    if workflow.start() == Some(Request::OpenKeyboard) {
+        workflow.execution_succeeded();
+    }
     workflow
 }
 
@@ -284,9 +287,14 @@ fn panels_starts_on_its_start_panel_and_a_deleted_panel_starts_on_home() {
         assert_eq!(place(&workflow), expected, "{panel:?}");
         assert_eq!(workflow.error, None, "{panel:?}");
     }
-    // The keyboard is ready to scan, with nothing left to open.
-    let workflow = panels_on(StartPanel::Keyboard);
+    // Only the keyboard asks the runtime to open it, as a keyboard chosen from Home does.
+    let mut workflow = scanning_in(ControlMode::Mouse, StartWith::LastMode);
+    workflow.point.config.start_panel = StartPanel::Keyboard;
+    assert_eq!(workflow.start(), Some(Request::OpenKeyboard));
+    workflow.execution_succeeded();
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Keyboard));
+    workflow.point.config.start_panel = StartPanel::Menu(Kind::Media);
+    assert_eq!(workflow.start(), None);
     // Point scanning never opens a start panel.
     let mut workflow = scanning_in(ControlMode::Point, StartWith::LastMode);
     workflow.point.config.start_panel = StartPanel::Menu(Kind::Media);
@@ -351,6 +359,53 @@ fn away_from_the_start_panel_home_and_the_keyboard_behave_as_before() {
     let mut workflow = scanning_in(ControlMode::Point, StartWith::Home);
     workflow.point.config.start_panel = StartPanel::Menu(Kind::Editing);
     reach(&mut workflow, From::HomeMenu);
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Home);
+}
+
+#[test]
+fn a_keyboard_opened_from_the_start_page_closes_back_to_it() {
+    use crate::point_scan::StartPanel;
+    for panel in [
+        StartPanel::Menu(Kind::Media),
+        StartPanel::Custom("mine".into()),
+    ] {
+        let mut workflow = panels_on(panel.clone());
+        let expected = place(&workflow);
+        assert_eq!(
+            workflow.selected(Item::Keyboard),
+            Some(Request::OpenKeyboard)
+        );
+        // A keyboard that does not open leaves the start page showing.
+        workflow.execution_failed("Unavailable.".into());
+        assert_eq!(place(&workflow), expected, "{panel:?}");
+        workflow.error = None;
+        workflow.selected(Item::Keyboard);
+        workflow.execution_succeeded();
+        assert_eq!(
+            workflow.keyboard_close_to(),
+            crate::scan_keyboard::CloseTo::StartPage
+        );
+        happen(&mut workflow, Event::KeyboardClosed);
+        assert_eq!(place(&workflow), expected, "{panel:?}");
+        // And it still returns there after an action.
+        happen(&mut workflow, Event::Acts);
+        assert_eq!(place(&workflow), expected, "{panel:?}");
+    }
+}
+
+#[test]
+fn the_start_menu_opened_from_home_by_hand_returns_to_home() {
+    use crate::point_scan::StartPanel;
+    // Back to Home leaves the start page, so Home's actions keep Home.
+    let mut workflow = panels_on(StartPanel::Menu(Kind::Media));
+    happen(&mut workflow, Event::Back);
+    assert_eq!(place(&workflow), Place::Home);
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Home);
+    // The same menu chosen from Home is not the start page.
+    workflow.selected(Item::Group(Kind::Media));
+    assert_eq!(place(&workflow), Place::Menu(Kind::Media));
     happen(&mut workflow, Event::Acts);
     assert_eq!(place(&workflow), Place::Home);
 }

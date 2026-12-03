@@ -20,7 +20,7 @@ function more() {
   const button = screen.getByRole("button", { name: "More options" });
   if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
 }
-function PointScan({ panels }: { panels?: CustomPanel[] }) {
+function PointScan({ panels }: { panels?: CustomPanel[] | null }) {
   const controller = useScanning();
   return <ScanningSection controller={controller} panels={panels} />;
 }
@@ -249,6 +249,8 @@ it("saves the panel Panels starts on, from the built-in panels, menus and the us
   expect(options("Panels")).toEqual(["Mouse panel", "Keyboard"]);
   expect(options("Menus")).toContain("Home");
   expect(options("Menus")).toContain("Media");
+  // More clicks acts at a pointer that a start panel does not track.
+  expect(options("Menus")).not.toContain("More clicks");
   expect(options("My panels")).toEqual(["Morning"]);
   for (const [label, startPanel] of [["Keyboard", "keyboard"], ["Media", { menu: "media" }], ["Morning", { custom: "mine" }]] as const) {
     fireEvent.change(picker, { target: { value: within(picker).getByRole("option", { name: label }).getAttribute("value") } });
@@ -258,12 +260,14 @@ it("saves the panel Panels starts on, from the built-in panels, menus and the us
   }
 });
 
-it("keeps a deleted start panel visible as unavailable", async () => {
+it("names a start panel of the user's as loading until the panels load, then as unavailable once deleted", async () => {
   mocks.invoke.mockResolvedValue({ ...initial, config: { ...defaultPointScanConfig, startPanel: { custom: "gone" } } });
-  render(<PointScan />);
+  const { rerender } = render(<PointScan panels={null} />);
   await screen.findByText(initial.message);
   const picker = await screen.findByRole("combobox", { name: "Panels starts on" });
-  await waitFor(() => expect(picker).toHaveDisplayValue("Custom panel unavailable"));
+  await waitFor(() => expect(picker).toHaveDisplayValue("Your panel"));
+  rerender(<PointScan panels={[]} />);
+  expect(picker).toHaveDisplayValue("Custom panel unavailable");
 });
 
 it.each([null, "Customise point scanning", "Customise menus", "Customise keyboard"])("offers four scan colours in %s", async (customise) => {

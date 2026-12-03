@@ -43,6 +43,8 @@ describe("homeStatus", () => {
     expect(homeStatus(panels({ menu: "media" })).message).toBe("Press and release your Select switch: it opens Media.");
     expect(homeStatus({ ...panels({ custom: "mine" }), panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows: [] }] }).message).toBe("Press and release your Select switch: it opens Morning.");
     expect(homeStatus(panels({ custom: "mine" })).message).toBe("Press and release your Select switch: it opens your panel.");
+    // A deleted panel starts on Home.
+    expect(homeStatus({ ...panels({ custom: "mine" }), panels: [] }).message).toBe("Press and release your Select switch: it opens Home.");
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
   });
 });

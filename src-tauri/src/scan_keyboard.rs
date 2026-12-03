@@ -126,6 +126,8 @@ pub enum CloseTo {
     Home,
     MousePanel,
     PointScanning,
+    /// The menu or panel Panels started on.
+    StartPage,
 }
 impl CloseTo {
     /// Named like the Home tiles, and kept to two short lines: the key is
@@ -135,6 +137,7 @@ impl CloseTo {
             Self::Home => "Close to\nHome",
             Self::MousePanel => "Close to\nMouse",
             Self::PointScanning => "Close to\nPoint",
+            Self::StartPage => "Close to\nPanel",
         }
     }
 }

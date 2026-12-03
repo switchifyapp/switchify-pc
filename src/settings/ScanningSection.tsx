@@ -44,7 +44,7 @@ export function PointerSettings({ settings, onSettingsChange, scanning }: { sett
   </PointerSection>;
 }
 
-export function ScanningSection({ controller, panels = [], settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; panels?: CustomPanel[]; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
+export function ScanningSection({ controller, panels = null, settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; panels?: CustomPanel[] | null; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
   const { state, config, pending, error, retry, unsaved } = controller;
   return <div className="scanner-settings">
     <div className="scanner-status">
