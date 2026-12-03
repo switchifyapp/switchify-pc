@@ -46,6 +46,7 @@
     "scannerColor": "blue",
     "selectKey": "Space",
     "speed": 2,
+    "startPanel": "mouse",
     "startWith": "home",
     "wordPrediction": true
   },

@@ -14,7 +14,6 @@ import { useRemoteSwitches } from "../scanning/useRemoteSwitches";
 import {
   actionLabel,
   actions,
-  menuPickerNames,
   mouseActions,
   panelActions,
   scanningActions,
@@ -23,6 +22,7 @@ import {
   type SwitchController,
 } from "../scanning/useSwitches";
 import { SettingGroup, SettingNote, TimeStepper } from "./controls";
+import { MenuOptions, MyPanelOptions } from "./panelOptions";
 import { formatSeconds, holdIntervalRange, switchAcceptRange, switchIgnoreRepeatRange } from "./timing";
 
 const newId = "new";
@@ -71,15 +71,10 @@ function ActionSelect({
         {Object.entries(panelActions).map(([action, name]) => <option key={action} value={action}>{name}</option>)}
       </optgroup>
       <optgroup label="Open a menu">
-        {Object.entries(menuPickerNames).map(([menu, name]) => <option key={menu} value={JSON.stringify({ openMenu: menu })}>{name}</option>)}
+        <MenuOptions encode={(menu) => JSON.stringify({ openMenu: menu })} />
         {typeof value !== "string" && "openMenu" in value && value.openMenu in retiredMenus && <option value={JSON.stringify(value)}>{menuName(value.openMenu)}</option>}
       </optgroup>
-      {(panels.length > 0 || missingPanel) && (
-        <optgroup label="My panels">
-          {panels.map((panel) => <option key={panel.id} value={JSON.stringify({ openCustomPanel: panel.id })}>{panel.name}</option>)}
-          {missingPanel && <option value={JSON.stringify(value)}>Custom panel unavailable</option>}
-        </optgroup>
-      )}
+      <MyPanelOptions panels={panels} encode={(id) => JSON.stringify({ openCustomPanel: id })} missing={missingPanel ? JSON.stringify(value) : undefined} />
     </Select>
   );
 }

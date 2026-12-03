@@ -1616,11 +1616,21 @@ impl Workflow {
         self.stage = Stage::Mouse;
         self.mouse.opened();
     }
+    /// Where the open keyboard returns: the panel it was opened from, or
+    /// else Home when Panels starts on anything but the mouse panel, so
+    /// closing a keyboard never opens it again. `None` is the mode used last.
+    fn keyboard_returns_to(&self) -> Option<ReturnTo> {
+        self.returns_to.or_else(|| {
+            (self.point.config.control_mode == crate::point_scan::ControlMode::Mouse
+                && self.point.config.start_panel != crate::point_scan::StartPanel::Mouse)
+                .then_some(ReturnTo::Home)
+        })
+    }
     /// Where Close keyboard goes. The keyboard shows it on the key, and
     /// `keyboard_closed` goes there.
     fn keyboard_close_to(&self) -> crate::scan_keyboard::CloseTo {
         use crate::scan_keyboard::CloseTo;
-        match self.returns_to {
+        match self.keyboard_returns_to() {
             Some(ReturnTo::MousePanel) => CloseTo::MousePanel,
             Some(ReturnTo::Home) => CloseTo::Home,
             None if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse => {
@@ -1630,7 +1640,7 @@ impl Workflow {
         }
     }
     fn keyboard_closed(&mut self) {
-        match self.returns_to {
+        match self.keyboard_returns_to() {
             Some(ReturnTo::MousePanel) => self.return_to_mouse_panel(),
             Some(ReturnTo::Home) => self.open_home(),
             None => self.resume_mode(true),
@@ -1641,10 +1651,61 @@ impl Workflow {
         let mode = self.point.config.control_mode;
         self.reset();
         if mode == crate::point_scan::ControlMode::Mouse {
-            let _ = self.open_mouse(selected);
+            self.open_start_panel(selected);
         } else {
             self.begin_point();
         }
+    }
+    /// Opens the panel Panels starts on. Any but the mouse panel opens as if
+    /// chosen from Home, so Back and Close keyboard lead to Home, which always
+    /// has Pause and Open Switchify. A deleted panel of the user's opens Home.
+    fn open_start_panel(&mut self, selected: bool) {
+        use crate::point_scan::StartPanel;
+        let target = match self.point.config.start_panel.clone() {
+            StartPanel::Mouse => {
+                let _ = self.open_mouse(selected);
+                return;
+            }
+            StartPanel::Keyboard => TrialTarget::Native {
+                panel: ExtraTarget::Keyboard,
+            },
+            StartPanel::Menu(menu) => TrialTarget::Menu { menu },
+            StartPanel::Custom(id) => TrialTarget::Panel { id },
+        };
+        match self.open_for_trial(&target) {
+            // Opening the keyboard asks nothing of the system, as nothing
+            // is held when scanning starts.
+            Ok(Some(Request::OpenKeyboard)) => self.execution_succeeded(),
+            Ok(_) => {}
+            Err(_) => self.open_home(),
+        }
+    }
+    /// The menu or panel of the user's that Panels starts on, when it starts
+    /// on one other than Home. Actions on it, and failures, return to it.
+    fn start_page(&self) -> Option<PageRef> {
+        use crate::point_scan::StartPanel;
+        if self.point.config.control_mode != crate::point_scan::ControlMode::Mouse {
+            return None;
+        }
+        match &self.point.config.start_panel {
+            StartPanel::Mouse
+            | StartPanel::Keyboard
+            | StartPanel::Menu(Kind::Home | Kind::More) => None,
+            StartPanel::Menu(kind) => Some(PageRef::Kind(*kind)),
+            StartPanel::Custom(id) => Some(PageRef::Custom(id.clone())),
+        }
+    }
+    /// The start page, or a page opened from it, is showing.
+    fn start_page_open(&self) -> bool {
+        let Some(start) = self.start_page() else {
+            return false;
+        };
+        self.stage == Stage::Menu
+            && self.parent_menu.first() == Some(&PageRef::Kind(Kind::Home))
+            && match self.parent_menu.get(1) {
+                Some(page) => *page == start,
+                None => self.menu.page_ref() == start,
+            }
     }
     fn selected(&mut self, item: Item) -> Option<Request> {
         match item {
@@ -1711,6 +1772,10 @@ impl Workflow {
                     self.menu.continue_after_selection();
                 } else if self.mouse_page_open() {
                     self.return_to_mouse_panel();
+                } else if self.start_page_open() {
+                    // Panels keeps its start page open between actions, as
+                    // it keeps the mouse panel.
+                    self.open_start_panel(false);
                 } else if self.home_open() {
                     // Stay in Home so the user can go on, for example to
                     // bring another app forward and then choose a mode.
@@ -1871,14 +1936,20 @@ impl Technique for Workflow {
             self.error = Some(message);
             return;
         }
-        // A failure in Home, or in a keyboard opened from it, returns to Home.
+        // A failure on the start page returns to it. One in Home, or in a
+        // keyboard opened from it, returns to Home.
+        let start = self.start_page_open();
         let home = self.home_open() || self.returns_to == Some(ReturnTo::Home) || self.leaving_home;
         self.returns_to = None;
         self.leaving_home = false;
         self.pending = None;
         self.following = false;
-        self.open(if home { Kind::Home } else { Kind::Actions });
-        self.parent_menu.clear();
+        if start {
+            self.open_start_panel(false);
+        } else {
+            self.open(if home { Kind::Home } else { Kind::Actions });
+            self.parent_menu.clear();
+        }
         self.menu.suspend();
         self.error = Some(message);
     }

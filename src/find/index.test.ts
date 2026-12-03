@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { browserState } from "../api";
 import { defaultPointScanConfig } from "../scanning/useScanning";
 import { available, close, commonTasks, entry, index, normalise, search, sections, type FindContext } from "./index";
+import type { StartPanel } from "../types";
 
 function context(overrides: Partial<FindContext> = {}): FindContext {
   const state = structuredClone(browserState);
@@ -80,6 +81,12 @@ describe("the settings index", () => {
     expect(entry("select-starts").value(lastMode("mouse"))).toBe("Last mode used, Panels");
     expect(entry("select-starts").value(lastMode("point"))).toBe("Last mode used, Point scanning");
     expect(search("panels mode", ctx)[0].id).toBe("select-starts");
+    expect(entry("start-panel").value(ctx)).toBe("Mouse panel");
+    const startingOn = (startPanel: StartPanel) => context({ config: { ...defaultPointScanConfig, startPanel }, panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows: [] }] });
+    expect(entry("start-panel").value(startingOn("keyboard"))).toBe("Keyboard");
+    expect(entry("start-panel").value(startingOn({ menu: "windows" }))).toBe("Apps and windows");
+    expect(entry("start-panel").value(startingOn({ custom: "mine" }))).toBe("Morning");
+    expect(search("start panel", ctx)[0].id).toBe("start-panel");
     expect(entry("account").value(ctx)).toBe("Not signed in");
     expect(entry("devices").value(ctx)).toBe("0 paired");
   });

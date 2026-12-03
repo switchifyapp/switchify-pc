@@ -33,7 +33,7 @@ fn place(workflow: &Workflow) -> Place {
 
 /// A workflow in `mode`, starting scans as `start_with` says, with one
 /// panel of the user's and a known pointer.
-fn workflow(mode: ControlMode, start_with: StartWith) -> Workflow {
+fn scanning_in(mode: ControlMode, start_with: StartWith) -> Workflow {
     let config = Config {
         control_mode: mode,
         start_with,
@@ -168,7 +168,7 @@ fn select_starts_on_home_or_the_last_mode() {
         (Mouse, Home, true, Place::MousePanel),
     ];
     for (mode, start_with, resume, expected) in rows {
-        let mut workflow = workflow(mode, start_with);
+        let mut workflow = scanning_in(mode, start_with);
         workflow.resume = resume;
         workflow.start();
         assert_eq!(
@@ -226,7 +226,7 @@ fn each_place_goes_where_the_navigation_table_says() {
         (From::PointActions, Point, Acts, Place::Idle),
     ];
     for &(from, mode, event, expected) in rows {
-        let mut workflow = workflow(mode, StartWith::Home);
+        let mut workflow = scanning_in(mode, StartWith::Home);
         reach(&mut workflow, from);
         // Opening the mouse panel or a point scan sets the mode itself.
         workflow.point.config.control_mode = mode;
@@ -246,7 +246,7 @@ fn a_keyboard_that_does_not_open_leaves_its_opener_showing() {
         (From::Home, Place::Home),
         (From::MousePanel, Place::MousePanel),
     ] {
-        let mut workflow = workflow(ControlMode::Point, StartWith::Home);
+        let mut workflow = scanning_in(ControlMode::Point, StartWith::Home);
         reach(&mut workflow, from);
         match from {
             From::MousePanel => {
@@ -259,4 +259,98 @@ fn a_keyboard_that_does_not_open_leaves_its_opener_showing() {
         workflow.execution_failed("Unavailable.".into());
         assert_eq!(place(&workflow), expected, "{from:?}");
     }
+}
+
+/// Panels, started by Select, on `panel`.
+fn panels_on(panel: crate::point_scan::StartPanel) -> Workflow {
+    let mut workflow = scanning_in(ControlMode::Mouse, StartWith::LastMode);
+    workflow.point.config.start_panel = panel;
+    workflow.start();
+    workflow
+}
+
+#[test]
+fn panels_starts_on_its_start_panel_and_a_deleted_panel_starts_on_home() {
+    use crate::point_scan::StartPanel;
+    for (panel, expected) in [
+        (StartPanel::Mouse, Place::MousePanel),
+        (StartPanel::Keyboard, Place::Keyboard),
+        (StartPanel::Menu(Kind::Home), Place::Home),
+        (StartPanel::Menu(Kind::Media), Place::Menu(Kind::Media)),
+        (StartPanel::Custom("mine".into()), Place::Panel),
+        (StartPanel::Custom("gone".into()), Place::Home),
+    ] {
+        let workflow = panels_on(panel.clone());
+        assert_eq!(place(&workflow), expected, "{panel:?}");
+        assert_eq!(workflow.error, None, "{panel:?}");
+    }
+    // The keyboard is ready to scan, with nothing left to open.
+    let workflow = panels_on(StartPanel::Keyboard);
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Keyboard));
+    // Point scanning never opens a start panel.
+    let mut workflow = scanning_in(ControlMode::Point, StartWith::LastMode);
+    workflow.point.config.start_panel = StartPanel::Menu(Kind::Media);
+    workflow.start();
+    assert_eq!(place(&workflow), Place::Point);
+}
+
+#[test]
+fn a_start_panel_keeps_panels_open_and_leads_back_to_home() {
+    use crate::point_scan::StartPanel;
+    use Event::*;
+    let media = StartPanel::Menu(Kind::Media);
+    let mine = StartPanel::Custom("mine".into());
+    let rows: &[(StartPanel, Event, Place)] = &[
+        // Back leads to Home, which has Pause and Open Switchify.
+        (media.clone(), Back, Place::Home),
+        (mine.clone(), Back, Place::Home),
+        (StartPanel::Keyboard, KeyboardClosed, Place::Home),
+        (media.clone(), Close, Place::Idle),
+        (mine.clone(), Close, Place::Idle),
+        // An action or a failure comes back to the start panel.
+        (media.clone(), Acts, Place::Menu(Kind::Media)),
+        (mine.clone(), Acts, Place::Panel),
+        (media.clone(), Fails, Place::Menu(Kind::Media)),
+        (mine.clone(), Fails, Place::Panel),
+    ];
+    for (panel, event, expected) in rows {
+        let mut workflow = panels_on(panel.clone());
+        happen(&mut workflow, *event);
+        assert_eq!(place(&workflow), *expected, "{event:?} on {panel:?}");
+        if matches!(event, Fails) {
+            assert!(workflow.error.is_some(), "{panel:?}");
+        } else {
+            // Home is under the start panel, as when it is chosen from Home.
+            assert!(workflow.home_open() || !workflow.menu_open());
+        }
+    }
+}
+
+#[test]
+fn away_from_the_start_panel_home_and_the_keyboard_behave_as_before() {
+    use crate::point_scan::StartPanel;
+    let mut workflow = panels_on(StartPanel::Menu(Kind::Media));
+    // Home's own actions keep Home open.
+    reach(&mut workflow, From::HomeMenu);
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Home);
+    // A keyboard opened on its own closes to Home rather than opening a
+    // start panel it may itself be.
+    for panel in [StartPanel::Keyboard, StartPanel::Menu(Kind::Media)] {
+        let mut workflow = panels_on(panel.clone());
+        reach(&mut workflow, From::KeyboardOnItsOwn);
+        assert_eq!(
+            workflow.keyboard_close_to(),
+            crate::scan_keyboard::CloseTo::Home,
+            "{panel:?}"
+        );
+        happen(&mut workflow, Event::KeyboardClosed);
+        assert_eq!(place(&workflow), Place::Home, "{panel:?}");
+    }
+    // In point scanning the start panel plays no part.
+    let mut workflow = scanning_in(ControlMode::Point, StartWith::Home);
+    workflow.point.config.start_panel = StartPanel::Menu(Kind::Editing);
+    reach(&mut workflow, From::HomeMenu);
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Home);
 }

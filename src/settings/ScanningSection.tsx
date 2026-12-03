@@ -1,10 +1,10 @@
 import { Button } from "../ui/controls";
 import { Demonstration } from "../help/Demonstration";
-import { type ScanningController, validSwitches, mouseRepeatStopInstruction, panelsDescription, afterActionDescription, pointDescription } from "../scanning/useScanning";
+import { type ScanningController, validSwitches, mouseRepeatStopInstruction, panelsDescription, afterActionDescription, pointDescription, startPanelLabel } from "../scanning/useScanning";
 import { ScannerPreferences } from "./ScannerPreferences";
 import { PointerSection } from "./PointerSection";
 import { OptionGroup, type SettingsUpdate } from "./controls";
-import type { AppSettings, ScanArea } from "../types";
+import type { AppSettings, CustomPanel, ScanArea } from "../types";
 
 const phases = {
   keyboard: "Choose a keyboard row, then a key",
@@ -44,7 +44,7 @@ export function PointerSettings({ settings, onSettingsChange, scanning }: { sett
   </PointerSection>;
 }
 
-export function ScanningSection({ controller, settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
+export function ScanningSection({ controller, panels = [], settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; panels?: CustomPanel[]; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
   const { state, config, pending, error, retry, unsaved } = controller;
   return <div className="scanner-settings">
     <div className="scanner-status">
@@ -54,12 +54,12 @@ export function ScanningSection({ controller, settings, onSettingsChange, reques
       {error && unsaved && <Button type="button" className="secondary" disabled={!!pending || !validSwitches(config)} onClick={retry}>Retry save</Button>}
       {!validSwitches(config) && <p role="alert">Each switch action needs a different key. Escape is reserved for cancel.</p>}
     </div>
-    <ScannerPreferences controller={controller} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
+    <ScannerPreferences controller={controller} panels={panels} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
       pointer={settings && onSettingsChange ? <PointerSettings settings={settings} onSettingsChange={onSettingsChange} scanning={controller} /> : null} />
     <details className="scanner-help"><summary>How scanning works</summary>
       <p>{pointDescription} It uses a moving line or grid, then opens actions for clicks, scrolling and dragging. {panelsDescription} The Mouse panel moves a visible pointer ring and offers directions, clicks, dragging, scrolling and Keyboard.</p>
       <p>Select opens Home, unless you chose Last mode used. Home offers Point, Mouse and Keyboard, plus every menu of commands (Apps and windows, Editing, Browser, Media, Zoom, Displays and Scanning) that act on the app in front, so you can bring the right app forward with switches instead of focusing it first. {afterActionDescription} Close menu, Stop scanning or Escape ends the session, so the next Select opens whatever Select starts is set to. Home is also a tile in the Point action menu and on the Mouse panel.</p>
-      <p>Choose Mouse from Home or the Point action menu, or give a switch Mouse, under Open a panel. Mouse has a Home tile for editing, windows, browser, media and other commands; choose Mouse on Home to come back. More clicks, on its Speed and more page, use the current pointer position. To change to Point, choose Home, then Point, or give a switch Point, under Open a panel. Close on the Mouse panel, Close menu, Stop scanning or Escape ends the session without changing your mode, so with Last mode used, the next Select brings the Mouse panel back.</p>
+      <p>Choose Mouse from Home or the Point action menu, or give a switch Mouse, under Open a panel. Mouse has a Home tile for editing, windows, browser, media and other commands; choose Mouse on Home to come back. More clicks, on its Speed and more page, use the current pointer position. To change to Point, choose Home, then Point, or give a switch Point, under Open a panel. Close on the Mouse panel, Close menu, Stop scanning or Escape ends the session without changing your mode, so with Last mode used, the next Select opens the panel chosen under {startPanelLabel}.</p>
       <p>On the Mouse panel, select a direction to move with the saved pointer speed and Remote repeat settings. {mouseRepeatStopInstruction(config)} repeating and scan the panel again. If repeat is off, each selection moves one step. With Move in blocks on, each step is a block, and a repeat hops one block at a time at the Mouse panel's scan speed.</p>
       <p>Assign switch actions in the Switches page. Actions run on release; holding a switch pauses the scan highlight. During repeating Mouse movement, scrolling or keys, {config.mouseRepeatStopEdge === "press" ? "the first switch press stops the action" : "the stop switch keeps the action going until release"}; the stop gesture ignores assigned actions. Manual scanning needs Select, Next and Previous. After clicking or reaching the pass limit, use Select to start again.</p>
       <p>The scanning keyboard offers QWERTY, Simple QWERTY, and Common letters first. Simple QWERTY keeps three letter rows with a full stop beside M. Every symbol on the main keys of a UK keyboard has its own key on the Symbols page. Choose a saved layout in Keyboard settings or cycle layouts from the keyboard footer while typing.</p>

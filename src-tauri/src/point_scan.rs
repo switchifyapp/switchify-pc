@@ -26,6 +26,30 @@ pub enum StartWith {
     Home,
     LastMode,
 }
+/// The panel scanning opens on when it starts in Panels.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartPanel {
+    #[default]
+    Mouse,
+    Keyboard,
+    /// Home, or a built-in menu a switch can open, opened as if chosen from Home.
+    Menu(crate::scan_menu::Kind),
+    /// One of the user's panels, by id, opened as if chosen from Home. Home
+    /// opens instead once it is deleted.
+    Custom(String),
+}
+impl StartPanel {
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Mouse | Self::Keyboard => Ok(()),
+            Self::Menu(crate::scan_menu::Kind::Home) => Ok(()),
+            Self::Menu(kind) if crate::builtin_panels::editable(*kind) => Ok(()),
+            Self::Menu(_) => Err("That menu cannot be a start panel.".into()),
+            Self::Custom(id) => crate::panel_actions::validate_panel_id(id),
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum KeyboardLayout {
@@ -47,6 +71,8 @@ pub enum MouseRepeatStopEdge {
 pub struct Config {
     pub control_mode: ControlMode,
     pub start_with: StartWith,
+    /// The panel Panels starts on. Saved before it existed, the mouse panel.
+    pub start_panel: StartPanel,
     pub mouse_repeat_stop_edge: MouseRepeatStopEdge,
     #[serde(deserialize_with = "crate::scan_preferences::deserialize_preferences")]
     pub scan_preferences: crate::scan_preferences::Preferences,
@@ -77,6 +103,7 @@ impl Default for Config {
         Self {
             control_mode: ControlMode::Point,
             start_with: StartWith::Home,
+            start_panel: StartPanel::Mouse,
             mouse_repeat_stop_edge: MouseRepeatStopEdge::Release,
             scan_preferences: Default::default(),
             word_prediction: true,
@@ -149,6 +176,7 @@ impl Config {
         PointSettings {
             control_mode: self.control_mode,
             start_with: self.start_with,
+            start_panel: self.start_panel.clone(),
             mouse_repeat_stop_edge: self.mouse_repeat_stop_edge,
             scan: self.resolved(crate::scan_preferences::Area::Point),
             menu_scan: self.resolved(crate::scan_preferences::Area::Menu),
@@ -171,6 +199,7 @@ impl Config {
     }
     pub fn validate(&self) -> Result<(), String> {
         self.switches().validate()?;
+        self.start_panel.validate()?;
         self.point().validate()
     }
 }
@@ -178,6 +207,7 @@ impl Config {
 pub struct PointSettings {
     pub control_mode: ControlMode,
     pub start_with: StartWith,
+    pub start_panel: StartPanel,
     pub mouse_repeat_stop_edge: MouseRepeatStopEdge,
     pub scan: crate::scan_preferences::Resolved,
     pub menu_scan: crate::scan_preferences::Resolved,
@@ -1195,6 +1225,45 @@ mod tests {
         assert!(serde_json::from_value::<Config>(serde_json::json!({"startWith":"menu"})).is_err());
     }
     #[test]
+    fn saved_settings_without_a_start_panel_start_panels_on_the_mouse_panel() {
+        let config: Config =
+            serde_json::from_value(serde_json::json!({"controlMode":"mouse"})).unwrap();
+        assert_eq!(config.start_panel, StartPanel::Mouse);
+        for (panel, json) in [
+            (StartPanel::Mouse, serde_json::json!("mouse")),
+            (StartPanel::Keyboard, serde_json::json!("keyboard")),
+            (
+                StartPanel::Menu(crate::scan_menu::Kind::Media),
+                serde_json::json!({"menu":"media"}),
+            ),
+            (
+                StartPanel::Custom("p1".into()),
+                serde_json::json!({"custom":"p1"}),
+            ),
+        ] {
+            let config: Config =
+                serde_json::from_value(serde_json::json!({ "startPanel": json })).unwrap();
+            assert_eq!(config.start_panel, panel);
+            assert_eq!(config.point().start_panel, panel);
+            assert_eq!(serde_json::to_value(&config).unwrap()["startPanel"], json);
+            assert!(config.validate().is_ok());
+        }
+    }
+    #[test]
+    fn a_start_panel_must_open_on_its_own() {
+        let with = |start_panel| Config {
+            start_panel,
+            ..Config::default()
+        };
+        assert!(with(StartPanel::Menu(crate::scan_menu::Kind::Home))
+            .validate()
+            .is_ok());
+        assert!(with(StartPanel::Menu(crate::scan_menu::Kind::Actions))
+            .validate()
+            .is_err());
+        assert!(with(StartPanel::Custom(String::new())).validate().is_err());
+    }
+    #[test]
     fn existing_flat_settings_gain_safe_auto_select_defaults() {
         let mut json = serde_json::json!({"mode":"grid","automatic":false,"speed":4,"gridSize":7,"blockIntervalMs":1500,"selectKey":"F1","nextKey":"F2","backKey":"F3","pauseKey":"F4"});
         let config: Config = serde_json::from_value(json.clone()).unwrap();
@@ -1208,6 +1277,7 @@ mod tests {
         json["scannerColor"] = serde_json::json!("blue");
         json["controlMode"] = serde_json::json!("point");
         json["startWith"] = serde_json::json!("home");
+        json["startPanel"] = serde_json::json!("mouse");
         json["mouseRepeatStopEdge"] = serde_json::json!("release");
         json["wordPrediction"] = serde_json::json!(true);
         json["keyboardLayout"] = serde_json::json!("qwerty");

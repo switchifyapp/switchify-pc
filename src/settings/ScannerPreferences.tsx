@@ -1,9 +1,10 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, startPanelLabel, type ScanningController } from '../scanning/useScanning';
+import { MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
-import type { PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions } from '../types';
+import type { CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartPanel } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, formatSeconds, scanRateRange } from './timing';
 import type { SettingId } from '../find/index';
@@ -11,7 +12,7 @@ import type { SettingId } from '../find/index';
 // `requestedArea` opens a scanning area (or returns to the shared settings) on
 // behalf of a jump from Find; `pointer` is the Mouse pointer section shown
 // after the shared settings.
-export function ScannerPreferences({ controller, requestedArea, onAreaOpened, pointer }: { controller: ScanningController; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
+export function ScannerPreferences({ controller, panels = [], requestedArea, onAreaOpened, pointer }: { controller: ScanningController; panels?: CustomPanel[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
   const { config, state, update, chooseKeyboardLayout, pending } = controller;
   const [area, setArea] = useState<'shared' | ScanArea>('shared');
   const heading = useRef<HTMLHeadingElement>(null);
@@ -110,6 +111,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
           ? `Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. ${afterActionDescription} After Close menu or Stop scanning, the next Select opens Home.`
           : 'Select starts the last mode you used straight away. Open Home from the Point action menu or the Mouse panel.' }}
       />
+      <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} disabled={disabled} onChange={value => update('startPanel', value)} />
     </SettingGroup>}
     {area === 'mouse' && <p className="setting-note">The ring stays visible while Mouse is open. Select a direction to move or a scroll tile to scroll; with Repeat mouse movement and scrolling on, {mouseRepeatStopInstruction(config).toLowerCase()} either action. Home opens editing, window, browser, media, display and scanning commands; choose Mouse there to come back. More clicks, on the Speed and more page, use the current pointer and then return to Mouse. End a drag before opening Home or More clicks. Pointer speed and repeat controls are under Mouse pointer, after the shared scanning settings. Close stops scanning.</p>}
     {area === 'mouse' && <SettingGroup setting="radar" title="Radar" description="Radar picks an area, then a direction, then a distance to move the pointer.">
@@ -304,5 +306,29 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
     {area === 'shared' && pointer}
     {area !== 'shared' && <Button type="button" className="secondary" disabled={disabled || Object.values(resolved[area]).every(value => value == null)} onClick={() => update('scanPreferences', { ...settings, [area]: {} })}>Reset scanning overrides</Button>}
     <p className="setting-note scanner-save-note">Press Select to scan again.</p>
+  </div>;
+}
+
+/** A start panel as an option value: its name, or JSON naming a menu or one of the user's panels. */
+const encodeStartPanel = (panel: StartPanel) => typeof panel === 'string' ? panel : JSON.stringify(panel);
+function decodeStartPanel(value: string): StartPanel {
+  if (value === 'mouse' || value === 'keyboard') return value;
+  // Every other option's value is encoded from a start panel.
+  return JSON.parse(value) as StartPanel;
+}
+
+function StartPanelPicker({ value, panels, disabled, onChange }: { value: StartPanel; panels: CustomPanel[]; disabled: boolean; onChange: (value: StartPanel) => void }) {
+  const noteId = useId();
+  const missing = typeof value === 'object' && 'custom' in value && !panels.some(panel => panel.id === value.custom);
+  return <div className="scanner-preference" data-setting="start-panel">
+    <label className="exact-speed">
+      <span>{startPanelLabel}</span>
+      <Select disabled={disabled} aria-describedby={noteId} value={encodeStartPanel(value)} onChange={event => onChange(decodeStartPanel(event.target.value))}>
+        <optgroup label="Panels"><option value="mouse">{modeCardNames.mouse}</option><option value="keyboard">Keyboard</option></optgroup>
+        <optgroup label="Menus"><MenuOptions encode={menu => JSON.stringify({ menu })} /></optgroup>
+        <MyPanelOptions panels={panels} encode={custom => JSON.stringify({ custom })} missing={missing ? encodeStartPanel(value) : undefined} />
+      </Select>
+    </label>
+    <p id={noteId} className="setting-note">When scanning starts in {modeNames.mouse}, this opens first. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.</p>
   </div>;
 }

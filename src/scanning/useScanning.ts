@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
 import { defaultScanPreferences } from "./preferences";
-import type { KeyboardLayout, PointScanConfig, PointScanState, ScannerColor } from "../types";
+import { menuName } from "./useSwitches";
+import type { KeyboardLayout, PointScanConfig, PointScanState, ScannerColor, StartPanel } from "../types";
 const scannerColorList = ["red", "green", "blue", "yellow"] as const satisfies readonly ScannerColor[];
 /** `never` while a `ScannerColor` is missing from the list, so the colour picker cannot silently drop one. */
 type EveryScannerColor = [Exclude<ScannerColor, (typeof scannerColorList)[number]>] extends [never] ? typeof scannerColorList : never;
@@ -12,13 +13,27 @@ export function selectOpensHome(config: PointScanConfig) {
 }
 /** The Scanning page's cards for each mode's own settings. */
 export const modeCardNames = { point: "Point scanning", mouse: "Mouse panel" } as const satisfies Record<PointScanConfig["controlMode"], string>;
-/** The two modes: Point scanning, or Panels, where the Mouse panel stays open between actions. */
-const modeWording = {
-  point: { name: modeCardNames.point, start: `starts ${modeCardNames.point}` },
-  mouse: { name: "Panels", start: `opens the ${modeCardNames.mouse}` },
-} as const satisfies Record<PointScanConfig["controlMode"], { name: string; start: string }>;
+/** The two modes' names: Point scanning, or Panels, where panels stay open between actions. */
+export const modeNames = { point: modeCardNames.point, mouse: "Panels" } as const satisfies Record<PointScanConfig["controlMode"], string>;
+/** The start panel setting, named the same in the control, Find and help. */
+export const startPanelLabel = `${modeNames.mouse} starts on`;
 /** What Panels does, for help text that explains the modes. */
-export const panelsDescription = `In ${modeWording.mouse.name}, the ${modeCardNames.mouse} stays open between actions.`;
+export const panelsDescription = `In ${modeNames.mouse}, panels stay open between actions, and scanning starts on the panel chosen under ${startPanelLabel}.`;
+/** The user's panels, as far as naming one needs. */
+type NamedPanels = readonly { id: string; name: string }[] | null | undefined;
+/** The start panel's name as a setting shows it: "Mouse panel", "Media", or the name of one of the user's panels. */
+export function startPanelTitle(panel: StartPanel | undefined, panels?: NamedPanels): string {
+  if (panel === undefined || panel === "mouse") return modeCardNames.mouse;
+  if (panel === "keyboard") return "Keyboard";
+  if ("menu" in panel) return menuName(panel.menu);
+  return panels?.find((p) => p.id === panel.custom)?.name ?? "your panel";
+}
+/** The start panel as a sentence names it: "the Mouse panel", "the keyboard", or its title. */
+export function startPanelName(panel: StartPanel | undefined, panels?: NamedPanels): string {
+  if (panel === undefined || panel === "mouse") return `the ${modeCardNames.mouse}`;
+  if (panel === "keyboard") return "the keyboard";
+  return startPanelTitle(panel, panels);
+}
 /** What Point scanning does, beside `panelsDescription`. */
 export const pointDescription = `${modeCardNames.point} picks a place on the screen.`;
 /** The After a selection setting and its options, named the same in the control, Find and help. */
@@ -28,11 +43,11 @@ export const afterActionDescription = "After a click or other action, scanning s
 /** The section holding the mode cards, named the same in Find and on the page. */
 export const modeAreasLabel = `${modeCardNames.point} and ${modeCardNames.mouse}`;
 export function lastModeName(config: PointScanConfig) {
-  return modeWording[config.controlMode].name;
+  return modeNames[config.controlMode];
 }
 /** What Select brings up when it continues in the last mode, for "Select …" sentences. */
-export function lastModeStart(config: PointScanConfig) {
-  return modeWording[config.controlMode].start;
+export function lastModeStart(config: PointScanConfig, panels?: NamedPanels) {
+  return config.controlMode === "point" ? `starts ${modeNames.point}` : `opens ${startPanelName(config.startPanel, panels)}`;
 }
 export function mouseRepeatStopInstruction(config: PointScanConfig) {
   return config.mouseRepeatStopEdge === "press" ? "Press a switch to stop" : "Press and release a switch to stop";
@@ -82,6 +97,7 @@ function withOutsideChanges(
 export const defaultPointScanConfig: PointScanConfig = {
   controlMode: "point",
   startWith: "home",
+  startPanel: "mouse",
   mouseRepeatStopEdge: "release",
   wordPrediction: true,
   keyboardLayout: "qwerty",

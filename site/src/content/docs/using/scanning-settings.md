@@ -12,7 +12,17 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 **Select starts** chooses what your Select switch does when you start scanning:
 
 - **Home menu** opens [Home](/using/home-menu/), where you choose Point, Mouse, Keyboard or a menu of commands.
-- **Last mode used** goes straight back to the mode you used last. If that was **Point scanning**, Select starts point scanning. If it was **Panels**, Select opens the [mouse panel](/using/mouse-panel/).
+- **Last mode used** goes straight back to the mode you used last. If that was **Point scanning**, Select starts point scanning. If it was **Panels**, Select opens the panel chosen under **Panels starts on**.
+
+**Panels starts on** chooses the panel that opens when scanning starts in Panels. It is the [mouse panel](/using/mouse-panel/) unless you change it. You can choose:
+
+- the mouse panel or the [keyboard](/using/keyboard/)
+- [Home](/using/home-menu/) or one of its menus, such as Media or Apps and windows
+- one of [your own panels](/using/panels/).
+
+A menu or one of your panels opens as if you chose it from Home. After an action on it, the same panel opens again. If an action fails, the panel opens again with a message. **Back** goes to Home, so **Pause** and **Open Switchify** are always within reach. When the keyboard is the start panel, **Close** on the keyboard goes to Home. If you delete the panel you chose, Home opens instead.
+
+To get into Panels, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
 
 **Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
 

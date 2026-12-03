@@ -1445,6 +1445,7 @@ fn synced_point_scan_fields_are_deliberate() {
             "scannerColor",
             "selectKey",
             "speed",
+            "startPanel",
             "startWith",
             "wordPrediction",
         ]
@@ -1538,6 +1539,37 @@ fn version_twenty_four_documents_read_with_sound_while_scanning_off() {
     );
     let parsed = parse(value, SCHEMA_VERSION).unwrap();
     assert!(parsed.point_scan.scan_preferences.scan_sound);
+}
+
+#[test]
+fn version_twenty_six_documents_read_with_panels_starting_on_the_mouse_panel() {
+    let mut local = local();
+    local.point_scan.start_panel = point_scan::StartPanel::Menu(crate::scan_menu::Kind::Media);
+    let version_twenty_six = written_by(serde_json::to_value(local.document()).unwrap(), 26);
+    assert!(version_twenty_six
+        .pointer("/pointScan/startPanel")
+        .is_none());
+    let parsed = parse(version_twenty_six.clone(), 26).unwrap();
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    // Version 26 had no choice, so Panels started on the mouse panel.
+    assert_eq!(parsed.point_scan.start_panel, point_scan::StartPanel::Mouse);
+    let mut early = version_twenty_six.clone();
+    early["pointScan"]["startPanel"] = json!("keyboard");
+    assert!(matches!(parse(early, 26), Err(ParseError::Invalid(_))));
+    let mut missing = version_twenty_six;
+    missing["schemaVersion"] = json!(SCHEMA_VERSION);
+    assert!(matches!(
+        parse(missing, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    // The choice syncs in the current version, which a version 26 install
+    // reads as newer rather than invalid.
+    let value = serde_json::to_value(local.document()).unwrap();
+    assert_eq!(value["pointScan"]["startPanel"], json!({ "menu": "media" }));
+    assert_eq!(
+        parse(value, SCHEMA_VERSION).unwrap().point_scan.start_panel,
+        local.point_scan.start_panel
+    );
 }
 
 #[test]
