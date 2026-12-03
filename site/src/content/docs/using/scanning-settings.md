@@ -16,7 +16,7 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 
 After an action, Select carries on where you were either way.
 
-Below it are two cards, **Point scanning** and **Mouse panel**. Choose one to change scanning settings for just point scanning or just the mouse panel; anything you leave alone follows the shared settings.
+Above **Select starts** are two cards, **Point scanning** and **Mouse panel**. Choose one to change scanning settings for just point scanning or just the mouse panel; anything you leave alone follows the shared settings.
 
 ## Movement
 
