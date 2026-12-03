@@ -75,6 +75,11 @@ describe("the settings index", () => {
     expect(entry("switch-list").value(context({ bindings: [] }))).toBe("None yet");
     expect(entry("switch-list").value(context({ bindings: null }))).toBeNull();
     expect(entry("movement").value(ctx)).toBe("Automatic");
+    expect(entry("select-starts").value(ctx)).toBe("Home menu");
+    const lastMode = (controlMode: "point" | "mouse") => context({ config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode } });
+    expect(entry("select-starts").value(lastMode("mouse"))).toBe("Last mode used, Panels");
+    expect(entry("select-starts").value(lastMode("point"))).toBe("Last mode used, Point scanning");
+    expect(search("panels mode", ctx)[0].id).toBe("select-starts");
     expect(entry("account").value(ctx)).toBe("Not signed in");
     expect(entry("devices").value(ctx)).toBe("0 paired");
   });

@@ -94,7 +94,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
   return <div ref={container} className="scanner-preferences">
     {area === 'shared' ? <header className="scanner-panel-heading"><h2>Two ways to control your PC</h2><p>{opensHome
       ? <>Select opens <strong>Home</strong>. After an action, it carries on in the last mode you used: <strong>{lastModeName(config)}</strong>.</>
-      : <>Select starts the last mode you used: <strong>{lastModeName(config)}</strong>.</>} Point scanning picks a place on the screen; Panels brings you back to the Mouse panel after each action. Use Open Point or Open Mouse on a switch to change modes. You can also switch from a scanned panel.</p></header> : <header className="scanner-panel-heading">
+      : <>Select starts the last mode you used: <strong>{lastModeName(config)}</strong>.</>} Point scanning picks a place on the screen; in Panels, the Mouse panel stays open between actions. Give a switch Point or Mouse, under Open a panel, to change modes. You can also switch from a scanned panel.</p></header> : <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
       <h2 ref={heading} tabIndex={-1}>{names[area]}</h2><p>{descriptions[area]} Change any value to customise it; other settings follow the shared defaults.</p>
     </header>}

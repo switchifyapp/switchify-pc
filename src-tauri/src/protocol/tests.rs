@@ -1207,7 +1207,7 @@ fn pointer_profile_advertises_key_repeat_without_disturbing_mouse_repeat() {
     );
 
     // The current Remote reads baseMoveDelta; older clients may still use
-    // recommendedDeltas. Keep their profile shape while matching Mouse scanning.
+    // recommendedDeltas. Keep their profile shape while matching the Mouse panel.
     for (speed, expected_effective) in [(5, 1), (100, 12), (225, 27), (1350, 162)] {
         let mut settings = settings.clone();
         settings.pointer_scale_percent = speed;

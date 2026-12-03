@@ -3030,7 +3030,7 @@ fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
         Some(Request::MouseDrag)
     );
     assert!(!workflow.mouse.dragging);
-    // Close stops scanning and keeps Mouse mode, as the panel's own key does,
+    // Close stops scanning and keeps Panels mode, as the panel's own key does,
     // letting go of a held drag.
     workflow.set_panel_extras(extra_rows(
         ExtraTarget::Mouse,
