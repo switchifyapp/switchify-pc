@@ -199,6 +199,12 @@ impl KeyRepeat {
         }
     }
 }
+/// A panel that a keyboard or page opened from it returns to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReturnTo {
+    Home,
+    MousePanel,
+}
 pub struct Workflow {
     keyboard: crate::scan_keyboard::Keyboard,
     keyboard_layout_pending: bool,
@@ -213,15 +219,15 @@ pub struct Workflow {
     pointer: Option<(f64, f64)>,
     /// Where the open panel is drawn while it avoids the pointer.
     moved: Option<crate::scan_panel::Dock>,
-    return_to_mouse: bool,
-    /// The keyboard was opened from Home and returns there when closed.
-    return_to_home: bool,
+    /// The panel the open keyboard or page was opened from, which Close
+    /// keyboard, Back with nothing left and a page's actions return to.
+    /// `None` goes to the mode used last.
+    returns_to: Option<ReturnTo>,
     /// The request just chosen in Home left it, and returns there if it fails.
     leaving_home: bool,
     /// The last scan ended by performing an action, so Select continues in
     /// the same mode instead of opening Home.
     resume: bool,
-    mouse_actions_open: bool,
     move_repeat: Option<crate::mouse_repeat::ScanMoveRepeat>,
     /// A direction hopping a block at a time until a switch stops it.
     block_hop: Option<crate::mouse_repeat::ScanBlockHop>,
@@ -284,11 +290,9 @@ impl Workflow {
             saved_dock: Default::default(),
             pointer: None,
             moved: None,
-            return_to_mouse: false,
-            return_to_home: false,
+            returns_to: None,
             leaving_home: false,
             resume: false,
-            mouse_actions_open: false,
             move_repeat: None,
             block_hop: None,
             mouse_block_size: Default::default(),
@@ -540,8 +544,7 @@ impl Workflow {
             self.keyboard = self.new_keyboard();
             self.keyboard_layout_pending = false;
             self.mouse = self.new_mouse();
-            self.return_to_mouse = false;
-            self.mouse_actions_open = false;
+            self.returns_to = None;
             self.move_repeat = None;
             self.block_hop = None;
             self.scroll_repeat = None;
@@ -577,7 +580,11 @@ impl Workflow {
         matches!(
             self.stage,
             Stage::Mouse | Stage::MouseMoving | Stage::MouseScrolling | Stage::MouseRadar
-        ) || (self.stage == Stage::Menu && self.mouse_actions_open)
+        ) || self.mouse_page_open()
+    }
+    /// A page opened from the mouse panel, such as More clicks, is showing.
+    fn mouse_page_open(&self) -> bool {
+        self.stage == Stage::Menu && self.returns_to == Some(ReturnTo::MousePanel)
     }
     pub fn control_mode(&self) -> crate::point_scan::ControlMode {
         self.point.config.control_mode
@@ -600,8 +607,7 @@ impl Workflow {
                     .is_some_and(|page| *page == PageRef::Kind(Kind::Home)))
     }
     fn open_home(&mut self) {
-        self.mouse_actions_open = false;
-        self.return_to_home = false;
+        self.returns_to = None;
         self.parent_menu.clear();
         self.pending = None;
         self.error = None;
@@ -780,7 +786,7 @@ impl Workflow {
             } else {
                 PointerFeedback::Move
             }),
-            Stage::Menu if self.mouse_actions_open => Some(PointerFeedback::Move),
+            Stage::Menu if self.mouse_page_open() => Some(PointerFeedback::Move),
             // A drag stays held while the radar chooses where to drop it.
             Stage::MouseRadar if self.mouse.dragging => Some(PointerFeedback::Drag),
             _ => None,
@@ -815,7 +821,7 @@ impl Workflow {
     }
     pub fn set_pointer(&mut self, pointer: Option<(f64, f64)>) {
         self.pointer = pointer;
-        if self.stage == Stage::Menu && self.mouse_actions_open {
+        if self.mouse_page_open() {
             if let Some((x, y)) = pointer {
                 self.source = (x.round() as i32, y.round() as i32);
             }
@@ -827,7 +833,7 @@ impl Workflow {
     /// is passed over.
     fn menu_area(&self) -> Rect {
         let screen = self.point.screen;
-        let areas = if self.mouse_actions_open {
+        let areas = if self.mouse_page_open() {
             [self.mouse_area, self.keyboard_area]
         } else {
             [self.keyboard_area, self.mouse_area]
@@ -1057,7 +1063,7 @@ impl Workflow {
     }
     fn restore_actions(&mut self) {
         // A page opened from the mouse panel goes back to it.
-        if self.mouse_actions_open && self.parent_menu.is_empty() {
+        if self.mouse_page_open() && self.parent_menu.is_empty() {
             return self.return_to_mouse_panel();
         }
         match self.parent_menu.pop() {
@@ -1308,8 +1314,7 @@ impl Workflow {
     fn open_mouse(&mut self, selected: bool) -> Option<Request> {
         self.point.config.control_mode = crate::point_scan::ControlMode::Mouse;
         self.stage = Stage::Mouse;
-        self.mouse_actions_open = false;
-        self.return_to_home = false;
+        self.returns_to = None;
         self.move_repeat = None;
         self.block_hop = None;
         self.scroll_repeat = None;
@@ -1322,7 +1327,6 @@ impl Workflow {
         self.parent_menu.clear();
         self.elapsed = 0;
         self.error = None;
-        self.return_to_mouse = false;
         // A point chosen earlier is not kept for a window that may change.
         self.source = (0, 0);
         self.destination = (0, 0);
@@ -1455,7 +1459,7 @@ impl Workflow {
             Key::Blocks => Some(Request::MouseMovementToggle),
             Key::Monitor(dx, dy) => Some(Request::MouseMonitor(dx, dy)),
             Key::Keyboard => {
-                self.return_to_mouse = true;
+                self.returns_to = Some(ReturnTo::MousePanel);
                 self.mouse.dragging = false;
                 self.stage = Stage::KeyboardOpening;
                 self.keyboard = self.new_keyboard();
@@ -1471,7 +1475,7 @@ impl Workflow {
             }
             // Back and each click return to the panel; the clicks land at the pointer.
             Key::MoreClicks => {
-                self.mouse_actions_open = true;
+                self.returns_to = Some(ReturnTo::MousePanel);
                 self.parent_menu.clear();
                 self.source = self
                     .pointer
@@ -1503,16 +1507,14 @@ impl Workflow {
         self.radar = None;
         match origin {
             ExtraTarget::Mouse => {
-                self.mouse_actions_open = true;
+                self.returns_to = Some(ReturnTo::MousePanel);
                 self.mouse.dragging = false;
                 self.source = self
                     .pointer
                     .map_or((0, 0), |(x, y)| (x.round() as i32, y.round() as i32));
             }
             ExtraTarget::Keyboard => {
-                self.mouse_actions_open = false;
-                self.return_to_mouse = false;
-                self.return_to_home = false;
+                self.returns_to = None;
                 self.parent_menu.push(PageRef::Kind(Kind::Home));
                 self.source = (0, 0);
             }
@@ -1610,7 +1612,7 @@ impl Workflow {
         self.radar = None;
         self.mouse.show_movement();
         self.parent_menu.clear();
-        self.mouse_actions_open = false;
+        self.returns_to = None;
         self.stage = Stage::Mouse;
         self.mouse.opened();
     }
@@ -1618,24 +1620,20 @@ impl Workflow {
     /// `keyboard_closed` goes there.
     fn keyboard_close_to(&self) -> crate::scan_keyboard::CloseTo {
         use crate::scan_keyboard::CloseTo;
-        if self.return_to_mouse {
-            CloseTo::MousePanel
-        } else if self.return_to_home {
-            CloseTo::Home
-        } else if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse {
-            CloseTo::MousePanel
-        } else {
-            CloseTo::PointScanning
+        match self.returns_to {
+            Some(ReturnTo::MousePanel) => CloseTo::MousePanel,
+            Some(ReturnTo::Home) => CloseTo::Home,
+            None if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse => {
+                CloseTo::MousePanel
+            }
+            None => CloseTo::PointScanning,
         }
     }
     fn keyboard_closed(&mut self) {
-        if self.return_to_mouse {
-            self.return_to_mouse = false;
-            self.return_to_mouse_panel();
-        } else if self.return_to_home {
-            self.open_home();
-        } else {
-            self.resume_mode(true);
+        match self.returns_to {
+            Some(ReturnTo::MousePanel) => self.return_to_mouse_panel(),
+            Some(ReturnTo::Home) => self.open_home(),
+            None => self.resume_mode(true),
         }
     }
     /// Starts the mode used last.
@@ -1663,12 +1661,14 @@ impl Workflow {
                 return Some(Request::OpenSwitchify);
             }
             Item::Keyboard => {
-                self.return_to_home = self.home_open();
-                self.return_to_mouse = self.mouse_open();
-                if self.return_to_mouse {
+                self.returns_to = if self.mouse_open() {
                     self.mouse.dragging = false;
-                }
-                self.mouse_actions_open = false;
+                    Some(ReturnTo::MousePanel)
+                } else if self.home_open() {
+                    Some(ReturnTo::Home)
+                } else {
+                    None
+                };
                 self.radar = None;
                 self.stage = Stage::KeyboardOpening;
                 self.keyboard = self.new_keyboard();
@@ -1686,7 +1686,7 @@ impl Workflow {
                 self.push_menu(next);
             }
             Item::Command(command) => {
-                if self.mouse_actions_open
+                if self.mouse_page_open()
                     && matches!(
                         command,
                         crate::scan_menu::Command::MiddleClick
@@ -1709,7 +1709,7 @@ impl Workflow {
                 }
                 if command.stays_open() {
                     self.menu.continue_after_selection();
-                } else if self.mouse_actions_open {
+                } else if self.mouse_page_open() {
                     self.return_to_mouse_panel();
                 } else if self.home_open() {
                     // Stay in Home so the user can go on, for example to
@@ -1733,7 +1733,7 @@ impl Workflow {
                 self.menu.continue_after_selection();
                 return Some(Request::Press(press));
             }
-            Item::Display(next) if self.mouse_actions_open => {
+            Item::Display(next) if self.mouse_page_open() => {
                 self.return_to_mouse_panel();
                 return Some(Request::MouseCycleDisplay(next));
             }
@@ -1781,7 +1781,7 @@ impl Workflow {
                 });
             }
             Item::Back | Item::CancelDrag
-                if self.mouse_actions_open && self.parent_menu.is_empty() =>
+                if self.mouse_page_open() && self.parent_menu.is_empty() =>
             {
                 self.return_to_mouse_panel();
             }
@@ -1842,16 +1842,16 @@ impl Technique for Workflow {
             return;
         }
         // The keyboard did not open from the mouse panel, which is still there.
-        let returning = self.stage == Stage::KeyboardOpening && self.return_to_mouse;
-        self.return_to_mouse &= !returning;
+        let returning =
+            self.stage == Stage::KeyboardOpening && self.returns_to == Some(ReturnTo::MousePanel);
         if self.mouse_open() || returning {
             // A page opened from the panel, such as More clicks, gives way to
             // the Movement page; a failure on the panel's own pages stays put.
-            if self.mouse_actions_open {
+            if self.mouse_page_open() {
                 self.mouse.show_movement();
             }
             self.stage = Stage::Mouse;
-            self.mouse_actions_open = false;
+            self.returns_to = None;
             self.parent_menu.clear();
             self.move_repeat = None;
             self.block_hop = None;
@@ -1872,8 +1872,8 @@ impl Technique for Workflow {
             return;
         }
         // A failure in Home, or in a keyboard opened from it, returns to Home.
-        let home = self.home_open() || self.return_to_home || self.leaving_home;
-        self.return_to_home = false;
+        let home = self.home_open() || self.returns_to == Some(ReturnTo::Home) || self.leaving_home;
+        self.returns_to = None;
         self.leaving_home = false;
         self.pending = None;
         self.following = false;
@@ -1938,11 +1938,9 @@ impl Technique for Workflow {
         self.keyboard = self.new_keyboard();
         self.keyboard_layout_pending = false;
         self.mouse = self.new_mouse();
-        self.return_to_mouse = false;
-        self.return_to_home = false;
+        self.returns_to = None;
         self.leaving_home = false;
         self.resume = false;
-        self.mouse_actions_open = false;
         self.move_repeat = None;
         self.block_hop = None;
         self.scroll_repeat = None;
