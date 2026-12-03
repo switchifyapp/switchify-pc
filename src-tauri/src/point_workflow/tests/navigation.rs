@@ -561,3 +561,22 @@ fn an_edit_that_takes_the_way_home_off_the_start_page_opens_home() {
     happen(&mut workflow, Event::KeyboardClosed);
     assert_eq!(place(&workflow), Place::Home);
 }
+
+#[test]
+fn choosing_another_start_panel_relabels_an_open_keyboards_close() {
+    use crate::point_scan::StartPanel;
+    let mut workflow = panels_on(StartPanel::Menu(Kind::Media));
+    reach(&mut workflow, From::KeyboardOnItsOwn);
+    assert_eq!(
+        workflow.keyboard_close_to(),
+        crate::scan_keyboard::CloseTo::Home
+    );
+    let mut config = workflow.point.config.clone();
+    config.start_panel = StartPanel::Mouse;
+    workflow.apply_config(config, false);
+    assert!(workflow
+        .frame()
+        .tiles
+        .iter()
+        .any(|tile| tile.text == "Close to\nMouse"));
+}

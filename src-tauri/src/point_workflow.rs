@@ -551,6 +551,8 @@ impl Workflow {
         }
 
         self.keyboard.set_layout(self.point.config.keyboard_layout);
+        // A new start panel can change where an open keyboard's Close goes.
+        self.refresh_close_to();
         self.menu
             .set_period(self.point.config.menu_scan.interval_ms);
         // Line or Grid chosen from Home is saved for the next point scan;

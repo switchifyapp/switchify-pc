@@ -41,15 +41,17 @@ pub enum StartPanel {
 }
 impl StartPanel {
     fn validate(&self) -> Result<(), String> {
+        use crate::scan_menu::Kind;
         match self {
             Self::Mouse | Self::Keyboard => Ok(()),
-            Self::Menu(crate::scan_menu::Kind::Home) => Ok(()),
             // More clicks acts at a pointer a start panel does not track,
             // and choosing a display starts point scanning on it.
-            Self::Menu(crate::scan_menu::Kind::Mouse | crate::scan_menu::Kind::Displays) => {
-                Err("That menu cannot be a start panel.".into())
+            Self::Menu(kind)
+                if crate::builtin_panels::editable(*kind)
+                    && !matches!(kind, Kind::Mouse | Kind::Displays) =>
+            {
+                Ok(())
             }
-            Self::Menu(kind) if crate::builtin_panels::editable(*kind) => Ok(()),
             Self::Menu(_) => Err("That menu cannot be a start panel.".into()),
             Self::Custom(id) => crate::panel_actions::validate_panel_id(id),
         }
