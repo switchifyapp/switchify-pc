@@ -1641,7 +1641,7 @@ impl Workflow {
         match self.keyboard_returns_to() {
             Some(ReturnTo::MousePanel) => CloseTo::MousePanel,
             Some(ReturnTo::Home) => CloseTo::Home,
-            Some(ReturnTo::StartPage) => CloseTo::StartPage,
+            Some(ReturnTo::StartPage) => CloseTo::StartPage(self.start_page_name()),
             None if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse => {
                 CloseTo::MousePanel
             }
@@ -1720,6 +1720,18 @@ impl Workflow {
         }
         self.push_menu(next);
         self.returns_to = Some(ReturnTo::StartPage);
+    }
+    /// The start page's name, as its tile or the Panels page shows it.
+    fn start_page_name(&self) -> String {
+        match self.start_page() {
+            Some(PageRef::Kind(kind)) => kind.label().into(),
+            Some(PageRef::Custom(id)) => self
+                .panels
+                .iter()
+                .find(|panel| panel.id == id)
+                .map_or_else(|| "Panel".into(), |panel| panel.name.clone()),
+            None => "Home".into(),
+        }
     }
     /// The start page, or a page opened from it, is showing.
     fn start_page_open(&self) -> bool {

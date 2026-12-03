@@ -395,10 +395,20 @@ fn a_keyboard_opened_from_the_start_page_closes_back_to_it() {
         workflow.error = None;
         workflow.selected(Item::Keyboard);
         workflow.execution_succeeded();
+        // The key names the page it goes back to.
+        let name = match &panel {
+            StartPanel::Menu(_) => "Media",
+            _ => "Mine",
+        };
         assert_eq!(
             workflow.keyboard_close_to(),
-            crate::scan_keyboard::CloseTo::StartPage
+            crate::scan_keyboard::CloseTo::StartPage(name.into())
         );
+        assert!(workflow
+            .frame()
+            .tiles
+            .iter()
+            .any(|tile| tile.text == format!("Close to\n{name}")));
         happen(&mut workflow, Event::KeyboardClosed);
         assert_eq!(place(&workflow), expected, "{panel:?}");
         // And it still returns there after an action.

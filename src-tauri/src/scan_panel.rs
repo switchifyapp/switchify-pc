@@ -202,25 +202,29 @@ fn title_units(text: &str) -> f64 {
 /// wrapped would be cut off. The tile is only as wide as the name needs, so
 /// the name stays at the left of the band.
 pub fn band_title(name: &str, available: f64) -> (String, f64) {
-    let room = (available - 2.0 * LABEL_PADDING) / TITLE_CHAR_WIDTH;
-    let text = if title_units(name) <= room {
-        name.to_owned()
-    } else {
-        // The ellipsis takes one character's room.
-        let mut kept = String::new();
-        for c in name.chars() {
-            kept.push(c);
-            if title_units(&kept) + 1.0 > room {
-                kept.pop();
-                break;
-            }
-        }
-        format!("{}\u{2026}", kept.trim_end())
-    };
+    let text = shortened(name, (available - 2.0 * LABEL_PADDING) / TITLE_CHAR_WIDTH);
     let width = (title_units(&text) * TITLE_CHAR_WIDTH + 2.0 * LABEL_PADDING)
         .max(TITLE_WIDTH)
         .min(available);
     (text, width)
+}
+
+/// `name` within `room` characters, wide scripts counting twice, shortened
+/// with an ellipsis, never after a space, when it would not fit.
+pub fn shortened(name: &str, room: f64) -> String {
+    if title_units(name) <= room {
+        return name.to_owned();
+    }
+    // The ellipsis takes one character's room.
+    let mut kept = String::new();
+    for c in name.chars() {
+        kept.push(c);
+        if title_units(&kept) + 1.0 > room {
+            kept.pop();
+            break;
+        }
+    }
+    format!("{}\u{2026}", kept.trim_end())
 }
 
 /// The whole pixels a tile covers once drawn. Windows places a tile window at
