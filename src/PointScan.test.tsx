@@ -238,11 +238,11 @@ it("saves what Select starts and explains Home without asking to focus an app", 
   expect(screen.getByText("Select starts here")).toBeInTheDocument();
 });
 
-it("saves the panel Panels starts on, from the built-in panels, menus and the user's panels", async () => {
+it("saves the panel Panel scanning starts on, from the built-in panels, menus and the user's panels", async () => {
   const mine: CustomPanel = { id: "mine", version: 1, name: "Morning", description: "", rows: [] };
   render(<PointScan panels={[mine]} />);
   await screen.findByText(initial.message);
-  const picker = screen.getByRole("combobox", { name: "Panels starts on" });
+  const picker = screen.getByRole("combobox", { name: "Panel scanning starts on" });
   expect(picker).toHaveValue("mouse");
   expect(picker).toHaveAccessibleDescription(/Back leads to Home, which has Pause and Open Switchify/);
   const options = (group: string) => within(picker).getAllByRole("option").filter(option => option.closest("optgroup")?.getAttribute("label") === group).map(option => option.textContent);
@@ -267,7 +267,7 @@ it("names a start panel of the user's as loading until the panels load, then as 
   mocks.invoke.mockResolvedValue({ ...initial, config: { ...defaultPointScanConfig, startPanel: { custom: "gone" } } });
   const { rerender } = render(<PointScan panels={null} />);
   await screen.findByText(initial.message);
-  const picker = await screen.findByRole("combobox", { name: "Panels starts on" });
+  const picker = await screen.findByRole("combobox", { name: "Panel scanning starts on" });
   await waitFor(() => expect(picker).toHaveDisplayValue("Your panel"));
   rerender(<PointScan panels={[]} />);
   expect(picker).toHaveDisplayValue("Custom panel unavailable");
@@ -716,11 +716,11 @@ it("shows both modes before their settings and keeps advanced panels collapsed",
   expect(mocks.invoke.mock.calls.some(([command]) => command === "configure_point_scan")).toBe(false);
 });
 
-it("names the saved Panels mode and returns focus to the Mouse panel card", async () => {
+it("names the saved Panel scanning mode and returns focus to the Mouse panel card", async () => {
   mocks.invoke.mockImplementation((command) => command === "get_point_scan" ? Promise.resolve({ ...initial, config: { ...defaultPointScanConfig, controlMode: "mouse" } }) : Promise.resolve(initial));
   render(<PointScan />);
   await screen.findByText(initial.message);
-  expect(screen.getByText("Panels", { selector: "strong" })).toBeInTheDocument();
+  expect(screen.getByText("Panel scanning", { selector: "strong" })).toBeInTheDocument();
   expect(screen.getByText("Mouse panel", { selector: "strong" })).toBeInTheDocument();
   const mouse = screen.getByRole("button", { name: "Customise mouse panel" });
   mouse.focus();

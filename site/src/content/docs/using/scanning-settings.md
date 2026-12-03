@@ -12,17 +12,17 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 **Select starts** chooses what your Select switch does when you start scanning:
 
 - **Home menu** opens [Home](/using/home-menu/), where you choose Point, Mouse, Keyboard or a menu of commands.
-- **Last mode used** goes straight back to the mode you used last. If that was **Point scanning**, Select starts point scanning. If it was **Panels**, Select opens the panel chosen under **Panels starts on**.
+- **Last mode used** goes straight back to the mode you used last. If that was **Point scanning**, Select starts point scanning. If it was **Panel scanning**, Select opens the panel chosen under **Panel scanning starts on**.
 
-**Panels starts on** chooses the panel that opens when scanning starts in Panels. It is the [mouse panel](/using/mouse-panel/) unless you change it. You can choose:
+**Panel scanning starts on** chooses the panel that opens when scanning starts in Panel scanning. It is the [mouse panel](/using/mouse-panel/) unless you change it. You can choose:
 
 - the mouse panel or the [keyboard](/using/keyboard/)
 - [Home](/using/home-menu/) or one of its menus, such as Media or Apps and windows (More clicks and Displays are not offered: More clicks acts at the pointer, and choosing a display starts point scanning there)
 - one of [your own panels](/using/panels/).
 
-A menu or one of your panels opens as if you chose it from Home. After an action on it, the same panel opens again. If an action fails, the panel opens again with a message. A keyboard you open with a tile on it closes back to it. On a page you open from that keyboard, **Back** and actions that would otherwise return to Home lead back to it; actions that keep their page open, such as **Play / pause**, stay there as they do everywhere. In Panels, a switch set to open the same menu or panel opens it as the start panel, as long as it has a **Back** or **Home** tile. **Back** goes to Home, where **Scanning** holds **Pause** and **Open Switchify**. When the keyboard is the start panel, **Close** on the keyboard goes to Home. If you delete the panel you chose, Home opens instead. Home also opens instead when the panel or menu has no **Back** or **Home** tile, so you can always get back to Home. The setting tells you when this happens.
+A menu or one of your panels opens as if you chose it from Home. After an action on it, the same panel opens again. If an action fails, the panel opens again with a message. A keyboard you open with a tile on it closes back to it. On a page you open from that keyboard, **Back** and actions that would otherwise return to Home lead back to it; actions that keep their page open, such as **Play / pause**, stay there as they do everywhere. In Panel scanning, a switch set to open the same menu or panel opens it as the start panel, as long as it has a **Back** or **Home** tile. **Back** goes to Home, where **Scanning** holds **Pause** and **Open Switchify**. When the keyboard is the start panel, **Close** on the keyboard goes to Home. If you delete the panel you chose, Home opens instead. Home also opens instead when the panel or menu has no **Back** or **Home** tile, so you can always get back to Home. The setting tells you when this happens.
 
-To get into Panels, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
+To get into Panel scanning, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
 
 **Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
 

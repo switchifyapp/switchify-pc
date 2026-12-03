@@ -26,7 +26,7 @@ pub enum StartWith {
     Home,
     LastMode,
 }
-/// The panel scanning opens on when it starts in Panels.
+/// The panel scanning opens on when it starts in Panel scanning.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StartPanel {
@@ -78,7 +78,7 @@ pub enum MouseRepeatStopEdge {
 pub struct Config {
     pub control_mode: ControlMode,
     pub start_with: StartWith,
-    /// The panel Panels starts on. Saved before it existed, the mouse panel.
+    /// The panel Panel scanning starts on. Saved before it existed, the mouse panel.
     pub start_panel: StartPanel,
     pub mouse_repeat_stop_edge: MouseRepeatStopEdge,
     #[serde(deserialize_with = "crate::scan_preferences::deserialize_preferences")]

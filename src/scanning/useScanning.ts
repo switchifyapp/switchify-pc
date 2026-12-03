@@ -13,11 +13,11 @@ export function selectOpensHome(config: PointScanConfig) {
 }
 /** The Scanning page's cards for each mode's own settings. */
 export const modeCardNames = { point: "Point scanning", mouse: "Mouse panel" } as const satisfies Record<PointScanConfig["controlMode"], string>;
-/** The two modes' names: Point scanning, or Panels, where panels stay open between actions. */
-export const modeNames = { point: modeCardNames.point, mouse: "Panels" } as const satisfies Record<PointScanConfig["controlMode"], string>;
+/** The two modes' names: Point scanning, or Panel scanning, where panels stay open between actions. */
+export const modeNames = { point: modeCardNames.point, mouse: "Panel scanning" } as const satisfies Record<PointScanConfig["controlMode"], string>;
 /** The start panel setting, named the same in the control, Find and help. */
 export const startPanelLabel = `${modeNames.mouse} starts on`;
-/** What Panels does, for help text that explains the modes. */
+/** What Panel scanning does, for help text that explains the modes. */
 export const panelsDescription = `In ${modeNames.mouse}, panels stay open between actions, and scanning starts on the panel chosen under ${startPanelLabel}.`;
 /** The user's panels, as loaded. */
 type NamedPanels = readonly Pick<CustomPanel, "id" | "name" | "rows">[] | null | undefined;

@@ -1576,7 +1576,7 @@ fn version_twenty_six_documents_read_with_panels_starting_on_the_mouse_panel() {
         .is_none());
     let parsed = parse(version_twenty_six.clone(), 26).unwrap();
     assert_eq!(parsed.schema_version, SCHEMA_VERSION);
-    // Version 26 had no choice, so Panels started on the mouse panel.
+    // Version 26 had no choice, so Panel scanning started on the mouse panel.
     assert_eq!(parsed.point_scan.start_panel, point_scan::StartPanel::Mouse);
     let mut early = version_twenty_six.clone();
     early["pointScan"]["startPanel"] = json!("keyboard");

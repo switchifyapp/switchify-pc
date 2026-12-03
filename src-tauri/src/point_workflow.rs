@@ -204,7 +204,7 @@ impl KeyRepeat {
 enum ReturnTo {
     Home,
     MousePanel,
-    /// The menu or panel of the user's that Panels started on, above Home.
+    /// The menu or panel of the user's that Panel scanning started on, above Home.
     /// While it or a page opened from it shows, actions and failures return
     /// to it.
     StartPage,
@@ -453,7 +453,7 @@ impl Workflow {
         Ok(None)
     }
     /// Opens the page a switch names, as if chosen from Home. A switch that
-    /// opens the start page in Panels reaches the same start page Select
+    /// opens the start page in Panel scanning reaches the same start page Select
     /// does; the editor's Try it, which also opens pages from Home, does not.
     fn open_for_switch(&mut self, target: &TrialTarget) -> Result<Option<Request>, String> {
         let request = self.open_for_trial(target)?;
@@ -1677,7 +1677,7 @@ impl Workflow {
         self.mouse.opened();
     }
     /// Where the open keyboard returns: the panel it was opened from, or
-    /// else Home when Panels starts on anything but the mouse panel, so
+    /// else Home when Panel scanning starts on anything but the mouse panel, so
     /// closing a keyboard never opens it again. `None` is the mode used last.
     fn keyboard_returns_to(&self) -> Option<ReturnTo> {
         // A start page edited or deleted since the keyboard opened gives way to Home.
@@ -1726,7 +1726,7 @@ impl Workflow {
             None
         }
     }
-    /// Opens the panel Panels starts on. Any but the mouse panel opens as if
+    /// Opens the panel Panel scanning starts on. Any but the mouse panel opens as if
     /// chosen from Home, so Back and Close keyboard lead to Home, which always
     /// has Pause and Open Switchify. A deleted panel of the user's opens Home.
     fn open_start_panel(&mut self, selected: bool) -> Option<Request> {
@@ -1746,7 +1746,7 @@ impl Workflow {
             }
         }
     }
-    /// The menu or panel of the user's that Panels starts on, when it is not
+    /// The menu or panel of the user's that Panel scanning starts on, when it is not
     /// Home, the mouse panel or the keyboard.
     fn start_page(&self) -> Option<PageRef> {
         use crate::point_scan::StartPanel;
@@ -1874,7 +1874,7 @@ impl Workflow {
                 } else if self.mouse_page_open() {
                     self.return_to_mouse_panel();
                 } else if self.start_page_open() {
-                    // Panels keeps its start page open between actions, as
+                    // Panel scanning keeps its start page open between actions, as
                     // it keeps the mouse panel, and carries on there as the
                     // user chose: from the selection or the top, or waiting.
                     if self.parent_menu.len() > 1 {
