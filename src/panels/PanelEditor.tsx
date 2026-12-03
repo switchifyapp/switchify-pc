@@ -56,7 +56,7 @@ const sameContent = (a: CustomPanel, b: CustomPanel) => JSON.stringify([a.name, 
 /** The tiles around a native panel's keys being edited: the keys are shown
  *  but fixed, there may be no rows or columns, and Remove tiles replaces
  *  Delete. */
-export type ExtrasEditing = { target: string; title: string; fixed: PictureCell[][]; columns: PanelCell[][]; hasTiles: boolean };
+export type ExtrasEditing = { revision?: string; target: string; title: string; fixed: PictureCell[][]; columns: PanelCell[][]; hasTiles: boolean };
 
 export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin, extras, onClose, onSave, onSaveExtras, onDelete, onLoad, onTry, onDirtyChange, onClearError }: {
   panel: CustomPanel; panels: CustomPanel[]; theme?: PanelTheme;

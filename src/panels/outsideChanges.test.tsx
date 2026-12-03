@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, noOutsideChanges } from "../api";
 import { captureHandler } from "../test-utils";
-import type { BuiltinPanelView, CustomPanel, OutsideChanges } from "../types";
+import type { BuiltinPanelView, CustomPanel, OutsideChanges, PanelExtrasView } from "../types";
 import { builtinSummary, changedByAnotherApp, PanelsView } from "./PanelsView";
 import { usePanels } from "./usePanels";
 
@@ -10,10 +10,10 @@ const panel: CustomPanel = { id: "p1", version: 3, name: "Morning", description:
 const menu: BuiltinPanelView = { kind: "editing", name: "Editing", color: null, default: { ...panel, id: "builtin-editing", name: "Editing" }, override: null };
 
 /** Opens the Panels page with these panels, menus and marks; returns the marks spy. */
-function openPage(panels: CustomPanel[], builtins: BuiltinPanelView[], outside: OutsideChanges) {
+function openPage(panels: CustomPanel[], builtins: BuiltinPanelView[], outside: OutsideChanges, extras: PanelExtrasView[] = []) {
   vi.spyOn(api, "listPanels").mockResolvedValue(panels);
   vi.spyOn(api, "listBuiltinPanels").mockResolvedValue(builtins);
-  vi.spyOn(api, "listPanelExtras").mockResolvedValue([]);
+  vi.spyOn(api, "listPanelExtras").mockResolvedValue(extras);
   vi.spyOn(api, "onPanelsChanged").mockResolvedValue(() => undefined);
   const marks = vi.spyOn(api, "listOutsideChanges").mockResolvedValue(outside);
   render(<Page />);
@@ -47,6 +47,15 @@ describe("changes other apps made", () => {
     expect(changed).toHaveTextContent(/Changed by another app today at/);
     expect(screen.getByRole("button", { name: "Evening, 1 tiles" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: /^Editing, not changed, changed by another app today at / })).toBeInTheDocument());
+  });
+
+  it("marks keyboard and mouse extra tiles without requiring marks from older app replies", async () => {
+    openPage([], [], { panels: {}, menus: {}, extras: { keyboard: Date.now() } }, [
+      { target: "keyboard", name: "Keyboard", title: "Keyboard", color: null, fixed: [], rows: panel.rows, columns: [] },
+      { target: "mouse", name: "Mouse panel", title: "Mouse", color: null, fixed: [], rows: [], columns: [] },
+    ]);
+    await screen.findByRole("button", { name: /^Keyboard, 1 extra row, changed by another app today at / });
+    expect(screen.getByRole("button", { name: "Mouse panel, keys only" })).toBeInTheDocument();
   });
 
   it("shows a mark that lands after the panels reloaded", async () => {

@@ -15,6 +15,7 @@ use crate::{
     custom_panels::{self, CustomPanel, Expect, Refusal},
     outside_changes::{self, Change},
     panel_actions::{self, PanelAction},
+    panel_extras::{self, PanelExtras, Target},
     scan_menu::Kind,
 };
 use serde::{Deserialize, Serialize};
@@ -66,6 +67,18 @@ pub(crate) enum Request {
     ValidatePanel {
         panel: Value,
     },
+    ListExtras,
+    GetExtras {
+        target: String,
+    },
+    SetExtras {
+        target: String,
+        if_revision: String,
+        extras: Value,
+    },
+    ValidateExtras {
+        extras: Value,
+    },
     ListMenus,
     GetMenu {
         kind: String,
@@ -88,7 +101,10 @@ impl Request {
     fn touches_panels(&self) -> bool {
         !matches!(
             self,
-            Self::Status | Self::Reference | Self::ValidatePanel { .. }
+            Self::Status
+                | Self::Reference
+                | Self::ValidatePanel { .. }
+                | Self::ValidateExtras { .. }
         )
     }
 }
@@ -132,6 +148,7 @@ impl Failure {
                 },
                 current_version: Some(current),
             },
+            Refusal::ExtrasConflict => fail(Code::Conflict, "The extra tiles changed since they were read. Read them again, then make the change."),
             Refusal::Failed(_) => fail(
                 Code::Failed,
                 format!("Switchify PC could not save the {what}."),
@@ -160,6 +177,12 @@ pub(crate) trait Store: Send + Sync {
     fn extras(&self) -> crate::panel_extras::Extras {
         Default::default()
     }
+    fn save_extras(
+        &self,
+        target: Target,
+        extras: PanelExtras,
+        expected: &str,
+    ) -> Result<(), Refusal>;
     /// Runs `job` where every other panel change runs. The app runs it on
     /// the main thread, in turn with the in-app editor, settings sync,
     /// Settings and the scanner, so a request sees and leaves the panels
@@ -275,6 +298,39 @@ fn respond(store: &dyn Store, request: Request) -> Result<Value, Failure> {
             };
             Ok(json!({ "valid": true, "panel": checked }))
         }
+        Request::ListExtras => {
+            let extras = store.extras();
+            Ok(json!(panel_extras::ALL.map(|target| extras_view(
+                target,
+                extras.get(target.key()).cloned().unwrap_or_default()
+            ))))
+        }
+        Request::GetExtras { target } => {
+            let target = extras_target(&target)?;
+            Ok(extras_view(
+                target,
+                store
+                    .extras()
+                    .get(target.key())
+                    .cloned()
+                    .unwrap_or_default(),
+            ))
+        }
+        Request::ValidateExtras { extras } => {
+            Ok(json!({ "valid": true, "extras": extras_input(extras)? }))
+        }
+        Request::SetExtras {
+            target,
+            if_revision,
+            extras,
+        } => {
+            let target = extras_target(&target)?;
+            let extras = extras_input(extras)?;
+            store
+                .save_extras(target, extras.clone(), &if_revision)
+                .map_err(|refusal| Failure::from_refusal(refusal, "extra tiles"))?;
+            Ok(extras_view(target, extras))
+        }
         Request::ListMenus => {
             let overrides = store.overrides();
             Ok(json!(builtin_panels::EDITABLE
@@ -322,6 +378,54 @@ fn respond(store: &dyn Store, request: Request) -> Result<Value, Failure> {
             Ok(menu_summary(kind, &BTreeMap::new()))
         }
     }
+}
+
+fn extras_target(key: &str) -> Result<Target, Failure> {
+    Target::from_key(key).ok_or_else(|| {
+        fail(
+            Code::NotFound,
+            "Extra tiles are supported on keyboard and mouse. Run switchify extras list.",
+        )
+    })
+}
+
+fn extras_view(target: Target, extras: PanelExtras) -> Value {
+    json!({ "target": target.key(), "name": target.label(), "revision": extras.revision(), "extras": extras })
+}
+
+fn extras_input(value: Value) -> Result<PanelExtras, Failure> {
+    let Value::Object(mut fields) = value else {
+        return Err(fail(Code::Invalid, "Extra tiles must be a JSON object."));
+    };
+    // Require both collections so a missing field cannot silently remove tiles.
+    for key in ["rows", "columns"] {
+        let rows = fields.remove(key).ok_or_else(|| {
+            fail(
+                Code::Invalid,
+                "Include both rows and columns, preserving the tiles you read.",
+            )
+        })?;
+        let panel = panel_input(
+            json!({ "name": "Extra tiles", "rows": rows }),
+            Some("extras-input"),
+            String::new,
+        )?;
+        fields.insert(key.into(), json!(panel.rows));
+    }
+    let extras: PanelExtras = serde_json::from_value(Value::Object(fields)).map_err(|error| {
+        fail(
+            Code::Invalid,
+            format!(
+                "Invalid extra tiles: {}",
+                without_values(&error.to_string())
+            ),
+        )
+    })?;
+    let extras = extras.normalized();
+    extras
+        .validate()
+        .map_err(|error| fail(Code::Invalid, error))?;
+    Ok(extras)
 }
 
 /// A panel from another app must have a way out, a Back or Close tile, so
@@ -564,6 +668,20 @@ pub(crate) fn reference() -> Value {
         "protocol": PROTOCOL,
         "limits": limits,
         "panel": panel,
+        "extras": {
+            "targets": panel_extras::ALL.map(|target| target.key()),
+            "maxRows": panel_extras::MAX_ROWS,
+            "maxColumns": panel_extras::MAX_COLUMNS,
+            "maxTilesPerRow": custom_panels::MAX_CELLS_PER_ROW,
+            "maxTilesPerColumn": panel_extras::MAX_COLUMN_CELLS,
+            "schema": {
+                "type": "object", "required": ["rows", "columns"], "additionalProperties": false,
+                "properties": {
+                    "rows": { "type": "array", "maxItems": panel_extras::MAX_ROWS, "items": { "type": "array", "minItems": 1, "maxItems": custom_panels::MAX_CELLS_PER_ROW, "items": cell } },
+                    "columns": { "type": "array", "maxItems": panel_extras::MAX_COLUMNS, "items": { "type": "array", "minItems": 1, "maxItems": panel_extras::MAX_COLUMN_CELLS, "items": cell } }
+                }
+            }
+        },
         "actions": panel_actions::search(""),
         "openablePanels": panel_actions::openable_panels(),
         "keys": keys,
@@ -637,6 +755,23 @@ impl Store for AppStore {
     }
     fn extras(&self) -> crate::panel_extras::Extras {
         custom_panels::extras(&self.0)
+    }
+    fn save_extras(
+        &self,
+        target: Target,
+        extras: PanelExtras,
+        expected: &str,
+    ) -> Result<(), Refusal> {
+        let revision = extras.revision();
+        custom_panels::save_extras_expecting(&self.0, target, extras, Some(expected))?;
+        outside_changes::record(
+            &self.0,
+            Change::Extras {
+                key: target.key().into(),
+                revision,
+            },
+        );
+        Ok(())
     }
     fn dispatch(&self, job: Box<dyn FnOnce() + Send>) -> bool {
         self.0.run_on_main_thread(job).is_ok()

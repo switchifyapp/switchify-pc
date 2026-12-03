@@ -1053,6 +1053,7 @@ fn reset_builtin_panel(
 #[serde(rename_all = "camelCase")]
 struct PanelExtrasView {
     target: String,
+    revision: String,
     name: String,
     /// The name on the panel's band, which a picture of the panel shows.
     title: String,
@@ -1072,6 +1073,7 @@ fn list_panel_extras(app: AppHandle) -> Vec<PanelExtrasView> {
             let panel = extras.get(target.key()).cloned().unwrap_or_default();
             PanelExtrasView {
                 target: target.key().into(),
+                revision: panel.revision(),
                 name: target.label().into(),
                 title: target.title().into(),
                 color: builtin_panels::panel_color(match target {
@@ -1093,6 +1095,7 @@ fn save_panel_extras(
     target: String,
     rows: panel_extras::Rows,
     columns: Option<panel_extras::Rows>,
+    expected_revision: Option<String>,
 ) -> Result<Vec<PanelExtrasView>, String> {
     require_main(&window)?;
     let target = panel_extras::Target::from_key(&target).ok_or("That panel cannot be changed.")?;
@@ -1103,7 +1106,12 @@ fn save_panel_extras(
             .map(|panel| panel.columns.clone())
             .unwrap_or_default()
     });
-    custom_panels::save_extras(&app, target, panel_extras::PanelExtras { rows, columns })?;
+    custom_panels::save_extras_expecting(&app, target, panel_extras::PanelExtras { rows, columns }, expected_revision.as_deref())
+        .map_err(|refusal| match refusal {
+            custom_panels::Refusal::ExtrasConflict => "These extra tiles changed while you were editing. Your changes have not been saved. Reopen this panel to load the latest tiles before editing again.".into(),
+            other => other.message(),
+        })?;
+    outside_changes::forget_extras(&app, target.key());
     Ok(list_panel_extras(app))
 }
 

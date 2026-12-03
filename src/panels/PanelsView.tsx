@@ -96,7 +96,7 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
   /** A menu as the editor opens it: rearranged, or as shipped (plain when built-in colours are off), with the version a change expects. */
   const menuCopy = (menu: BuiltinPanelView) => ({ panel: menu.override ?? (panelColors ? menu.default : plainPanel(menu.default)), version: menu.override?.version ?? 0 });
   const openBuiltin = (menu: BuiltinPanelView) => { openerRef.current = `builtin-${menu.kind}`; clearError(); setEditing(true); const copy = menuCopy(menu); setBuiltin({ kind: menu.kind, version: copy.version }); setExtra(null); setOpen(copy.panel); setAccent(menu.color ?? null); };
-  const openExtras = (view: PanelExtrasView) => { openerRef.current = `extras-${view.target}`; clearError(); setEditing(true); setBuiltin(null); setExtra({ target: view.target, title: view.title, fixed: view.fixed, columns: view.columns, hasTiles: view.rows.length > 0 || view.columns.length > 0 }); setOpen(extrasPanel(view)); setAccent(view.color ?? null); };
+  const openExtras = (view: PanelExtrasView) => { openerRef.current = `extras-${view.target}`; clearError(); setEditing(true); setBuiltin(null); setExtra({ revision: view.revision, target: view.target, title: view.title, fixed: view.fixed, columns: view.columns, hasTiles: view.rows.length > 0 || view.columns.length > 0 }); setOpen(extrasPanel(view)); setAccent(view.color ?? null); };
   const closePanel = () => {
     setEditing(false);
     setOpen(null);
@@ -132,7 +132,7 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
     return menu.override ? { kind: "changed", ...copy } : { kind: "reset", panel: copy.panel };
   };
   const extrasDone = () => { closePanel(); return undefined; };
-  if (open && extra) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} extras={extra} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => saveExtras(extra.target, panel.rows, extra.columns).then(extrasDone, failed)} onSaveExtras={(rows, columns) => saveExtras(extra.target, rows, columns).then(closePanel, () => undefined)} onDelete={() => saveExtras(extra.target, [], []).then(extrasDone, failed)} onTry={() => tryPanel({ kind: "native", panel: extra.target as "mouse" | "keyboard" }).then(() => undefined, () => undefined)} />;
+  if (open && extra) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} extras={extra} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => saveExtras(extra.target, panel.rows, extra.columns, extra.revision).then(extrasDone, failed)} onSaveExtras={(rows, columns) => saveExtras(extra.target, rows, columns, extra.revision).then(closePanel, () => undefined)} onDelete={() => saveExtras(extra.target, [], [], extra.revision).then(extrasDone, failed)} onTry={() => tryPanel({ kind: "native", panel: extra.target as "mouse" | "keyboard" }).then(() => undefined, () => undefined)} />;
   if (open && builtin) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} builtin={builtin} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
     onSave={(panel, expected) => saveBuiltin(builtin.kind, panel, expected ?? 0).then(settle(menuNow(builtin.kind)), failed)}
     onDelete={(expected) => resetBuiltin(builtin.kind, expected).then(settle(menuNow(builtin.kind)), failed)}
@@ -156,7 +156,7 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
       {inside.length > 0 && <ul className="menu-list-inside" aria-label={`Inside ${view.name}`}>{inside.map((child) => <li key={child.kind}>{row(`builtin-${child.kind}`, child.name, builtinSummary(child, outside.menus[child.kind]), () => openBuiltin(child))}</li>)}</ul>}
     </li>;
   };
-  const extrasItem = (view: PanelExtrasView) => <li key={view.target}>{row(`extras-${view.target}`, view.name, extrasSummary(view), () => openExtras(view))}</li>;
+  const extrasItem = (view: PanelExtrasView) => <li key={view.target}>{row(`extras-${view.target}`, view.name, [extrasSummary(view), outside.extras?.[view.target] === undefined ? null : changedByAnotherApp(outside.extras[view.target])].filter(Boolean).join(", "), () => openExtras(view))}</li>;
   // A menu inside another counts as placed only while its parent is there to list it under.
   const placed = new Set(["home", ...HOME_MENUS, ...POINT_MENUS, ...Object.keys(INSIDE).filter((kind) => menu(INSIDE[kind]))]);
   const unplaced = builtins.filter((candidate) => !placed.has(candidate.kind));

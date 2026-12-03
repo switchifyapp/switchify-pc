@@ -253,11 +253,13 @@ export const api = {
   /** The mouse panel and the keyboard with the rows added below their keys. */
   listPanelExtras: () => hasBackend()
     ? call<PanelExtrasView[]>("list_panel_extras")
-    : Promise.resolve(structuredClone(browserExtras)),
-  savePanelExtras: (target: string, rows: PanelCell[][], columns: PanelCell[][]) => {
-    if (hasBackend()) return call<PanelExtrasView[]>("save_panel_extras", { target, rows, columns });
+    : Promise.resolve(browserExtras.map((view) => ({ ...structuredClone(view), revision: JSON.stringify([view.rows, view.columns]) }))),
+  savePanelExtras: (target: string, rows: PanelCell[][], columns: PanelCell[][], expectedRevision?: string) => {
+    if (hasBackend()) return call<PanelExtrasView[]>("save_panel_extras", { target, rows, columns, expectedRevision });
+    const current = browserExtras.find((view) => view.target === target);
+    if (expectedRevision !== undefined && expectedRevision !== JSON.stringify([current?.rows ?? [], current?.columns ?? []])) return Promise.reject("These extra tiles changed while you were editing. Your changes have not been saved. Reopen this panel to load the latest tiles before editing again.");
     browserExtras = browserExtras.map((view) => view.target === target ? { ...view, rows: structuredClone(rows), columns: structuredClone(columns) } : view);
-    return Promise.resolve(structuredClone(browserExtras));
+    return api.listPanelExtras();
   },
   /** Panels and menus another app changed, for the Panels page. */
   listOutsideChanges: () => hasBackend()

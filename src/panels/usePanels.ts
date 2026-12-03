@@ -73,7 +73,7 @@ export function usePanels() {
     remove: (panelId: string, expectedVersion: number) => run(() => api.deletePanel(panelId, expectedVersion), listOf(setPanels)),
     saveBuiltin: (kind: string, panel: CustomPanel, expectedVersion: number) => run(() => api.saveBuiltinPanel(kind, panel, expectedVersion), listOf(setBuiltins)),
     resetBuiltin: (kind: string, expectedVersion: number) => run(() => api.resetBuiltinPanel(kind, expectedVersion), listOf(setBuiltins)),
-    saveExtras: (target: string, rows: PanelCell[][], columns: PanelCell[][]) => run(() => api.savePanelExtras(target, rows, columns), setExtras),
+    saveExtras: (target: string, rows: PanelCell[][], columns: PanelCell[][], expectedRevision?: string) => run(() => api.savePanelExtras(target, rows, columns, expectedRevision), setExtras),
     tryPanel: (target: TrialTarget) => run(() => api.tryPanel(target), () => undefined),
   };
 }
