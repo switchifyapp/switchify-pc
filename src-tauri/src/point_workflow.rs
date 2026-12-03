@@ -1794,9 +1794,11 @@ impl Workflow {
                     self.return_to_mouse_panel();
                 } else if self.start_page_open() {
                     // Panels keeps its start page open between actions, as
-                    // it keeps the mouse panel, and waits there if the user
-                    // chose to wait after a selection.
-                    self.back_to_start_page();
+                    // it keeps the mouse panel, and carries on there as the
+                    // user chose: from the selection or the top, or waiting.
+                    if self.parent_menu.len() > 1 {
+                        self.back_to_start_page();
+                    }
                     self.menu.continue_after_selection();
                 } else if self.home_open() {
                     // Stay in Home so the user can go on, for example to

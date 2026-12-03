@@ -326,10 +326,10 @@ const notStartMenus = ['mouse', 'displays'] as const;
 function isStartMenu(menu: string): menu is StartMenu {
   return isPickerMenu(menu) && !notStartMenus.some(not => not === menu);
 }
-/** A tile on the panel leads back to Home, as a start panel needs: Back, Home or Open Switchify. Matches `Menu::leads_home`. */
+/** A tile on the panel leads back to Home, as a start panel needs: Back or Home. Matches `Menu::leads_home`. */
 function leadsHome(panel: CustomPanel) {
   return panel.rows.flat().some(({ action }) => action.type === 'back'
-    || (action.type === 'openPanel' && (action.panel === 'switchify' || (typeof action.panel === 'object' && (action.panel.menu === 'home' || action.panel.menu === 'more')))));
+    || (action.type === 'openPanel' && typeof action.panel === 'object' && (action.panel.menu === 'home' || action.panel.menu === 'more')));
 }
 
 function StartPanelPicker({ value, panels, disabled, onChange }: { value: StartPanel; panels: CustomPanel[] | null; disabled: boolean; onChange: (value: StartPanel) => void }) {
@@ -348,6 +348,6 @@ function StartPanelPicker({ value, panels, disabled, onChange }: { value: StartP
       </Select>
     </label>
     <p id={noteId} className="setting-note">With Select starts set to Last mode used, Select opens this when you last used {modeNames.mouse}. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.</p>
-    {stuck && <p role="status" className="setting-note">{stuck.name} has no Back, Home or Open Switchify tile, so Home opens instead. Add a Back tile to start on it.</p>}
+    {stuck && <p role="status" className="setting-note">{stuck.name} has no Back or Home tile, so Home opens instead. Add a Back tile to start on it.</p>}
   </div>;
 }

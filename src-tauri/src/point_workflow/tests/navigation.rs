@@ -458,3 +458,53 @@ fn a_point_scan_restarted_from_a_keyboard_fails_to_its_action_menu() {
     workflow.execution_failed("Unavailable.".into());
     assert_eq!(place(&workflow), Place::Menu(Kind::Actions));
 }
+
+#[test]
+fn a_start_page_needs_back_or_home_not_only_open_switchify() {
+    use crate::point_scan::StartPanel;
+    let mut workflow = scanning_in(ControlMode::Mouse, StartWith::LastMode);
+    let mut panels = workflow.panels.clone();
+    panels.push(board(
+        "away",
+        "Away",
+        vec![vec![(
+            "Switchify",
+            PanelAction::OpenPanel {
+                panel: crate::panel_actions::BuiltInPanel::Switchify,
+            },
+        )]],
+    ));
+    workflow.set_panels(panels);
+    workflow.point.config.start_panel = StartPanel::Custom("away".into());
+    workflow.start();
+    // Open Switchify ends scanning, and Select would open the panel again.
+    assert_eq!(place(&workflow), Place::Home);
+}
+
+#[test]
+fn an_action_on_the_start_page_carries_on_from_the_selection_where_chosen() {
+    use crate::scan_preferences::StartFrom;
+    for start_from in [StartFrom::Selection, StartFrom::Beginning] {
+        let mut config = Config {
+            control_mode: ControlMode::Mouse,
+            start_with: StartWith::LastMode,
+            start_panel: crate::point_scan::StartPanel::Menu(Kind::Windows),
+            block_interval_ms: 250,
+            ..Config::default()
+        };
+        config.scan_preferences.menu.start_from = Some(start_from);
+        let mut s = Session::new(workflow_on(&config, SCREEN), false);
+        assert_eq!(s.action(Action::Select), None);
+        assert_eq!(place(&s.technique), Place::Menu(Kind::Windows));
+        assert!(matches!(
+            choose_in(&mut s, 0, 1),
+            Some(Request::Command { .. })
+        ));
+        assert_eq!(place(&s.technique), Place::Menu(Kind::Windows));
+        assert_eq!(
+            s.technique.menu.chosen() == Some((0, 1)),
+            start_from == StartFrom::Selection,
+            "{start_from:?}"
+        );
+    }
+}
