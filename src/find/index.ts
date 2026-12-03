@@ -103,7 +103,7 @@ const catalogue = [
     value: (c) => c.config ? `${c.config.mode === "grid" ? `Grid then line, ${c.config.gridSize} by ${c.config.gridSize}` : "Line only"}, speed ${c.config.speed + 1} of 5` : null, related: ["auto-select", "scan-rate"] },
   { id: "auto-select", label: "Auto select", words: ["click options", "auto click", "automatic click", "delay", "dwell", "toggle auto select"], page: "scanning", section: "areas", area: "point",
     value: (c) => c.config ? (c.config.autoSelectEnabled ? `On, after ${seconds(c.config.autoSelectDelayMs)}` : "Off") : null, related: ["point-method", "dwell"] },
-  { id: "radar", label: "Radar speed", words: ["mouse panel", "radar", "beam", "pointer ring"], page: "scanning", section: "areas", area: "mouse",
+  { id: "radar", label: "Radar speed", words: ["mouse panel", "mouse scanning", "radar", "beam", "pointer ring"], page: "scanning", section: "areas", area: "mouse",
     value: (c) => c.config ? (c.config.radarSpeed == null ? "Follows line speed" : `${c.config.radarSpeed + 1} of 5`) : null, related: ["pointer-speed", "repeat"] },
   { id: "movement", label: "Automatic or manual scanning", words: ["auto", "manual", "step", "moves on its own", "next moves"], page: "scanning", section: "movement",
     value: (c) => c.config ? (c.config.automatic ? "Automatic" : "Manual, Next and Previous move the highlight") : null, related: ["scan-rate", "advanced", "switch-list"] },

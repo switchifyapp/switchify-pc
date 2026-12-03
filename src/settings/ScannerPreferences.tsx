@@ -1,7 +1,7 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { lastModeName, modeAreasLabel, mouseRepeatStopInstruction, panelsDescription, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
+import { lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
@@ -50,7 +50,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
   }, [requestedArea]);
   // Where each shared setting lives, so a jump from Find can land on it.
   const settingIds: Partial<Record<keyof ScanOptions, SettingId>> = area === 'shared' ? { automatic: 'movement', intervalMs: 'scan-rate', nextScan: 'after-selection', direction: 'direction', passLimit: 'pass-limit', pattern: 'item-scanning', color: 'colour', thickness: 'thickness' } : {};
-  const names = { point: 'Point scanning', menu: 'Menus', keyboard: 'Keyboard', mouse: 'Mouse panel' };
+  const names = { ...modeCardNames, menu: 'Menus', keyboard: 'Keyboard' };
   const descriptions = {
     point: 'Choose a place on the screen with a moving line or grid, then choose what to do there.',
     mouse: 'Move the pointer with direction controls and a visible ring. Click, drag, scroll, open Actions for other commands, or open the keyboard from the mouse panel.',

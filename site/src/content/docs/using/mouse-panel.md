@@ -68,4 +68,4 @@ Radar sits in the middle of the panel's arrows and reaches any point in three st
 
 The panel then comes back. A drag in progress stays held, so Radar can drop something a long way away.
 
-A switch set to **Open Mouse** takes Radar back a step: from a direction, a distance or inside a row to the rows of areas, and from the rows to the panel. The pointer stays where it is.
+A switch set to **Mouse**, under **Open a panel**, takes Radar back a step: from a direction, a distance or inside a row to the rows of areas, and from the rows to the panel. The pointer stays where it is.
