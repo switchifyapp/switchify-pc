@@ -126,7 +126,7 @@ pub enum CloseTo {
     Home,
     MousePanel,
     PointScanning,
-    /// The menu or panel Panels started on, by its name.
+    /// The menu or panel Panel scanning started on, by its name.
     StartPage(String),
 }
 /// The most characters of a start page's name on the Close key's second line.

@@ -271,7 +271,7 @@ fn a_keyboard_that_does_not_open_leaves_its_opener_showing() {
     }
 }
 
-/// Panels, started by Select, on `panel`.
+/// Panel scanning, started by Select, on `panel`.
 fn panels_on(panel: crate::point_scan::StartPanel) -> Workflow {
     let mut workflow = scanning_in(ControlMode::Mouse, StartWith::LastMode);
     workflow.point.config.start_panel = panel;

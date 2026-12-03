@@ -97,7 +97,7 @@ const catalogue = [
   { id: "practice", label: "Test switches", words: ["practice", "try", "check my switch", "working", "safe"], page: "switches", section: "practice", status: true,
     value: () => "Try your saved switches safely", related: ["switch-list", "not-recognised"] },
   // Scanning
-  { id: "select-starts", label: "Select starts", words: ["home menu", "first press", "start", "last mode", "what select opens", "panels mode", "point scanning"], page: "scanning", section: "starting",
+  { id: "select-starts", label: "Select starts", words: ["home menu", "first press", "start", "last mode", "what select opens", "panels mode", "panel scanning", "point scanning"], page: "scanning", section: "starting",
     value: (c) => c.config ? (selectOpensHome(c.config) ? "Home menu" : `Last mode used, ${lastModeName(c.config)}`) : null, related: ["movement", "builtin-menus"] },
   { id: "start-panel", label: startPanelLabel, words: ["start panel", "first panel", "starts on", "open first", "keyboard first", "my panel", "begin on"], page: "scanning", section: "starting",
     value: (c) => c.config ? startPanelTitle(c.config.startPanel, c.panels) : null, related: ["select-starts", "builtin-menus"] },

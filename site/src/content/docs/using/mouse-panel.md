@@ -5,7 +5,7 @@ description: Move the pointer step by step from a scanning panel, repeat movemen
 
 Choose **Mouse** from [Home](/using/home-menu/), or give a switch **Mouse** under **Open a panel**. A panel of scanning buttons appears around a ring that marks the pointer, on the display the pointer is on. It follows the pointer from display to display.
 
-Opening the mouse panel puts you in **Panels** mode: the panel stays open while you move, click and scroll. If you last used Panels and *Select starts* is set to *Last mode used*, Select opens the mouse panel when you start scanning, unless you chose another panel under [Panels starts on](/using/scanning-settings/#starting).
+Opening the mouse panel puts you in **Panel scanning**: the panel stays open while you move, click and scroll. If you last used Panel scanning and *Select starts* is set to *Last mode used*, Select opens the mouse panel when you start scanning, unless you chose another panel under [Panel scanning starts on](/using/scanning-settings/#starting).
 
 ## What the panel offers
 

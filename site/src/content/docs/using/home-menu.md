@@ -23,9 +23,9 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 
 Home and the menus it opens can be rearranged in the [Panels](/using/panels/) section of the Switchify PC window, and put back the way they came. The table above describes them before any change.
 
-## Point scanning and Panels
+## Point scanning and Panel scanning
 
-Switchify PC has two modes. **Point scanning** picks a place on the screen and then asks what to do there. In **Panels**, panels stay open between actions; choose **Mouse** to start it. Panels starts on the mouse panel unless you choose another panel under **Panels starts on**. On the Scanning page, **Select starts** chooses whether Select opens Home or the last mode you used when you start scanning. After an action, scanning stays in the same mode. [After a selection](/using/scanning-settings/#after-a-selection) covers what happens next.
+Switchify PC has two modes. **Point scanning** picks a place on the screen and then asks what to do there. In **Panel scanning**, panels stay open between actions; choose **Mouse** to start it. Panel scanning starts on the mouse panel unless you choose another panel under **Panel scanning starts on**. On the Scanning page, **Select starts** chooses whether Select opens Home or the last mode you used when you start scanning. After an action, scanning stays in the same mode. [After a selection](/using/scanning-settings/#after-a-selection) covers what happens next.
 
 ## Navigation
 

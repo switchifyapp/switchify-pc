@@ -78,9 +78,11 @@ describe("the settings index", () => {
     expect(entry("movement").value(ctx)).toBe("Automatic");
     expect(entry("select-starts").value(ctx)).toBe("Home menu");
     const lastMode = (controlMode: "point" | "mouse") => context({ config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode } });
-    expect(entry("select-starts").value(lastMode("mouse"))).toBe("Last mode used, Panels");
+    expect(entry("select-starts").value(lastMode("mouse"))).toBe("Last mode used, Panel scanning");
     expect(entry("select-starts").value(lastMode("point"))).toBe("Last mode used, Point scanning");
     expect(search("panels mode", ctx)[0].id).toBe("select-starts");
+    // The mode's name finds both settings that start it.
+    expect(search("panel scanning", ctx).slice(0, 2).map((e) => e.id).sort()).toEqual(["select-starts", "start-panel"]);
     expect(entry("start-panel").value(ctx)).toBe("Mouse panel");
     const startingOn = (startPanel: StartPanel) => context({ config: { ...defaultPointScanConfig, startPanel }, panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows: [[{ label: "Back", action: { type: "back" }, span: 1 }]] }] });
     expect(entry("start-panel").value(startingOn("keyboard"))).toBe("Keyboard");
