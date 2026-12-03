@@ -1700,9 +1700,10 @@ impl Workflow {
             StartPanel::Custom(id) => Some(PageRef::Custom(id.clone())),
         }
     }
-    /// Opens the start page above Home, or Home when there is none or it was
-    /// deleted. Only the pages change, so a return after an action keeps the
-    /// rest of the scan as it was.
+    /// Opens the start page above Home, or Home when there is none, it was
+    /// deleted, or nothing on it leads back to Home, which would leave a
+    /// switch user no way to Pause or Open Switchify. Only the pages change,
+    /// so a return after an action keeps the rest of the scan as it was.
     fn back_to_start_page(&mut self) {
         let start = self.start_page();
         self.open_home();
@@ -1714,6 +1715,9 @@ impl Workflow {
             },
             None => return,
         };
+        if !next.leads_home() {
+            return;
+        }
         self.push_menu(next);
         self.returns_to = Some(ReturnTo::StartPage);
     }
@@ -1790,8 +1794,10 @@ impl Workflow {
                     self.return_to_mouse_panel();
                 } else if self.start_page_open() {
                     // Panels keeps its start page open between actions, as
-                    // it keeps the mouse panel.
+                    // it keeps the mouse panel, and waits there if the user
+                    // chose to wait after a selection.
                     self.back_to_start_page();
+                    self.menu.continue_after_selection();
                 } else if self.home_open() {
                     // Stay in Home so the user can go on, for example to
                     // bring another app forward and then choose a mode.

@@ -17,10 +17,10 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 **Panels starts on** chooses the panel that opens when scanning starts in Panels. It is the [mouse panel](/using/mouse-panel/) unless you change it. You can choose:
 
 - the mouse panel or the [keyboard](/using/keyboard/)
-- [Home](/using/home-menu/) or one of its menus, such as Media or Apps and windows (More clicks is not offered, because its clicks land at the pointer)
+- [Home](/using/home-menu/) or one of its menus, such as Media or Apps and windows (More clicks and Displays are not offered: More clicks acts at the pointer, and choosing a display starts point scanning there)
 - one of [your own panels](/using/panels/).
 
-A menu or one of your panels opens as if you chose it from Home. After an action on it, the same panel opens again. If an action fails, the panel opens again with a message. A keyboard you open from it closes back to it. **Back** goes to Home, so **Pause** and **Open Switchify** are always within reach. When the keyboard is the start panel, **Close** on the keyboard goes to Home. If you delete the panel you chose, Home opens instead.
+A menu or one of your panels opens as if you chose it from Home. After an action on it, the same panel opens again. If an action fails, the panel opens again with a message. A keyboard you open from it closes back to it. **Back** goes to Home, so **Pause** and **Open Switchify** are always within reach. When the keyboard is the start panel, **Close** on the keyboard goes to Home. If you delete the panel you chose, Home opens instead. Home also opens instead when the panel has no **Back**, **Home** or **Open Switchify** tile, so you can always reach **Pause**; the setting says so when that happens.
 
 To get into Panels, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
 

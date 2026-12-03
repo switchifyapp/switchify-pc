@@ -287,6 +287,25 @@ impl Menu {
         menu.cells = cells;
         menu
     }
+    /// A tile here leads to Home or the Switchify window: Back above Home,
+    /// Home itself, or Open Switchify. Home holds Pause and Open Switchify.
+    pub fn leads_home(&self) -> bool {
+        use crate::panel_actions::BuiltInPanel;
+        self.rows.iter().flatten().any(|item| match item {
+            Item::Back | Item::Home | Item::Switchify => true,
+            Item::Custom(index) => self.cells.get(*index).is_some_and(|cell| {
+                matches!(
+                    cell.action,
+                    PanelAction::Back
+                        | PanelAction::OpenPanel {
+                            panel: BuiltInPanel::Switchify
+                                | BuiltInPanel::Menu(Kind::Home | Kind::More),
+                        }
+                )
+            }),
+            _ => false,
+        })
+    }
     /// What Back should reopen to come back to this page.
     pub fn page_ref(&self) -> PageRef {
         match &self.custom_id {

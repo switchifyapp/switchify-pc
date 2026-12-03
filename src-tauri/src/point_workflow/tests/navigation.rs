@@ -31,8 +31,8 @@ fn place(workflow: &Workflow) -> Place {
     }
 }
 
-/// A workflow in `mode`, starting scans as `start_with` says, with one
-/// panel of the user's and a known pointer.
+/// A workflow in `mode`, starting scans as `start_with` says, with two
+/// panels of the user's, one with Back and one without, and a known pointer.
 fn scanning_in(mode: ControlMode, start_with: StartWith) -> Workflow {
     let config = Config {
         control_mode: mode,
@@ -40,17 +40,27 @@ fn scanning_in(mode: ControlMode, start_with: StartWith) -> Workflow {
         ..Config::default()
     };
     let mut workflow = workflow_on(&config, SCREEN);
-    workflow.set_panels(vec![board(
-        "mine",
-        "Mine",
-        vec![vec![(
+    let copy = || {
+        (
             "Copy",
             PanelAction::Key {
                 keys: vec!["Primary".into(), "C".into()],
                 repeat: false,
             },
-        )]],
-    )]);
+        )
+    };
+    workflow.set_panels(vec![
+        board(
+            "mine",
+            "Mine",
+            vec![vec![copy(), ("Back", PanelAction::Back)]],
+        ),
+        board(
+            "stuck",
+            "Stuck",
+            vec![vec![copy(), ("Close", PanelAction::Close)]],
+        ),
+    ]);
     workflow.set_pointer(Some((10.0, 10.0)));
     workflow
 }
@@ -282,6 +292,9 @@ fn panels_starts_on_its_start_panel_and_a_deleted_panel_starts_on_home() {
         (StartPanel::Menu(Kind::Media), Place::Menu(Kind::Media)),
         (StartPanel::Custom("mine".into()), Place::Panel),
         (StartPanel::Custom("gone".into()), Place::Home),
+        // Close alone would end scanning and Select would open it again,
+        // never reaching Pause or Open Switchify.
+        (StartPanel::Custom("stuck".into()), Place::Home),
     ] {
         let workflow = panels_on(panel.clone());
         assert_eq!(place(&workflow), expected, "{panel:?}");
@@ -408,4 +421,40 @@ fn the_start_menu_opened_from_home_by_hand_returns_to_home() {
     assert_eq!(place(&workflow), Place::Menu(Kind::Media));
     happen(&mut workflow, Event::Acts);
     assert_eq!(place(&workflow), Place::Home);
+}
+
+#[test]
+fn a_start_menu_waits_after_an_action_where_the_user_chose_to() {
+    use crate::scan_preferences::NextScan;
+    for next_scan in [NextScan::Standard, NextScan::Wait] {
+        let mut workflow = scanning_in(ControlMode::Mouse, StartWith::LastMode);
+        workflow.point.config.menu_scan.next_scan = next_scan;
+        workflow.point.config.start_panel = crate::point_scan::StartPanel::Menu(Kind::Windows);
+        workflow.start();
+        happen(&mut workflow, Event::Acts);
+        assert_eq!(place(&workflow), Place::Menu(Kind::Windows));
+        assert_eq!(
+            workflow.phase(),
+            Phase::Workflow(if next_scan == NextScan::Wait {
+                WorkflowPhase::MenuSuspended
+            } else {
+                WorkflowPhase::Menu
+            }),
+            "{next_scan:?}"
+        );
+    }
+}
+
+/// Line only or Grid then line, chosen from a keyboard opened from Home,
+/// starts a point scan; a failure in it opens the point action menu, as in
+/// any point scan, rather than Home.
+#[test]
+fn a_point_scan_restarted_from_a_keyboard_fails_to_its_action_menu() {
+    let mut workflow = scanning_in(ControlMode::Point, StartWith::Home);
+    reach(&mut workflow, From::KeyboardFromHome);
+    let config = workflow.point.config.clone();
+    workflow.apply_config(config, true);
+    assert_eq!(place(&workflow), Place::Point);
+    workflow.execution_failed("Unavailable.".into());
+    assert_eq!(place(&workflow), Place::Menu(Kind::Actions));
 }

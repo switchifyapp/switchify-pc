@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react';
 import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, startPanelLabel, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
-import type { CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartPanel } from '../types';
+import type { CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, formatSeconds, scanRateRange } from './timing';
 import type { SettingId } from '../find/index';
@@ -318,17 +318,26 @@ function decodeStartPanel(value: string): StartPanel | null {
   if (value === 'mouse' || value === 'keyboard') return value;
   const [kind, ...rest] = value.split(':');
   const id = rest.join(':');
-  if (kind === 'menu') return isPickerMenu(id) ? { menu: id } : null;
+  if (kind === 'menu') return isStartMenu(id) ? { menu: id } : null;
   return kind === 'custom' ? { custom: id } : null;
 }
-/** More clicks acts at a pointer that a start panel does not track. */
-const notStartMenus = ['mouse'] as const;
+/** More clicks acts at a pointer that a start panel does not track, and choosing a display starts point scanning on it. */
+const notStartMenus = ['mouse', 'displays'] as const;
+function isStartMenu(menu: string): menu is StartMenu {
+  return isPickerMenu(menu) && !notStartMenus.some(not => not === menu);
+}
+/** A tile on the panel leads back to Home, as a start panel needs: Back, Home or Open Switchify. Matches `Menu::leads_home`. */
+function leadsHome(panel: CustomPanel) {
+  return panel.rows.flat().some(({ action }) => action.type === 'back'
+    || (action.type === 'openPanel' && (action.panel === 'switchify' || (typeof action.panel === 'object' && (action.panel.menu === 'home' || action.panel.menu === 'more')))));
+}
 
 function StartPanelPicker({ value, panels, disabled, onChange }: { value: StartPanel; panels: CustomPanel[] | null; disabled: boolean; onChange: (value: StartPanel) => void }) {
   const noteId = useId();
   const chosen = typeof value === 'object' && 'custom' in value ? value.custom : null;
   // Until the panels load, a chosen panel is named but not yet called unavailable.
   const missing = chosen !== null && !panels?.some(panel => panel.id === chosen);
+  const stuck = panels?.find(panel => panel.id === chosen && !leadsHome(panel));
   return <div className="scanner-preference" data-setting="start-panel">
     <label className="exact-speed">
       <span>{startPanelLabel}</span>
@@ -339,5 +348,6 @@ function StartPanelPicker({ value, panels, disabled, onChange }: { value: StartP
       </Select>
     </label>
     <p id={noteId} className="setting-note">With Select starts set to Last mode used, Select opens this when you last used {modeNames.mouse}. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.</p>
+    {stuck && <p role="status" className="setting-note">{stuck.name} has no Back, Home or Open Switchify tile, so Home opens instead. Add a Back tile to start on it.</p>}
   </div>;
 }

@@ -251,6 +251,7 @@ it("saves the panel Panels starts on, from the built-in panels, menus and the us
   expect(options("Menus")).toContain("Media");
   // More clicks acts at a pointer that a start panel does not track.
   expect(options("Menus")).not.toContain("More clicks");
+  expect(options("Menus")).not.toContain("Displays");
   expect(options("My panels")).toEqual(["Morning"]);
   for (const [label, startPanel] of [["Keyboard", "keyboard"], ["Media", { menu: "media" }], ["Morning", { custom: "mine" }]] as const) {
     fireEvent.change(picker, { target: { value: within(picker).getByRole("option", { name: label }).getAttribute("value") } });
@@ -258,6 +259,8 @@ it("saves the panel Panels starts on, from the built-in panels, menus and the us
       config: { ...defaultPointScanConfig, startPanel },
     }));
   }
+  // Morning has no way back to Home, so the setting says Home opens instead.
+  expect(screen.getByText("Morning has no Back, Home or Open Switchify tile, so Home opens instead. Add a Back tile to start on it.")).toBeInTheDocument();
 });
 
 it("names a start panel of the user's as loading until the panels load, then as unavailable once deleted", async () => {
