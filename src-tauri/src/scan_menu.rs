@@ -287,25 +287,6 @@ impl Menu {
         menu.cells = cells;
         menu
     }
-    /// A tile here leads to Home, which holds Pause and Open Switchify: Back
-    /// above Home, or Home itself. Open Switchify alone is not enough, as it
-    /// ends scanning and Select would open this page again.
-    pub fn leads_home(&self) -> bool {
-        use crate::panel_actions::BuiltInPanel;
-        self.rows.iter().flatten().any(|item| match item {
-            Item::Back | Item::Home => true,
-            Item::Custom(index) => self.cells.get(*index).is_some_and(|cell| {
-                matches!(
-                    cell.action,
-                    PanelAction::Back
-                        | PanelAction::OpenPanel {
-                            panel: BuiltInPanel::Menu(Kind::Home | Kind::More),
-                        }
-                )
-            }),
-            _ => false,
-        })
-    }
     /// What Back should reopen to come back to this page.
     pub fn page_ref(&self) -> PageRef {
         match &self.custom_id {

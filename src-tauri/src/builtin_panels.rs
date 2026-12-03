@@ -277,6 +277,8 @@ mod tests {
             let document = default_document(kind);
             assert_eq!(validate_override(kind, &document), Ok(()), "{kind:?}");
             assert_eq!(kind_from_key(&key(kind)), Some(kind));
+            // A start page needs a way back to Home; Home is that way itself.
+            assert_eq!(document.leads_home(), kind != Kind::Home, "{kind:?}");
             assert!(crate::panel_actions::validate_panel_id(&document.id).is_ok());
             // Nothing was dropped: every item of the fixed rows is a tile.
             let items: usize = kind.rows().iter().map(Vec::len).sum();

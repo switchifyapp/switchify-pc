@@ -4,7 +4,7 @@ import { type ScanningController, validSwitches, mouseRepeatStopInstruction, pan
 import { ScannerPreferences } from "./ScannerPreferences";
 import { PointerSection } from "./PointerSection";
 import { OptionGroup, type SettingsUpdate } from "./controls";
-import type { AppSettings, CustomPanel, ScanArea } from "../types";
+import type { AppSettings, BuiltinPanelView, CustomPanel, ScanArea } from "../types";
 
 const phases = {
   keyboard: "Choose a keyboard row, then a key",
@@ -44,7 +44,7 @@ export function PointerSettings({ settings, onSettingsChange, scanning }: { sett
   </PointerSection>;
 }
 
-export function ScanningSection({ controller, panels = null, settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; panels?: CustomPanel[] | null; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
+export function ScanningSection({ controller, panels = null, builtins = [], settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
   const { state, config, pending, error, retry, unsaved } = controller;
   return <div className="scanner-settings">
     <div className="scanner-status">
@@ -54,7 +54,7 @@ export function ScanningSection({ controller, panels = null, settings, onSetting
       {error && unsaved && <Button type="button" className="secondary" disabled={!!pending || !validSwitches(config)} onClick={retry}>Retry save</Button>}
       {!validSwitches(config) && <p role="alert">Each switch action needs a different key. Escape is reserved for cancel.</p>}
     </div>
-    <ScannerPreferences controller={controller} panels={panels} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
+    <ScannerPreferences controller={controller} panels={panels} builtins={builtins} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
       pointer={settings && onSettingsChange ? <PointerSettings settings={settings} onSettingsChange={onSettingsChange} scanning={controller} /> : null} />
     <details className="scanner-help"><summary>How scanning works</summary>
       <p>{pointDescription} It uses a moving line or grid, then opens actions for clicks, scrolling and dragging. {panelsDescription} The Mouse panel moves a visible pointer ring and offers directions, clicks, dragging, scrolling and Keyboard.</p>

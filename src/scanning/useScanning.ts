@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
 import { defaultScanPreferences } from "./preferences";
 import { menuName } from "./useSwitches";
-import type { CustomPanel, KeyboardLayout, PointScanConfig, PointScanState, ScanArea, ScannerColor, StartPanel } from "../types";
+import type { BuiltinPanelView, CustomPanel, KeyboardLayout, PointScanConfig, PointScanState, ScanArea, ScannerColor, StartPanel } from "../types";
 const scannerColorList = ["red", "green", "blue", "yellow"] as const satisfies readonly ScannerColor[];
 /** `never` while a `ScannerColor` is missing from the list, so the colour picker cannot silently drop one. */
 type EveryScannerColor = [Exclude<ScannerColor, (typeof scannerColorList)[number]>] extends [never] ? typeof scannerColorList : never;
@@ -21,7 +21,7 @@ export const startPanelLabel = `${modeNames.mouse} starts on`;
 export const panelsDescription = `In ${modeNames.mouse}, panels stay open between actions, and scanning starts on the panel chosen under ${startPanelLabel}.`;
 /** The user's panels, as loaded. */
 type NamedPanels = readonly Pick<CustomPanel, "id" | "name" | "rows">[] | null | undefined;
-/** A tile on the panel leads back to Home, as a start panel needs: Back or Home. Matches `Menu::leads_home`. */
+/** A tile on the panel leads back to Home, as a start panel needs: Back or Home. Matches `CustomPanel::leads_home`. */
 export function leadsHome(panel: Pick<CustomPanel, "rows">) {
   return panel.rows.flat().some(({ action }) => action.type === "back"
     || (action.type === "openPanel" && typeof action.panel === "object" && (action.panel.menu === "home" || action.panel.menu === "more")));
@@ -41,15 +41,26 @@ export function startPanelTitle(panel: StartPanel | undefined, panels?: NamedPan
   if (!panels) return "your panel";
   return panels.find((p) => p.id === panel.custom)?.name ?? "Custom panel unavailable";
 }
-/** What Select opens for the start panel, as a sentence names it: "the Mouse panel", "the keyboard", or its title. A panel of the user's that was deleted, or has no way back to Home, gives way to Home. */
-export function startPanelName(panel: StartPanel | undefined, panels?: NamedPanels): string {
+/** What a start panel may be built from: the user's panels, and the built-in menus as they are arranged. Either is missing until it loads. */
+export type StartPanelSources = { panels?: NamedPanels; builtins?: readonly Pick<BuiltinPanelView, "kind" | "default" | "override">[] | null };
+/** Select opens the start panel itself rather than Home in its place, which it does for a panel that was deleted or a page with no way back to Home. Matches `Workflow::start_page_ready`. Until its document loads, it is taken to open. */
+export function startPanelOpens(panel: StartPanel | undefined, { panels, builtins }: StartPanelSources = {}): boolean {
+  if (panel === undefined || typeof panel === "string") return true;
+  if ("menu" in panel) {
+    // Home always has a way to Pause: it keeps Scanning.
+    if (panel.menu === "home") return true;
+    const view = builtins?.find((b) => b.kind === panel.menu);
+    return !view || leadsHome(view.override ?? view.default);
+  }
+  if (!panels) return true;
+  const found = panels.find((p) => p.id === panel.custom);
+  return !!found && leadsHome(found);
+}
+/** What Select opens for the start panel, as a sentence names it: "the Mouse panel", "the keyboard", its title, or Home in its place. */
+export function startPanelName(panel: StartPanel | undefined, sources: StartPanelSources = {}): string {
   if (panel === undefined || panel === "mouse") return `the ${modeCardNames.mouse}`;
   if (panel === "keyboard") return "the keyboard";
-  if ("custom" in panel && panels) {
-    const found = panels.find((p) => p.id === panel.custom);
-    if (!found || !leadsHome(found)) return menuName("home");
-  }
-  return startPanelTitle(panel, panels);
+  return startPanelOpens(panel, sources) ? startPanelTitle(panel, sources.panels) : menuName("home");
 }
 /** What Point scanning does, beside `panelsDescription`. */
 export const pointDescription = `${modeCardNames.point} picks a place on the screen.`;
@@ -63,8 +74,8 @@ export function lastModeName(config: PointScanConfig) {
   return modeNames[config.controlMode];
 }
 /** What Select brings up when it continues in the last mode, for "Select …" sentences. */
-export function lastModeStart(config: PointScanConfig, panels?: NamedPanels) {
-  return config.controlMode === "point" ? `starts ${modeNames.point}` : `opens ${startPanelName(config.startPanel, panels)}`;
+export function lastModeStart(config: PointScanConfig, sources?: StartPanelSources) {
+  return config.controlMode === "point" ? `starts ${modeNames.point}` : `opens ${startPanelName(config.startPanel, sources)}`;
 }
 export function mouseRepeatStopInstruction(config: PointScanConfig) {
   return config.mouseRepeatStopEdge === "press" ? "Press a switch to stop" : "Press and release a switch to stop";

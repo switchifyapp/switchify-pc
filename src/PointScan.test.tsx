@@ -260,7 +260,7 @@ it("saves the panel Panels starts on, from the built-in panels, menus and the us
     }));
   }
   // Morning has no way back to Home, so the setting says Home opens instead.
-  expect(screen.getByText("Morning has no Back or Home tile, so Home opens instead. Add a Back tile to start on it.")).toBeInTheDocument();
+  expect(screen.getByText("Morning has no Back or Home tile, so Home opens instead. Add a Back tile on the Panels page to start on it.")).toBeInTheDocument();
 });
 
 it("names a start panel of the user's as loading until the panels load, then as unavailable once deleted", async () => {

@@ -430,34 +430,45 @@ impl Workflow {
     pub fn open_for_trial(&mut self, target: &TrialTarget) -> Result<Option<Request>, String> {
         self.reset();
         self.open_home();
-        match target {
-            TrialTarget::Panel { id } => {
-                let panel = self
-                    .panels
-                    .iter()
-                    .find(|panel| panel.id == *id)
-                    .ok_or("That panel no longer exists.")?;
-                let next = Menu::custom(panel, self.point.config.menu_scan);
-                self.push_menu(next);
-                Ok(None)
-            }
+        let page = match target {
             TrialTarget::Menu {
                 menu: Kind::Home | Kind::More,
-            } => Ok(None),
-            TrialTarget::Menu { menu } => {
-                if !crate::builtin_panels::editable(*menu) {
-                    return Err("That menu cannot be tried on its own.".into());
-                }
-                let next = self.build(*menu);
-                self.push_menu(next);
-                Ok(None)
+            } => return Ok(None),
+            TrialTarget::Menu { menu } if !crate::builtin_panels::editable(*menu) => {
+                return Err("That menu cannot be tried on its own.".into());
             }
+            TrialTarget::Menu { menu } => PageRef::Kind(*menu),
+            TrialTarget::Panel { id } => PageRef::Custom(id.clone()),
             TrialTarget::Native {
                 panel: ExtraTarget::Mouse,
-            } => Ok(self.open_mouse(true)),
+            } => return Ok(self.open_mouse(true)),
             TrialTarget::Native {
                 panel: ExtraTarget::Keyboard,
-            } => Ok(self.selected(Item::Keyboard)),
+            } => return Ok(self.selected(Item::Keyboard)),
+        };
+        let next = self
+            .page_menu(&page)
+            .ok_or("That panel no longer exists.")?;
+        self.push_menu(next);
+        // A switch that opens the start page in Panels reaches the same
+        // start page Select does.
+        if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse
+            && self.start_page() == Some(page)
+            && self.start_page_ready()
+        {
+            self.returns_to = Some(ReturnTo::StartPage);
+        }
+        Ok(None)
+    }
+    /// A menu or one of the user's panels, built to open. `None` for a
+    /// panel that no longer exists.
+    fn page_menu(&self, page: &PageRef) -> Option<Menu> {
+        match page {
+            PageRef::Kind(kind) => Some(self.build(*kind)),
+            PageRef::Custom(id) => {
+                let panel = self.panels.iter().find(|panel| panel.id == *id)?;
+                Some(Menu::custom(panel, self.point.config.menu_scan))
+            }
         }
     }
     fn extras_for(&self, target: ExtraTarget) -> crate::panel_extras::PanelExtras {
@@ -1106,7 +1117,7 @@ impl Workflow {
     /// which would leave a switch user no way to Pause or Open Switchify.
     /// Home opens instead, as it does when scanning starts.
     fn keep_a_way_home(&mut self) {
-        if self.start_page_open() && self.parent_menu.len() == 1 && !self.menu.leads_home() {
+        if self.start_page_open() && self.parent_menu.len() == 1 && !self.start_page_ready() {
             self.open_home();
         }
     }
@@ -1544,8 +1555,16 @@ impl Workflow {
                     .map_or((0, 0), |(x, y)| (x.round() as i32, y.round() as i32));
             }
             ExtraTarget::Keyboard => {
+                // From a keyboard opened on the start page, the page leads
+                // back to the start page; from any other keyboard, to Home.
+                let from_start =
+                    self.returns_to == Some(ReturnTo::StartPage) && self.start_page_ready();
                 self.returns_to = None;
                 self.parent_menu.push(PageRef::Kind(Kind::Home));
+                if let Some(start) = self.start_page().filter(|_| from_start) {
+                    self.parent_menu.push(start);
+                    self.returns_to = Some(ReturnTo::StartPage);
+                }
                 self.source = (0, 0);
             }
         }
@@ -1651,7 +1670,7 @@ impl Workflow {
     /// closing a keyboard never opens it again. `None` is the mode used last.
     fn keyboard_returns_to(&self) -> Option<ReturnTo> {
         // A start page edited or deleted since the keyboard opened gives way to Home.
-        if self.returns_to == Some(ReturnTo::StartPage) && self.start_page_menu().is_none() {
+        if self.returns_to == Some(ReturnTo::StartPage) && !self.start_page_ready() {
             return Some(ReturnTo::Home);
         }
         self.returns_to.or_else(|| {
@@ -1741,14 +1760,24 @@ impl Workflow {
     /// The start page as it would open now: `None` when there is none, it
     /// was deleted, or nothing on it leads back to Home.
     fn start_page_menu(&self) -> Option<Menu> {
-        let next = match self.start_page()? {
-            PageRef::Kind(kind) => self.build(kind),
-            PageRef::Custom(id) => {
-                let panel = self.panels.iter().find(|panel| panel.id == id)?;
-                Menu::custom(panel, self.point.config.menu_scan)
+        if !self.start_page_ready() {
+            return None;
+        }
+        self.page_menu(&self.start_page()?)
+    }
+    /// The start page exists and a tile on it leads back to Home, checked
+    /// on its document without building the page.
+    fn start_page_ready(&self) -> bool {
+        match self.start_page() {
+            Some(PageRef::Kind(kind)) => {
+                crate::builtin_panels::document(kind, &self.menu_overrides, false).leads_home()
             }
-        };
-        next.leads_home().then_some(next)
+            Some(PageRef::Custom(id)) => self
+                .panels
+                .iter()
+                .any(|panel| panel.id == id && panel.leads_home()),
+            None => false,
+        }
     }
     /// The start page's name, as its tile or the Panels page shows it.
     fn start_page_name(&self) -> String {

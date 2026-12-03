@@ -75,6 +75,22 @@ impl Cell {
 }
 
 impl CustomPanel {
+    /// A tile leads to Home, which holds Pause and Open Switchify: Back, or
+    /// Home itself. Open Switchify alone is not enough, as it ends scanning
+    /// and Select would open the same start page again.
+    pub fn leads_home(&self) -> bool {
+        use crate::panel_actions::{BuiltInPanel, PanelAction};
+        use crate::scan_menu::Kind;
+        self.rows.iter().flatten().any(|cell| {
+            matches!(
+                cell.action,
+                PanelAction::Back
+                    | PanelAction::OpenPanel {
+                        panel: BuiltInPanel::Menu(Kind::Home | Kind::More),
+                    }
+            )
+        })
+    }
     /// Everything except the version, which the store owns.
     pub fn same_content(&self, other: &Self) -> bool {
         self.name == other.name && self.description == other.description && self.rows == other.rows

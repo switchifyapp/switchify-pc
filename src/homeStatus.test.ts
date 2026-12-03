@@ -41,13 +41,17 @@ describe("homeStatus", () => {
     const panels = (startPanel: StartPanel) => ({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode" as const, controlMode: "mouse" as const, startPanel } } });
     expect(homeStatus(panels("keyboard")).message).toBe("Press and release your Select switch: it opens the keyboard.");
     expect(homeStatus(panels({ menu: "media" })).message).toBe("Press and release your Select switch: it opens Media.");
-    const morning = (rows: CustomPanel["rows"]) => ({ ...panels({ custom: "mine" }), panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows }] });
+    const morning = (rows: CustomPanel["rows"]) => ({ ...panels({ custom: "mine" }), startSources: { panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows }] } });
     expect(homeStatus(morning([[{ label: "Back", action: { type: "back" }, span: 1 }]])).message).toBe("Press and release your Select switch: it opens Morning.");
     // With no way back to Home, Select opens Home instead.
     expect(homeStatus(morning([])).message).toBe("Press and release your Select switch: it opens Home.");
+    // A built-in menu rearranged without Back gives way to Home too.
+    const media = (rows: CustomPanel["rows"]) => ({ ...panels({ menu: "media" }), startSources: { builtins: [{ kind: "media", default: { id: "builtin-media", version: 1, name: "Media", description: "", rows: [[{ label: "Back", action: { type: "back" as const }, span: 1 }]] }, override: { id: "builtin-media", version: 2, name: "Media", description: "", rows } }] } });
+    expect(homeStatus(media([[{ label: "Close", action: { type: "close" }, span: 1 }]])).message).toBe("Press and release your Select switch: it opens Home.");
+    expect(homeStatus(media([[{ label: "Back", action: { type: "back" }, span: 1 }]])).message).toBe("Press and release your Select switch: it opens Media.");
     expect(homeStatus(panels({ custom: "mine" })).message).toBe("Press and release your Select switch: it opens your panel.");
     // A deleted panel starts on Home.
-    expect(homeStatus({ ...panels({ custom: "mine" }), panels: [] }).message).toBe("Press and release your Select switch: it opens Home.");
+    expect(homeStatus({ ...panels({ custom: "mine" }), startSources: { panels: [] } }).message).toBe("Press and release your Select switch: it opens Home.");
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
   });
 });

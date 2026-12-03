@@ -580,3 +580,48 @@ fn choosing_another_start_panel_relabels_an_open_keyboards_close() {
         .iter()
         .any(|tile| tile.text == "Close to\nMouse"));
 }
+
+#[test]
+fn a_switch_that_opens_the_start_page_in_panels_reaches_the_start_page() {
+    use crate::point_scan::StartPanel;
+    for (mode, expected) in [
+        (ControlMode::Mouse, Place::Menu(Kind::Media)),
+        // In point scanning, Media is any menu opened from Home.
+        (ControlMode::Point, Place::Home),
+    ] {
+        let mut workflow = scanning_in(mode, StartWith::Home);
+        workflow.point.config.start_panel = StartPanel::Menu(Kind::Media);
+        workflow
+            .open_for_trial(&TrialTarget::Menu { menu: Kind::Media })
+            .unwrap();
+        happen(&mut workflow, Event::Acts);
+        assert_eq!(place(&workflow), expected, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_page_opened_from_the_start_pages_keyboard_leads_back_to_the_start_page() {
+    use crate::point_scan::StartPanel;
+    let editing = PanelAction::OpenPanel {
+        panel: crate::panel_actions::BuiltInPanel::Menu(Kind::Editing),
+    };
+    let mut workflow = panels_on(StartPanel::Custom("mine".into()));
+    workflow.selected(Item::Keyboard);
+    workflow.execution_succeeded();
+    workflow.panel_action(editing.clone(), TileOrigin::Added(ExtraTarget::Keyboard));
+    assert_eq!(place(&workflow), Place::Menu(Kind::Editing));
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Panel);
+    // Back from the page leads to the start page too.
+    workflow.selected(Item::Keyboard);
+    workflow.execution_succeeded();
+    workflow.panel_action(editing.clone(), TileOrigin::Added(ExtraTarget::Keyboard));
+    happen(&mut workflow, Event::Back);
+    assert_eq!(place(&workflow), Place::Panel);
+    // From a keyboard opened anywhere else, the page leads to Home.
+    let mut workflow = panels_on(StartPanel::Custom("mine".into()));
+    reach(&mut workflow, From::KeyboardFromHome);
+    workflow.panel_action(editing, TileOrigin::Added(ExtraTarget::Keyboard));
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Home);
+}
