@@ -18,7 +18,7 @@ export const modeNames = { point: modeCardNames.point, mouse: "Panel scanning" }
 /** The start panel setting, named the same in the control, Find and help. */
 export const startPanelLabel = `${modeNames.mouse} starts on`;
 /** What Panel scanning does, for help text that explains the modes. */
-export const panelsDescription = `In ${modeNames.mouse}, panels stay open between actions, and scanning starts on the panel chosen under ${startPanelLabel}.`;
+export const panelsDescription = `In ${modeNames.mouse}, panels stay open between actions, starting with the one chosen under ${startPanelLabel}.`;
 /** The user's panels, as loaded. */
 type NamedPanels = readonly Pick<CustomPanel, "id" | "name" | "rows">[] | null | undefined;
 /** A tile on the panel leads back to Home, as a start panel needs: Back or Home. Matches `CustomPanel::leads_home`. */

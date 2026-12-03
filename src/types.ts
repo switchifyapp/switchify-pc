@@ -106,7 +106,7 @@ export type MenuKind =
 
 export type BuiltInPanel = "keyboard" | "mouse" | "point" | "switchify" | { menu: MenuKind };
 
-/** A built-in menu Panels can start on: Home or a menu a switch can open, less More clicks and Displays. Matches `point_scan::StartPanel::validate`. */
+/** A built-in menu Panel scanning can start on: Home or a menu a switch can open, less More clicks and Displays. Matches `point_scan::StartPanel::validate`. */
 export type StartMenu = Exclude<MenuKind, "more" | "mouse" | "displays" | "power" | "shutDown" | "restart">;
 /** The panel Panel scanning starts on: a built-in panel or menu, or one of the user's panels by id. Matches `point_scan::StartPanel`. */
 export type StartPanel = "mouse" | "keyboard" | { menu: StartMenu } | { custom: string };

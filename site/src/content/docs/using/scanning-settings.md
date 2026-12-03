@@ -14,7 +14,7 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 - **Home menu** opens [Home](/using/home-menu/), where you choose Point, Mouse, Keyboard or a menu of commands.
 - **Last mode used** goes straight back to the mode you used last. If that was **Point scanning**, Select starts point scanning. If it was **Panel scanning**, Select opens the panel chosen under **Panel scanning starts on**.
 
-**Panel scanning starts on** chooses the panel that opens when scanning starts in Panel scanning. It is the [mouse panel](/using/mouse-panel/) unless you change it. You can choose:
+**Panel scanning starts on** chooses the panel that opens when Panel scanning starts. It is the [mouse panel](/using/mouse-panel/) unless you change it. You can choose:
 
 - the mouse panel or the [keyboard](/using/keyboard/)
 - [Home](/using/home-menu/) or one of its menus, such as Media or Apps and windows (More clicks and Displays are not offered: More clicks acts at the pointer, and choosing a display starts point scanning there)
