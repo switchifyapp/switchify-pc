@@ -1,7 +1,7 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { lastModeName, mouseRepeatStopInstruction, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
@@ -50,7 +50,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
   }, [requestedArea]);
   // Where each shared setting lives, so a jump from Find can land on it.
   const settingIds: Partial<Record<keyof ScanOptions, SettingId>> = area === 'shared' ? { automatic: 'movement', intervalMs: 'scan-rate', nextScan: 'after-selection', direction: 'direction', passLimit: 'pass-limit', pattern: 'item-scanning', color: 'colour', thickness: 'thickness' } : {};
-  const names = { point: 'Point scanning', menu: 'Menus', keyboard: 'Keyboard', mouse: 'Mouse scanning' };
+  const names = { ...modeCardNames, menu: 'Menus', keyboard: 'Keyboard' };
   const descriptions = {
     point: 'Choose a place on the screen with a moving line or grid, then choose what to do there.',
     mouse: 'Move the pointer with direction controls and a visible ring. Click, drag, scroll, open Actions for other commands, or open the keyboard from the mouse panel.',
@@ -94,11 +94,11 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
   return <div ref={container} className="scanner-preferences">
     {area === 'shared' ? <header className="scanner-panel-heading"><h2>Two ways to control your PC</h2><p>{opensHome
       ? <>Select opens <strong>Home</strong>. After an action, it carries on in the last mode you used: <strong>{lastModeName(config)}</strong>.</>
-      : <>Select starts the last mode you used: <strong>{lastModeName(config)}</strong>.</>} Use Open Point or Open Mouse on a switch to change modes. You can also switch from a scanned panel.</p></header> : <header className="scanner-panel-heading">
+      : <>Select starts the last mode you used: <strong>{lastModeName(config)}</strong>.</>} {pointDescription} {panelsDescription} Give a switch Point or Mouse, under Open a panel, to change modes. You can also switch from a scanned panel.</p></header> : <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
       <h2 ref={heading} tabIndex={-1}>{names[area]}</h2><p>{descriptions[area]} Change any value to customise it; other settings follow the shared defaults.</p>
     </header>}
-    {area === 'shared' && <section className="scanner-areas" aria-label="Point and Mouse" data-section="areas"><div className="scanner-area-cards">{(['point', 'mouse'] as const).map(key => <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}><strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong><span>{descriptions[key]}</span><span className="scanner-area-status" data-current={key === config.controlMode}>{key !== config.controlMode ? 'Open with a switch or scanned control' : opensHome ? 'Used last' : 'Select starts here'}</span></Button>)}</div></section>}
+    {area === 'shared' && <section className="scanner-areas" aria-label={modeAreasLabel} data-section="areas"><div className="scanner-area-cards">{(['point', 'mouse'] as const).map(key => <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}><strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong><span>{descriptions[key]}</span><span className="scanner-area-status" data-current={key === config.controlMode}>{key !== config.controlMode ? 'Open with a switch or scanned control' : opensHome ? 'Used last' : 'Select starts here'}</span></Button>)}</div></section>}
     {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting" description="">
       <OptionGroup<NonNullable<PointScanConfig['startWith']>>
         legend="Select starts"
@@ -107,7 +107,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
         onChange={value => update('startWith', value)}
         options={[{ value: 'home', label: 'Home menu' }, { value: 'lastMode', label: 'Last mode used' }]}
         note={{ summary: opensHome
-          ? 'Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. After a click or other action, Select carries on in the same mode. Close menu or Stop scanning returns to Home.'
+          ? `Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. ${afterActionDescription} After Close menu or Stop scanning, the next Select opens Home.`
           : 'Select starts the last mode you used straight away. Open Home from the Point action menu or the Mouse panel.' }}
       />
     </SettingGroup>}
@@ -153,7 +153,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
           value={config.speed}
           onChange={(value) => update("speed", value)}
           options={lineSpeedOptions}
-          note={config.radarSpeed == null ? { summary: "Radar in Mouse scanning follows this speed until it has its own." } : undefined}
+          note={config.radarSpeed == null ? { summary: "Radar on the Mouse panel follows this speed until it has its own." } : undefined}
         />
 
         {config.mode === "grid" && (
@@ -243,9 +243,9 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
     </div>}
     </SettingGroup>
     <MoreOptions>
-    <div className="scanner-after" data-section="after" role="group" aria-label="After a selection">
-    {field('nextScan', 'After a selection', locked => <OptionGroup<ScanOptions['nextScan']> legend="After a selection" columns={area === 'shared' ? 'three' : undefined} disabled={locked || (area !== 'shared' && area !== 'point' && !effective.automatic)} value={nextScan}
-      options={[...usualOption, { value: 'automatic', label: 'Keep scanning' }, { value: 'wait', label: 'Wait for Select' }]} onChange={value => change('nextScan', value)}
+    <div className="scanner-after" data-section="after" role="group" aria-label={afterSelectionLabels.legend}>
+    {field('nextScan', afterSelectionLabels.legend, locked => <OptionGroup<ScanOptions['nextScan']> legend={afterSelectionLabels.legend} columns={area === 'shared' ? 'three' : undefined} disabled={locked || (area !== 'shared' && area !== 'point' && !effective.automatic)} value={nextScan}
+      options={[...usualOption, { value: 'automatic', label: afterSelectionLabels.automatic }, { value: 'wait', label: afterSelectionLabels.wait }]} onChange={value => change('nextScan', value)}
       note={{ summary: area === 'point' ? 'After a click, the next point scan starts by itself or waits for Select. Scanning still stops at the pass limit.'
         : area !== 'shared' && !effective.automatic ? 'Used in automatic scanning. Your choice is kept while scanning manually.'
         : area === 'shared' ? 'After a selection that does something, such as typing a key or clicking, scanning starts again by itself or waits for Select. Usually, scanning waits after a click and starts again after anything else.' + (savedKeyboardWait(config) ? ' The keyboard waits, as saved earlier.' : '') + ' Waiting applies to scanners that scan automatically.'

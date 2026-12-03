@@ -5,6 +5,8 @@ description: Move the pointer step by step from a scanning panel, repeat movemen
 
 Choose **Mouse** from [Home](/using/home-menu/), or give a switch **Mouse** under **Open a panel**. A panel of scanning buttons appears around a ring that marks the pointer, on the display the pointer is on. It follows the pointer from display to display.
 
+Opening the mouse panel puts you in **Panels** mode: the panel stays open while you move, click and scroll. If you last used Panels and *Select starts* is set to *Last mode used*, Select opens the mouse panel when you start scanning.
+
 ## What the panel offers
 
 - **Move** in eight directions.
@@ -66,4 +68,4 @@ Radar sits in the middle of the panel's arrows and reaches any point in three st
 
 The panel then comes back. A drag in progress stays held, so Radar can drop something a long way away.
 
-A switch set to **Open Mouse** takes Radar back a step: from a direction, a distance or inside a row to the rows of areas, and from the rows to the panel. The pointer stays where it is.
+A switch set to **Mouse**, under **Open a panel**, takes Radar back a step: from a direction, a distance or inside a row to the rows of areas, and from the rows to the panel. The pointer stays where it is.

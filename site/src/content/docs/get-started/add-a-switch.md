@@ -42,7 +42,7 @@ The action list is split under headings, so related actions sit together. Give t
 - **Mouse**
   - **Left click at the pointer** clicks wherever the pointer is, with no point scan or menu. It works while scanning runs and while it waits for Select. See [Clicking](/using/mouse-panel/#clicking) for when scanning stays where it was and when it doesn't click.
   - **Move in blocks on / off** turns the mouse panel's [Move in blocks](/using/mouse-panel/#move-in-blocks) on or off.
-- **Open a panel**: **Keyboard**, **Point** or **Mouse** jumps straight to that mode.
+- **Open a panel**: **Keyboard** or **Mouse** opens that panel, and **Point** starts point scanning.
 - **Open a menu**: a built-in menu, such as **Home** or **Editing**. **Scanning settings** opens the Scanning menu.
 - **My panels**: your saved custom panels. This heading appears once you have saved one.
 

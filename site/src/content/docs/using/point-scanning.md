@@ -3,7 +3,7 @@ title: Point scanning
 description: Choose any point on screen with a moving line, optionally narrowed by a grid, then click, drag or scroll there.
 ---
 
-Point scanning lets you pick any spot on screen with one switch. Press Select to open [Home](/using/home-menu/), then choose **Point**. If you set *Select starts* to *Last mode used* in Settings, Select goes straight back into it.
+Point scanning lets you pick any spot on screen with one switch. Press Select to open [Home](/using/home-menu/), then choose **Point**. If you last used point scanning and *Select starts* is set to *Last mode used* on the Scanning page, Select goes straight back into it.
 
 ## Line only
 

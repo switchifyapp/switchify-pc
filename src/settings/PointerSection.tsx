@@ -24,7 +24,7 @@ export function PointerSection({ settings, update, children, title = "Movement",
   };
   return <SettingGroup title={title} description={description} section={section}>
       <fieldset className="pointer-speed" data-setting="pointer-speed"><legend>Pointer speed <strong>Level {level} of 10</strong></legend>
-        <p>Move the slider toward Fast to cover more distance with each step in Mouse scanning and Remote.</p>
+        <p>Move the slider toward Fast to cover more distance with each step on the Mouse panel and in Remote.</p>
         <Input type="range" className="pointer-speed-slider" aria-label="Pointer speed" aria-valuetext={`Level ${speedLevel(percent).toFixed(3)} of 10`} min={1} max={10} step={0.1} value={sliderLevel} onChange={(event) => {
           setSliderLevel(event.target.value);
           changeSpeed(speedPercent(Number(event.target.value)));

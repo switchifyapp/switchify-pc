@@ -5,7 +5,7 @@
 import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { lastModeName, selectOpensHome } from "../scanning/useScanning";
+import { afterSelectionLabels, lastModeName, modeAreasLabel, selectOpensHome } from "../scanning/useScanning";
 import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
@@ -69,7 +69,7 @@ export const sections: Record<Page, Section[]> = {
   home: [],
   switches: [{ id: "switches", label: "Your switches" }, { id: "timing", label: "Press timing" }, { id: "hold", label: "Hold timing" }, { id: "practice", label: "Practice" }],
   scanning: [
-    { id: "starting", label: "Starting" }, { id: "areas", label: "Point and Mouse" }, { id: "movement", label: "Movement" }, { id: "after", label: "After a selection" },
+    { id: "starting", label: "Starting" }, { id: "areas", label: modeAreasLabel }, { id: "movement", label: "Movement" }, { id: "after", label: afterSelectionLabels.legend },
     { id: "appearance", label: "Appearance" }, { id: "advanced", label: "Menus and keyboard" }, { id: "pointer", label: "Mouse pointer" },
   ],
   panels: [{ id: "yours", label: "Your panels" }, { id: "builtin", label: "Built-in menus", when: (c) => c.builtins.length > 0 }],
@@ -97,13 +97,13 @@ const catalogue = [
   { id: "practice", label: "Test switches", words: ["practice", "try", "check my switch", "working", "safe"], page: "switches", section: "practice", status: true,
     value: () => "Try your saved switches safely", related: ["switch-list", "not-recognised"] },
   // Scanning
-  { id: "select-starts", label: "Select starts", words: ["home menu", "first press", "start", "last mode", "what select opens"], page: "scanning", section: "starting",
-    value: (c) => c.config ? (selectOpensHome(c.config) ? "Home menu" : `Last mode used, ${lastModeName(c.config).toLowerCase()}`) : null, related: ["movement", "builtin-menus"] },
+  { id: "select-starts", label: "Select starts", words: ["home menu", "first press", "start", "last mode", "what select opens", "panels mode", "point scanning"], page: "scanning", section: "starting",
+    value: (c) => c.config ? (selectOpensHome(c.config) ? "Home menu" : `Last mode used, ${lastModeName(c.config)}`) : null, related: ["movement", "builtin-menus"] },
   { id: "point-method", label: "Point scanning method", words: ["line", "grid", "line only", "grid then line", "grid size", "line speed", "point"], page: "scanning", section: "areas", area: "point",
     value: (c) => c.config ? `${c.config.mode === "grid" ? `Grid then line, ${c.config.gridSize} by ${c.config.gridSize}` : "Line only"}, speed ${c.config.speed + 1} of 5` : null, related: ["auto-select", "scan-rate"] },
   { id: "auto-select", label: "Auto select", words: ["click options", "auto click", "automatic click", "delay", "dwell", "toggle auto select"], page: "scanning", section: "areas", area: "point",
     value: (c) => c.config ? (c.config.autoSelectEnabled ? `On, after ${seconds(c.config.autoSelectDelayMs)}` : "Off") : null, related: ["point-method", "dwell"] },
-  { id: "radar", label: "Radar speed", words: ["mouse scanning", "radar", "beam", "pointer ring"], page: "scanning", section: "areas", area: "mouse",
+  { id: "radar", label: "Radar speed", words: ["mouse panel", "mouse scanning", "radar", "beam", "pointer ring"], page: "scanning", section: "areas", area: "mouse",
     value: (c) => c.config ? (c.config.radarSpeed == null ? "Follows line speed" : `${c.config.radarSpeed + 1} of 5`) : null, related: ["pointer-speed", "repeat"] },
   { id: "movement", label: "Automatic or manual scanning", words: ["auto", "manual", "step", "moves on its own", "next moves"], page: "scanning", section: "movement",
     value: (c) => c.config ? (c.config.automatic ? "Automatic" : "Manual, Next and Previous move the highlight") : null, related: ["scan-rate", "advanced", "switch-list"] },
@@ -115,8 +115,8 @@ const catalogue = [
     value: (c) => { if (!c.config) return null; const p = resolveScanPreferences(c.config).groupRatePercent; return p === 100 ? "Same rate" : p === 150 ? "1.5 times as long" : "Twice as long"; }, related: ["scan-rate", "first-item", "item-scanning"] },
   { id: "scan-sound", label: "Sound while scanning", words: ["sound", "audio", "tick", "click", "beep", "hear the scan", "auditory", "noise", "audible"], page: "scanning", section: "movement",
     value: (c) => c.config ? (resolveScanPreferences(c.config).scanSound ? "On" : "Off") : null, related: ["scan-rate", "colour"] },
-  { id: "after-selection", label: "After a selection", words: ["keep scanning", "wait for select", "after a click", "start again from", "where i selected", "beginning"], page: "scanning", section: "after",
-    value: (c) => { if (!c.config) return null; const o = sharedOptions(c.config); return `${o.nextScan === "standard" ? "Usual for each scanner" : o.nextScan === "wait" ? "Wait for Select" : "Keep scanning"}. Start from ${o.startFrom === "standard" ? "the usual place" : o.startFrom === "selection" ? "where I selected" : "the beginning"}`; }, related: ["pass-limit", "item-scanning"] },
+  { id: "after-selection", label: afterSelectionLabels.legend, words: ["keep scanning", "wait for select", "after a click", "start again from", "where i selected", "beginning"], page: "scanning", section: "after",
+    value: (c) => { if (!c.config) return null; const o = sharedOptions(c.config); return `${o.nextScan === "standard" ? "Usual for each scanner" : o.nextScan === "wait" ? afterSelectionLabels.wait : afterSelectionLabels.automatic}. Start from ${o.startFrom === "standard" ? "the usual place" : o.startFrom === "selection" ? "where I selected" : "the beginning"}`; }, related: ["pass-limit", "item-scanning"] },
   { id: "direction", label: "Initial direction", words: ["forward", "reverse", "backwards", "order"], page: "scanning", section: "after",
     value: (c) => c.config ? cap(sharedOptions(c.config).direction) : null, related: ["item-scanning"] },
   { id: "pass-limit", label: "Pass limit", words: ["loops", "how many times", "stop scanning", "passes", "unlimited"], page: "scanning", section: "after",

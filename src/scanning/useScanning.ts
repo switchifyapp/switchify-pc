@@ -10,8 +10,29 @@ export const scannerColors: EveryScannerColor = scannerColorList;
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";
 }
+/** The Scanning page's cards for each mode's own settings. */
+export const modeCardNames = { point: "Point scanning", mouse: "Mouse panel" } as const satisfies Record<PointScanConfig["controlMode"], string>;
+/** The two modes: Point scanning, or Panels, where the Mouse panel stays open between actions. */
+const modeWording = {
+  point: { name: modeCardNames.point, start: `starts ${modeCardNames.point}` },
+  mouse: { name: "Panels", start: `opens the ${modeCardNames.mouse}` },
+} as const satisfies Record<PointScanConfig["controlMode"], { name: string; start: string }>;
+/** What Panels does, for help text that explains the modes. */
+export const panelsDescription = `In ${modeWording.mouse.name}, the ${modeCardNames.mouse} stays open between actions.`;
+/** What Point scanning does, beside `panelsDescription`. */
+export const pointDescription = `${modeCardNames.point} picks a place on the screen.`;
+/** The After a selection setting and its options, named the same in the control, Find and help. */
+export const afterSelectionLabels = { legend: "After a selection", automatic: "Keep scanning", wait: "Wait for Select" } as const;
+/** How scanning continues after an action, as opposed to how Select starts it. */
+export const afterActionDescription = "After a click or other action, scanning stays in the same mode.";
+/** The section holding the mode cards, named the same in Find and on the page. */
+export const modeAreasLabel = `${modeCardNames.point} and ${modeCardNames.mouse}`;
 export function lastModeName(config: PointScanConfig) {
-  return config.controlMode === "mouse" ? "Mouse scanning" : "Point scanning";
+  return modeWording[config.controlMode].name;
+}
+/** What Select brings up when it continues in the last mode, for "Select …" sentences. */
+export function lastModeStart(config: PointScanConfig) {
+  return modeWording[config.controlMode].start;
 }
 export function mouseRepeatStopInstruction(config: PointScanConfig) {
   return config.mouseRepeatStopEdge === "press" ? "Press a switch to stop" : "Press and release a switch to stop";

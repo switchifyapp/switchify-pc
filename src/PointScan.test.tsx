@@ -520,7 +520,7 @@ it("sets the radar speed on the mouse page, following line speed until chosen", 
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? { ...initial, config: { ...defaultPointScanConfig, speed: 1, radarSpeed: undefined } } : { ...initial, config: args.config });
   render(<PointScan />);
   await screen.findByText(initial.message);
-  fireEvent.click(screen.getByRole("button", { name: "Customise mouse scanning" }));
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   const radar = screen.getByRole("group", { name: "Radar speed" });
   expect(within(radar).getByRole("button", { name: "Slow" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText(/Follows Line speed in Point scanning until you choose a speed here/)).toBeInTheDocument();
@@ -541,7 +541,7 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   render(<PointScan />);
   await screen.findByText(initial.message);
   expect(screen.queryByRole("checkbox", { name: "Move away from the pointer" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Customise mouse scanning" }));
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).not.toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: "Move away from the pointer" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", { config: { ...defaultPointScanConfig, panelAvoidsPointer: true } }));
@@ -577,7 +577,7 @@ it("shows what each scanner does after a selection and saves a choice for one", 
   fireEvent.click(screen.getByRole("button", { name: "Use default for after a selection" }));
   await waitFor(() => expect(pressed("Wait for Select")).toBe(true));
   fireEvent.click(screen.getByRole("button", { name: /Back to scanning settings/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Customise mouse scanning" }));
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   more();
   expect([pressed("Keep scanning"), pressed("The beginning")]).toEqual([true, true]);
   fireEvent.click(screen.getByRole("button", { name: "Where I selected" }));
@@ -666,7 +666,7 @@ it("shows both modes before their settings and keeps advanced panels collapsed",
   render(<PointScan />);
   await screen.findByText(initial.message);
   expect(screen.getByRole("button", { name: "Customise point scanning" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Customise mouse scanning" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Customise mouse panel" })).toBeVisible();
   expect(screen.queryByRole("group", { name: "Method" })).toBeNull();
   expect(screen.getByRole("checkbox", { name: "Automatic scanning" })).toBeVisible();
   expect(screen.queryByRole("radio", { name: "Blue" })).toBeNull();
@@ -681,17 +681,18 @@ it("shows both modes before their settings and keeps advanced panels collapsed",
   expect(mocks.invoke.mock.calls.some(([command]) => command === "configure_point_scan")).toBe(false);
 });
 
-it("explains the saved Mouse mode and returns focus to its card", async () => {
+it("names the saved Panels mode and returns focus to the Mouse panel card", async () => {
   mocks.invoke.mockImplementation((command) => command === "get_point_scan" ? Promise.resolve({ ...initial, config: { ...defaultPointScanConfig, controlMode: "mouse" } }) : Promise.resolve(initial));
   render(<PointScan />);
   await screen.findByText(initial.message);
-  expect(screen.getAllByText("Mouse scanning", { selector: "strong" })).toHaveLength(2);
-  const mouse = screen.getByRole("button", { name: "Customise mouse scanning" });
+  expect(screen.getByText("Panels", { selector: "strong" })).toBeInTheDocument();
+  expect(screen.getByText("Mouse panel", { selector: "strong" })).toBeInTheDocument();
+  const mouse = screen.getByRole("button", { name: "Customise mouse panel" });
   mouse.focus();
   fireEvent.click(mouse);
-  expect(screen.getByRole("heading", { name: "Mouse scanning", level: 2 })).toHaveFocus();
+  expect(screen.getByRole("heading", { name: "Mouse panel", level: 2 })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Back to scanning settings" }));
-  expect(screen.getByRole("button", { name: "Customise mouse scanning" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Customise mouse panel" })).toHaveFocus();
 });
 
 function MouseSettings() {
@@ -745,7 +746,7 @@ it("defaults old settings to Medium and saves one shared panel size", async () =
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: expect.objectContaining({ scanPreferences: expect.objectContaining({ panelSize: "small" }) })
   }));
-  fireEvent.click(screen.getByRole("button", { name: "Customise mouse scanning" }));
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   expect(screen.queryByText("Panel size")).not.toBeInTheDocument();
 });
 
@@ -765,7 +766,7 @@ it("defaults old settings to Match system and saves one shared panel theme", asy
     config: expect.objectContaining({ scanPreferences: expect.objectContaining({ panelTheme: "light", panelSize: "medium" }) })
   }));
   expect(screen.getByRole("img", { name: /scanner highlight sample/ })).toHaveClass("light");
-  fireEvent.click(screen.getByRole("button", { name: "Customise mouse scanning" }));
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   expect(screen.queryByText("Panel theme")).not.toBeInTheDocument();
 });
 
@@ -783,7 +784,7 @@ it("shows built-in panel colours on for older settings and saves turning them of
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: expect.objectContaining({ scanPreferences: expect.objectContaining({ panelColors: false, panelSize: "medium" }) })
   }));
-  fireEvent.click(screen.getByRole("button", { name: "Customise mouse scanning" }));
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   expect(screen.queryByRole("checkbox", { name: "Colour the built-in panels" })).not.toBeInTheDocument();
 });
 

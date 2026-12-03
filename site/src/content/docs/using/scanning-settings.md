@@ -7,6 +7,17 @@ These settings are on the **Scanning** page. They save as you change them and ap
 
 Chosen options in Settings have a filled background and a checkmark. A separate outline shows which control has keyboard focus. The scanner colour still controls the highlight on the scanning panels.
 
+## Starting
+
+**Select starts** chooses what your Select switch does when you start scanning:
+
+- **Home menu** opens [Home](/using/home-menu/), where you choose Point, Mouse, Keyboard or a menu of commands.
+- **Last mode used** goes straight back to the mode you used last. If that was **Point scanning**, Select starts point scanning. If it was **Panels**, Select opens the [mouse panel](/using/mouse-panel/).
+
+**Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
+
+Above **Select starts** are two cards, **Point scanning** and **Mouse panel**. Choose one to change scanning settings for just point scanning or just the mouse panel; anything you leave alone follows the shared settings.
+
 ## Movement
 
 - **Automatic** scanning moves by itself. Set how long each step takes with **Auto scan rate**: use **−** and **+** to change it a tenth of a second at a time, from 0.1 to 10 seconds. It needs one switch set to Select.

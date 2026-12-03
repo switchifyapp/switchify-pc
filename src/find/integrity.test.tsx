@@ -54,7 +54,7 @@ describe("the index matches the rendered app", () => {
         if (e.page !== page || !available(e, ctx)) continue;
         if (page === "settings") openSettingsSection(e.section);
         if (e.area) {
-          const names = { point: "point scanning", mouse: "mouse scanning", menu: "menus", keyboard: "keyboard" };
+          const names = { point: "point scanning", mouse: "mouse panel", menu: "menus", keyboard: "keyboard" };
           // Menus and Keyboard sit inside More options, opened as a person would.
           const card = screen.getByRole("button", { name: `Customise ${names[e.area]}`, hidden: true });
           if (card.closest("[hidden]")) fireEvent.click(card.closest(".more-options")!.querySelector<HTMLButtonElement>(".more-options-toggle")!);

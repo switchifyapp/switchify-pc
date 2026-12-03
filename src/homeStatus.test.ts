@@ -37,6 +37,7 @@ describe("homeStatus", () => {
     expect(homeStatus(ready).message).toBe("Press and release your Select switch to open Home, then choose what to control.");
     const { startWith: _, ...saved } = defaultPointScanConfig;
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: saved } }).message).toContain("open Home");
-    expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "mouse" } } }).message).toBe("Press and release your Select switch to start Mouse scanning.");
+    expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "mouse" } } }).message).toBe("Press and release your Select switch: it opens the Mouse panel.");
+    expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
   });
 });
