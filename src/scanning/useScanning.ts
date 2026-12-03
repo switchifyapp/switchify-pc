@@ -10,8 +10,13 @@ export const scannerColors: EveryScannerColor = scannerColorList;
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";
 }
+/** The two modes: Point scanning, or Panels, which returns to a scanned panel after each action. */
 export function lastModeName(config: PointScanConfig) {
-  return config.controlMode === "mouse" ? "Mouse scanning" : "Point scanning";
+  return config.controlMode === "mouse" ? "Panels" : "Point scanning";
+}
+/** What Select brings up when it continues in the last mode, for "Select …" sentences. */
+export function lastModeStart(config: PointScanConfig) {
+  return config.controlMode === "mouse" ? "opens the Mouse panel" : "starts Point scanning";
 }
 export function mouseRepeatStopInstruction(config: PointScanConfig) {
   return config.mouseRepeatStopEdge === "press" ? "Press a switch to stop" : "Press and release a switch to stop";

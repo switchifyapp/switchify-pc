@@ -79,7 +79,7 @@ On a Mac, a short message appears beside the menu when dictation can't start:
 
 Switchify PC asks Windows or macOS to shut down or restart and lets open apps close normally. Apps may ask you to save first, and a message from the computer may hold the shutdown until you deal with it. Nothing is forced closed. On a Mac, the first time you use Shut down or Restart, macOS asks whether Switchify PC may control System Events; choose Allow. If you chose Don't Allow, nothing happens when you choose Shut down now or Restart now, and the menu may show that the action failed. Turn it on again in System Settings under Privacy & Security, Automation, Switchify PC.
 
-In Settings you can choose whether Select opens Home every time, or returns to the last mode you used.
+Switchify PC has two modes. **Point scanning** picks a place on the screen and then asks what to do there. **Panels** keeps you on a scanned panel: choose **Mouse** and the mouse panel comes back after each click or other action. In Settings you can choose whether Select opens Home every time, or returns to the last mode you used.
 
 Home and the menus it opens have a slim bar along their top, with the menu's name on the left and a **Settings** button on the right. Click the button with a mouse to open the Switchify PC window on its Settings page. The menu stays where it is while the pointer is over the bar, even when it is set to move out of the pointer's way. The bar itself never takes focus; the Switchify PC window opens in front of your work.
 
