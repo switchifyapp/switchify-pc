@@ -107,7 +107,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
         onChange={value => update('startWith', value)}
         options={[{ value: 'home', label: 'Home menu' }, { value: 'lastMode', label: 'Last mode used' }]}
         note={{ summary: opensHome
-          ? 'Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. After a click or other action, Select carries on in the same mode. Close menu or Stop scanning returns to Home.'
+          ? 'Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. After a click or other action, scanning stays in the same mode; After a selection sets whether it carries on by itself or waits for Select. After Close menu or Stop scanning, the next Select opens Home.'
           : 'Select starts the last mode you used straight away. Open Home from the Point action menu or the Mouse panel.' }}
       />
     </SettingGroup>}
