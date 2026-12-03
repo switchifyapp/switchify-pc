@@ -1,18 +1,47 @@
 ---
 title: Other apps and AI agents
-description: Let an AI agent or another app on the computer build and change panels through the switchify command-line tool, give the agent the Switchify PC skill, and see which panels it changed.
+description: Ask an AI assistant to change your Switchify PC panels. Set it up once, install the Switchify skill, and ask for changes in your own words.
 ---
 
-Switchify PC can let other apps on the same computer read and change [panels](/using/panels/). This is for an AT professional, such as a therapist or teacher, who uses an AI agent like Claude Code or Codex, or a script of their own, to build panels for someone. The agent runs on the switch user's computer and uses the **switchify** command-line tool that comes with Switchify PC.
+## Let an AI assistant change your panels
 
-It is off until someone turns it on.
+You or an AT professional, such as a therapist or teacher, can ask an AI assistant to build and change your [panels](/using/panels/). For example:
 
-## Turn it on
+- "Add arrow keys and Tab to my keyboard."
+- "Make those keys repeat."
+- "Create a panel with my most-used phrases."
 
-1. Open **Settings**, then **Other apps**.
-2. Turn on **Let other apps edit my panels**.
+Use an assistant that can install skills and run commands on the switch user's computer, such as a local coding agent. A chat-only assistant, or one running on another computer, cannot make these changes through Switchify PC. Keep Switchify PC open while the assistant works.
 
-While it is on, other apps on this computer can:
+## Set it up once
+
+This is off until you turn it on. The permission lets other apps on this computer read your panels, including personal text in phrase tiles, and change or delete them. You can turn it off again at any time.
+
+1. In Switchify PC, open **Settings**, then **Other apps**, and turn on **Let other apps edit my panels**.
+2. Under **Command-line tool**, choose **Add the link** on Mac or **Add to PATH** on Windows. The tool already comes with Switchify PC; this makes it easier for your assistant to find. If the setting says it is already added, continue to the next step. On Windows, restart an assistant or terminal that was already open so it picks up the change.
+3. Under **Set up an AI assistant**, choose **Copy setup message**, then paste it into your assistant. You can also copy the same message here:
+
+```text
+Install the Switchify PC skill from https://pc.theswitchify.app/skills/switchify-panels/SKILL.md
+```
+
+A skill is a set of instructions that teaches the assistant how to work with Switchify PC. Follow its installation guidance, then start a new assistant session if it needs one to load the skill. Installing the skill does not turn on the permission in Switchify PC.
+
+Now ask for a change in your own words, using one of the examples above or describing the tiles you want. You do not need to write commands or JSON yourself. Check the result on the **Panels** page.
+
+![Settings, Other apps: the Let other apps edit my panels switch turned on with a note saying what other apps can do, the Command-line tool section with an Add to PATH button, and the assistant setup message with a Copy setup message button.](../../../assets/screenshots/other-apps.png)
+
+### If the assistant cannot find Switchify PC
+
+Keep Switchify PC open and check that **Let other apps edit my panels** is on. The assistant must run commands as the same user on the same computer.
+
+On Windows, open a new terminal and restart the assistant from there after choosing **Add to PATH**. On Mac, **Add the link** puts the tool in `~/.local/bin`; if the assistant still cannot find it, ask it to check that this folder is on your PATH.
+
+Neither button needs an administrator. Choose **Remove the link** or **Remove from PATH** to undo what the button added. If the Windows folder was already on PATH, Switchify PC leaves that entry alone; it must be removed through your PATH settings instead.
+
+## What the permission allows
+
+While **Let other apps edit my panels** is on, other apps on this computer can:
 
 - see your panels, including the text that **Type text** tiles type
 - make new panels
@@ -20,13 +49,11 @@ While it is on, other apps on this computer can:
 - rearrange the built-in menus or put them back as they came
 - add or change rows and columns around the keyboard and mouse keys
 
-They can't change your switches, your settings, or this setting itself. They can't use the computer for you either: a tile only does something when you choose it.
+This tool cannot change your switches, general settings, or the permission itself. It does not activate the tiles it creates: a tile acts when you choose it.
 
-![Settings, Other apps: the Let other apps edit my panels switch turned on with a note saying what other apps can do, and below it the Command-line tool section with an Add to PATH button.](../../../assets/screenshots/other-apps.png)
+The permission stays on this computer. Turning it on here does not turn it on on your other computers. If you are [signed in](/account-and-privacy/#account), panel changes sync to your other computers in the same way as changes you make yourself.
 
-This setting stays on this computer. Turning it on here doesn't turn it on on your other computers. If you are [signed in](/account-and-privacy/#account), panels another app changes sync to your other computers in the same way as panels you change yourself.
-
-The switch user can turn it off again whenever they like, as with any other setting.
+To stop other apps reading or changing panels, turn off **Let other apps edit my panels** in **Settings**, **Other apps**.
 
 ## See what another app changed
 
@@ -34,52 +61,21 @@ On the **Panels** page, a panel another app changed says **Changed by another ap
 
 If another app changes a panel while you have it open in the editor, Switchify PC asks before your save replaces its change. For keyboard and mouse extra tiles, a save or removal is refused if the tiles changed while the editor was open. Your draft stays open; return to All panels and reopen the panel to load the latest tiles before editing again. See [If the panel changes while you edit it](/using/panels/#if-the-panel-changes-while-you-edit-it).
 
-## Install the command-line tool
+## Install from a terminal
 
-The tool is installed with Switchify PC. To make it easy for a terminal or an agent to find:
-
-1. Open **Settings**, then **Other apps**.
-2. Under **Command-line tool**, choose **Add to PATH** on Windows, or **Add the link** on a Mac.
-
-On Windows this adds the Switchify PC folder to your own PATH. Open a new terminal afterwards. On a Mac it adds a link called `switchify` to `~/.local/bin`. If your terminal can't find `switchify`, add `~/.local/bin` to your PATH. Neither needs an administrator. Choose the button again to take it away.
-
-On Windows, Switchify PC only takes away a PATH entry that it added. If the Switchify PC folder was already on your PATH, because you or another program put it there, the setting says so and shows no button. To take that entry away, edit your PATH yourself.
-
-Check it works:
+If you prefer to install the skill yourself, the [skills CLI](https://github.com/vercel-labs/skills) can install it from GitHub. This needs Node.js and npm, which provide `npx`:
 
 ```sh
-switchify status
+npx skills add https://github.com/switchifyapp/switchify-pc/tree/main/site/public/skills/switchify-panels -g
 ```
 
-If it says `"allowed": true`, the tool can reach Switchify PC and edits are turned on.
+The `-g` option installs the skill for your user account rather than just one project. Choose your assistant when prompted, or use the CLI's agent option to select it. This installs the skill, not Switchify PC. Complete the app setup above as well.
 
-## Give your agent the skill
-
-A skill is a short set of instructions that teaches an AI agent how to use a tool. The Switchify PC skill tells an agent how to use the `switchify` tool: which commands to run, how to build a panel, what to do when something is refused, and how to make panels that work well with a switch. It is at:
-
-https://pc.theswitchify.app/skills/switchify-panels/SKILL.md
-
-The easiest way to install it is to ask your agent: "Install the skill at https://pc.theswitchify.app/skills/switchify-panels/SKILL.md".
-
-To install it yourself in Claude Code, put the file in a folder called `switchify-panels` in your Claude Code skills folder. On a Mac, in Terminal:
-
-```sh
-mkdir -p ~/.claude/skills/switchify-panels
-curl -fsSL https://pc.theswitchify.app/skills/switchify-panels/SKILL.md -o ~/.claude/skills/switchify-panels/SKILL.md
-```
-
-On Windows, in PowerShell:
-
-```powershell
-New-Item -ItemType Directory -Force "$HOME\.claude\skills\switchify-panels" | Out-Null
-Invoke-WebRequest -UseBasicParsing https://pc.theswitchify.app/skills/switchify-panels/SKILL.md -OutFile "$HOME\.claude\skills\switchify-panels\SKILL.md"
-```
-
-For Codex or another agent that uses skills, put the `switchify-panels` folder wherever that agent keeps its skills. Its own documentation says where. Start a new agent session afterwards so it finds the skill.
-
-The skill doesn't turn anything on. The agent still needs **Let other apps edit my panels** turned on. The skill tells the agent to ask you to turn it on if it is off.
+For manual installation without `npx`, put the [skill file](https://pc.theswitchify.app/skills/switchify-panels/SKILL.md) in a folder named `switchify-panels` in your assistant's skills folder. Its own documentation gives that location.
 
 ## Commands
+
+The rest of this page is for scripts and people who want to work with the command-line tool directly. If you are asking an assistant for changes, the setup above is all you need.
 
 Switchify PC must be running. Every command prints JSON. Run `switchify --help` for the full list.
 

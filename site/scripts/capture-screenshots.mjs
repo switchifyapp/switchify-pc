@@ -370,7 +370,7 @@ if (keep.has("settings-categories")) {
 }
 
 if (keep.has("other-apps")) {
-  const page = await open("windows", { width: 1100, height: 1000 });
+  const page = await open("windows", { width: 1100, height: 1600 });
   await click(page, "Settings");
   await click(page, "Other apps");
   await click(page, "Let other apps edit my panels", "label");

@@ -138,7 +138,7 @@ fn main_window_has_application_commands_and_core_defaults() {
 }
 
 #[test]
-fn purchase_browser_access_is_limited_to_the_live_checkout() {
+fn browser_access_is_limited_to_checkout_and_assistant_setup() {
     let main = capability(include_str!("../capabilities/main.json"));
     let opener: Vec<_> = main["permissions"]
         .as_array()
@@ -156,9 +156,33 @@ fn purchase_browser_access_is_limited_to_the_live_checkout() {
         opener,
         vec![&serde_json::json!({
             "identifier": "opener:allow-open-url",
-            "allow": [{ "url": "https://buy.stripe.com/9B63cx8cV8R8c3gfDf87K00" }]
+            "allow": [
+                { "url": "https://buy.stripe.com/9B63cx8cV8R8c3gfDf87K00" },
+                { "url": "https://pc.theswitchify.app/using/other-apps/" }
+            ]
         })]
     );
+}
+
+#[test]
+fn clipboard_access_only_writes_text_from_the_main_window() {
+    for (json, expected) in [
+        (
+            include_str!("../capabilities/main.json"),
+            vec!["clipboard-manager:allow-write-text"],
+        ),
+        (
+            include_str!("../capabilities/modifier-overlay.json"),
+            vec![],
+        ),
+    ] {
+        let cap = capability(json);
+        let permissions: Vec<_> = permission_names(&cap)
+            .into_iter()
+            .filter(|name| name.starts_with("clipboard-manager:"))
+            .collect();
+        assert_eq!(permissions, expected);
+    }
 }
 
 #[test]

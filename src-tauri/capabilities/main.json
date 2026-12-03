@@ -6,10 +6,14 @@
   "permissions": [
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://buy.stripe.com/9B63cx8cV8R8c3gfDf87K00" }]
+      "allow": [
+        { "url": "https://buy.stripe.com/9B63cx8cV8R8c3gfDf87K00" },
+        { "url": "https://pc.theswitchify.app/using/other-apps/" }
+      ]
     },
     "core:webview:allow-set-webview-zoom",
     "core:default",
+    "clipboard-manager:allow-write-text",
     "allow-get-app-state",
     "allow-check-licence",
     "allow-transfer-licence",
