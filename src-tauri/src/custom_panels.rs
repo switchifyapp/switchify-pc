@@ -626,7 +626,10 @@ pub(crate) enum Refusal {
     NotFound,
     /// The saved copy is not the one the caller read. `current` is its
     /// version, or 0 when there is none.
-    Conflict { current: u32 },
+    Conflict {
+        current: u32,
+    },
+    ExtrasConflict,
     /// The change could not be written.
     Failed(String),
 }
@@ -637,7 +640,9 @@ impl Refusal {
         match self {
             Self::Invalid(message) | Self::Failed(message) => message.clone(),
             Self::NotFound => "That panel no longer exists.".into(),
-            Self::Conflict { .. } => "That panel changed since it was read.".into(),
+            Self::Conflict { .. } | Self::ExtrasConflict => {
+                "That panel changed since it was read.".into()
+            }
         }
     }
 }
@@ -933,16 +938,46 @@ pub fn save_extras(
     target: crate::panel_extras::Target,
     extras: crate::panel_extras::PanelExtras,
 ) -> Result<(), String> {
-    let extras = extras.normalized();
-    extras.validate()?;
+    save_extras_expecting(app, target, extras, None).map_err(|refusal| refusal.message())
+}
+
+pub(crate) fn save_extras_expecting(
+    app: &AppHandle,
+    target: crate::panel_extras::Target,
+    extras: crate::panel_extras::PanelExtras,
+    expected: Option<&str>,
+) -> Result<(), Refusal> {
     let current = lock(app);
-    let mut next = current.clone();
-    if extras.is_empty() {
-        next.extras.remove(target.key());
-    } else {
-        next.extras.insert(target.key().into(), extras);
+    let next = current.saving_extras(target, extras, expected)?;
+    commit(app, current, next)
+}
+
+impl Contents {
+    #[cfg(test)]
+    pub(crate) fn extras(&self) -> &crate::panel_extras::Extras {
+        &self.extras
     }
-    commit(app, current, next).map_err(|refusal| refusal.message())
+
+    pub(crate) fn saving_extras(
+        &self,
+        target: crate::panel_extras::Target,
+        extras: crate::panel_extras::PanelExtras,
+        expected: Option<&str>,
+    ) -> Result<Self, Refusal> {
+        let current = self.extras.get(target.key()).cloned().unwrap_or_default();
+        if expected.is_some_and(|revision| revision != current.revision()) {
+            return Err(Refusal::ExtrasConflict);
+        }
+        let extras = extras.normalized();
+        extras.validate().map_err(Refusal::Invalid)?;
+        let mut next = self.clone();
+        if extras.is_empty() {
+            next.extras.remove(target.key());
+        } else {
+            next.extras.insert(target.key().into(), extras);
+        }
+        Ok(next)
+    }
 }
 
 /// Replaces the extra tiles of every native panel with a synced set.

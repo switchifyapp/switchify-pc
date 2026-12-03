@@ -156,7 +156,7 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
       {inside.length > 0 && <ul className="menu-list-inside" aria-label={`Inside ${view.name}`}>{inside.map((child) => <li key={child.kind}>{row(`builtin-${child.kind}`, child.name, builtinSummary(child, outside.menus[child.kind]), () => openBuiltin(child))}</li>)}</ul>}
     </li>;
   };
-  const extrasItem = (view: PanelExtrasView) => <li key={view.target}>{row(`extras-${view.target}`, view.name, extrasSummary(view), () => openExtras(view))}</li>;
+  const extrasItem = (view: PanelExtrasView) => <li key={view.target}>{row(`extras-${view.target}`, view.name, [extrasSummary(view), outside.extras?.[view.target] === undefined ? null : changedByAnotherApp(outside.extras[view.target])].filter(Boolean).join(", "), () => openExtras(view))}</li>;
   // A menu inside another counts as placed only while its parent is there to list it under.
   const placed = new Set(["home", ...HOME_MENUS, ...POINT_MENUS, ...Object.keys(INSIDE).filter((kind) => menu(INSIDE[kind]))]);
   const unplaced = builtins.filter((candidate) => !placed.has(candidate.kind));

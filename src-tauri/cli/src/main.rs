@@ -29,6 +29,10 @@ USAGE
   switchify panels update <id> --if-version <n> [--file <panel.json>]
   switchify panels delete <id> --if-version <n>
   switchify panels validate [--file <panel.json>]
+  switchify extras list              Keyboard and mouse extra tiles
+  switchify extras get <target>
+  switchify extras set <target> --if-revision <token> [--file <extras.json>]
+  switchify extras validate [--file <extras.json>]
   switchify menus list                The built-in menus that can be rearranged
   switchify menus get <kind>
   switchify menus set <kind> --if-version <n> [--file <panel.json>]
@@ -64,6 +68,14 @@ MENUS
   Edit panel (its rows) and send it to menus set, with --if-version set to
   the outer version (0 while the menu is as shipped). The version inside
   panel is ignored.
+
+EXTRA TILES
+  extras get keyboard (or mouse) returns {target, name, revision, extras}.
+  Edit extras, keeping both rows and columns, then extras set with
+  --if-revision set to the token you read. Different saved tiles cause exit 7.
+  Rows go above the last row of keys; columns go beside the keys.
+  The built-in keys stay. No Back or Close tile is needed in extra tiles.
+  Send {"rows":[],"columns":[]} to remove all extra tiles.
 
 EXIT CODES
   0 done              4 not allowed (turn the setting on)
@@ -157,6 +169,7 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
     let mut words = Vec::new();
     let mut file = None;
     let mut if_version = None;
+    let mut if_revision = None;
     let mut rest = args.iter();
     let mut options = true;
     while let Some(arg) = rest.next() {
@@ -183,6 +196,7 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             "-f" | "--file" => file = Some(value("--file")?),
+            "--if-revision" => if_revision = Some(value("--if-revision")?),
             "--if-version" => {
                 let text = value("--if-version")?;
                 if_version = Some(text.parse::<u32>().map_err(|_| {
@@ -236,6 +250,16 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
             request: json!({ "op": "validatePanel" }),
             panel: Some(source(file.take())),
         },
+        ["extras", "list"] => ask(json!({ "op": "listExtras" })),
+        ["extras", "get", target] => ask(json!({ "op": "getExtras", "target": target })),
+        ["extras", "set", target] => Command::Ask {
+            request: json!({ "op": "setExtras", "target": target, "ifRevision": if_revision.take().filter(|s: &String| !s.is_empty()).ok_or_else(|| problem(Exit::Usage, "Add --if-revision with the revision from extras get."))? }),
+            panel: Some(source(file.take())),
+        },
+        ["extras", "validate"] => Command::Ask {
+            request: json!({ "op": "validateExtras" }),
+            panel: Some(source(file.take())),
+        },
         ["menus", "list"] => ask(json!({ "op": "listMenus" })),
         ["menus", "get", kind] => ask(json!({ "op": "getMenu", "kind": kind })),
         ["menus", "set", kind] => Command::Ask {
@@ -259,6 +283,12 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
             ))
         }
     };
+    if if_revision.is_some() {
+        return Err(problem(
+            Exit::Usage,
+            "--if-revision is only for extras set.",
+        ));
+    }
     if file.is_some() {
         return Err(problem(
             Exit::Usage,
@@ -618,7 +648,15 @@ fn run(args: &[String]) -> Exit {
         let stdin = io::stdin();
         let terminal = stdin.is_terminal();
         match read_panel(&source, &mut stdin.lock(), terminal) {
-            Ok(panel) => request["panel"] = panel,
+            Ok(panel) => {
+                let field =
+                    if matches!(request["op"].as_str(), Some("setExtras" | "validateExtras")) {
+                        "extras"
+                    } else {
+                        "panel"
+                    };
+                request[field] = panel;
+            }
             Err(problem) => {
                 print_error(&problem.to_json());
                 return problem.exit;
@@ -717,6 +755,34 @@ mod tests {
             request("menus reset editing --if-version 4"),
             json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 4 })
         );
+    }
+
+    #[test]
+    fn extras_commands_require_a_revision_and_use_the_existing_input_sources() {
+        assert_eq!(request("extras list"), json!({"op":"listExtras"}));
+        assert_eq!(
+            request("extras get keyboard"),
+            json!({"op":"getExtras","target":"keyboard"})
+        );
+        assert_eq!(
+            request("extras set mouse --if-revision abc --file extras.json"),
+            json!({"op":"setExtras","target":"mouse","ifRevision":"abc"})
+        );
+        assert_eq!(request("extras validate"), json!({"op":"validateExtras"}));
+        assert!(usage("extras set keyboard").contains("--if-revision"));
+        assert!(usage("extras get keyboard --if-revision abc").contains("--if-revision"));
+        assert!(usage("extras set keyboard --if-version 1").contains("--if-revision"));
+        for (command, source) in [
+            (
+                "extras set keyboard --if-revision abc --file extras.json",
+                Source::File("extras.json".into()),
+            ),
+            ("extras validate --file -", Source::Stdin),
+        ] {
+            assert!(
+                matches!(parse(&args(command)).unwrap(), Command::Ask {panel: Some(got), ..} if got == source)
+            );
+        }
     }
 
     #[test]

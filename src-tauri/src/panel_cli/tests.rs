@@ -64,6 +64,19 @@ impl Store for Fake {
         *contents = next;
         Ok(saved)
     }
+    fn extras(&self) -> panel_extras::Extras {
+        self.contents.lock().unwrap().extras().clone()
+    }
+    fn save_extras(
+        &self,
+        target: Target,
+        extras: PanelExtras,
+        expected: &str,
+    ) -> Result<(), Refusal> {
+        let mut contents = self.contents.lock().unwrap();
+        *contents = contents.saving_extras(target, extras, Some(expected))?;
+        Ok(())
+    }
     fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal> {
         let mut contents = self.contents.lock().unwrap();
         *contents = contents.resetting_override(kind, expected)?.0;
@@ -116,6 +129,9 @@ fn reading_or_changing_panels_needs_permission_and_changes_nothing() {
         json!({ "op": "createPanel", "panel": simple_panel("New") }),
         json!({ "op": "updatePanel", "id": "a", "ifVersion": 1, "panel": simple_panel("New") }),
         json!({ "op": "deletePanel", "id": "a", "ifVersion": 1 }),
+        json!({ "op": "listExtras" }),
+        json!({ "op": "getExtras", "target": "keyboard" }),
+        json!({ "op": "setExtras", "target": "keyboard", "ifRevision": "old", "extras": { "rows": [], "columns": [] } }),
         json!({ "op": "listMenus" }),
         json!({ "op": "getMenu", "kind": "editing" }),
         json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": simple_panel("Editing") }),
@@ -1026,4 +1042,102 @@ mod socket {
         listening.abort();
         let _ = std::fs::remove_dir_all(folder);
     }
+}
+
+#[test]
+fn extra_tiles_round_trip_preserve_columns_and_refuse_stale_writes() {
+    let fake = Fake::allowed();
+    for target in ["keyboard", "mouse"] {
+        let get = || ok(call(&fake, json!({ "op": "getExtras", "target": target })));
+        let initial = get();
+        let extras = json!({ "rows": [[
+            {"label":"←","action":{"type":"key","keys":["ArrowLeft"]}},
+            {"action":{"type":"key","keys":["ArrowRight"]}}
+        ]], "columns": [[{"action":{"type":"command","command":"copy"}}]] });
+        let saved = ok(call(
+            &fake,
+            json!({ "op": "setExtras", "target": target, "ifRevision": initial["revision"], "extras": extras }),
+        ));
+        assert_eq!(saved, get());
+        assert_ne!(saved["revision"], initial["revision"]);
+        assert_eq!(saved["extras"]["rows"][0][1]["span"], 1);
+        assert!(!saved["extras"]["rows"][0][1]["label"]
+            .as_str()
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            saved["extras"]["columns"][0][0]["action"]["command"],
+            "copy"
+        );
+        let stale = call(
+            &fake,
+            json!({ "op": "setExtras", "target": target, "ifRevision": initial["revision"], "extras": {"rows":[],"columns":[]} }),
+        );
+        assert_eq!(code(&stale), "conflict");
+        assert_eq!(get(), saved);
+        // A normal editor/sync save uses the same content check on the next CLI write.
+        fake.contents
+            .lock()
+            .unwrap()
+            .clone_from(&Contents::default());
+        assert_eq!(
+            code(&call(
+                &fake,
+                json!({ "op": "setExtras", "target": target, "ifRevision": saved["revision"], "extras": saved["extras"] })
+            )),
+            "conflict"
+        );
+        let cleared = ok(call(
+            &fake,
+            json!({ "op": "setExtras", "target": target, "ifRevision": get()["revision"], "extras": {"rows":[],"columns":[]} }),
+        ));
+        assert_eq!(cleared["extras"], json!({"rows":[],"columns":[]}));
+    }
+}
+
+#[test]
+fn extras_validation_is_private_bounded_and_requires_both_collections() {
+    let fake = Fake::default();
+    let empty = json!({"rows":[],"columns":[]});
+    assert_eq!(
+        ok(call(&fake, json!({"op":"validateExtras","extras":empty})))["valid"],
+        true
+    );
+    for invalid in [
+        json!({"rows":[]}),
+        json!({"columns":[]}),
+        json!({"rows":[],"columns":[],"unexpected":"private phrase"}),
+        json!({"rows":[[]],"columns":[]}),
+        json!({"rows":[],"columns":[[],[],[]]}),
+        json!({"rows":[[{"action":{"type":"key","keys":["private phrase"]}}]],"columns":[]}),
+        json!({"rows":"private phrase","columns":[]}),
+    ] {
+        let reply = call(&fake, json!({"op":"validateExtras","extras":invalid}));
+        assert_eq!(code(&reply), "invalid");
+        assert!(!reply.to_string().contains("private phrase"));
+    }
+    let fake = Fake::allowed();
+    assert_eq!(
+        code(&call(&fake, json!({"op":"getExtras","target":"home"}))),
+        "notFound"
+    );
+    assert_eq!(
+        code(&call(
+            &fake,
+            json!({"op":"setExtras","target":"keyboard","extras":empty})
+        )),
+        "badRequest"
+    );
+    let reference = reference();
+    assert_eq!(reference["extras"]["maxRows"], panel_extras::MAX_ROWS);
+    assert_eq!(reference["extras"]["maxColumns"], panel_extras::MAX_COLUMNS);
+    // Existing protocol commands and the persisted panel schema remain unchanged.
+    assert_eq!(ok(call(&fake, json!({"op":"listPanels"}))), json!([]));
+    assert_eq!(
+        ok(call(&fake, json!({"op":"listExtras"})))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }

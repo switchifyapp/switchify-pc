@@ -1104,6 +1104,7 @@ fn save_panel_extras(
             .unwrap_or_default()
     });
     custom_panels::save_extras(&app, target, panel_extras::PanelExtras { rows, columns })?;
+    outside_changes::forget_extras(&app, target.key());
     Ok(list_panel_extras(app))
 }
 

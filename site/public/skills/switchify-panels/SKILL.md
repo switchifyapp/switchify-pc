@@ -1,6 +1,6 @@
 ---
 name: switchify-panels
-description: Build, change, rearrange and delete a switch user's Switchify PC panels and built-in menus with the switchify command-line tool. Use when someone asks for a Switchify panel, scanning panel, switch access panel, or a change to Switchify PC's Home or other built-in menus on this computer.
+description: Build, change, rearrange and delete a switch user's Switchify PC panels, built-in menus and extra keyboard or mouse tiles with the switchify command-line tool. Use when someone asks for a Switchify panel, scanning panel, switch access panel, or a change to Switchify PC's Home or other built-in menus on this computer.
 ---
 
 # Switchify PC panels
@@ -20,7 +20,7 @@ Full guide for people: https://pc.theswitchify.app/using/other-apps/
 2. Run `switchify reference` once and keep its answer. It gives the limits, the JSON schema of a panel, every tile action with its parameters, the key names, the tile colours and the built-in menus. Use only what it lists. Do not guess action types, key names or colours.
 3. Run `switchify panels list` to see what the person already has, so you don't duplicate a panel or clash with a name.
 
-`switchify --help` gives the full usage. `reference` and `panels validate` work even while the setting is off, but `validate` can't then check for a name that clashes with an existing panel.
+`switchify --help` gives the full usage. `reference`, `extras validate` and `panels validate` work even while the setting is off, but `validate` can't then check for a name that clashes with an existing panel.
 
 ## Commands
 
@@ -36,6 +36,10 @@ Every command prints JSON on stdout. A failure prints `{"error":{"code":"...","m
 | `switchify panels update <id> --if-version <n> [--file <panel.json>]` | Replace a panel |
 | `switchify panels delete <id> --if-version <n>` | Delete a panel |
 | `switchify panels validate [--file <panel.json>]` | Check a panel without saving it |
+| `switchify extras list` | Extra rows and columns on Keyboard and Mouse |
+| `switchify extras get <target>` | Current extra tiles and their revision; target is `keyboard` or `mouse` |
+| `switchify extras set <target> --if-revision <token> --file extras.json` | Replaces the extra tiles if the saved content still matches |
+| `switchify extras validate --file extras.json` | Checks extra tiles without saving them |
 | `switchify menus list` | The built-in menus that can be rearranged |
 | `switchify menus get <kind>` | A menu as it is now and as it shipped |
 | `switchify menus set <kind> --if-version <n> [--file <panel.json>]` | Rearrange a built-in menu |
@@ -55,6 +59,32 @@ Without `--file`, or with `--file -`, the panel JSON is read from stdin. Writing
 | 5 | The panel or menu was refused | Fix what the message says, then try again |
 | 6 | No panel or menu has that id or kind | List again |
 | 7 | It changed since you read it | Read it again, redo your change on the new copy, send it with the new version |
+
+## Keyboard and mouse extra tiles
+
+Use `switchify extras get keyboard` to read the keyboard's extra tiles, or `switchify extras get mouse` for the mouse panel. The reply contains `target`, `name`, `revision` and `extras`. These commands require a Switchify PC version whose `reference` includes `extras`; on an older version, update Switchify PC first.
+
+Edit the returned `extras` object, keeping existing rows and columns. Both `rows` and `columns` must be included. Rows appear above the last row of built-in keys, and columns beside the keys. The built-in keys stay as they are, so these extra tiles do not need a Back or Close tile.
+
+For a keyboard with no extra tiles, this adds a row of arrows:
+
+```json
+{
+  "rows": [[
+    { "label": "←", "action": { "type": "key", "keys": ["ArrowLeft"] } },
+    { "label": "↓", "action": { "type": "key", "keys": ["ArrowDown"] } },
+    { "label": "↑", "action": { "type": "key", "keys": ["ArrowUp"] } },
+    { "label": "→", "action": { "type": "key", "keys": ["ArrowRight"] } }
+  ]],
+  "columns": []
+}
+```
+
+If tiles already exist, append this row to the rows you read and keep their columns. Save only the `extras` object to `extras.json`, then run `switchify extras validate --file extras.json`. Save with `switchify extras set keyboard --if-revision <token> --file extras.json`, replacing `<token>` with the `revision` from the read.
+
+The revision identifies the saved content, rather than counting saves. If the tiles now differ, the write fails with exit code 7. Read them again, apply your change to the new copy, and use its revision. Identical content has the same revision, including after a restart or restoring that content. Each target has its own revision.
+
+`switchify reference` lists the limits: up to four rows with eight tiles each, and two columns with six tiles each. To remove all extra tiles, send `{"rows":[],"columns":[]}` with the current revision. Removing extra tiles leaves the built-in keys in place.
 
 ## A panel
 
@@ -102,7 +132,7 @@ Deleting a panel that other panels open still succeeds. The reply lists the pane
 - Keep labels short and clear. Use the person's own words for phrases they type.
 - Use colours to group tiles that belong together, and stay consistent across panels.
 - Shut down and restart tiles act as soon as they are chosen. Keep them away from common tiles, or behind a link to another panel.
-- Ask before deleting a panel or resetting a menu, and before replacing a panel you didn't make in this conversation.
+- Ask before removing extra tiles, deleting a panel or resetting a menu, and before replacing a panel you didn't make in this conversation.
 
 ## Privacy
 

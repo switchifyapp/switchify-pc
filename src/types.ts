@@ -174,7 +174,7 @@ export type CustomPanel = {
 export type EditorOutcome<T> = { outcome: "done"; list: T } | { outcome: "changed"; list: T };
 
 /** When another app last changed each panel or menu that still stands as it left it, in milliseconds since 1970. */
-export type OutsideChanges = { panels: Record<string, number>; menus: Record<string, number> };
+export type OutsideChanges = { panels: Record<string, number>; menus: Record<string, number>; extras?: Record<string, number> };
 
 /** What to do with the command-line tool: put it where a terminal finds it, or take it away. */
 export type CommandLineToolChange = "add" | "remove";

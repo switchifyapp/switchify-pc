@@ -76,6 +76,14 @@ impl PanelExtras {
             columns: Vec::new(),
         }
     }
+    /// Opaque content revision; no panel text is exposed in the token.
+    pub fn revision(&self) -> String {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(serde_json::to_vec(self).expect("extras are JSON"))
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty() && self.columns.is_empty()
     }
