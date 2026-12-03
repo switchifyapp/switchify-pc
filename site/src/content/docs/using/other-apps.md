@@ -32,7 +32,7 @@ The switch user can turn it off again whenever they like, as with any other sett
 
 On the **Panels** page, a panel another app changed says **Changed by another app** and when it happened. Built-in menus, Keyboard and Mouse show the same note on their rows. The note goes away when you save that panel or menu yourself, or when sync brings different content.
 
-If another app changes a panel while you have it open in the editor, Switchify PC asks before your save replaces its change. See [If the panel changes while you edit it](/using/panels/#if-the-panel-changes-while-you-edit-it).
+If another app changes a panel while you have it open in the editor, Switchify PC asks before your save replaces its change. For keyboard and mouse extra tiles, a save or removal is refused if the tiles changed while the editor was open. Your draft stays open; return to All panels and reopen the panel to load the latest tiles before editing again. See [If the panel changes while you edit it](/using/panels/#if-the-panel-changes-while-you-edit-it).
 
 ## Install the command-line tool
 

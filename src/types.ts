@@ -202,6 +202,7 @@ export type PictureCell = { label: string; weight: number };
 /** The Mouse panel or the Keyboard as the Panels page shows it: its keys, the
  *  rows the user added below them and the columns beside them. */
 export type PanelExtrasView = {
+  revision?: string;
   target: "mouse" | "keyboard";
   name: string;
   /** The name on the panel's band, which a picture of the panel shows. */

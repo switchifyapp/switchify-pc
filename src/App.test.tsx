@@ -981,6 +981,29 @@ describe("Switchify PC shell", () => {
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
+  it.each(["save", "remove"])("refuses a stale keyboard extras editor %s after another app changes its tiles", async (operation) => {
+    const original = [[{ label: "Copy", action: { type: "command" as const, command: "copy" as const }, span: 1 }]];
+    await api.savePanelExtras("keyboard", original, []);
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keyboard, 1 extra row" }));
+    await screen.findByRole("heading", { name: "Keyboard", level: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Add column" }));
+    // Another app saves after this editor opened. No input actions are executed.
+    const arrows = [[{ label: "Left", action: { type: "key" as const, keys: ["ArrowLeft"] }, span: 1 }]];
+    await api.savePanelExtras("keyboard", arrows, []);
+    if (operation === "save") fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    else {
+      fireEvent.click(screen.getByRole("button", { name: "Remove tiles" }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove tiles" }));
+    }
+    await screen.findByText(/These extra tiles changed while you were editing/);
+    expect(screen.getByRole("heading", { name: "Keyboard", level: 1 })).toBeInTheDocument();
+    const saved = (await api.listPanelExtras()).find((view) => view.target === "keyboard");
+    expect(saved?.rows).toEqual(arrows);
+    expect(saved?.columns).toEqual([]);
+  });
+
   it("adds rows of tiles below the keyboard's keys and removes them again", async () => {
     const saveExtras = vi.spyOn(api, "savePanelExtras");
     render(<App />);

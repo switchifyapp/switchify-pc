@@ -931,16 +931,7 @@ pub fn replace_overrides(
     store(app, current, next).map(|_| ())
 }
 
-/// Saves the extra tiles of one native panel. None takes the panel back to
-/// its keys alone.
-pub fn save_extras(
-    app: &AppHandle,
-    target: crate::panel_extras::Target,
-    extras: crate::panel_extras::PanelExtras,
-) -> Result<(), String> {
-    save_extras_expecting(app, target, extras, None).map_err(|refusal| refusal.message())
-}
-
+/// Saves extra tiles, optionally checking the content revision while holding the store lock.
 pub(crate) fn save_extras_expecting(
     app: &AppHandle,
     target: crate::panel_extras::Target,
@@ -1176,6 +1167,32 @@ pub(crate) fn sample(id: &str, name: &str) -> CustomPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extras_editor_checks_the_revision_and_legacy_saves_keep_the_same_shape() {
+        use crate::panel_extras::{PanelExtras, Target};
+        let empty = Contents::default();
+        let original = PanelExtras::rows(sample("a", "A").rows);
+        let current = empty
+            .saving_extras(Target::Keyboard, original.clone(), None)
+            .unwrap();
+        let revision = original.revision();
+        let mut changed = original.clone();
+        changed.columns = sample("b", "B").rows;
+        let current = current
+            .saving_extras(Target::Keyboard, changed.clone(), Some(&revision))
+            .unwrap();
+        for draft in [original, PanelExtras::default()] {
+            assert_eq!(
+                current.saving_extras(Target::Keyboard, draft, Some(&revision)),
+                Err(Refusal::ExtrasConflict)
+            );
+        }
+        // Old callers omit the optional guard. Storage stays compatible with existing sync clients.
+        let saved = current.saving_extras(Target::Mouse, changed, None).unwrap();
+        assert_eq!(saved.schema(), current.schema());
+        assert_eq!(saved.extras["keyboard"], current.extras["keyboard"]);
+    }
 
     #[test]
     fn a_panel_round_trips_with_a_stable_shape() {
