@@ -518,3 +518,29 @@ fn an_action_on_the_start_page_carries_on_from_the_selection_where_chosen() {
         );
     }
 }
+
+#[test]
+fn an_edit_that_takes_the_way_home_off_the_start_page_opens_home() {
+    use crate::point_scan::StartPanel;
+    let without_back = |workflow: &Workflow| {
+        let mut panels = workflow.panels.clone();
+        panels[0].rows[0].retain(|cell| cell.action != PanelAction::Back);
+        panels[0].version += 1;
+        panels
+    };
+    // Edited while it shows.
+    let mut workflow = panels_on(StartPanel::Custom("mine".into()));
+    assert_eq!(place(&workflow), Place::Panel);
+    let edited = without_back(&workflow);
+    workflow.set_panels(edited);
+    assert_eq!(place(&workflow), Place::Home);
+    // Edited while a page opened from it shows, then Back.
+    let mut workflow = panels_on(StartPanel::Custom("mine".into()));
+    workflow.selected(Item::Group(Kind::Editing));
+    assert_eq!(place(&workflow), Place::Menu(Kind::Editing));
+    let edited = without_back(&workflow);
+    workflow.set_panels(edited);
+    assert_eq!(place(&workflow), Place::Menu(Kind::Editing));
+    happen(&mut workflow, Event::Back);
+    assert_eq!(place(&workflow), Place::Home);
+}

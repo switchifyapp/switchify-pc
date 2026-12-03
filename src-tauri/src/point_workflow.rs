@@ -388,6 +388,7 @@ impl Workflow {
                     }
                     PageRef::Kind(_) => return,
                 }
+                self.keep_a_way_home();
                 // The page was rebuilt or replaced, so the tile a key was
                 // repeating from may have moved or gone. The repeat ends.
                 self.key_repeat = None;
@@ -1086,6 +1087,15 @@ impl Workflow {
                 self.open_home()
             }
             None => self.open(Kind::Actions),
+        }
+        self.keep_a_way_home();
+    }
+    /// An edit can take the last Back or Home tile off the open start page,
+    /// which would leave a switch user no way to Pause or Open Switchify.
+    /// Home opens instead, as it does when scanning starts.
+    fn keep_a_way_home(&mut self) {
+        if self.start_page_open() && self.parent_menu.len() == 1 && !self.menu.leads_home() {
+            self.open_home();
         }
     }
     /// Prepares `press` to repeat once it has been pressed, when it can.

@@ -1,7 +1,7 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, startPanelLabel, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, leadsHome, modeNames, selectOpensHome, startPanelLabel, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
@@ -326,11 +326,7 @@ const notStartMenus = ['mouse', 'displays'] as const;
 function isStartMenu(menu: string): menu is StartMenu {
   return isPickerMenu(menu) && !notStartMenus.some(not => not === menu);
 }
-/** A tile on the panel leads back to Home, as a start panel needs: Back or Home. Matches `Menu::leads_home`. */
-function leadsHome(panel: CustomPanel) {
-  return panel.rows.flat().some(({ action }) => action.type === 'back'
-    || (action.type === 'openPanel' && typeof action.panel === 'object' && (action.panel.menu === 'home' || action.panel.menu === 'more')));
-}
+
 
 function StartPanelPicker({ value, panels, disabled, onChange }: { value: StartPanel; panels: CustomPanel[] | null; disabled: boolean; onChange: (value: StartPanel) => void }) {
   const noteId = useId();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { homeStatus, type HomeStatusInput } from "./homeStatus";
 import { defaultPointScanConfig } from "./scanning/useScanning";
-import type { PointScanState, StartPanel } from "./types";
+import type { CustomPanel, PointScanState, StartPanel } from "./types";
 
 const scanning: PointScanState = { config: defaultPointScanConfig, enabled: true, paused: false, phase: "idle", message: "Scanning is off.", supported: true };
 const ready: HomeStatusInput = { accessibility: "granted", bluetooth: "advertising", switchesLoaded: true, hasSelect: true, error: null, scanning };
@@ -41,7 +41,10 @@ describe("homeStatus", () => {
     const panels = (startPanel: StartPanel) => ({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode" as const, controlMode: "mouse" as const, startPanel } } });
     expect(homeStatus(panels("keyboard")).message).toBe("Press and release your Select switch: it opens the keyboard.");
     expect(homeStatus(panels({ menu: "media" })).message).toBe("Press and release your Select switch: it opens Media.");
-    expect(homeStatus({ ...panels({ custom: "mine" }), panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows: [] }] }).message).toBe("Press and release your Select switch: it opens Morning.");
+    const morning = (rows: CustomPanel["rows"]) => ({ ...panels({ custom: "mine" }), panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows }] });
+    expect(homeStatus(morning([[{ label: "Back", action: { type: "back" }, span: 1 }]])).message).toBe("Press and release your Select switch: it opens Morning.");
+    // With no way back to Home, Select opens Home instead.
+    expect(homeStatus(morning([])).message).toBe("Press and release your Select switch: it opens Home.");
     expect(homeStatus(panels({ custom: "mine" })).message).toBe("Press and release your Select switch: it opens your panel.");
     // A deleted panel starts on Home.
     expect(homeStatus({ ...panels({ custom: "mine" }), panels: [] }).message).toBe("Press and release your Select switch: it opens Home.");

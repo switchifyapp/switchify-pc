@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
 import { defaultScanPreferences } from "./preferences";
 import { menuName } from "./useSwitches";
-import type { KeyboardLayout, PointScanConfig, PointScanState, ScannerColor, StartPanel } from "../types";
+import type { CustomPanel, KeyboardLayout, PointScanConfig, PointScanState, ScanArea, ScannerColor, StartPanel } from "../types";
 const scannerColorList = ["red", "green", "blue", "yellow"] as const satisfies readonly ScannerColor[];
 /** `never` while a `ScannerColor` is missing from the list, so the colour picker cannot silently drop one. */
 type EveryScannerColor = [Exclude<ScannerColor, (typeof scannerColorList)[number]>] extends [never] ? typeof scannerColorList : never;
@@ -19,16 +19,29 @@ export const modeNames = { point: modeCardNames.point, mouse: "Panels" } as cons
 export const startPanelLabel = `${modeNames.mouse} starts on`;
 /** What Panels does, for help text that explains the modes. */
 export const panelsDescription = `In ${modeNames.mouse}, panels stay open between actions, and scanning starts on the panel chosen under ${startPanelLabel}.`;
-/** The user's panels, as far as naming one needs. */
-type NamedPanels = readonly { id: string; name: string }[] | null | undefined;
+/** The user's panels, as loaded. */
+type NamedPanels = readonly Pick<CustomPanel, "id" | "name" | "rows">[] | null | undefined;
+/** A tile on the panel leads back to Home, as a start panel needs: Back or Home. Matches `Menu::leads_home`. */
+export function leadsHome(panel: Pick<CustomPanel, "rows">) {
+  return panel.rows.flat().some(({ action }) => action.type === "back"
+    || (action.type === "openPanel" && typeof action.panel === "object" && (action.panel.menu === "home" || action.panel.menu === "more")));
+}
+/** The scanning area whose options the start panel scans with. */
+export function startArea(config: PointScanConfig): ScanArea {
+  if (config.controlMode === "point") return "point";
+  const panel = config.startPanel ?? "mouse";
+  return panel === "mouse" || panel === "keyboard" ? panel : "menu";
+}
 /** The start panel's name as a setting shows it: "Mouse panel", "Media", or the name of one of the user's panels. */
 export function startPanelTitle(panel: StartPanel | undefined, panels?: NamedPanels): string {
   if (panel === undefined || panel === "mouse") return modeCardNames.mouse;
   if (panel === "keyboard") return "Keyboard";
   if ("menu" in panel) return menuName(panel.menu);
-  // A deleted panel starts on Home. Until the panels load, it is only "your panel".
+  // A deleted panel, or one with no way back to Home, starts on Home.
+  // Until the panels load, it is only "your panel".
   if (!panels) return "your panel";
-  return panels.find((p) => p.id === panel.custom)?.name ?? menuName("home");
+  const found = panels.find((p) => p.id === panel.custom);
+  return found && leadsHome(found) ? found.name : menuName("home");
 }
 /** The start panel as a sentence names it: "the Mouse panel", "the keyboard", or its title. */
 export function startPanelName(panel: StartPanel | undefined, panels?: NamedPanels): string {

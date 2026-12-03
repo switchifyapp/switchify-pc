@@ -82,7 +82,7 @@ describe("the settings index", () => {
     expect(entry("select-starts").value(lastMode("point"))).toBe("Last mode used, Point scanning");
     expect(search("panels mode", ctx)[0].id).toBe("select-starts");
     expect(entry("start-panel").value(ctx)).toBe("Mouse panel");
-    const startingOn = (startPanel: StartPanel) => context({ config: { ...defaultPointScanConfig, startPanel }, panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows: [] }] });
+    const startingOn = (startPanel: StartPanel) => context({ config: { ...defaultPointScanConfig, startPanel }, panels: [{ id: "mine", version: 1, name: "Morning", description: "", rows: [[{ label: "Back", action: { type: "back" }, span: 1 }]] }] });
     expect(entry("start-panel").value(startingOn("keyboard"))).toBe("Keyboard");
     expect(entry("start-panel").value(startingOn({ menu: "windows" }))).toBe("Apps and windows");
     expect(entry("start-panel").value(startingOn({ custom: "mine" }))).toBe("Morning");
