@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
@@ -165,6 +166,7 @@ function savePanelExpecting(panel: CustomPanel, expectedVersion: number | null) 
 }
 
 export const api = {
+  openUrl,
   /** Writes only on an explicit copy action; never reads clipboard contents. */
   copyText: (text: string): Promise<void> => hasBackend()
     ? call<void>("plugin:clipboard-manager|write_text", { text })

@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useOpenUrl } from "../ui/useOpenUrl";
 import { Button, Textarea } from "../ui/controls";
 import { FeedbackMessage, FormField } from "../ui/patterns";
 import type { AppSettings, CommandLineToolChange, CommandLineToolView, PlatformCapabilities } from "../types";
 import { SettingGroup, Toggle, type SettingsUpdate } from "./controls";
+
+export const assistantSetupGuideUrl = "https://pc.theswitchify.app/using/other-apps/";
 
 export const assistantSetupMessage = "Install the Switchify PC skill from https://pc.theswitchify.app/skills/switchify-panels/SKILL.md";
 
@@ -25,6 +28,7 @@ function toolNote(tool: CommandLineToolView, platform: PlatformCapabilities["pla
 
 /** Lets other apps edit panels through the switchify command-line tool, and puts the tool where a terminal finds it. */
 export function OtherAppsSection({ settings, update, platform }: { settings: AppSettings; update: SettingsUpdate; platform: PlatformCapabilities["platform"] }) {
+  const guide = useOpenUrl(assistantSetupGuideUrl);
   const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "failed">("idle");
   const copySetup = async () => {
     setCopyState("copying");
@@ -67,7 +71,8 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
       {copyState === "copied" && <FeedbackMessage tone="status">Copied. Paste the message into your assistant.</FeedbackMessage>}
       {copyState === "failed" && <FeedbackMessage>Could not copy the message. Select and copy the text above, or try again.</FeedbackMessage>}
       <p className="setting-note">Use an assistant that can install skills and run commands on this computer, as the same user. A chat-only assistant cannot change your panels. Keep Switchify PC open while it works. Installing the skill does not turn on the permission above; you can turn that permission off anytime.</p>
-      <p className="setting-note"><a href="https://pc.theswitchify.app/using/other-apps/" target="_blank" rel="noreferrer">Read the assistant setup guide</a></p>
+      <p className="setting-note"><a href={assistantSetupGuideUrl} target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); if (!guide.busy) void guide.open(); }}>Read the assistant setup guide</a></p>
+      {guide.failed && <FeedbackMessage>Could not open the guide in your browser. Try again when your browser is available.</FeedbackMessage>}
     </SettingGroup>
   </>;
 }

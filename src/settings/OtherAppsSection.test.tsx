@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, browserState } from "../api";
 import type { AppSettings, CommandLineToolView } from "../types";
-import { assistantSetupMessage, OtherAppsSection } from "./OtherAppsSection";
+import { assistantSetupGuideUrl, assistantSetupMessage, OtherAppsSection } from "./OtherAppsSection";
 
 function start(tool: CommandLineToolView, platform: "windows" | "macos" = "windows", settings: AppSettings = browserState.settings) {
   vi.spyOn(api, "getCommandLineTool").mockResolvedValue(tool);
@@ -28,6 +28,18 @@ describe("OtherAppsSection", () => {
     expect(install).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: "Let other apps edit my panels" })).not.toBeChecked();
     expect(screen.getByRole("link", { name: "Read the assistant setup guide" })).toHaveAttribute("href", "https://pc.theswitchify.app/using/other-apps/");
+  });
+
+  it("opens the guide explicitly and allows retry after a browser failure", async () => {
+    const open = vi.spyOn(api, "openUrl").mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce();
+    start({ included: true, installed: "byApp", folder: null, reachable: true });
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("link", { name: "Read the assistant setup guide" }));
+    expect(open).toHaveBeenCalledWith(assistantSetupGuideUrl);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open the guide");
+    fireEvent.click(screen.getByRole("link", { name: "Read the assistant setup guide" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the message available after a clipboard failure and allows retry", async () => {
