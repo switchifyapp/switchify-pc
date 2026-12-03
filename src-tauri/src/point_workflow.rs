@@ -450,15 +450,26 @@ impl Workflow {
             .page_menu(&page)
             .ok_or("That panel no longer exists.")?;
         self.push_menu(next);
-        // A switch that opens the start page in Panels reaches the same
-        // start page Select does.
+        Ok(None)
+    }
+    /// Opens the page a switch names, as if chosen from Home. A switch that
+    /// opens the start page in Panels reaches the same start page Select
+    /// does; the editor's Try it, which also opens pages from Home, does not.
+    fn open_for_switch(&mut self, target: &TrialTarget) -> Result<Option<Request>, String> {
+        let request = self.open_for_trial(target)?;
+        let page = match target {
+            TrialTarget::Menu { menu } => PageRef::Kind(*menu),
+            TrialTarget::Panel { id } => PageRef::Custom(id.clone()),
+            TrialTarget::Native { .. } => return Ok(request),
+        };
         if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse
+            && self.parent_menu.len() == 1
             && self.start_page() == Some(page)
             && self.start_page_ready()
         {
             self.returns_to = Some(ReturnTo::StartPage);
         }
-        Ok(None)
+        Ok(request)
     }
     /// A menu or one of the user's panels, built to open. `None` for a
     /// panel that no longer exists.
@@ -2174,7 +2185,7 @@ impl Technique for Workflow {
             _ => None,
         };
         if let Some(target) = target {
-            return match self.open_for_trial(&target) {
+            return match self.open_for_switch(&target) {
                 Ok(request) => request,
                 Err(error) => {
                     self.error = Some(error);

@@ -592,11 +592,19 @@ fn a_switch_that_opens_the_start_page_in_panels_reaches_the_start_page() {
         let mut workflow = scanning_in(mode, StartWith::Home);
         workflow.point.config.start_panel = StartPanel::Menu(Kind::Media);
         workflow
-            .open_for_trial(&TrialTarget::Menu { menu: Kind::Media })
+            .open_for_switch(&TrialTarget::Menu { menu: Kind::Media })
             .unwrap();
         happen(&mut workflow, Event::Acts);
         assert_eq!(place(&workflow), expected, "{mode:?}");
     }
+    // The editor's Try it opens it as any menu chosen from Home.
+    let mut workflow = scanning_in(ControlMode::Mouse, StartWith::Home);
+    workflow.point.config.start_panel = StartPanel::Menu(Kind::Media);
+    workflow
+        .open_for_trial(&TrialTarget::Menu { menu: Kind::Media })
+        .unwrap();
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Home);
 }
 
 #[test]
