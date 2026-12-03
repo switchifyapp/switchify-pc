@@ -11,7 +11,7 @@ import {
   useScanning,
   defaultPointScanConfig,
 } from "./scanning/useScanning";
-import type { PointScanState } from "./types";
+import type { CustomPanel, PointScanState } from "./types";
 import { defaultScanPreferences } from "./scanning/preferences";
 import { PointerSettings } from "./settings/ScanningSection";
 import { browserState } from "./api";
@@ -20,9 +20,9 @@ function more() {
   const button = screen.getByRole("button", { name: "More options" });
   if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
 }
-function PointScan() {
+function PointScan({ panels }: { panels?: CustomPanel[] | null }) {
   const controller = useScanning();
-  return <ScanningSection controller={controller} />;
+  return <ScanningSection controller={controller} panels={panels} />;
 }
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -236,6 +236,41 @@ it("saves what Select starts and explains Home without asking to focus an app", 
   }));
   expect(screen.getByRole("button", { name: "Last mode used" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("Select starts here")).toBeInTheDocument();
+});
+
+it("saves the panel Panels starts on, from the built-in panels, menus and the user's panels", async () => {
+  const mine: CustomPanel = { id: "mine", version: 1, name: "Morning", description: "", rows: [] };
+  render(<PointScan panels={[mine]} />);
+  await screen.findByText(initial.message);
+  const picker = screen.getByRole("combobox", { name: "Panels starts on" });
+  expect(picker).toHaveValue("mouse");
+  expect(picker).toHaveAccessibleDescription(/Back leads to Home, which has Pause and Open Switchify/);
+  const options = (group: string) => within(picker).getAllByRole("option").filter(option => option.closest("optgroup")?.getAttribute("label") === group).map(option => option.textContent);
+  expect(options("Panels")).toEqual(["Mouse panel", "Keyboard"]);
+  expect(options("Menus")).toContain("Home");
+  expect(options("Menus")).toContain("Media");
+  // More clicks acts at a pointer that a start panel does not track.
+  expect(options("Menus")).not.toContain("More clicks");
+  expect(options("Menus")).not.toContain("Displays");
+  expect(options("My panels")).toEqual(["Morning"]);
+  for (const [label, startPanel] of [["Keyboard", "keyboard"], ["Media", { menu: "media" }], ["Morning", { custom: "mine" }]] as const) {
+    fireEvent.change(picker, { target: { value: within(picker).getByRole("option", { name: label }).getAttribute("value") } });
+    await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
+      config: { ...defaultPointScanConfig, startPanel },
+    }));
+  }
+  // Morning has no way back to Home, so the setting says Home opens instead.
+  expect(screen.getByText("Morning has no Back or Home tile, so Home opens instead. Add a Back tile on the Panels page to start on it.")).toBeInTheDocument();
+});
+
+it("names a start panel of the user's as loading until the panels load, then as unavailable once deleted", async () => {
+  mocks.invoke.mockResolvedValue({ ...initial, config: { ...defaultPointScanConfig, startPanel: { custom: "gone" } } });
+  const { rerender } = render(<PointScan panels={null} />);
+  await screen.findByText(initial.message);
+  const picker = await screen.findByRole("combobox", { name: "Panels starts on" });
+  await waitFor(() => expect(picker).toHaveDisplayValue("Your panel"));
+  rerender(<PointScan panels={[]} />);
+  expect(picker).toHaveDisplayValue("Custom panel unavailable");
 });
 
 it.each([null, "Customise point scanning", "Customise menus", "Customise keyboard"])("offers four scan colours in %s", async (customise) => {

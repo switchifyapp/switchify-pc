@@ -2052,3 +2052,15 @@ fn row_groups_scan_the_five_slots_as_one_group_skipping_empty_ones() {
     }
     assert_eq!(seen, [0, 2].into_iter().collect());
 }
+
+#[test]
+fn close_names_the_start_page_and_shortens_a_long_name() {
+    assert_eq!(
+        CloseTo::StartPage("Media".into()).label(),
+        "Close to\nMedia"
+    );
+    assert_eq!(
+        CloseTo::StartPage("Greetings and phrases".into()).label(),
+        "Close to\nGreetings a\u{2026}"
+    );
+}

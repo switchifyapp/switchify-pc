@@ -103,8 +103,9 @@ impl Blocks {
 impl Technique for Blocks {
     type Selection = Block;
     type Phase = ();
-    fn start(&mut self) {
+    fn start(&mut self) -> Option<Self::Selection> {
         self.scan.restart();
+        None
     }
     fn advance(&mut self, elapsed_ms: u64) {
         self.scan.advance(elapsed_ms, self.scan.options.interval_ms);

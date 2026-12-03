@@ -212,13 +212,13 @@ fn keyboard_from_home_returns_home_and_failures_stay_in_home() {
     );
     s.technique.keyboard_closed();
     assert!(s.technique.home_open());
-    assert!(!s.technique.return_to_home);
+    assert_eq!(s.technique.returns_to, None);
 
     assert_eq!(choose_in(&mut s, 0, 2), Some(Request::OpenKeyboard));
     s.execution_failed("Keyboard unavailable.".into());
     assert_eq!(s.technique.menu.kind, Kind::Home);
     assert!(s.technique.error.is_some());
-    assert!(!s.technique.return_to_home);
+    assert_eq!(s.technique.returns_to, None);
 
     // A failed Home command is reported in Home too.
     s.action(Action::Select);
@@ -833,7 +833,7 @@ fn home_opens_from_the_point_action_menu_and_the_mouse_panel() {
     s.technique.set_pointer(Some((100.0, 200.0)));
     s.technique.mouse_key(crate::scan_mouse::Key::Home);
     assert!(s.technique.home_open());
-    assert!(!s.technique.mouse_actions_open);
+    assert!(!s.technique.mouse_page_open());
     assert_eq!(s.technique.mouse_feedback(), None);
     assert_eq!(
         s.technique.control_mode(),
@@ -1588,7 +1588,7 @@ fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
     assert_eq!(workflow.mouse_key(Key::More), None);
     assert_eq!(workflow.mouse_key(Key::MoreClicks), None);
     assert!(workflow.mouse.dragging);
-    assert!(!workflow.mouse_actions_open);
+    assert!(!workflow.mouse_page_open());
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
     assert_eq!(workflow.mouse_key(Key::Drag), Some(Request::MouseDrag));
     open_more_clicks(&mut workflow);
@@ -1621,7 +1621,7 @@ fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
     );
     workflow.execution_failed("No display there.".into());
     assert!(workflow.mouse.more);
-    assert!(!workflow.mouse_actions_open);
+    assert!(!workflow.mouse_page_open());
     assert_eq!(workflow.mouse_feedback(), None);
 }
 
@@ -1647,7 +1647,7 @@ fn more_clicks_stop_and_unavailable_pointer_never_reuse_an_old_target() {
     session.action(Action::Stop);
     assert!(!session.active());
     assert_eq!(session.technique.mouse_feedback(), None);
-    assert!(!session.technique.mouse_actions_open);
+    assert!(!session.technique.mouse_page_open());
     assert_eq!(
         session.technique.control_mode(),
         crate::point_scan::ControlMode::Mouse
@@ -3482,11 +3482,11 @@ fn back_on_a_menu_opened_from_the_mouse_panel_returns_to_it() {
     workflow.set_pointer(Some((300.0, 200.0)));
     open_more_clicks(&mut workflow);
     assert_eq!(workflow.menu.kind, Kind::Mouse);
-    assert!(workflow.mouse_actions_open && workflow.parent_menu.is_empty());
+    assert!(workflow.mouse_page_open() && workflow.parent_menu.is_empty());
     let back = tile_index(&workflow.menu, &PanelAction::Back);
     assert_eq!(workflow.selected(Item::Custom(back)), None);
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
-    assert!(!workflow.mouse_actions_open);
+    assert!(!workflow.mouse_page_open());
 }
 
 #[test]
@@ -3783,7 +3783,7 @@ fn mouse_keyboard_return_and_drag_state() {
     assert_eq!(workflow.mouse_feedback(), None);
     workflow.execution_succeeded();
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Keyboard));
-    assert!(workflow.return_to_mouse);
+    assert_eq!(workflow.returns_to, Some(ReturnTo::MousePanel));
     workflow.keyboard_closed();
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
     assert_eq!(
@@ -3947,7 +3947,7 @@ fn a_keyboard_that_fails_to_open_from_the_mouse_panel_returns_to_it() {
         s.technique.phase(),
         Phase::Workflow(WorkflowPhase::MouseSuspended)
     );
-    assert!(!s.technique.return_to_mouse);
+    assert_eq!(s.technique.returns_to, None);
     assert_eq!(
         s.frame().label.map(|label| label.text).as_deref(),
         Some("Mouse action failed · Select to resume")
@@ -5068,3 +5068,5 @@ fn a_repeating_move_or_scroll_marks_its_key_until_it_stops() {
     workflow.mouse_key(Key::Move(1, 0));
     assert!(marked(&workflow).is_empty());
 }
+
+mod navigation;

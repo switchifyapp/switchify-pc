@@ -106,6 +106,11 @@ export type MenuKind =
 
 export type BuiltInPanel = "keyboard" | "mouse" | "point" | "switchify" | { menu: MenuKind };
 
+/** A built-in menu Panels can start on: Home or a menu a switch can open, less More clicks and Displays. Matches `point_scan::StartPanel::validate`. */
+export type StartMenu = Exclude<MenuKind, "more" | "mouse" | "displays" | "power" | "shutDown" | "restart">;
+/** The panel Panels starts on: a built-in panel or menu, or one of the user's panels by id. Matches `point_scan::StartPanel`. */
+export type StartPanel = "mouse" | "keyboard" | { menu: StartMenu } | { custom: string };
+
 /** What selecting a tile on a custom panel does. Matches `panel_actions::PanelAction`. */
 export type PanelAction =
   | { type: "key"; keys: string[]; repeat?: boolean }
@@ -329,6 +334,8 @@ export type PointScanConfig = {
   controlMode: "point" | "mouse";
   /** What Select opens when scanning starts afresh. Older saved state may lack it; the runtime then opens Home. */
   startWith?: "home" | "lastMode";
+  /** The panel Panels starts on. Older saved state may lack it; Panels then starts on the Mouse panel. */
+  startPanel?: StartPanel;
   mouseRepeatStopEdge: "press" | "release";
   scanPreferences?: ScanPreferences;
   wordPrediction: boolean;

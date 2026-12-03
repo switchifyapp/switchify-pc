@@ -5,7 +5,7 @@
 import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { afterSelectionLabels, lastModeName, modeAreasLabel, selectOpensHome } from "../scanning/useScanning";
+import { afterSelectionLabels, lastModeName, modeAreasLabel, selectOpensHome, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
 import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
@@ -99,6 +99,8 @@ const catalogue = [
   // Scanning
   { id: "select-starts", label: "Select starts", words: ["home menu", "first press", "start", "last mode", "what select opens", "panels mode", "point scanning"], page: "scanning", section: "starting",
     value: (c) => c.config ? (selectOpensHome(c.config) ? "Home menu" : `Last mode used, ${lastModeName(c.config)}`) : null, related: ["movement", "builtin-menus"] },
+  { id: "start-panel", label: startPanelLabel, words: ["start panel", "first panel", "starts on", "open first", "keyboard first", "my panel", "begin on"], page: "scanning", section: "starting",
+    value: (c) => c.config ? startPanelTitle(c.config.startPanel, c.panels) : null, related: ["select-starts", "builtin-menus"] },
   { id: "point-method", label: "Point scanning method", words: ["line", "grid", "line only", "grid then line", "grid size", "line speed", "point"], page: "scanning", section: "areas", area: "point",
     value: (c) => c.config ? `${c.config.mode === "grid" ? `Grid then line, ${c.config.gridSize} by ${c.config.gridSize}` : "Line only"}, speed ${c.config.speed + 1} of 5` : null, related: ["auto-select", "scan-rate"] },
   { id: "auto-select", label: "Auto select", words: ["click options", "auto click", "automatic click", "delay", "dwell", "toggle auto select"], page: "scanning", section: "areas", area: "point",

@@ -199,6 +199,16 @@ impl KeyRepeat {
         }
     }
 }
+/// A panel that a keyboard or page opened from it returns to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReturnTo {
+    Home,
+    MousePanel,
+    /// The menu or panel of the user's that Panels started on, above Home.
+    /// While it or a page opened from it shows, actions and failures return
+    /// to it.
+    StartPage,
+}
 pub struct Workflow {
     keyboard: crate::scan_keyboard::Keyboard,
     keyboard_layout_pending: bool,
@@ -213,15 +223,15 @@ pub struct Workflow {
     pointer: Option<(f64, f64)>,
     /// Where the open panel is drawn while it avoids the pointer.
     moved: Option<crate::scan_panel::Dock>,
-    return_to_mouse: bool,
-    /// The keyboard was opened from Home and returns there when closed.
-    return_to_home: bool,
+    /// The panel the open keyboard or page was opened from, which Close
+    /// keyboard, Back with nothing left and a page's actions return to.
+    /// `None` goes to the mode used last.
+    returns_to: Option<ReturnTo>,
     /// The request just chosen in Home left it, and returns there if it fails.
     leaving_home: bool,
     /// The last scan ended by performing an action, so Select continues in
     /// the same mode instead of opening Home.
     resume: bool,
-    mouse_actions_open: bool,
     move_repeat: Option<crate::mouse_repeat::ScanMoveRepeat>,
     /// A direction hopping a block at a time until a switch stops it.
     block_hop: Option<crate::mouse_repeat::ScanBlockHop>,
@@ -284,11 +294,9 @@ impl Workflow {
             saved_dock: Default::default(),
             pointer: None,
             moved: None,
-            return_to_mouse: false,
-            return_to_home: false,
+            returns_to: None,
             leaving_home: false,
             resume: false,
-            mouse_actions_open: false,
             move_repeat: None,
             block_hop: None,
             mouse_block_size: Default::default(),
@@ -327,6 +335,7 @@ impl Workflow {
         }
         self.panels = panels;
         self.refresh_page(Saved::Panels);
+        self.refresh_close_to();
     }
     /// Replaces the rearranged menus. An open menu follows the change.
     pub fn set_menu_overrides(&mut self, overrides: std::collections::BTreeMap<Kind, CustomPanel>) {
@@ -335,6 +344,15 @@ impl Workflow {
         }
         self.menu_overrides = overrides;
         self.refresh_page(Saved::Menus);
+        self.refresh_close_to();
+    }
+    /// An open keyboard's Close key names where it goes now, which an edit
+    /// to the start page can change.
+    fn refresh_close_to(&mut self) {
+        if self.stage == Stage::Keyboard {
+            let close_to = self.keyboard_close_to();
+            self.keyboard.set_close_to(close_to);
+        }
     }
     /// Replaces the extra tiles on the mouse panel and the keyboard. An open
     /// panel follows the change.
@@ -380,6 +398,7 @@ impl Workflow {
                     }
                     PageRef::Kind(_) => return,
                 }
+                self.keep_a_way_home();
                 // The page was rebuilt or replaced, so the tile a key was
                 // repeating from may have moved or gone. The repeat ends.
                 self.key_repeat = None;
@@ -411,34 +430,56 @@ impl Workflow {
     pub fn open_for_trial(&mut self, target: &TrialTarget) -> Result<Option<Request>, String> {
         self.reset();
         self.open_home();
-        match target {
-            TrialTarget::Panel { id } => {
-                let panel = self
-                    .panels
-                    .iter()
-                    .find(|panel| panel.id == *id)
-                    .ok_or("That panel no longer exists.")?;
-                let next = Menu::custom(panel, self.point.config.menu_scan);
-                self.push_menu(next);
-                Ok(None)
-            }
+        let page = match target {
             TrialTarget::Menu {
                 menu: Kind::Home | Kind::More,
-            } => Ok(None),
-            TrialTarget::Menu { menu } => {
-                if !crate::builtin_panels::editable(*menu) {
-                    return Err("That menu cannot be tried on its own.".into());
-                }
-                let next = self.build(*menu);
-                self.push_menu(next);
-                Ok(None)
+            } => return Ok(None),
+            TrialTarget::Menu { menu } if !crate::builtin_panels::editable(*menu) => {
+                return Err("That menu cannot be tried on its own.".into());
             }
+            TrialTarget::Menu { menu } => PageRef::Kind(*menu),
+            TrialTarget::Panel { id } => PageRef::Custom(id.clone()),
             TrialTarget::Native {
                 panel: ExtraTarget::Mouse,
-            } => Ok(self.open_mouse(true)),
+            } => return Ok(self.open_mouse(true)),
             TrialTarget::Native {
                 panel: ExtraTarget::Keyboard,
-            } => Ok(self.selected(Item::Keyboard)),
+            } => return Ok(self.selected(Item::Keyboard)),
+        };
+        let next = self
+            .page_menu(&page)
+            .ok_or("That panel no longer exists.")?;
+        self.push_menu(next);
+        Ok(None)
+    }
+    /// Opens the page a switch names, as if chosen from Home. A switch that
+    /// opens the start page in Panels reaches the same start page Select
+    /// does; the editor's Try it, which also opens pages from Home, does not.
+    fn open_for_switch(&mut self, target: &TrialTarget) -> Result<Option<Request>, String> {
+        let request = self.open_for_trial(target)?;
+        let page = match target {
+            TrialTarget::Menu { menu } => PageRef::Kind(*menu),
+            TrialTarget::Panel { id } => PageRef::Custom(id.clone()),
+            TrialTarget::Native { .. } => return Ok(request),
+        };
+        if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse
+            && self.parent_menu.len() == 1
+            && self.start_page() == Some(page)
+            && self.start_page_ready()
+        {
+            self.returns_to = Some(ReturnTo::StartPage);
+        }
+        Ok(request)
+    }
+    /// A menu or one of the user's panels, built to open. `None` for a
+    /// panel that no longer exists.
+    fn page_menu(&self, page: &PageRef) -> Option<Menu> {
+        match page {
+            PageRef::Kind(kind) => Some(self.build(*kind)),
+            PageRef::Custom(id) => {
+                let panel = self.panels.iter().find(|panel| panel.id == *id)?;
+                Some(Menu::custom(panel, self.point.config.menu_scan))
+            }
         }
     }
     fn extras_for(&self, target: ExtraTarget) -> crate::panel_extras::PanelExtras {
@@ -532,6 +573,8 @@ impl Workflow {
         }
 
         self.keyboard.set_layout(self.point.config.keyboard_layout);
+        // A new start panel can change where an open keyboard's Close goes.
+        self.refresh_close_to();
         self.menu
             .set_period(self.point.config.menu_scan.interval_ms);
         // Line or Grid chosen from Home is saved for the next point scan;
@@ -540,8 +583,7 @@ impl Workflow {
             self.keyboard = self.new_keyboard();
             self.keyboard_layout_pending = false;
             self.mouse = self.new_mouse();
-            self.return_to_mouse = false;
-            self.mouse_actions_open = false;
+            self.returns_to = None;
             self.move_repeat = None;
             self.block_hop = None;
             self.scroll_repeat = None;
@@ -577,7 +619,11 @@ impl Workflow {
         matches!(
             self.stage,
             Stage::Mouse | Stage::MouseMoving | Stage::MouseScrolling | Stage::MouseRadar
-        ) || (self.stage == Stage::Menu && self.mouse_actions_open)
+        ) || self.mouse_page_open()
+    }
+    /// A page opened from the mouse panel, such as More clicks, is showing.
+    fn mouse_page_open(&self) -> bool {
+        self.stage == Stage::Menu && self.returns_to == Some(ReturnTo::MousePanel)
     }
     pub fn control_mode(&self) -> crate::point_scan::ControlMode {
         self.point.config.control_mode
@@ -600,8 +646,7 @@ impl Workflow {
                     .is_some_and(|page| *page == PageRef::Kind(Kind::Home)))
     }
     fn open_home(&mut self) {
-        self.mouse_actions_open = false;
-        self.return_to_home = false;
+        self.returns_to = None;
         self.parent_menu.clear();
         self.pending = None;
         self.error = None;
@@ -780,7 +825,7 @@ impl Workflow {
             } else {
                 PointerFeedback::Move
             }),
-            Stage::Menu if self.mouse_actions_open => Some(PointerFeedback::Move),
+            Stage::Menu if self.mouse_page_open() => Some(PointerFeedback::Move),
             // A drag stays held while the radar chooses where to drop it.
             Stage::MouseRadar if self.mouse.dragging => Some(PointerFeedback::Drag),
             _ => None,
@@ -815,7 +860,7 @@ impl Workflow {
     }
     pub fn set_pointer(&mut self, pointer: Option<(f64, f64)>) {
         self.pointer = pointer;
-        if self.stage == Stage::Menu && self.mouse_actions_open {
+        if self.mouse_page_open() {
             if let Some((x, y)) = pointer {
                 self.source = (x.round() as i32, y.round() as i32);
             }
@@ -827,7 +872,7 @@ impl Workflow {
     /// is passed over.
     fn menu_area(&self) -> Rect {
         let screen = self.point.screen;
-        let areas = if self.mouse_actions_open {
+        let areas = if self.mouse_page_open() {
             [self.mouse_area, self.keyboard_area]
         } else {
             [self.keyboard_area, self.mouse_area]
@@ -988,6 +1033,10 @@ impl Workflow {
         }
     }
     fn open(&mut self, kind: Kind) {
+        // Home is beneath the start page, so going back to it leaves the start page.
+        if kind == Kind::Home && self.returns_to == Some(ReturnTo::StartPage) {
+            self.returns_to = None;
+        }
         self.menu = self.build(kind);
         self.stage = Stage::Menu;
     }
@@ -1057,7 +1106,7 @@ impl Workflow {
     }
     fn restore_actions(&mut self) {
         // A page opened from the mouse panel goes back to it.
-        if self.mouse_actions_open && self.parent_menu.is_empty() {
+        if self.mouse_page_open() && self.parent_menu.is_empty() {
             return self.return_to_mouse_panel();
         }
         match self.parent_menu.pop() {
@@ -1072,6 +1121,15 @@ impl Workflow {
                 self.open_home()
             }
             None => self.open(Kind::Actions),
+        }
+        self.keep_a_way_home();
+    }
+    /// An edit can take the last Back or Home tile off the open start page,
+    /// which would leave a switch user no way to Pause or Open Switchify.
+    /// Home opens instead, as it does when scanning starts.
+    fn keep_a_way_home(&mut self) {
+        if self.start_page_open() && self.parent_menu.len() == 1 && !self.start_page_ready() {
+            self.open_home();
         }
     }
     /// Prepares `press` to repeat once it has been pressed, when it can.
@@ -1308,8 +1366,7 @@ impl Workflow {
     fn open_mouse(&mut self, selected: bool) -> Option<Request> {
         self.point.config.control_mode = crate::point_scan::ControlMode::Mouse;
         self.stage = Stage::Mouse;
-        self.mouse_actions_open = false;
-        self.return_to_home = false;
+        self.returns_to = None;
         self.move_repeat = None;
         self.block_hop = None;
         self.scroll_repeat = None;
@@ -1322,7 +1379,6 @@ impl Workflow {
         self.parent_menu.clear();
         self.elapsed = 0;
         self.error = None;
-        self.return_to_mouse = false;
         // A point chosen earlier is not kept for a window that may change.
         self.source = (0, 0);
         self.destination = (0, 0);
@@ -1455,7 +1511,7 @@ impl Workflow {
             Key::Blocks => Some(Request::MouseMovementToggle),
             Key::Monitor(dx, dy) => Some(Request::MouseMonitor(dx, dy)),
             Key::Keyboard => {
-                self.return_to_mouse = true;
+                self.returns_to = Some(ReturnTo::MousePanel);
                 self.mouse.dragging = false;
                 self.stage = Stage::KeyboardOpening;
                 self.keyboard = self.new_keyboard();
@@ -1471,7 +1527,7 @@ impl Workflow {
             }
             // Back and each click return to the panel; the clicks land at the pointer.
             Key::MoreClicks => {
-                self.mouse_actions_open = true;
+                self.returns_to = Some(ReturnTo::MousePanel);
                 self.parent_menu.clear();
                 self.source = self
                     .pointer
@@ -1503,17 +1559,23 @@ impl Workflow {
         self.radar = None;
         match origin {
             ExtraTarget::Mouse => {
-                self.mouse_actions_open = true;
+                self.returns_to = Some(ReturnTo::MousePanel);
                 self.mouse.dragging = false;
                 self.source = self
                     .pointer
                     .map_or((0, 0), |(x, y)| (x.round() as i32, y.round() as i32));
             }
             ExtraTarget::Keyboard => {
-                self.mouse_actions_open = false;
-                self.return_to_mouse = false;
-                self.return_to_home = false;
+                // From a keyboard opened on the start page, the page leads
+                // back to the start page; from any other keyboard, to Home.
+                let from_start =
+                    self.returns_to == Some(ReturnTo::StartPage) && self.start_page_ready();
+                self.returns_to = None;
                 self.parent_menu.push(PageRef::Kind(Kind::Home));
+                if let Some(start) = self.start_page().filter(|_| from_start) {
+                    self.parent_menu.push(start);
+                    self.returns_to = Some(ReturnTo::StartPage);
+                }
                 self.source = (0, 0);
             }
         }
@@ -1610,43 +1672,139 @@ impl Workflow {
         self.radar = None;
         self.mouse.show_movement();
         self.parent_menu.clear();
-        self.mouse_actions_open = false;
+        self.returns_to = None;
         self.stage = Stage::Mouse;
         self.mouse.opened();
+    }
+    /// Where the open keyboard returns: the panel it was opened from, or
+    /// else Home when Panels starts on anything but the mouse panel, so
+    /// closing a keyboard never opens it again. `None` is the mode used last.
+    fn keyboard_returns_to(&self) -> Option<ReturnTo> {
+        // A start page edited or deleted since the keyboard opened gives way to Home.
+        if self.returns_to == Some(ReturnTo::StartPage) && !self.start_page_ready() {
+            return Some(ReturnTo::Home);
+        }
+        self.returns_to.or_else(|| {
+            (self.point.config.control_mode == crate::point_scan::ControlMode::Mouse
+                && self.point.config.start_panel != crate::point_scan::StartPanel::Mouse)
+                .then_some(ReturnTo::Home)
+        })
     }
     /// Where Close keyboard goes. The keyboard shows it on the key, and
     /// `keyboard_closed` goes there.
     fn keyboard_close_to(&self) -> crate::scan_keyboard::CloseTo {
         use crate::scan_keyboard::CloseTo;
-        if self.return_to_mouse {
-            CloseTo::MousePanel
-        } else if self.return_to_home {
-            CloseTo::Home
-        } else if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse {
-            CloseTo::MousePanel
-        } else {
-            CloseTo::PointScanning
+        match self.keyboard_returns_to() {
+            Some(ReturnTo::MousePanel) => CloseTo::MousePanel,
+            Some(ReturnTo::Home) => CloseTo::Home,
+            Some(ReturnTo::StartPage) => CloseTo::StartPage(self.start_page_name()),
+            None if self.point.config.control_mode == crate::point_scan::ControlMode::Mouse => {
+                CloseTo::MousePanel
+            }
+            None => CloseTo::PointScanning,
         }
     }
     fn keyboard_closed(&mut self) {
-        if self.return_to_mouse {
-            self.return_to_mouse = false;
-            self.return_to_mouse_panel();
-        } else if self.return_to_home {
-            self.open_home();
-        } else {
-            self.resume_mode(true);
+        match self.keyboard_returns_to() {
+            Some(ReturnTo::MousePanel) => self.return_to_mouse_panel(),
+            Some(ReturnTo::Home) => self.open_home(),
+            Some(ReturnTo::StartPage) => self.back_to_start_page(),
+            None => {
+                let _ = self.resume_mode(true);
+            }
         }
     }
-    /// Starts the mode used last.
-    fn resume_mode(&mut self, selected: bool) {
+    /// Starts the mode used last. Only a keyboard start panel asks the
+    /// runtime for anything: to open the keyboard.
+    fn resume_mode(&mut self, selected: bool) -> Option<Request> {
         let mode = self.point.config.control_mode;
         self.reset();
         if mode == crate::point_scan::ControlMode::Mouse {
-            let _ = self.open_mouse(selected);
+            self.open_start_panel(selected)
         } else {
             self.begin_point();
+            None
         }
+    }
+    /// Opens the panel Panels starts on. Any but the mouse panel opens as if
+    /// chosen from Home, so Back and Close keyboard lead to Home, which always
+    /// has Pause and Open Switchify. A deleted panel of the user's opens Home.
+    fn open_start_panel(&mut self, selected: bool) -> Option<Request> {
+        use crate::point_scan::StartPanel;
+        match self.point.config.start_panel {
+            StartPanel::Mouse => {
+                let _ = self.open_mouse(selected);
+                None
+            }
+            StartPanel::Keyboard => {
+                self.open_home();
+                self.selected(Item::Keyboard)
+            }
+            StartPanel::Menu(_) | StartPanel::Custom(_) => {
+                self.back_to_start_page();
+                None
+            }
+        }
+    }
+    /// The menu or panel of the user's that Panels starts on, when it is not
+    /// Home, the mouse panel or the keyboard.
+    fn start_page(&self) -> Option<PageRef> {
+        use crate::point_scan::StartPanel;
+        match &self.point.config.start_panel {
+            StartPanel::Mouse | StartPanel::Keyboard | StartPanel::Menu(Kind::Home) => None,
+            StartPanel::Menu(kind) => Some(PageRef::Kind(*kind)),
+            StartPanel::Custom(id) => Some(PageRef::Custom(id.clone())),
+        }
+    }
+    /// Opens the start page above Home, or Home when there is none, it was
+    /// deleted, or nothing on it leads back to Home, which would leave a
+    /// switch user no way to Pause or Open Switchify. Only the pages change,
+    /// so a return after an action keeps the rest of the scan as it was.
+    fn back_to_start_page(&mut self) {
+        let next = self.start_page_menu();
+        self.open_home();
+        if let Some(next) = next {
+            self.push_menu(next);
+            self.returns_to = Some(ReturnTo::StartPage);
+        }
+    }
+    /// The start page as it would open now: `None` when there is none, it
+    /// was deleted, or nothing on it leads back to Home.
+    fn start_page_menu(&self) -> Option<Menu> {
+        if !self.start_page_ready() {
+            return None;
+        }
+        self.page_menu(&self.start_page()?)
+    }
+    /// The start page exists and a tile on it leads back to Home, checked
+    /// on its document without building the page.
+    fn start_page_ready(&self) -> bool {
+        match self.start_page() {
+            Some(PageRef::Kind(kind)) => {
+                crate::builtin_panels::document(kind, &self.menu_overrides, false).leads_home()
+            }
+            Some(PageRef::Custom(id)) => self
+                .panels
+                .iter()
+                .any(|panel| panel.id == id && panel.leads_home()),
+            None => false,
+        }
+    }
+    /// The start page's name, as its tile or the Panels page shows it.
+    fn start_page_name(&self) -> String {
+        match self.start_page() {
+            Some(PageRef::Kind(kind)) => kind.label().into(),
+            Some(PageRef::Custom(id)) => self
+                .panels
+                .iter()
+                .find(|panel| panel.id == id)
+                .map_or_else(|| "Panel".into(), |panel| panel.name.clone()),
+            None => "Home".into(),
+        }
+    }
+    /// The start page, or a page opened from it, is showing.
+    fn start_page_open(&self) -> bool {
+        self.stage == Stage::Menu && self.returns_to == Some(ReturnTo::StartPage)
     }
     fn selected(&mut self, item: Item) -> Option<Request> {
         match item {
@@ -1663,12 +1821,16 @@ impl Workflow {
                 return Some(Request::OpenSwitchify);
             }
             Item::Keyboard => {
-                self.return_to_home = self.home_open();
-                self.return_to_mouse = self.mouse_open();
-                if self.return_to_mouse {
+                self.returns_to = if self.mouse_open() {
                     self.mouse.dragging = false;
-                }
-                self.mouse_actions_open = false;
+                    Some(ReturnTo::MousePanel)
+                } else if self.start_page_open() {
+                    Some(ReturnTo::StartPage)
+                } else if self.home_open() {
+                    Some(ReturnTo::Home)
+                } else {
+                    None
+                };
                 self.radar = None;
                 self.stage = Stage::KeyboardOpening;
                 self.keyboard = self.new_keyboard();
@@ -1686,7 +1848,7 @@ impl Workflow {
                 self.push_menu(next);
             }
             Item::Command(command) => {
-                if self.mouse_actions_open
+                if self.mouse_page_open()
                     && matches!(
                         command,
                         crate::scan_menu::Command::MiddleClick
@@ -1709,8 +1871,16 @@ impl Workflow {
                 }
                 if command.stays_open() {
                     self.menu.continue_after_selection();
-                } else if self.mouse_actions_open {
+                } else if self.mouse_page_open() {
                     self.return_to_mouse_panel();
+                } else if self.start_page_open() {
+                    // Panels keeps its start page open between actions, as
+                    // it keeps the mouse panel, and carries on there as the
+                    // user chose: from the selection or the top, or waiting.
+                    if self.parent_menu.len() > 1 {
+                        self.back_to_start_page();
+                    }
+                    self.menu.continue_after_selection();
                 } else if self.home_open() {
                     // Stay in Home so the user can go on, for example to
                     // bring another app forward and then choose a mode.
@@ -1733,7 +1903,7 @@ impl Workflow {
                 self.menu.continue_after_selection();
                 return Some(Request::Press(press));
             }
-            Item::Display(next) if self.mouse_actions_open => {
+            Item::Display(next) if self.mouse_page_open() => {
                 self.return_to_mouse_panel();
                 return Some(Request::MouseCycleDisplay(next));
             }
@@ -1781,7 +1951,7 @@ impl Workflow {
                 });
             }
             Item::Back | Item::CancelDrag
-                if self.mouse_actions_open && self.parent_menu.is_empty() =>
+                if self.mouse_page_open() && self.parent_menu.is_empty() =>
             {
                 self.return_to_mouse_panel();
             }
@@ -1842,16 +2012,16 @@ impl Technique for Workflow {
             return;
         }
         // The keyboard did not open from the mouse panel, which is still there.
-        let returning = self.stage == Stage::KeyboardOpening && self.return_to_mouse;
-        self.return_to_mouse &= !returning;
+        let returning =
+            self.stage == Stage::KeyboardOpening && self.returns_to == Some(ReturnTo::MousePanel);
         if self.mouse_open() || returning {
             // A page opened from the panel, such as More clicks, gives way to
             // the Movement page; a failure on the panel's own pages stays put.
-            if self.mouse_actions_open {
+            if self.mouse_page_open() {
                 self.mouse.show_movement();
             }
             self.stage = Stage::Mouse;
-            self.mouse_actions_open = false;
+            self.returns_to = None;
             self.parent_menu.clear();
             self.move_repeat = None;
             self.block_hop = None;
@@ -1871,14 +2041,21 @@ impl Technique for Workflow {
             self.error = Some(message);
             return;
         }
-        // A failure in Home, or in a keyboard opened from it, returns to Home.
-        let home = self.home_open() || self.return_to_home || self.leaving_home;
-        self.return_to_home = false;
+        // A failure on the start page, or in a keyboard opened from it,
+        // returns to it. One in Home, or in a keyboard opened from it,
+        // returns to Home.
+        let start = self.returns_to == Some(ReturnTo::StartPage);
+        let home = self.home_open() || self.returns_to == Some(ReturnTo::Home) || self.leaving_home;
+        self.returns_to = None;
         self.leaving_home = false;
         self.pending = None;
         self.following = false;
-        self.open(if home { Kind::Home } else { Kind::Actions });
-        self.parent_menu.clear();
+        if start {
+            self.back_to_start_page();
+        } else {
+            self.open(if home { Kind::Home } else { Kind::Actions });
+            self.parent_menu.clear();
+        }
         self.menu.suspend();
         self.error = Some(message);
     }
@@ -1925,24 +2102,23 @@ impl Technique for Workflow {
             }
         }
     }
-    fn start(&mut self) {
+    fn start(&mut self) -> Option<Request> {
         if self.resume || self.point.config.start_with == crate::point_scan::StartWith::LastMode {
             // The Select that starts scanning is not waited after.
-            self.resume_mode(false);
+            self.resume_mode(false)
         } else {
             self.reset();
             self.open_home();
+            None
         }
     }
     fn reset(&mut self) {
         self.keyboard = self.new_keyboard();
         self.keyboard_layout_pending = false;
         self.mouse = self.new_mouse();
-        self.return_to_mouse = false;
-        self.return_to_home = false;
+        self.returns_to = None;
         self.leaving_home = false;
         self.resume = false;
-        self.mouse_actions_open = false;
         self.move_repeat = None;
         self.block_hop = None;
         self.scroll_repeat = None;
@@ -2009,7 +2185,7 @@ impl Technique for Workflow {
             _ => None,
         };
         if let Some(target) = target {
-            return match self.open_for_trial(&target) {
+            return match self.open_for_switch(&target) {
                 Ok(request) => request,
                 Err(error) => {
                     self.error = Some(error);

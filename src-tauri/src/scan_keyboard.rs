@@ -121,20 +121,28 @@ impl Stroke {
     }
 }
 /// Where Close keyboard returns to, shown on the key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseTo {
     Home,
     MousePanel,
     PointScanning,
+    /// The menu or panel Panels started on, by its name.
+    StartPage(String),
 }
+/// The most characters of a start page's name on the Close key's second line.
+const CLOSE_NAME_ROOM: f64 = 12.0;
 impl CloseTo {
     /// Named like the Home tiles, and kept to two short lines: the key is
     /// narrow on most pages, and a taller label would be cut off.
-    fn label(self) -> &'static str {
+    fn label(&self) -> String {
         match self {
-            Self::Home => "Close to\nHome",
-            Self::MousePanel => "Close to\nMouse",
-            Self::PointScanning => "Close to\nPoint",
+            Self::Home => "Close to\nHome".into(),
+            Self::MousePanel => "Close to\nMouse".into(),
+            Self::PointScanning => "Close to\nPoint".into(),
+            Self::StartPage(name) => format!(
+                "Close to\n{}",
+                crate::scan_panel::shortened(name, CLOSE_NAME_ROOM)
+            ),
         }
     }
 }
@@ -1186,8 +1194,8 @@ impl Keyboard {
             Key::Back => "Back".into(),
             Key::Close => self
                 .close_to
-                .map_or("Close keyboard", CloseTo::label)
-                .into(),
+                .as_ref()
+                .map_or_else(|| "Close keyboard".into(), CloseTo::label),
             Key::Extra(..) | Key::Column(..) => self
                 .cell(key)
                 .map(|cell| cell.label.clone())

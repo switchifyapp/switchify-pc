@@ -1211,6 +1211,31 @@ fn plan_keeps_runtime_point_scan_state() {
 }
 
 #[test]
+fn plan_applies_a_synced_start_panel_with_the_panel_it_names() {
+    let local = local();
+    let mut incoming = local.document();
+    let mut panel = local.panels.first().cloned().unwrap_or_else(|| {
+        serde_json::from_value(json!({
+            "id": "p1", "version": 1, "name": "Keys", "description": "",
+            "rows": [[{ "label": "Back", "action": { "type": "back" }, "span": 1 }]]
+        }))
+        .unwrap()
+    });
+    panel.id = "morning".into();
+    panel.name = "Morning".into();
+    incoming.panels.push(panel);
+    incoming.point_scan.start_panel = point_scan::StartPanel::Custom("morning".into());
+    let plan = plan(&local, incoming).unwrap();
+    assert_eq!(
+        plan.point_scan.unwrap().start_panel,
+        point_scan::StartPanel::Custom("morning".into())
+    );
+    assert!(plan
+        .panels
+        .is_some_and(|panels| panels.iter().any(|panel| panel.id == "morning")));
+}
+
+#[test]
 fn plan_separates_keyboard_layout() {
     let local = local();
     let mut incoming = local.document();
@@ -1445,6 +1470,7 @@ fn synced_point_scan_fields_are_deliberate() {
             "scannerColor",
             "selectKey",
             "speed",
+            "startPanel",
             "startWith",
             "wordPrediction",
         ]
@@ -1538,6 +1564,37 @@ fn version_twenty_four_documents_read_with_sound_while_scanning_off() {
     );
     let parsed = parse(value, SCHEMA_VERSION).unwrap();
     assert!(parsed.point_scan.scan_preferences.scan_sound);
+}
+
+#[test]
+fn version_twenty_six_documents_read_with_panels_starting_on_the_mouse_panel() {
+    let mut local = local();
+    local.point_scan.start_panel = point_scan::StartPanel::Menu(crate::scan_menu::Kind::Media);
+    let version_twenty_six = written_by(serde_json::to_value(local.document()).unwrap(), 26);
+    assert!(version_twenty_six
+        .pointer("/pointScan/startPanel")
+        .is_none());
+    let parsed = parse(version_twenty_six.clone(), 26).unwrap();
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    // Version 26 had no choice, so Panels started on the mouse panel.
+    assert_eq!(parsed.point_scan.start_panel, point_scan::StartPanel::Mouse);
+    let mut early = version_twenty_six.clone();
+    early["pointScan"]["startPanel"] = json!("keyboard");
+    assert!(matches!(parse(early, 26), Err(ParseError::Invalid(_))));
+    let mut missing = version_twenty_six;
+    missing["schemaVersion"] = json!(SCHEMA_VERSION);
+    assert!(matches!(
+        parse(missing, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    // The choice syncs in the current version, which a version 26 install
+    // reads as newer rather than invalid.
+    let value = serde_json::to_value(local.document()).unwrap();
+    assert_eq!(value["pointScan"]["startPanel"], json!({ "menu": "media" }));
+    assert_eq!(
+        parse(value, SCHEMA_VERSION).unwrap().point_scan.start_panel,
+        local.point_scan.start_panel
+    );
 }
 
 #[test]
