@@ -5,7 +5,7 @@
 import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { lastModeName, selectOpensHome } from "../scanning/useScanning";
+import { lastModeName, modeAreasLabel, selectOpensHome } from "../scanning/useScanning";
 import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
@@ -69,7 +69,7 @@ export const sections: Record<Page, Section[]> = {
   home: [],
   switches: [{ id: "switches", label: "Your switches" }, { id: "timing", label: "Press timing" }, { id: "hold", label: "Hold timing" }, { id: "practice", label: "Practice" }],
   scanning: [
-    { id: "starting", label: "Starting" }, { id: "areas", label: "Point scanning and Mouse panel" }, { id: "movement", label: "Movement" }, { id: "after", label: "After a selection" },
+    { id: "starting", label: "Starting" }, { id: "areas", label: modeAreasLabel }, { id: "movement", label: "Movement" }, { id: "after", label: "After a selection" },
     { id: "appearance", label: "Appearance" }, { id: "advanced", label: "Menus and keyboard" }, { id: "pointer", label: "Mouse pointer" },
   ],
   panels: [{ id: "yours", label: "Your panels" }, { id: "builtin", label: "Built-in menus", when: (c) => c.builtins.length > 0 }],

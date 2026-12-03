@@ -10,11 +10,15 @@ export const scannerColors: EveryScannerColor = scannerColorList;
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";
 }
-/** The two modes: Point scanning, or Panels, which returns to the Mouse panel after each action. */
+/** The two modes: Point scanning, or Panels, where the Mouse panel stays open between actions. */
 const modeWording = {
   point: { name: "Point scanning", start: "starts Point scanning" },
   mouse: { name: "Panels", start: "opens the Mouse panel" },
 } as const satisfies Record<PointScanConfig["controlMode"], { name: string; start: string }>;
+/** What Panels does, for help text that explains the modes. */
+export const panelsDescription = "In Panels, the Mouse panel stays open between actions.";
+/** The Scanning section with the Point scanning and Mouse panel cards, named the same in Find and on the page. */
+export const modeAreasLabel = "Point scanning and Mouse panel";
 export function lastModeName(config: PointScanConfig) {
   return modeWording[config.controlMode].name;
 }
