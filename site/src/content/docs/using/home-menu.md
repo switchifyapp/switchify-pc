@@ -23,6 +23,10 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 
 Home and the menus it opens can be rearranged in the [Panels](/using/panels/) section of the Switchify PC window, and put back the way they came. The table above describes them before any change.
 
+## Point scanning and Panels
+
+Switchify PC has two modes. **Point scanning** picks a place on the screen and then asks what to do there. In **Panels**, the mouse panel stays open between actions; choose **Mouse** to start it. On the Scanning page, **Select starts** chooses whether Select opens Home or the last mode you used when you start scanning. After an action, scanning stays in the same mode. [After a selection](/using/scanning-settings/#after-a-selection) sets whether it carries on by itself or waits for Select.
+
 ## Navigation
 
 **Navigation** sits beside **Keyboard** on Home. It presses the keys you use to move around an app without a mouse: through a list, a menu, a form or a dialog. The arrows sit where they point, around **Enter**:
@@ -78,8 +82,6 @@ On a Mac, a short message appears beside the menu when dictation can't start:
 **Power** is the last item in Apps and windows. It opens a page with **Shut down** and **Restart**. Each of those opens a page of its own with three tiles: **Back**, then **Shut down now** or **Restart now**, then **Close menu**. Scanning on that page starts on Back, or on Close menu if your scan direction is reversed, so a Select that lands early never shuts down or restarts. Nothing happens until you choose the middle tile.
 
 Switchify PC asks Windows or macOS to shut down or restart and lets open apps close normally. Apps may ask you to save first, and a message from the computer may hold the shutdown until you deal with it. Nothing is forced closed. On a Mac, the first time you use Shut down or Restart, macOS asks whether Switchify PC may control System Events; choose Allow. If you chose Don't Allow, nothing happens when you choose Shut down now or Restart now, and the menu may show that the action failed. Turn it on again in System Settings under Privacy & Security, Automation, Switchify PC.
-
-Switchify PC has two modes. **Point scanning** picks a place on the screen and then asks what to do there. In **Panels**, the mouse panel stays open between actions; choose **Mouse** to start it. On the Scanning page, **Select starts** chooses whether Select opens Home or the last mode you used when you start scanning. After an action, Select carries on where you were.
 
 Home and the menus it opens have a slim bar along their top, with the menu's name on the left and a **Settings** button on the right. Click the button with a mouse to open the Switchify PC window on its Settings page. The menu stays where it is while the pointer is over the bar, even when it is set to move out of the pointer's way. The bar itself never takes focus; the Switchify PC window opens in front of your work.
 

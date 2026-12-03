@@ -18,7 +18,7 @@ const modeWording = {
   mouse: { name: "Panels", start: `opens the ${modeCardNames.mouse}` },
 } as const satisfies Record<PointScanConfig["controlMode"], { name: string; start: string }>;
 /** What Panels does, for help text that explains the modes. */
-export const panelsDescription = `In Panels, the ${modeCardNames.mouse} stays open between actions.`;
+export const panelsDescription = `In ${modeWording.mouse.name}, the ${modeCardNames.mouse} stays open between actions.`;
 /** The section holding the mode cards, named the same in Find and on the page. */
 export const modeAreasLabel = `${modeCardNames.point} and ${modeCardNames.mouse}`;
 export function lastModeName(config: PointScanConfig) {
