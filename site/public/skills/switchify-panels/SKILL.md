@@ -1,0 +1,111 @@
+---
+name: switchify-panels
+description: Build, change, rearrange and delete a switch user's Switchify PC panels and built-in menus with the switchify command-line tool. Use when someone asks for a Switchify panel, scanning panel, switch access panel, or a change to Switchify PC's Home or other built-in menus on this computer.
+---
+
+# Switchify PC panels
+
+Switchify PC is switch access for Windows and Mac. A switch user scans through panels of tiles and chooses one with a switch. Each tile does one thing: types a phrase, presses keys, opens an app or another panel, and so on. The `switchify` command-line tool that comes with Switchify PC lets you read and change those panels on the same computer.
+
+The person asking is often an AT professional, such as a therapist or teacher, building panels for someone else. The panels belong to the switch user. Build what they ask for, and say what you changed.
+
+Full guide for people: https://pc.theswitchify.app/using/other-apps/
+
+## Before you start
+
+1. Run `switchify status`.
+   - Command not found: ask the person to open Switchify PC, go to **Settings**, then **Other apps**, and choose **Add to PATH** (Windows) or **Add the link** (Mac). On Windows, a program that was already running keeps its old PATH, so restart the agent from a new terminal. On a Mac the link is in `~/.local/bin`, which must be on PATH.
+   - Exit code 3: Switchify PC is not running. Ask the person to start it.
+   - `"allowed": false` or exit code 4: ask the person to turn on **Let other apps edit my panels** in **Settings**, **Other apps**. You can't turn it on yourself, and you shouldn't try to find a way round it.
+2. Run `switchify reference` once and keep its answer. It gives the limits, the JSON schema of a panel, every tile action with its parameters, the key names, the tile colours and the built-in menus. Use only what it lists. Do not guess action types, key names or colours.
+3. Run `switchify panels list` to see what the person already has, so you don't duplicate a panel or clash with a name.
+
+`switchify --help` gives the full usage. `reference` and `panels validate` work even while the setting is off, but `validate` can't then check for a name that clashes with an existing panel.
+
+## Commands
+
+Every command prints JSON on stdout. A failure prints `{"error":{"code":"...","message":"..."}}` on stderr.
+
+| Command | What it does |
+| --- | --- |
+| `switchify status` | Whether Switchify PC is running and edits are allowed |
+| `switchify reference` | Limits, panel schema, actions, keys, colours, menus |
+| `switchify panels list` | Every panel, in full |
+| `switchify panels get <id>` | One panel |
+| `switchify panels create [--file <panel.json>]` | Make a panel; the reply has its new `id` |
+| `switchify panels update <id> --if-version <n> [--file <panel.json>]` | Replace a panel |
+| `switchify panels delete <id> --if-version <n>` | Delete a panel |
+| `switchify panels validate [--file <panel.json>]` | Check a panel without saving it |
+| `switchify menus list` | The built-in menus that can be rearranged |
+| `switchify menus get <kind>` | A menu as it is now and as it shipped |
+| `switchify menus set <kind> --if-version <n> [--file <panel.json>]` | Rearrange a built-in menu |
+| `switchify menus reset <kind> [--if-version <n>]` | Put a built-in menu back as it shipped |
+
+Without `--file`, or with `--file -`, the panel JSON is read from stdin. Writing the JSON to a temporary file and passing `--file` avoids shell quoting problems, especially in PowerShell.
+
+## Exit codes
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| 0 | Done | |
+| 1 | Failed | Read the message |
+| 2 | Bad usage | Check the command against `switchify --help` |
+| 3 | Switchify PC is not running | Ask the person to start it |
+| 4 | Edits are not allowed | Ask the person to turn on the setting |
+| 5 | The panel or menu was refused | Fix what the message says, then try again |
+| 6 | No panel or menu has that id or kind | List again |
+| 7 | It changed since you read it | Read it again, redo your change on the new copy, send it with the new version |
+
+## A panel
+
+```json
+{
+  "name": "Morning",
+  "description": "Email and news",
+  "rows": [
+    [
+      { "label": "Copy", "action": { "type": "command", "command": "copy" } },
+      { "action": { "type": "text", "text": "Thank you" }, "span": 2 }
+    ],
+    [
+      { "action": { "type": "back" } },
+      { "action": { "type": "close" } }
+    ]
+  ]
+}
+```
+
+- Leave out `id` for a new panel. Switchify PC gives it one.
+- A tile without a `label` gets its action's usual label. A tile without a `span` is one tile wide. A tile without a `color` uses the panel's usual colour.
+- Every panel needs a **Back** or **Close** tile, or the switch user can get stuck. A rearranged menu must keep one too, and Home must keep **Close** and **Scanning**.
+- Panel names must be different from each other, ignoring case.
+- Key presses list keys in order, modifiers first: `{"type": "key", "keys": ["Ctrl", "Enter"]}`.
+- To open another of the user's panels, use the id that `panels create` or `panels list` returned: `{"type": "openCustomPanel", "id": "..."}`. Give these tiles a label, or they just say "Panel". The id that `panels validate` shows is only a placeholder. Create the panel being opened first, then the panel that opens it.
+
+## How to work
+
+1. Write the panel JSON.
+2. Run `switchify panels validate --file panel.json`. Fix anything it refuses.
+3. Run `switchify panels create --file panel.json` and note the returned `id` and `version`.
+4. To change a panel, `panels get` it, edit the copy you got, and send it back with `panels update <id> --if-version <version you read>`. Send the whole panel, not just the changed tiles.
+5. To rearrange a built-in menu, `menus get <kind>`, edit its `panel.rows`, and send that `panel` to `menus set <kind> --if-version <outer version>`. A menu that was never rearranged is version 0. The version inside `panel` is ignored.
+6. To put a menu back as it shipped, `menus get <kind>` and pass its outer version to `menus reset <kind> --if-version <version>`. Without `--if-version`, the reset goes ahead even if someone rearranged the menu since you read it.
+
+If you get exit code 7, someone changed the panel in the editor or on another computer since you read it. Don't retry with the version from the error message alone. Read it again and make your change on top of theirs, so their edit isn't lost.
+
+Deleting a panel that other panels open still succeeds. The reply lists the panels, menus and extra rows with tiles that opened it; those tiles now show that the panel is missing. Tell the person, and offer to fix those tiles.
+
+## Making panels that work for a switch user
+
+- Scanning usually starts at the top of a panel, so tiles near the top and the start of a row are reached sooner. Put the tiles used most there. If the person scans in reverse, it starts at the end, so ask how they scan.
+- Fewer tiles means less waiting. Split a big panel into a few smaller panels that open each other, rather than filling every row.
+- Keep labels short and clear. Use the person's own words for phrases they type.
+- Use colours to group tiles that belong together, and stay consistent across panels.
+- Shut down and restart tiles act as soon as they are chosen. Keep them away from common tiles, or behind a link to another panel.
+- Ask before deleting a panel or resetting a menu, and before replacing a panel you didn't make in this conversation.
+
+## Privacy
+
+Only apps running as the same user on the same computer can reach Switchify PC. Panels can hold personal text, such as phrases a **Type text** tile types. Don't copy panel contents anywhere else unless the person asks.
+
+Switchify PC marks a panel another app changed with **Changed by another app** on its Panels page, so the switch user can see what you did.

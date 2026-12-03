@@ -1,6 +1,6 @@
 ---
 title: Other apps and AI agents
-description: Let an AI agent or another app on the computer build and change panels through the switchify command-line tool, and see which panels it changed.
+description: Let an AI agent or another app on the computer build and change panels through the switchify command-line tool, give the agent the Switchify PC skill, and see which panels it changed.
 ---
 
 Switchify PC can let other apps on the same computer read and change [panels](/using/panels/). This is for an AT professional, such as a therapist or teacher, who uses an AI agent like Claude Code or Codex, or a script of their own, to build panels for someone. The agent runs on the switch user's computer and uses the **switchify** command-line tool that comes with Switchify PC.
@@ -51,6 +51,32 @@ switchify status
 ```
 
 If it says `"allowed": true`, the tool can reach Switchify PC and edits are turned on.
+
+## Give your agent the skill
+
+A skill is a short set of instructions that teaches an AI agent how to use a tool. The Switchify PC skill tells an agent how to use the `switchify` tool: which commands to run, how to build a panel, what to do when something is refused, and how to make panels that work well with a switch. It is at:
+
+https://pc.theswitchify.app/skills/switchify-panels/SKILL.md
+
+The easiest way to install it is to ask your agent: "Install the skill at https://pc.theswitchify.app/skills/switchify-panels/SKILL.md".
+
+To install it yourself in Claude Code, put the file in a folder called `switchify-panels` in your Claude Code skills folder. On a Mac, in Terminal:
+
+```sh
+mkdir -p ~/.claude/skills/switchify-panels
+curl -fsSL https://pc.theswitchify.app/skills/switchify-panels/SKILL.md -o ~/.claude/skills/switchify-panels/SKILL.md
+```
+
+On Windows, in PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills\switchify-panels" | Out-Null
+Invoke-WebRequest -UseBasicParsing https://pc.theswitchify.app/skills/switchify-panels/SKILL.md -OutFile "$HOME\.claude\skills\switchify-panels\SKILL.md"
+```
+
+For Codex or another agent that uses skills, put the `switchify-panels` folder wherever that agent keeps its skills. Its own documentation says where. Start a new agent session afterwards so it finds the skill.
+
+The skill doesn't turn anything on. The agent still needs **Let other apps edit my panels** turned on. The skill tells the agent to ask you to turn it on if it is off.
 
 ## Commands
 
