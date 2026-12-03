@@ -467,6 +467,7 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 .tile-inspector-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .tile-action { margin-top: 24px; border-top: 1px solid var(--border); padding-top: 16px; }
 .tile-action h3 { font-size: 1.125rem; }
+.tile-action > .toggle-row { margin-top: 20px; }
 .tile-action-current { margin-top: 4px; color: var(--muted); }
 .tile-action textarea.field-control { resize: vertical; line-height: 1.5; font-weight: 400; }
 .action-list { max-height: 420px; margin-top: 12px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-control); }
