@@ -5068,3 +5068,5 @@ fn a_repeating_move_or_scroll_marks_its_key_until_it_stops() {
     workflow.mouse_key(Key::Move(1, 0));
     assert!(marked(&workflow).is_empty());
 }
+
+mod navigation;

@@ -1,0 +1,262 @@
+//! Where scanning goes from each place: Select starting it, Back with
+//! nothing left, Close, a failed action, closing the keyboard, and after an
+//! action. Each row starts in one place, does one thing and names where it
+//! ends up.
+use super::*;
+use crate::point_scan::{ControlMode, StartWith};
+use crate::scan_menu::Command;
+
+/// Where the workflow is, at the level the navigation rules talk about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Idle,
+    Point,
+    Home,
+    MousePanel,
+    Keyboard,
+    Menu(Kind),
+    Panel,
+}
+
+fn place(workflow: &Workflow) -> Place {
+    match workflow.stage {
+        Stage::Idle => Place::Idle,
+        Stage::Point => Place::Point,
+        Stage::Mouse => Place::MousePanel,
+        Stage::Keyboard | Stage::KeyboardOpening => Place::Keyboard,
+        Stage::Menu if workflow.menu.custom_id.is_some() => Place::Panel,
+        Stage::Menu if workflow.menu.kind == Kind::Home => Place::Home,
+        Stage::Menu => Place::Menu(workflow.menu.kind),
+        other => panic!("not a navigation place: {other:?}"),
+    }
+}
+
+/// A workflow in `mode`, starting scans as `start_with` says, with one
+/// panel of the user's and a known pointer.
+fn workflow(mode: ControlMode, start_with: StartWith) -> Workflow {
+    let config = Config {
+        control_mode: mode,
+        start_with,
+        ..Config::default()
+    };
+    let mut workflow = workflow_on(&config, SCREEN);
+    workflow.set_panels(vec![board(
+        "mine",
+        "Mine",
+        vec![vec![(
+            "Copy",
+            PanelAction::Key {
+                keys: vec!["Primary".into(), "C".into()],
+                repeat: false,
+            },
+        )]],
+    )]);
+    workflow.set_pointer(Some((10.0, 10.0)));
+    workflow
+}
+
+/// The places a row can start from, each reached the way a switch user reaches it.
+#[derive(Debug, Clone, Copy)]
+enum From {
+    Home,
+    HomeMenu,
+    HomePanel,
+    MousePanel,
+    MorePage,
+    KeyboardFromHome,
+    KeyboardFromMouse,
+    KeyboardOnItsOwn,
+    PointActions,
+}
+
+fn reach(workflow: &mut Workflow, from: From) {
+    workflow.reset();
+    match from {
+        From::Home => workflow.open_home(),
+        From::HomeMenu => {
+            workflow.open_home();
+            workflow.selected(Item::Group(Kind::Editing));
+        }
+        From::HomePanel => {
+            workflow.open_home();
+            workflow.selected(Item::Panels);
+            workflow.selected(Item::OpenCustom(0));
+        }
+        From::MousePanel => {
+            workflow.open_mouse(true);
+        }
+        From::MorePage => {
+            workflow.open_mouse(true);
+            workflow.mouse_key(crate::scan_mouse::Key::MoreClicks);
+        }
+        From::KeyboardFromHome => {
+            workflow.open_home();
+            workflow.selected(Item::Keyboard);
+            workflow.execution_succeeded();
+        }
+        From::KeyboardFromMouse => {
+            workflow.open_mouse(true);
+            workflow.mouse_key(crate::scan_mouse::Key::Keyboard);
+            workflow.execution_succeeded();
+        }
+        From::KeyboardOnItsOwn => {
+            workflow.selected(Item::Keyboard);
+            workflow.execution_succeeded();
+        }
+        From::PointActions => {
+            workflow.open_point();
+            workflow.open(Kind::Actions);
+        }
+    }
+}
+
+/// One thing the user does, or that happens, in a place.
+#[derive(Debug, Clone, Copy)]
+enum Event {
+    Back,
+    Close,
+    Fails,
+    KeyboardClosed,
+    Acts,
+}
+
+fn happen(workflow: &mut Workflow, event: Event) {
+    match event {
+        Event::Back => {
+            workflow.selected(Item::Back);
+        }
+        Event::Close if workflow.stage == Stage::Mouse => {
+            workflow.mouse_key(crate::scan_mouse::Key::Close);
+        }
+        Event::Close => {
+            workflow.selected(Item::Cancel);
+        }
+        Event::Fails => workflow.execution_failed("Unavailable.".into()),
+        Event::KeyboardClosed => workflow.keyboard_closed(),
+        Event::Acts => match workflow.stage {
+            Stage::Mouse => {
+                workflow.mouse_key(crate::scan_mouse::Key::Click);
+            }
+            Stage::Menu if workflow.menu.custom_id.is_some() => {
+                workflow.selected(Item::Custom(0));
+            }
+            Stage::Menu if workflow.menu.kind == Kind::Mouse => {
+                workflow.selected(Item::Command(Command::MiddleClick));
+            }
+            Stage::Menu if workflow.menu.kind == Kind::Actions => {
+                workflow.selected(Item::LeftClick);
+            }
+            Stage::Menu => {
+                workflow.selected(Item::Command(Command::SwitchNext));
+            }
+            other => panic!("no action to take in {other:?}"),
+        },
+    }
+}
+
+#[test]
+fn select_starts_on_home_or_the_last_mode() {
+    use ControlMode::{Mouse, Point};
+    use StartWith::{Home, LastMode};
+    let rows = [
+        (Point, Home, false, Place::Home),
+        (Mouse, Home, false, Place::Home),
+        (Point, LastMode, false, Place::Point),
+        (Mouse, LastMode, false, Place::MousePanel),
+        // After an action, Select carries on in the mode whatever it is set to.
+        (Point, Home, true, Place::Point),
+        (Mouse, Home, true, Place::MousePanel),
+    ];
+    for (mode, start_with, resume, expected) in rows {
+        let mut workflow = workflow(mode, start_with);
+        workflow.resume = resume;
+        workflow.start();
+        assert_eq!(
+            place(&workflow),
+            expected,
+            "{mode:?}, {start_with:?}, resume {resume}"
+        );
+    }
+}
+
+#[test]
+fn each_place_goes_where_the_navigation_table_says() {
+    use ControlMode::{Mouse, Point};
+    use Event::*;
+    // Where the mode matters, both modes are listed.
+    let rows: &[(From, ControlMode, Event, Place)] = &[
+        (From::Home, Point, Close, Place::Idle),
+        (From::Home, Point, Fails, Place::Home),
+        (From::Home, Point, Acts, Place::Home),
+        (From::HomeMenu, Point, Back, Place::Home),
+        (From::HomeMenu, Point, Close, Place::Idle),
+        (From::HomeMenu, Point, Fails, Place::Home),
+        (From::HomeMenu, Point, Acts, Place::Home),
+        (From::HomePanel, Point, Back, Place::Menu(Kind::Panels)),
+        (From::HomePanel, Point, Fails, Place::Home),
+        (From::HomePanel, Point, Acts, Place::Panel),
+        (From::MousePanel, Mouse, Close, Place::Idle),
+        (From::MousePanel, Mouse, Fails, Place::MousePanel),
+        (From::MousePanel, Mouse, Acts, Place::MousePanel),
+        (From::MorePage, Mouse, Back, Place::MousePanel),
+        (From::MorePage, Mouse, Close, Place::Idle),
+        (From::MorePage, Mouse, Fails, Place::MousePanel),
+        (From::MorePage, Mouse, Acts, Place::MousePanel),
+        (From::KeyboardFromHome, Point, KeyboardClosed, Place::Home),
+        (From::KeyboardFromHome, Mouse, KeyboardClosed, Place::Home),
+        (From::KeyboardFromHome, Point, Fails, Place::Keyboard),
+        (
+            From::KeyboardFromMouse,
+            Mouse,
+            KeyboardClosed,
+            Place::MousePanel,
+        ),
+        (From::KeyboardFromMouse, Mouse, Fails, Place::Keyboard),
+        (From::KeyboardOnItsOwn, Point, KeyboardClosed, Place::Point),
+        (
+            From::KeyboardOnItsOwn,
+            Mouse,
+            KeyboardClosed,
+            Place::MousePanel,
+        ),
+        (From::PointActions, Point, Back, Place::Menu(Kind::Actions)),
+        (From::PointActions, Point, Close, Place::Idle),
+        (From::PointActions, Point, Fails, Place::Menu(Kind::Actions)),
+        // The next point scan waits for Select unless set to start by itself.
+        (From::PointActions, Point, Acts, Place::Idle),
+    ];
+    for &(from, mode, event, expected) in rows {
+        let mut workflow = workflow(mode, StartWith::Home);
+        reach(&mut workflow, from);
+        // Opening the mouse panel or a point scan sets the mode itself.
+        workflow.point.config.control_mode = mode;
+        happen(&mut workflow, event);
+        assert_eq!(
+            place(&workflow),
+            expected,
+            "{event:?} from {from:?} in {mode:?}"
+        );
+    }
+}
+
+/// A keyboard that fails to open leaves showing what it was opened from.
+#[test]
+fn a_keyboard_that_does_not_open_leaves_its_opener_showing() {
+    for (from, expected) in [
+        (From::Home, Place::Home),
+        (From::MousePanel, Place::MousePanel),
+    ] {
+        let mut workflow = workflow(ControlMode::Point, StartWith::Home);
+        reach(&mut workflow, from);
+        match from {
+            From::MousePanel => {
+                workflow.mouse_key(crate::scan_mouse::Key::Keyboard);
+            }
+            _ => {
+                workflow.selected(Item::Keyboard);
+            }
+        }
+        workflow.execution_failed("Unavailable.".into());
+        assert_eq!(place(&workflow), expected, "{from:?}");
+    }
+}
