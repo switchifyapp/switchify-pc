@@ -71,12 +71,12 @@ On Windows, in PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.claude\skills\switchify-panels" | Out-Null
-Invoke-WebRequest https://pc.theswitchify.app/skills/switchify-panels/SKILL.md -OutFile "$HOME\.claude\skills\switchify-panels\SKILL.md"
+Invoke-WebRequest -UseBasicParsing https://pc.theswitchify.app/skills/switchify-panels/SKILL.md -OutFile "$HOME\.claude\skills\switchify-panels\SKILL.md"
 ```
 
 For Codex or another agent that uses skills, put the `switchify-panels` folder wherever that agent keeps its skills. Its own documentation says where. Start a new agent session afterwards so it finds the skill.
 
-The skill doesn't turn anything on. The agent still needs **Let other apps edit my panels** turned on, and it asks you to turn it on if it is off.
+The skill doesn't turn anything on. The agent still needs **Let other apps edit my panels** turned on. The skill tells the agent to ask you to turn it on if it is off.
 
 ## Commands
 

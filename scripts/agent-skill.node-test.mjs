@@ -24,7 +24,7 @@ describe("switchify-panels agent skill", () => {
     const frontmatter = skill.match(/^---\n([\s\S]*?)\n---\n/);
     assert.ok(frontmatter, "SKILL.md starts with YAML frontmatter");
     assert.match(frontmatter[1], /^name: switchify-panels$/m);
-    assert.match(frontmatter[1], /^description: \S.{20,1024}$/m);
+    assert.match(frontmatter[1], /^description: \S.{19,1023}$/m);
   });
 
   it("covers every command in the CLI's help text", () => {
