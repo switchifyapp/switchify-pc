@@ -1,7 +1,7 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, selectOpensHome, type ScanningController } from '../scanning/useScanning';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
@@ -94,7 +94,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
   return <div ref={container} className="scanner-preferences">
     {area === 'shared' ? <header className="scanner-panel-heading"><h2>Two ways to control your PC</h2><p>{opensHome
       ? <>Select opens <strong>Home</strong>. After an action, it carries on in the last mode you used: <strong>{lastModeName(config)}</strong>.</>
-      : <>Select starts the last mode you used: <strong>{lastModeName(config)}</strong>.</>} Point scanning picks a place on the screen. {panelsDescription} Give a switch Point or Mouse, under Open a panel, to change modes. You can also switch from a scanned panel.</p></header> : <header className="scanner-panel-heading">
+      : <>Select starts the last mode you used: <strong>{lastModeName(config)}</strong>.</>} {pointDescription} {panelsDescription} Give a switch Point or Mouse, under Open a panel, to change modes. You can also switch from a scanned panel.</p></header> : <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
       <h2 ref={heading} tabIndex={-1}>{names[area]}</h2><p>{descriptions[area]} Change any value to customise it; other settings follow the shared defaults.</p>
     </header>}
@@ -107,7 +107,7 @@ export function ScannerPreferences({ controller, requestedArea, onAreaOpened, po
         onChange={value => update('startWith', value)}
         options={[{ value: 'home', label: 'Home menu' }, { value: 'lastMode', label: 'Last mode used' }]}
         note={{ summary: opensHome
-          ? 'Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. After a click or other action, scanning stays in the same mode; After a selection sets whether it carries on by itself or waits for Select. After Close menu or Stop scanning, the next Select opens Home.'
+          ? `Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. ${afterActionDescription} After Close menu or Stop scanning, the next Select opens Home.`
           : 'Select starts the last mode you used straight away. Open Home from the Point action menu or the Mouse panel.' }}
       />
     </SettingGroup>}

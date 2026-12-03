@@ -19,6 +19,10 @@ const modeWording = {
 } as const satisfies Record<PointScanConfig["controlMode"], { name: string; start: string }>;
 /** What Panels does, for help text that explains the modes. */
 export const panelsDescription = `In ${modeWording.mouse.name}, the ${modeCardNames.mouse} stays open between actions.`;
+/** What Point scanning does, beside `panelsDescription`. */
+export const pointDescription = `${modeCardNames.point} picks a place on the screen.`;
+/** How scanning continues after an action, as opposed to how Select starts it. */
+export const afterActionDescription = "After a click or other action, scanning stays in the same mode. After a selection chooses whether it goes on straight away (Keep scanning) or waits for Select (Wait for Select).";
 /** The section holding the mode cards, named the same in Find and on the page. */
 export const modeAreasLabel = `${modeCardNames.point} and ${modeCardNames.mouse}`;
 export function lastModeName(config: PointScanConfig) {
