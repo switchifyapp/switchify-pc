@@ -165,6 +165,10 @@ function savePanelExpecting(panel: CustomPanel, expectedVersion: number | null) 
 }
 
 export const api = {
+  /** Writes only on an explicit copy action; never reads clipboard contents. */
+  copyText: (text: string): Promise<void> => hasBackend()
+    ? call<void>("plugin:clipboard-manager|write_text", { text })
+    : navigator.clipboard.writeText(text),
   state: () => call<AppState>("get_app_state"),
   approvePairing: (requestId: string) => call<AppState>("approve_pairing", { requestId }),
   rejectPairing: (requestId: string) => call<AppState>("reject_pairing", { requestId }),

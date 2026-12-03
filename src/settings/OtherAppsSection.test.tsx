@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, browserState } from "../api";
 import type { AppSettings, CommandLineToolView } from "../types";
-import { OtherAppsSection } from "./OtherAppsSection";
+import { assistantSetupMessage, OtherAppsSection } from "./OtherAppsSection";
 
 function start(tool: CommandLineToolView, platform: "windows" | "macos" = "windows", settings: AppSettings = browserState.settings) {
   vi.spyOn(api, "getCommandLineTool").mockResolvedValue(tool);
@@ -13,6 +13,33 @@ function start(tool: CommandLineToolView, platform: "windows" | "macos" = "windo
 
 describe("OtherAppsSection", () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it("copies the setup message only when asked and leaves the permission off", async () => {
+    const copy = vi.spyOn(api, "copyText").mockResolvedValue();
+    const install = vi.spyOn(api, "setCommandLineTool");
+    const update = start({ included: true, installed: "no", folder: null, reachable: true });
+    await screen.findByRole("button", { name: "Add to PATH" });
+    expect(screen.getByRole("textbox", { name: "Message for your assistant" })).toHaveValue(assistantSetupMessage);
+    expect(copy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Copy setup message" }));
+    expect(copy).toHaveBeenCalledWith(assistantSetupMessage);
+    expect(await screen.findByRole("status")).toHaveTextContent("Copied. Paste the message into your assistant.");
+    expect(update).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: "Let other apps edit my panels" })).not.toBeChecked();
+    expect(screen.getByRole("link", { name: "Read the assistant setup guide" })).toHaveAttribute("href", "https://pc.theswitchify.app/using/other-apps/");
+  });
+
+  it("keeps the message available after a clipboard failure and allows retry", async () => {
+    vi.spyOn(api, "copyText").mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce();
+    start({ included: true, installed: "byApp", folder: null, reachable: true }, "macos");
+    fireEvent.click(screen.getByRole("button", { name: "Copy setup message" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy the message");
+    expect(screen.getByRole("textbox", { name: "Message for your assistant" })).toHaveValue(assistantSetupMessage);
+    fireEvent.click(screen.getByRole("button", { name: "Copy setup message" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Copied.");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 
   it("is off until the user turns it on, and says what turning it on allows", async () => {
     const update = start({ included: true, installed: "no", folder: "C:\Program Files\Switchify PC", reachable: true });

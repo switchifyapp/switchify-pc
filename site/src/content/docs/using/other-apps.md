@@ -19,7 +19,7 @@ This is off until you turn it on. The permission lets other apps on this compute
 
 1. In Switchify PC, open **Settings**, then **Other apps**, and turn on **Let other apps edit my panels**.
 2. Under **Command-line tool**, choose **Add the link** on Mac or **Add to PATH** on Windows. The tool already comes with Switchify PC; this makes it easier for your assistant to find. If the setting says it is already added, continue to the next step. On Windows, restart an assistant or terminal that was already open so it picks up the change.
-3. Copy this message into your assistant:
+3. Under **Set up an AI assistant**, choose **Copy setup message**, then paste it into your assistant. You can also copy the same message here:
 
 ```text
 Install the Switchify PC skill from https://pc.theswitchify.app/skills/switchify-panels/SKILL.md
@@ -29,7 +29,7 @@ A skill is a set of instructions that teaches the assistant how to work with Swi
 
 Now ask for a change in your own words, using one of the examples above or describing the tiles you want. You do not need to write commands or JSON yourself. Check the result on the **Panels** page.
 
-![Settings, Other apps: the Let other apps edit my panels switch turned on with a note saying what other apps can do, and below it the Command-line tool section with an Add to PATH button.](../../../assets/screenshots/other-apps.png)
+![Settings, Other apps: the Let other apps edit my panels switch turned on with a note saying what other apps can do, the Command-line tool section with an Add to PATH button, and the assistant setup message with a Copy setup message button.](../../../assets/screenshots/other-apps.png)
 
 ### If the assistant cannot find Switchify PC
 

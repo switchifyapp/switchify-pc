@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { Button } from "../ui/controls";
-import { FeedbackMessage } from "../ui/patterns";
+import { Button, Textarea } from "../ui/controls";
+import { FeedbackMessage, FormField } from "../ui/patterns";
 import type { AppSettings, CommandLineToolChange, CommandLineToolView, PlatformCapabilities } from "../types";
 import { SettingGroup, Toggle, type SettingsUpdate } from "./controls";
+
+export const assistantSetupMessage = "Install the Switchify PC skill from https://pc.theswitchify.app/skills/switchify-panels/SKILL.md";
 
 const allowNote = "Other apps on this computer, such as an AI agent your therapist or teacher uses, can see your panels and the text on them, make new panels, change them, delete them and rearrange the built-in menus. They use the switchify command-line tool. Changes sync to your other computers like your own. This setting stays on this computer, and the Panels page shows which panels another app changed.";
 
@@ -23,6 +25,12 @@ function toolNote(tool: CommandLineToolView, platform: PlatformCapabilities["pla
 
 /** Lets other apps edit panels through the switchify command-line tool, and puts the tool where a terminal finds it. */
 export function OtherAppsSection({ settings, update, platform }: { settings: AppSettings; update: SettingsUpdate; platform: PlatformCapabilities["platform"] }) {
+  const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "failed">("idle");
+  const copySetup = async () => {
+    setCopyState("copying");
+    try { await api.copyText(assistantSetupMessage); setCopyState("copied"); }
+    catch { setCopyState("failed"); }
+  };
   const [tool, setTool] = useState<CommandLineToolView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +55,19 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
       {tool?.included && tool.installed !== "outside" && <div><Button className="secondary" type="button" disabled={busy} onClick={() => change(tool.installed === "byApp" ? "remove" : "add")}>{tool.installed === "byApp" ? (platform === "macos" ? "Remove the link" : "Remove from PATH") : (platform === "macos" ? "Add the link" : "Add to PATH")}</Button></div>}
       {note && <p className="setting-note">{note}</p>}
       {error && <FeedbackMessage>{error}</FeedbackMessage>}
+    </SettingGroup>
+    <SettingGroup section="other-apps" title="Set up an AI assistant" description="Ask for changes in your own words, such as adding arrow keys and Tab to your keyboard, making those keys repeat, or creating a panel with your most-used phrases.">
+      <ol className="setting-note">
+        <li>Turn on Let other apps edit my panels above.</li>
+        <li>Choose {platform === "macos" ? "Add the link" : "Add to PATH"} above if the tool is not already added.{platform === "windows" && " Restart an assistant or terminal that was already open afterwards."}</li>
+        <li>Copy this message and paste it into your assistant. Follow its installation guidance, then start a new session if it needs one to load the skill.</li>
+      </ol>
+      <FormField label="Message for your assistant">{(props) => <Textarea {...props} readOnly rows={3} value={assistantSetupMessage} />}</FormField>
+      <div><Button className="secondary" disabled={copyState === "copying"} onClick={() => void copySetup()}>Copy setup message</Button></div>
+      {copyState === "copied" && <FeedbackMessage tone="status">Copied. Paste the message into your assistant.</FeedbackMessage>}
+      {copyState === "failed" && <FeedbackMessage>Could not copy the message. Select and copy the text above, or try again.</FeedbackMessage>}
+      <p className="setting-note">Use an assistant that can install skills and run commands on this computer, as the same user. A chat-only assistant cannot change your panels. Keep Switchify PC open while it works. Installing the skill does not turn on the permission above; you can turn that permission off anytime.</p>
+      <p className="setting-note"><a href="https://pc.theswitchify.app/using/other-apps/" target="_blank" rel="noreferrer">Read the assistant setup guide</a></p>
     </SettingGroup>
   </>;
 }

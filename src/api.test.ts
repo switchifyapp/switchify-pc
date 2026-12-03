@@ -17,6 +17,12 @@ describe("runtime state events", () => {
     vi.clearAllMocks();
   });
 
+  it("writes requested text through the native clipboard without reading it", async () => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    await api.copyText("Setup instructions");
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("plugin:clipboard-manager|write_text", { text: "Setup instructions" });
+  });
+
   it("subscribes to the promoted application event", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       configurable: true,
