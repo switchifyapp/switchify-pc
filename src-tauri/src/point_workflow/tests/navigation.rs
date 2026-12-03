@@ -543,4 +543,21 @@ fn an_edit_that_takes_the_way_home_off_the_start_page_opens_home() {
     assert_eq!(place(&workflow), Place::Menu(Kind::Editing));
     happen(&mut workflow, Event::Back);
     assert_eq!(place(&workflow), Place::Home);
+    // Edited while a keyboard opened from it shows: Close now names Home.
+    let mut workflow = panels_on(StartPanel::Custom("mine".into()));
+    workflow.selected(Item::Keyboard);
+    workflow.execution_succeeded();
+    let edited = without_back(&workflow);
+    workflow.set_panels(edited);
+    assert_eq!(
+        workflow.keyboard_close_to(),
+        crate::scan_keyboard::CloseTo::Home
+    );
+    assert!(workflow
+        .frame()
+        .tiles
+        .iter()
+        .any(|tile| tile.text == "Close to\nHome"));
+    happen(&mut workflow, Event::KeyboardClosed);
+    assert_eq!(place(&workflow), Place::Home);
 }

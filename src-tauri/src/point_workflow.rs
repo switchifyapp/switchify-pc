@@ -335,6 +335,7 @@ impl Workflow {
         }
         self.panels = panels;
         self.refresh_page(Saved::Panels);
+        self.refresh_close_to();
     }
     /// Replaces the rearranged menus. An open menu follows the change.
     pub fn set_menu_overrides(&mut self, overrides: std::collections::BTreeMap<Kind, CustomPanel>) {
@@ -343,6 +344,15 @@ impl Workflow {
         }
         self.menu_overrides = overrides;
         self.refresh_page(Saved::Menus);
+        self.refresh_close_to();
+    }
+    /// An open keyboard's Close key names where it goes now, which an edit
+    /// to the start page can change.
+    fn refresh_close_to(&mut self) {
+        if self.stage == Stage::Keyboard {
+            let close_to = self.keyboard_close_to();
+            self.keyboard.set_close_to(close_to);
+        }
     }
     /// Replaces the extra tiles on the mouse panel and the keyboard. An open
     /// panel follows the change.
@@ -1638,6 +1648,10 @@ impl Workflow {
     /// else Home when Panels starts on anything but the mouse panel, so
     /// closing a keyboard never opens it again. `None` is the mode used last.
     fn keyboard_returns_to(&self) -> Option<ReturnTo> {
+        // A start page edited or deleted since the keyboard opened gives way to Home.
+        if self.returns_to == Some(ReturnTo::StartPage) && self.start_page_menu().is_none() {
+            return Some(ReturnTo::Home);
+        }
         self.returns_to.or_else(|| {
             (self.point.config.control_mode == crate::point_scan::ControlMode::Mouse
                 && self.point.config.start_panel != crate::point_scan::StartPanel::Mouse)
@@ -1715,21 +1729,24 @@ impl Workflow {
     /// switch user no way to Pause or Open Switchify. Only the pages change,
     /// so a return after an action keeps the rest of the scan as it was.
     fn back_to_start_page(&mut self) {
-        let start = self.start_page();
+        let next = self.start_page_menu();
         self.open_home();
-        let next = match start {
-            Some(PageRef::Kind(kind)) => self.build(kind),
-            Some(PageRef::Custom(id)) => match self.panels.iter().find(|panel| panel.id == id) {
-                Some(panel) => Menu::custom(panel, self.point.config.menu_scan),
-                None => return,
-            },
-            None => return,
-        };
-        if !next.leads_home() {
-            return;
+        if let Some(next) = next {
+            self.push_menu(next);
+            self.returns_to = Some(ReturnTo::StartPage);
         }
-        self.push_menu(next);
-        self.returns_to = Some(ReturnTo::StartPage);
+    }
+    /// The start page as it would open now: `None` when there is none, it
+    /// was deleted, or nothing on it leads back to Home.
+    fn start_page_menu(&self) -> Option<Menu> {
+        let next = match self.start_page()? {
+            PageRef::Kind(kind) => self.build(kind),
+            PageRef::Custom(id) => {
+                let panel = self.panels.iter().find(|panel| panel.id == id)?;
+                Menu::custom(panel, self.point.config.menu_scan)
+            }
+        };
+        next.leads_home().then_some(next)
     }
     /// The start page's name, as its tile or the Panels page shows it.
     fn start_page_name(&self) -> String {

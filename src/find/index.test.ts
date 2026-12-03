@@ -86,6 +86,8 @@ describe("the settings index", () => {
     expect(entry("start-panel").value(startingOn("keyboard"))).toBe("Keyboard");
     expect(entry("start-panel").value(startingOn({ menu: "windows" }))).toBe("Apps and windows");
     expect(entry("start-panel").value(startingOn({ custom: "mine" }))).toBe("Morning");
+    // Find shows the saved choice, and a deleted panel as the picker does.
+    expect(entry("start-panel").value(startingOn({ custom: "gone" }))).toBe("Custom panel unavailable");
     expect(search("start panel", ctx)[0].id).toBe("start-panel");
     expect(entry("account").value(ctx)).toBe("Not signed in");
     expect(entry("devices").value(ctx)).toBe("0 paired");

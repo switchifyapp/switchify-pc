@@ -35,10 +35,12 @@ it("saves two changes made together, such as a setup pace, in one configuration"
 });
 
 it("names the area the start panel scans with, so Home reports its Automatic or Manual", () => {
-  const starting = (controlMode: "point" | "mouse", startPanel: NonNullable<typeof defaultPointScanConfig.startPanel>) => startArea({ ...defaultPointScanConfig, controlMode, startPanel });
+  const starting = (controlMode: "point" | "mouse", startPanel: NonNullable<typeof defaultPointScanConfig.startPanel>) => startArea({ ...defaultPointScanConfig, startWith: "lastMode", controlMode, startPanel });
   expect(starting("point", "keyboard")).toBe("point");
   expect(starting("mouse", "mouse")).toBe("mouse");
   expect(starting("mouse", "keyboard")).toBe("keyboard");
   expect(starting("mouse", { menu: "media" })).toBe("menu");
   expect(starting("mouse", { custom: "mine" })).toBe("menu");
+  // Select opens Home, which scans as a menu, whatever the last mode.
+  expect(startArea({ ...defaultPointScanConfig, controlMode: "mouse", startPanel: "keyboard" })).toBe("menu");
 });

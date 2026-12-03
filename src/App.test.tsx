@@ -54,7 +54,7 @@ describe("Switchify PC shell", () => {
     browserState.accessibility = "granted";
     browserState.bluetooth = "unsupported";
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
-    const scanning: scanHooks.ScanningController = { config: { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, point: { automatic: false } } }, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    const scanning: scanHooks.ScanningController = { config: { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, menu: { automatic: false } } }, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
     const receive = captureHandler("onState");
     render(<App />);

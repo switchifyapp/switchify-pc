@@ -26,27 +26,29 @@ export function leadsHome(panel: Pick<CustomPanel, "rows">) {
   return panel.rows.flat().some(({ action }) => action.type === "back"
     || (action.type === "openPanel" && typeof action.panel === "object" && (action.panel.menu === "home" || action.panel.menu === "more")));
 }
-/** The scanning area whose options the start panel scans with. */
+/** The scanning area Select starts in: Home's menus, the point scan, or the start panel's. */
 export function startArea(config: PointScanConfig): ScanArea {
+  if (selectOpensHome(config)) return "menu";
   if (config.controlMode === "point") return "point";
   const panel = config.startPanel ?? "mouse";
   return panel === "mouse" || panel === "keyboard" ? panel : "menu";
 }
-/** The start panel's name as a setting shows it: "Mouse panel", "Media", or the name of one of the user's panels. */
+/** The start panel as the setting holds it: "Mouse panel", "Media", or the name of one of the user's panels. Until the panels load, a panel of theirs is "your panel". */
 export function startPanelTitle(panel: StartPanel | undefined, panels?: NamedPanels): string {
   if (panel === undefined || panel === "mouse") return modeCardNames.mouse;
   if (panel === "keyboard") return "Keyboard";
   if ("menu" in panel) return menuName(panel.menu);
-  // A deleted panel, or one with no way back to Home, starts on Home.
-  // Until the panels load, it is only "your panel".
   if (!panels) return "your panel";
-  const found = panels.find((p) => p.id === panel.custom);
-  return found && leadsHome(found) ? found.name : menuName("home");
+  return panels.find((p) => p.id === panel.custom)?.name ?? "Custom panel unavailable";
 }
-/** The start panel as a sentence names it: "the Mouse panel", "the keyboard", or its title. */
+/** What Select opens for the start panel, as a sentence names it: "the Mouse panel", "the keyboard", or its title. A panel of the user's that was deleted, or has no way back to Home, gives way to Home. */
 export function startPanelName(panel: StartPanel | undefined, panels?: NamedPanels): string {
   if (panel === undefined || panel === "mouse") return `the ${modeCardNames.mouse}`;
   if (panel === "keyboard") return "the keyboard";
+  if ("custom" in panel && panels) {
+    const found = panels.find((p) => p.id === panel.custom);
+    if (!found || !leadsHome(found)) return menuName("home");
+  }
   return startPanelTitle(panel, panels);
 }
 /** What Point scanning does, beside `panelsDescription`. */
