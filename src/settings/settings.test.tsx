@@ -9,6 +9,7 @@ import { speedLevel, speedPercent } from "./pointerSpeedScale";
 
 const defaultBrowserSettings = structuredClone(browserState.settings);
 const defaultCapabilities = structuredClone(browserState.capabilities);
+const defaultVersion = browserState.version;
 
 function stateWithSettings(settings: AppSettings) {
   return { ...structuredClone(browserState), settings: structuredClone(settings) };
@@ -32,6 +33,7 @@ describe("Switchify PC settings", () => {
   beforeEach(() => {
     browserState.settings = structuredClone(defaultBrowserSettings);
     browserState.capabilities = structuredClone(defaultCapabilities);
+    browserState.version = defaultVersion;
     browserState.bluetooth = "initializing";
     browserState.pendingPairings = [];
     browserState.pairedDevices = [];
@@ -528,6 +530,34 @@ describe("Switchify PC settings", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Settings storage unavailable");
     expect(startup).not.toBeChecked();
+  });
+
+  it.each([
+    ["1.25.1", "Stable"],
+    ["1.26.0-rc.1", "Pre-release"],
+  ])("follows a %s build's channel until one is chosen, then saves the choice", async (version, initial) => {
+    browserState.version = version;
+    browserState.updater = { status: "idle", version: null, downloadedBytes: 0, totalBytes: null, error: null, retryAction: null };
+    const save = vi.spyOn(api, "saveSettings").mockImplementation(async (settings) => ({ ...stateWithSettings(settings), version }));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    openSection("Updates");
+
+    const channel = screen.getByRole("group", { name: "Channel" });
+    expect(within(channel).getAllByRole("button").map((button) => button.textContent)).toEqual(["Stable", "Pre-release"]);
+    expect(within(channel).getByRole("button", { name: initial })).toHaveAttribute("aria-pressed", "true");
+
+    const other = initial === "Stable" ? "Pre-release" : "Stable";
+    fireEvent.click(within(channel).getByRole("button", { name: other }));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ updateChannel: other === "Stable" ? "stable" : "prerelease" })));
+    expect(within(channel).getByRole("button", { name: other })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("offers no update channel in a build without updates", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    openSection("Updates");
+    expect(screen.queryByRole("group", { name: "Channel" })).not.toBeInTheDocument();
   });
 
   it("matches the system text size until a fixed size is chosen", async () => {

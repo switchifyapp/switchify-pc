@@ -29,6 +29,17 @@ describe("the settings index", () => {
       }
     }
   });
+  it("finds the update channel only in a build with updates, and names the channel in use", () => {
+    const ctx = context();
+    ctx.state.updater.status = "unconfigured";
+    expect(available(entry("update-channel"), ctx)).toBe(false);
+    ctx.state.updater.status = "idle";
+    ctx.state.version = "1.25.1";
+    expect(available(entry("update-channel"), ctx)).toBe(true);
+    expect(search("release candidate", ctx)[0].id).toBe("update-channel");
+    expect(entry("update-channel").value(ctx)).toBe("Stable");
+    expect(entry("update-channel").value({ ...ctx, settings: { ...browserState.settings, updateChannel: "prerelease" } })).toBe("Pre-release");
+  });
   it("gives every entry a page, a section on that page and a value", () => {
     const ctx = context();
     for (const e of index) {
