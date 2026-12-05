@@ -88,7 +88,8 @@ NEARBY_BUDGET_SECONDS = 0.6
 NEURAL_BUDGET_SECONDS = 0.8
 NEURAL_GRACE_SECONDS = 0.05
 # A helper still loading after this long is stopped: it holds up to about 2 GB.
-NEURAL_LOAD_SECONDS = 120
+# The runtime check and tests, which may run emulated, raise it.
+NEURAL_LOAD_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_LOAD_SECONDS") or 120)
 # Once the helper is stopped as too slow, later bridges, including the fresh
 # one started each time the keyboard closes, leave it off for this long.
 NEURAL_SLOW_SECONDS = 24 * 3600
@@ -104,9 +105,10 @@ NEURAL_SLOW_MARKER = Path(os.environ.get("SWITCHIFY_NEURAL_SLOW_MARKER")
 NEURAL_SPEED_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_SPEED_SECONDS") or 0.5)
 # A request the helper has not answered after this long means it is stuck.
 NEURAL_STUCK_SECONDS = 5
-# What the too-slow marker holds: one slow start, which may only have been a
-# busy moment such as signing in or a virus scan, or the verdict that the
-# computer is too slow, after a second slow start or too many misses.
+# What the too-slow marker holds: one strike (a slow start, a load past its
+# allowance or a stuck helper), which may only have been a busy moment, or
+# the verdict that the computer is too slow, after a second strike or too
+# many misses.
 SLOW_START = b"slow start"
 TOO_SLOW = b"too slow"
 # A request that, n-gram search included, takes longer than this counts as a
@@ -558,10 +560,11 @@ class NeuralHelper:
                     or type(speed) not in (int, float) or not speed >= 0):
                 self.stop()
             elif speed > NEURAL_SPEED_SECONDS:
-                slow_before = marker_state(self.slow_marker) in (SLOW_START, TOO_SLOW)
-                mark(self.slow_marker, TOO_SLOW if slow_before else SLOW_START)
-                self.stop()
+                self.strike()
             else:
+                # A fast start: an earlier slow one was only a busy moment.
+                if marker_state(self.slow_marker) == SLOW_START:
+                    clear(self.slow_marker)
                 self.state = "ready"
         elif isinstance(reply, dict) and reply.get("id") == self.pending:
             # A late answer to an earlier request: the helper is free again.
@@ -574,8 +577,7 @@ class NeuralHelper:
             except queue.Empty:
                 break
         if self.state == "loading" and time.monotonic() - self.started > NEURAL_LOAD_SECONDS:
-            mark(self.slow_marker, TOO_SLOW)
-            self.stop()
+            self.strike()
         return self.state
 
     def send(self, before, prefix):
@@ -586,7 +588,7 @@ class NeuralHelper:
         if self.pending is not None:
             # Still finishing a request that already counted as a miss.
             if time.monotonic() - self.sent > NEURAL_STUCK_SECONDS:
-                self.stop()
+                self.strike()
             return False
         self.sequence += 1
         self.pending = self.sequence
@@ -628,6 +630,15 @@ class NeuralHelper:
         self.misses = 0
         return words
 
+    def strike(self):
+        """Stop a helper that started slowly, loaded too long or got stuck.
+        Once may have been a busy moment, such as signing in or a virus
+        scan; a second time before a fast start, within NEURAL_SLOW_SECONDS,
+        marks the computer too slow."""
+        slow_before = marker_state(self.slow_marker) in (SLOW_START, TOO_SLOW)
+        mark(self.slow_marker, TOO_SLOW if slow_before else SLOW_START)
+        self.stop()
+
     def miss(self):
         self.misses += 1
         if self.misses >= NEURAL_MISSES:
@@ -649,6 +660,15 @@ def mark(marker, state):
     except OSError:
         # Without the marker the next bridge only tries the helper again,
         # and stops it again if it is still too slow.
+        return
+
+
+def clear(marker):
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError:
+        # A strike left behind only makes the next slow start count as the
+        # second.
         return
 
 

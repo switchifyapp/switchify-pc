@@ -591,6 +591,16 @@ class NeuralHelperClient(unittest.TestCase):
             self.slow_start(too_slow)
             self.assertEqual(bridge.marker_state(SLOW_MARKER), bridge.TOO_SLOW)
             self.assertEqual(start().status(), "unavailable")
+            # A fast start in between forgives an earlier slow one.
+            SLOW_MARKER.unlink()
+            self.slow_start(too_slow)
+            fast = FakeHelper(answer(), ready=False)
+            helper = bridge.NeuralHelper(fast, SLOW_MARKER)
+            bridge.send(fast.replies, READY)
+            wait_for(lambda: helper.status() == "ready")
+            self.assertIsNone(bridge.marker_state(SLOW_MARKER))
+            self.slow_start(too_slow)
+            self.assertEqual(bridge.marker_state(SLOW_MARKER), bridge.SLOW_START)
             # A day-old slow start is forgotten.
             SLOW_MARKER.write_bytes(bridge.SLOW_START)
             day = time.time() - bridge.NEURAL_SLOW_SECONDS - 1
@@ -609,6 +619,7 @@ class NeuralHelperClient(unittest.TestCase):
                 self.assertFalse(helper.send("", "w"))
         self.assertEqual(helper.status(), "unavailable")
         self.assertTrue(process.killed)
+        self.assertEqual(bridge.marker_state(SLOW_MARKER), bridge.SLOW_START)
         release.set()
 
     def test_a_helper_still_loading_after_its_allowance_is_stopped(self):
@@ -618,9 +629,14 @@ class NeuralHelperClient(unittest.TestCase):
         with patch.object(bridge.time, "monotonic", return_value=time.monotonic() + bridge.NEURAL_LOAD_SECONDS + 1):
             self.assertEqual(helper.status(), "unavailable")
         self.assertTrue(process.killed)
-        # A computer that loads this slowly would load it again after every
-        # keyboard close: leave it off for a day.
-        self.assertTrue(SLOW_MARKER.exists())
+        # Once may have been a busy moment, such as a virus scan of the new
+        # files; a second time, the model is left off for a day.
+        self.assertEqual(bridge.marker_state(SLOW_MARKER), bridge.SLOW_START)
+        process = FakeHelper(answer(), ready=False)
+        helper = bridge.NeuralHelper(process, SLOW_MARKER)
+        with patch.object(bridge.time, "monotonic", return_value=time.monotonic() + bridge.NEURAL_LOAD_SECONDS + 1):
+            self.assertEqual(helper.status(), "unavailable")
+        self.assertEqual(bridge.marker_state(SLOW_MARKER), bridge.TOO_SLOW)
 
     def test_an_answer_in_time_forgives_earlier_misses(self):
         replies = iter([[{"late": True}], [{"words": ["ok"]}]] * bridge.NEURAL_MISSES)

@@ -79,7 +79,7 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
     // off for the app on this machine, and a high speed limit: the check is
     // that the model works, even emulated on Windows ARM, not how fast.
     { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
-      env: { ...process.env, SWITCHIFY_NEURAL_SPEED_SECONDS: '10',
+      env: { ...process.env, SWITCHIFY_NEURAL_SPEED_SECONDS: '10', SWITCHIFY_NEURAL_LOAD_SECONDS: '170',
         SWITCHIFY_NEURAL_SLOW_MARKER: join(tmpdir(), `switchify-check-neural-too-slow-${process.pid}`) } });
   const decode = frames();
   const replies = [];
