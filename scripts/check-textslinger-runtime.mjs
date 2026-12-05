@@ -75,10 +75,12 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
   const child = spawn(python, ['-I', '-B', join(textslinger, 'bridge.py'), '--runtime', runtime],
     // stderr is shown: the input is fixed text, and the bridge prints only
     // start-up errors, so a failing packaged runtime can say why.
-    // Its own too-slow marker: a slow check must not turn the neural model
-    // off for the app on this machine.
+    // Its own too-slow marker, so a slow check never turns the neural model
+    // off for the app on this machine, and a high speed limit: the check is
+    // that the model works, even emulated on Windows ARM, not how fast.
     { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
-      env: { ...process.env, SWITCHIFY_NEURAL_SLOW_MARKER: join(tmpdir(), `switchify-check-neural-too-slow-${process.pid}`) } });
+      env: { ...process.env, SWITCHIFY_NEURAL_SPEED_SECONDS: '10',
+        SWITCHIFY_NEURAL_SLOW_MARKER: join(tmpdir(), `switchify-check-neural-too-slow-${process.pid}`) } });
   const decode = frames();
   const replies = [];
   let waiting;

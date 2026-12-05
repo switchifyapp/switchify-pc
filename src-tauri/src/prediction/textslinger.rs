@@ -54,8 +54,7 @@ pub(in crate::prediction) fn command(runtime: &Path) -> Result<Vec<String>, ()> 
         return Err(());
     }
     let text = |path: &Path| path.to_str().map(str::to_owned).ok_or(());
-    #[cfg_attr(not(test), expect(unused_mut, reason = "only tests add an argument"))]
-    let mut argv = vec![
+    let argv = vec![
         text(&python)?,
         // Isolated: no user site-packages or PYTHON* variables. No bytecode
         // is written, since the runtime may be in a read-only folder.
@@ -68,7 +67,7 @@ pub(in crate::prediction) fn command(runtime: &Path) -> Result<Vec<String>, ()> 
     // Tests run many bridges at once, and each would load a neural model of
     // about 2 GB. The test of the neural model takes this out.
     #[cfg(test)]
-    argv.push(NO_NEURAL.into());
+    let argv = [argv, vec![NO_NEURAL.into()]].concat();
     Ok(argv)
 }
 
@@ -99,15 +98,18 @@ impl TextSlinger {
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         // Tests start many bridges at once on a busy machine: their verdict
-        // that the neural model is too slow must not reach the app's bridges.
+        // that the neural model is too slow must not reach the app's bridges,
+        // and the test of the neural model checks that it works, not its speed.
         #[cfg(test)]
-        command.env(
-            "SWITCHIFY_NEURAL_SLOW_MARKER",
-            std::env::temp_dir().join(format!(
-                "switchify-test-neural-too-slow-{}",
-                std::process::id()
-            )),
-        );
+        command
+            .env(
+                "SWITCHIFY_NEURAL_SLOW_MARKER",
+                std::env::temp_dir().join(format!(
+                    "switchify-test-neural-too-slow-{}",
+                    std::process::id()
+                )),
+            )
+            .env("SWITCHIFY_NEURAL_SPEED_SECONDS", "10");
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

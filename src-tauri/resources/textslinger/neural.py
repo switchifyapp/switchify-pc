@@ -7,7 +7,7 @@ opens a network connection, and never logs, saves or prints the text it
 receives.
 
   <- {"ready": true, "speed": <seconds>} once the model has loaded, with the
-                                         median time of a few typical requests
+                                         shortest time of a few typical requests
   -> {"id": <1..2**64-1>, "before": <accepted text>, "prefix": <word being typed>,
       "budget": <seconds>}
   <- {"id": <same>, "words": [<up to five words>]}
@@ -188,14 +188,15 @@ def load(runtime):
 
 
 def speed(neural, clock=time.monotonic):
-    """The median time the model takes for SPEED_CHECKS, which the bridge
-    uses to tell whether this computer can keep up."""
+    """The shortest time the model takes for one of SPEED_CHECKS, which the
+    bridge uses to tell whether this computer can keep up. The shortest, so
+    a moment when something else is busy does not count."""
     times = []
     for before, prefix in SPEED_CHECKS:
         start = clock()
         suggest(neural, before, prefix)
         times.append(clock() - start)
-    return sorted(times)[len(times) // 2]
+    return min(times)
 
 
 def valid_request(request):

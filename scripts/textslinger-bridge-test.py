@@ -562,16 +562,54 @@ class NeuralHelperClient(unittest.TestCase):
                                       slow_marker=SLOW_MARKER)
             self.assertEqual(launched, [runtime])
 
-    def test_a_helper_too_slow_once_loaded_is_stopped_for_a_day(self):
-        for ready, marked in (({"ready": True, "speed": bridge.NEURAL_SPEED_SECONDS + 0.1}, True),
-                              ({"ready": True}, False), ({"ready": True, "speed": "fast"}, False)):
-            SLOW_MARKER.unlink(missing_ok=True)
-            process = FakeHelper(answer(), ready=False)
-            helper = bridge.NeuralHelper(process, SLOW_MARKER)
-            bridge.send(process.replies, ready)
-            wait_for(lambda: helper.status() == "unavailable")
-            self.assertTrue(process.killed)
-            self.assertEqual(SLOW_MARKER.exists(), marked, ready)
+    def slow_start(self, ready):
+        process = FakeHelper(answer(), ready=False)
+        helper = bridge.NeuralHelper(process, SLOW_MARKER)
+        bridge.send(process.replies, ready)
+        wait_for(lambda: helper.status() == "unavailable")
+        self.assertTrue(process.killed)
+
+    def test_a_malformed_ready_stops_the_helper_without_a_verdict(self):
+        for ready in ({"ready": True}, {"ready": True, "speed": "fast"}, {"ready": True, "speed": -1}):
+            self.slow_start(ready)
+            self.assertFalse(SLOW_MARKER.exists(), ready)
+
+    def test_two_slow_starts_in_a_row_stop_the_helper_for_a_day(self):
+        too_slow = {"ready": True, "speed": bridge.NEURAL_SPEED_SECONDS + 0.1}
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Runtime.write_runtime(directory, neural={"model": "model/n", "words": "model/w"})
+
+            def start():
+                return bridge.NeuralHelper.start(runtime, lambda runtime: FakeHelper(answer(), ready=False),
+                                                 slow_marker=SLOW_MARKER)
+
+            # One slow start may have been a busy moment: the next bridge tries again.
+            self.slow_start(too_slow)
+            self.assertEqual(bridge.marker_state(SLOW_MARKER), bridge.SLOW_START)
+            self.assertEqual(start().status(), "loading")
+            # A second slow start is the computer.
+            self.slow_start(too_slow)
+            self.assertEqual(bridge.marker_state(SLOW_MARKER), bridge.TOO_SLOW)
+            self.assertEqual(start().status(), "unavailable")
+            # A day-old slow start is forgotten.
+            SLOW_MARKER.write_bytes(bridge.SLOW_START)
+            day = time.time() - bridge.NEURAL_SLOW_SECONDS - 1
+            os.utime(SLOW_MARKER, (day, day))
+            self.slow_start(too_slow)
+            self.assertEqual(bridge.marker_state(SLOW_MARKER), bridge.SLOW_START)
+
+    def test_a_helper_stuck_on_a_request_is_stopped(self):
+        release = threading.Event()
+        helper, process = ready_helper(lambda request: release.wait(5) and [])
+        with patch.object(bridge, "NEURAL_BUDGET_SECONDS", 0.05):
+            self.assertIsNone(ask(helper, "", "w"))
+            self.assertFalse(helper.send("", "w"))
+            self.assertEqual(helper.status(), "ready")
+            with patch.object(bridge.time, "monotonic", return_value=time.monotonic() + bridge.NEURAL_STUCK_SECONDS + 1):
+                self.assertFalse(helper.send("", "w"))
+        self.assertEqual(helper.status(), "unavailable")
+        self.assertTrue(process.killed)
+        release.set()
 
     def test_a_helper_still_loading_after_its_allowance_is_stopped(self):
         process = FakeHelper(answer(), ready=False)
@@ -848,9 +886,10 @@ class NeuralModel(unittest.TestCase):
         self.assertTrue(helper.begins_a_word("Da"))
         self.assertTrue(helper.begins_a_word("paRI"))
 
-    def test_speed_is_the_median_of_the_typical_requests(self):
+    def test_speed_is_the_fastest_of_the_typical_requests(self):
         helper = neural.Neural(FakeNeuralModel(["can"], {"c": ["can"], "th": ["the"]}), {**KNOWN, "can": -2, "the": -1})
-        ticks = iter([0.0, 0.1, 1.0, 1.5, 2.0, 2.2])
+        # 0.4 s, 0.5 s and 0.2 s: a busy moment slows only some of them.
+        ticks = iter([0.0, 0.4, 1.0, 1.5, 2.0, 2.2])
         self.assertAlmostEqual(neural.speed(helper, clock=lambda: next(ticks)), 0.2)
 
     def test_unsupported_prefixes_suggest_nothing(self):

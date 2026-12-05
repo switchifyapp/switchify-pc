@@ -93,12 +93,22 @@ NEURAL_LOAD_SECONDS = 120
 # one started each time the keyboard closes, leave it off for this long.
 NEURAL_SLOW_SECONDS = 24 * 3600
 # Tests and the packaged runtime check use their own marker, so a busy test
-# machine never turns the neural model off for the app.
+# machine never turns the neural model off for the app. Only the user's own
+# environment can set it.
 NEURAL_SLOW_MARKER = Path(os.environ.get("SWITCHIFY_NEURAL_SLOW_MARKER")
                           or Path(tempfile.gettempdir()) / "switchify-pc-neural-too-slow")
 # The helper times a few typical requests once loaded. A computer that needs
-# longer than this for them is too slow for it, and it is stopped.
-NEURAL_SPEED_SECONDS = 0.5
+# longer than this for the fastest of them is too slow for it, and it is
+# stopped. The runtime check and tests, which may run emulated or on a busy
+# machine, raise it: they check that the model works, not how fast.
+NEURAL_SPEED_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_SPEED_SECONDS") or 0.5)
+# A request the helper has not answered after this long means it is stuck.
+NEURAL_STUCK_SECONDS = 5
+# What the too-slow marker holds: one slow start, which may only have been a
+# busy moment such as signing in or a virus scan, or the verdict that the
+# computer is too slow, after a second slow start or too many misses.
+SLOW_START = b"slow start"
+TOO_SLOW = b"too slow"
 # A request that, n-gram search included, takes longer than this counts as a
 # miss even when the helper's words arrived.
 NEURAL_SLOW_REQUEST_SECONDS = 1.0
@@ -505,6 +515,7 @@ class NeuralHelper:
         self.replies = queue.Queue()
         self.sequence = 0
         self.pending = None
+        self.sent = 0.0
         self.misses = 0
         if process:
             threading.Thread(target=self.read, daemon=True).start()
@@ -547,7 +558,8 @@ class NeuralHelper:
                     or type(speed) not in (int, float) or not speed >= 0):
                 self.stop()
             elif speed > NEURAL_SPEED_SECONDS:
-                mark_too_slow(self.slow_marker)
+                slow_before = marker_state(self.slow_marker) in (SLOW_START, TOO_SLOW)
+                mark(self.slow_marker, TOO_SLOW if slow_before else SLOW_START)
                 self.stop()
             else:
                 self.state = "ready"
@@ -562,7 +574,7 @@ class NeuralHelper:
             except queue.Empty:
                 break
         if self.state == "loading" and time.monotonic() - self.started > NEURAL_LOAD_SECONDS:
-            mark_too_slow(self.slow_marker)
+            mark(self.slow_marker, TOO_SLOW)
             self.stop()
         return self.state
 
@@ -573,9 +585,12 @@ class NeuralHelper:
             return False
         if self.pending is not None:
             # Still finishing a request that already counted as a miss.
+            if time.monotonic() - self.sent > NEURAL_STUCK_SECONDS:
+                self.stop()
             return False
         self.sequence += 1
         self.pending = self.sequence
+        self.sent = time.monotonic()
         try:
             send(self.process.stdin, {"id": self.sequence, "before": before, "prefix": prefix,
                                       "budget": NEURAL_BUDGET_SECONDS})
@@ -616,7 +631,7 @@ class NeuralHelper:
     def miss(self):
         self.misses += 1
         if self.misses >= NEURAL_MISSES:
-            mark_too_slow(self.slow_marker)
+            mark(self.slow_marker, TOO_SLOW)
             self.stop()
 
     def stop(self):
@@ -626,22 +641,30 @@ class NeuralHelper:
             self.process.wait()
 
 
-def mark_too_slow(marker):
-    """Remember, across bridges, that the helper could not keep up. The
-    marker holds nothing; only its time matters."""
+def mark(marker, state):
+    """Remember, across bridges, how the helper last fared: SLOW_START or
+    TOO_SLOW. The marker holds only that."""
     try:
-        marker.write_bytes(b"")
+        marker.write_bytes(state)
     except OSError:
         # Without the marker the next bridge only tries the helper again,
-        # and stops it again after NEURAL_MISSES slow answers.
+        # and stops it again if it is still too slow.
         return
 
 
-def recently_too_slow(marker):
+def marker_state(marker):
+    """What the marker holds, or None when it is missing or out of date."""
     try:
-        return time.time() - marker.stat().st_mtime < NEURAL_SLOW_SECONDS
+        if time.time() - marker.stat().st_mtime < NEURAL_SLOW_SECONDS:
+            return marker.read_bytes()
     except OSError:
-        return False
+        # No marker, or none that can be read: nothing is remembered.
+        return None
+    return None
+
+
+def recently_too_slow(marker):
+    return marker_state(marker) == TOO_SLOW
 
 
 def is_cased(alphabet):
