@@ -95,12 +95,12 @@ Switchify PC is provided as it is, without any warranty, as set out in sections 
 
 Switchify PC includes work from other projects. Each part keeps its own licence. The word prediction parts include their licence files and notices in the installed app; the licences for the other parts are in each project's source code.
 
-- **Word suggestions**: suggestions come from [TextSlinger](https://github.com/kdv123/textslinger). The files that run it are built by [switchify-prediction](https://github.com/switchifyapp/switchify-prediction/releases/tag/v0.9.0) and contain:
+- **Word suggestions**: suggestions come from [TextSlinger](https://github.com/kdv123/textslinger). The files that run it are built by [switchify-prediction](https://github.com/switchifyapp/switchify-prediction/releases/tag/v0.10.0) and contain:
   - TextSlinger, MIT licence;
   - a small TextSlinger word model from the [Language Models for AAC](https://osf.io/ajm7t/) project, included with its authors' permission;
-  - on Windows, the larger word model, [GPT-Neo 125M](https://huggingface.co/EleutherAI/gpt-neo-125m) by EleutherAI, MIT licence;
-  - on Windows, a word list made from a [TextSlinger word model](https://zenodo.org/records/24264594) by Keith Vertanen, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cut down to common words with letters and apostrophes;
-  - on Windows, [PyTorch](https://pytorch.org), BSD licence and others, [transformers](https://github.com/huggingface/transformers), Apache License 2.0, and the other Python packages they need, each under its own licence;
+  - the larger word model, [GPT-Neo 125M](https://huggingface.co/EleutherAI/gpt-neo-125m) by EleutherAI, MIT licence;
+  - a word list made from a [TextSlinger word model](https://zenodo.org/records/24264594) by Keith Vertanen, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cut down to common words with letters and apostrophes;
+  - [PyTorch](https://pytorch.org), BSD licence and others, [transformers](https://github.com/huggingface/transformers), Apache License 2.0, and the other Python packages they need, each under its own licence;
   - on Windows, Intel oneMKL, which PyTorch includes, under the Intel Simplified Software License, and Intel's OpenMP runtime, which PyTorch uses, under Intel's End User License Agreement for Developer Tools;
   - on Windows, the Microsoft Visual C++ runtime files these need, under Microsoft's licence for redistributable files;
   - [KenLM](https://github.com/kpu/kenlm), GNU Lesser General Public License 2.1 or later, built from its unchanged source, which is included;

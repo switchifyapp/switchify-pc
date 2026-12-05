@@ -4,7 +4,7 @@
 // Usage: node scripts/check-textslinger-runtime.mjs <folder containing textslinger/runtime>
 import { spawn } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { release, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -102,10 +102,12 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
     if (ready?.ready !== true) throw new Error('Bridge did not report ready');
     const readyMs = Date.now() - started;
     const neural = await neuralStatus(child, next, timeoutMs);
-    // On Windows on Arm the x64 runtime runs emulated, and the bridge must
-    // leave the neural model off: the n-gram model answers there.
+    // The bridge must leave the neural model off on Windows on Arm, where the
+    // x64 runtime runs emulated, and before macOS 14 (Darwin 23), which
+    // PyTorch needs: the n-gram model answers there.
     const onArm = process.platform === 'win32' && process.arch === 'arm64';
-    const expected = !description.neural ? ['absent'] : onArm ? ['unsupported'] : ['ready'];
+    const oldMacos = process.platform === 'darwin' && Number.parseInt(release(), 10) < 23;
+    const expected = !description.neural ? ['absent'] : onArm || oldMacos ? ['unsupported'] : ['ready'];
     if (!expected.includes(neural)) {
       throw new Error(`Unexpected neural model status: ${neural}`);
     }

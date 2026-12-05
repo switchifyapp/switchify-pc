@@ -51,6 +51,26 @@ fn ready(e: &mut Engine) -> Batch {
     }
 }
 
+/// Whether this Mac runs a macOS older than 14, which the runtime's PyTorch
+/// needs; the bridge then reports the neural model unsupported.
+fn macos_before_14() -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let output = std::process::Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .expect("sw_vers runs on macOS");
+    let version = String::from_utf8_lossy(&output.stdout);
+    let major: u32 = version
+        .trim()
+        .split('.')
+        .next()
+        .and_then(|major| major.parse().ok())
+        .expect("sw_vers prints the macOS version");
+    major < 14
+}
+
 #[test]
 #[cfg_attr(
     all(target_os = "windows", target_arch = "aarch64"),
@@ -62,6 +82,10 @@ fn the_bundled_neural_model_reads_earlier_sentences() {
         serde_json::from_slice(&std::fs::read(runtime.join("manifest.json")).unwrap()).unwrap();
     if manifest.get("neural").is_none() {
         eprintln!("This TextSlinger runtime has no neural model.");
+        return;
+    }
+    if macos_before_14() {
+        eprintln!("The bridge leaves the neural model off before macOS 14.");
         return;
     }
     let mut e = engine();

@@ -29,7 +29,8 @@ bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
 # These tests also run on Windows on Arm CI, emulated: a helper must start
 # there unless a test says otherwise.
-bridge.emulated_on_arm = lambda: False
+neural_unsupported = bridge.neural_unsupported
+bridge.neural_unsupported = lambda: False
 spec = importlib.util.spec_from_file_location("neural", BRIDGE.with_name("neural.py"))
 neural = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(neural)
@@ -708,8 +709,8 @@ class NeuralHelperClient(unittest.TestCase):
 
             self.assertEqual(bridge.NeuralHelper.start(runtime, fails, slow_marker=SLOW_MARKER).status(),
                              "unavailable")
-            # Windows on Arm runs this x64 runtime emulated: no helper there.
-            arm = bridge.NeuralHelper.start(runtime, launch, slow_marker=SLOW_MARKER, emulated=lambda: True)
+            # Windows on Arm and macOS before 14: no helper there.
+            arm = bridge.NeuralHelper.start(runtime, launch, slow_marker=SLOW_MARKER, unsupported=lambda: True)
             self.assertEqual((arm.status(), launched), ("unsupported", []))
             unknown = bridge.NeuralHelper.start(runtime, launch, memory=lambda: None, slow_marker=SLOW_MARKER)
             self.assertEqual(launched, [runtime])
@@ -838,6 +839,25 @@ class NeuralSuggestions(Serving):
 
 
 class NeuralProcess(unittest.TestCase):
+    def test_windows_on_arm_and_macos_before_14_are_unsupported(self):
+        cases = [(False, None, False), (True, None, True), (False, (13, 7, 2), True), (False, (14,), False),
+                 (False, (14, 0), False), (False, (15, 1), False)]
+        for emulated, version, expected in cases:
+            with (self.subTest(emulated=emulated, version=version),
+                  patch.object(bridge, "emulated_on_arm", lambda: emulated),
+                  patch.object(bridge, "macos_version", lambda: version)):
+                self.assertEqual(neural_unsupported(), expected)
+
+    def test_macos_version_reads_numbers_only_on_macos(self):
+        with patch.object(bridge.sys, "platform", "win32"):
+            self.assertIsNone(bridge.macos_version())
+        with patch.object(bridge.sys, "platform", "darwin"):
+            # "10.16" is what macOS 11 and later report in compatibility mode.
+            for release, expected in (("14.5", (14, 5)), ("13.6.1", (13, 6, 1)), ("10.16", (10, 16)), ("", None)):
+                with (self.subTest(release=release),
+                      patch("platform.mac_ver", return_value=(release, ("", "", ""), "arm64"))):
+                    self.assertEqual(bridge.macos_version(), expected)
+
     @unittest.skipUnless(os.name == "nt", "asks Windows which computer it runs on")
     def test_windows_says_which_computer_it_runs_on(self):
         # The real call: a failed one would read as "not emulated" everywhere.
@@ -994,7 +1014,7 @@ class NeuralModel(unittest.TestCase):
             "torch": SimpleNamespace(set_num_threads=threads.append),
             "textslinger": SimpleNamespace(CausalSubwordLanguageModel=model_class,
                                            Device=SimpleNamespace(CPU="cpu"),
-                                           Precision=SimpleNamespace(BF16="bf16")),
+                                           Precision=SimpleNamespace(FP32="fp32", BF16="bf16")),
         }
         imported_offline = {}
         real_import = __import__
@@ -1018,8 +1038,9 @@ class NeuralModel(unittest.TestCase):
         self.assertEqual(imported_offline, {"torch": ("1", "1"), "textslinger": ("1", "1")})
         self.assertEqual(loaded.known, {"day": -2.9})
         self.assertEqual(threads, [neural.MAX_THREADS])
+        # Full precision: most processors have no bf16 instructions.
         self.assertEqual(created, [{"lang_model_name": str(runtime / "model/neural"), "device": "cpu",
-                                    "precision": "bf16", "cache_max_bytes": neural.CACHE_BYTES}])
+                                    "precision": "fp32", "cache_max_bytes": neural.CACHE_BYTES}])
 
 
 def fault_bridge(mode):

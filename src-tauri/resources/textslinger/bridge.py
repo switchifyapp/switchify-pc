@@ -21,8 +21,9 @@ the neural model loads, when its answer would come too late, and for words
 straight after punctuation.
   -> {"neural": true}
   <- {"neural": "absent" | "unsupported" | "loading" | "ready" | "unavailable"}
-"unsupported" means a computer the neural model cannot run usefully on, such
-as Windows on Arm, where this x64 runtime runs emulated.
+"unsupported" means a computer the neural model cannot run usefully on:
+Windows on Arm, where the Windows x64 runtime runs emulated, or macOS before
+14, which the runtime's PyTorch needs.
   -> {"shutdown": true}
   <- {"stopped": true}
 On start it loads the n-gram model, starts loading the neural model, and
@@ -128,6 +129,11 @@ NEURAL_MIN_MEMORY = 6 * 1024**3
 # The native machines Windows reports for Arm64 and x64 computers.
 IMAGE_FILE_MACHINE_ARM64 = 0xAA64
 IMAGE_FILE_MACHINE_AMD64 = 0x8664
+# The oldest macOS the runtime's PyTorch runs on. Switchify PC itself, and the
+# n-gram model, run on older versions. Keep in step with macos_before_14 in
+# src-tauri/src/prediction/worker/tests/textslinger.rs and Darwin 23 in
+# scripts/check-textslinger-runtime.mjs.
+NEURAL_MIN_MACOS = 14
 # Characters that end a sentence. Keep in step with SENTENCE_ENDS in
 # src-tauri/src/prediction/context.rs.
 SENTENCE_ENDS = ".!?\n\r。！？"
@@ -535,6 +541,26 @@ def emulated_on_arm():
     return native_machine() == IMAGE_FILE_MACHINE_ARM64
 
 
+def macos_version():
+    """macOS's version as numbers, such as (14, 5), or None when not on
+    macOS or when it cannot be read."""
+    if sys.platform != "darwin":
+        return None
+    import platform
+
+    try:
+        return tuple(int(part) for part in platform.mac_ver()[0].split("."))
+    except ValueError:
+        return None
+
+
+def neural_unsupported():
+    """Whether the neural model cannot run usefully here: Windows on Arm, or
+    macOS before NEURAL_MIN_MACOS, where PyTorch does not load."""
+    version = macos_version()
+    return emulated_on_arm() or (version is not None and version[0] < NEURAL_MIN_MACOS)
+
+
 def launch_neural(runtime):
     """Start neural.py with this interpreter. It inherits the bridge's
     containment: Switchify's kill-on-close job on Windows, or its process
@@ -566,16 +592,17 @@ class NeuralHelper:
 
     @classmethod
     def start(cls, runtime, launch=launch_neural, memory=total_memory, slow_marker=NEURAL_SLOW_MARKER,
-              emulated=None):
+              unsupported=None):
         """A helper for the runtime's neural model, or None when it has
         none. A helper that cannot run, or was recently too slow, is
-        unavailable from the start; on Windows on Arm it is unsupported."""
+        unavailable from the start; on Windows on Arm or macOS before 14 it is
+        unsupported."""
         try:
             if runtime_neural(runtime) is None:
                 return None
         except (ValueError, KeyError, OSError):
             return cls(None)
-        if (emulated or emulated_on_arm)():
+        if (unsupported or neural_unsupported)():
             return cls(None, state="unsupported")
         available = memory()
         if available is not None and available < NEURAL_MIN_MEMORY:
