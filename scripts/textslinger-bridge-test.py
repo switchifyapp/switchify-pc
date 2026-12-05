@@ -852,7 +852,8 @@ class NeuralProcess(unittest.TestCase):
         with patch.object(bridge.sys, "platform", "win32"):
             self.assertIsNone(bridge.macos_version())
         with patch.object(bridge.sys, "platform", "darwin"):
-            for release, expected in (("14.5", (14, 5)), ("13.6.1", (13, 6, 1)), ("", None)):
+            # "10.16" is what macOS 11 and later report in compatibility mode.
+            for release, expected in (("14.5", (14, 5)), ("13.6.1", (13, 6, 1)), ("10.16", (10, 16)), ("", None)):
                 with (self.subTest(release=release),
                       patch("platform.mac_ver", return_value=(release, ("", "", ""), "arm64"))):
                     self.assertEqual(bridge.macos_version(), expected)
