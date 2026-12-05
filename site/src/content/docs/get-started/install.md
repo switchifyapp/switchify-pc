@@ -6,7 +6,7 @@ description: What you need, how to install Switchify PC on Windows or Mac, and w
 ## What you need
 
 - **Windows:** Windows 10 or later on a PC with an Intel or AMD processor, or Windows 11 on a PC with an ARM processor, such as Snapdragon.
-- **Mac:** A Mac with an M1 chip or later (Apple silicon) on macOS 14 or later. Intel Macs are not supported.
+- **Mac:** A Mac with an M1 chip or later (Apple silicon) on macOS 13.3 or later. Intel Macs are not supported.
 - **Bluetooth Low Energy**, only if you want to pair with Switchify on Android.
 - **A switch** that reaches the computer as a key press, through a switch interface or a USB switch. See [Add a switch](/get-started/add-a-switch/).
 

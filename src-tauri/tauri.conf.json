@@ -58,7 +58,7 @@
     "macOS": {
       "hardenedRuntime": true,
       "entitlements": "Entitlements.plist",
-      "minimumSystemVersion": "14.0",
+      "minimumSystemVersion": "13.3",
       "infoPlist": "Info.plist"
     }
   }

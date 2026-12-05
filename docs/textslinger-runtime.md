@@ -33,7 +33,7 @@ model path and alphabet from the runtime's `manifest.json`. It loads the model, 
 then at most 16 KiB of JSON) over private pipes:
 
 - `{"id": n, "before": text, "prefix": word}` gets `{"id": n, "words": [...]}`, with up to five words: completions of the prefix, or, with `keys`, nearby-key corrections. With a model that has capitals in its alphabet, the words have their capitals; see [capitals](word-prediction.md#capitals). `before` holds all the text the keyboard has buffered, across sentences;
-- `{"neural": true}` gets `{"neural": status}`, where status is `absent` (the runtime has no neural model), `unsupported` (Windows on Arm), `loading`, `ready` or `unavailable`;
+- `{"neural": true}` gets `{"neural": status}`, where status is `absent` (the runtime has no neural model), `unsupported` (Windows on Arm, or macOS before 14), `loading`, `ready` or `unavailable`;
 - `{"shutdown": true}` gets `{"stopped": true}`.
 
 ### The neural model
@@ -47,8 +47,8 @@ exits as soon as the bridge goes. It loads offline (`HF_HUB_OFFLINE`,
 `TRANSFORMERS_OFFLINE`).
 
 - **Answers.** Each request goes to the helper first, with a 0.8 s budget, and the n-gram model works out its answer for the current sentence meanwhile. The helper's words come first, then the n-gram model's best nearby-key correction, then its completions in any empty slots. With nothing typed, straight after punctuation or another character with no space (as in "well-kn"), or when the helper is loading, busy or late, the n-gram answer is used alone.
-- **When it is left off.** On Windows on Arm, where this x64 runtime runs emulated (it was far too slow on an Arm CI runner), and on computers with less than 6 GiB of memory.
-- **When it switches itself off.** A start slower than 0.5 s (the fastest of three timed requests), a load past 120 s, or a request unanswered for 5 s stops the helper and counts one strike, which a fast start clears. A second strike, or 8 misses in a row (a late answer, or one that arrives after the request has taken more than 1 s), marks the computer too slow in `%TEMP%\switchify-pc-neural-too-slow`, which holds only that state; bridges then leave the helper off for 24 hours. Tests and the runtime check use their own marker (`SWITCHIFY_NEURAL_SLOW_MARKER`) and higher limits (`SWITCHIFY_NEURAL_SPEED_SECONDS`, `SWITCHIFY_NEURAL_LOAD_SECONDS`, and for the runtime check `SWITCHIFY_NEURAL_BUDGET_SECONDS`).
+- **When it is left off.** On Windows on Arm, where the Windows x64 runtime runs emulated (it was far too slow on an Arm CI runner); on macOS before 14, which the runtime's PyTorch needs (Switchify PC and the n-gram model run on macOS 13.3); and on computers with less than 6 GiB of memory.
+- **When it switches itself off.** A start slower than 0.5 s (the fastest of three timed requests), a load past 120 s, or a request unanswered for 5 s stops the helper and counts one strike, which a fast start clears. A second strike, or 8 misses in a row (a late answer, or one that arrives after the request has taken more than 1 s), marks the computer too slow in `switchify-pc-neural-too-slow` in the system temp folder (`%TEMP%` on Windows, `$TMPDIR` on macOS), which holds only that state; bridges then leave the helper off for 24 hours. Tests and the runtime check use their own marker (`SWITCHIFY_NEURAL_SLOW_MARKER`) and higher limits (`SWITCHIFY_NEURAL_SPEED_SECONDS`, `SWITCHIFY_NEURAL_LOAD_SECONDS`, and for the runtime check `SWITCHIFY_NEURAL_BUDGET_SECONDS`).
 
 It never opens a network connection, and never logs, saves or prints the text it
 receives. If it cannot load the runtime or model, it prints that error to stderr
