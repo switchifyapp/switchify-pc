@@ -1049,6 +1049,8 @@ class NeuralModel(unittest.TestCase):
         self.assertEqual(created, [{"lang_model_name": str(runtime / "model/neural"), "device": "cpu",
                                     "precision": precision, "cache_max_bytes": neural.CACHE_BYTES}
                                    for precision in (PRECISION.BF16, PRECISION.FP32)])
+        # TextSlinger's members, not strings that only compare equal to them.
+        self.assertEqual([type(c["precision"]) for c in created], [PRECISION] * 2)
 
 
 def fault_bridge(mode):
