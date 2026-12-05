@@ -20,7 +20,9 @@ model only ever reads the current sentence. The n-gram model answers while
 the neural model loads, when its answer would come too late, and for words
 straight after punctuation.
   -> {"neural": true}
-  <- {"neural": "absent" | "loading" | "ready" | "unavailable"}
+  <- {"neural": "absent" | "unsupported" | "loading" | "ready" | "unavailable"}
+"unsupported" means a computer the neural model cannot run usefully on, such
+as Windows on Arm, where this x64 runtime runs emulated.
   -> {"shutdown": true}
   <- {"stopped": true}
 On start it loads the n-gram model, starts loading the neural model, and
@@ -84,13 +86,11 @@ NEARBY_BUDGET_SECONDS = 0.6
 # helper, and the extra time the bridge waits for its answer to arrive. The
 # n-gram answer, nearby-key search included, is worked out meanwhile, so a
 # request takes at most this or the n-gram time, well inside the worker's
-# 1.2 s reply deadline. On a fast PC most answers take 0.1-0.5 s. The
-# runtime check, which has no reply deadline and may run emulated on Windows
-# ARM, raises it to check that the model answers at all.
-NEURAL_BUDGET_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_BUDGET_SECONDS") or 0.8)
+# 1.2 s reply deadline. On a fast PC most answers take 0.1-0.5 s.
+NEURAL_BUDGET_SECONDS = 0.8
 NEURAL_GRACE_SECONDS = 0.05
 # A helper still loading after this long is stopped: it holds up to about 2 GB.
-# The runtime check and tests, which may run emulated, raise it.
+# The runtime check and tests, on busy machines, raise it.
 NEURAL_LOAD_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_LOAD_SECONDS") or 120)
 # Once the helper is stopped as too slow, later bridges, including the fresh
 # one started each time the keyboard closes, leave it off for this long.
@@ -123,6 +123,8 @@ NEURAL_MISSES = 8
 # Computers with less memory than this do not start the neural model, whose
 # helper uses about 2 GB. 8 GB computers report a little under 8 GiB.
 NEURAL_MIN_MEMORY = 6 * 1024**3
+# The native machine Windows reports for an Arm64 computer.
+IMAGE_FILE_MACHINE_ARM64 = 0xAA64
 # Characters that end a sentence. Keep in step with SENTENCE_ENDS in
 # src-tauri/src/prediction/context.rs.
 SENTENCE_ENDS = ".!?\n\r。！？"
@@ -495,6 +497,24 @@ def total_memory():
         return None
 
 
+def emulated_on_arm():
+    """Whether this x64 process runs emulated on an Arm computer, as the
+    Windows x64 runtime does on Windows on Arm. The neural model is far too
+    slow there: on an Arm CI runner its answers took several seconds."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    process, native = wintypes.USHORT(), wintypes.USHORT()
+    kernel32 = ctypes.windll.kernel32
+    # An emulated x64 process is not WOW64, so process reads "unknown"; the
+    # native machine still says Arm64.
+    if not kernel32.IsWow64Process2(kernel32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
+        return False
+    return native.value == IMAGE_FILE_MACHINE_ARM64
+
+
 def launch_neural(runtime):
     """Start neural.py with this interpreter. It inherits the bridge's
     containment: Switchify's kill-on-close job on Windows, or its process
@@ -511,9 +531,9 @@ class NeuralHelper:
     answered one at a time; a request sent while an earlier one is still
     being answered gets no neural answer."""
 
-    def __init__(self, process, slow_marker=NEURAL_SLOW_MARKER):
+    def __init__(self, process, slow_marker=NEURAL_SLOW_MARKER, state=None):
         self.process = process
-        self.state = "loading" if process else "unavailable"
+        self.state = state or ("loading" if process else "unavailable")
         self.started = time.monotonic()
         self.slow_marker = slow_marker
         self.replies = queue.Queue()
@@ -525,15 +545,18 @@ class NeuralHelper:
             threading.Thread(target=self.read, daemon=True).start()
 
     @classmethod
-    def start(cls, runtime, launch=launch_neural, memory=total_memory, slow_marker=NEURAL_SLOW_MARKER):
+    def start(cls, runtime, launch=launch_neural, memory=total_memory, slow_marker=NEURAL_SLOW_MARKER,
+              emulated=None):
         """A helper for the runtime's neural model, or None when it has
         none. A helper that cannot run, or was recently too slow, is
-        unavailable from the start."""
+        unavailable from the start; on Windows on Arm it is unsupported."""
         try:
             if runtime_neural(runtime) is None:
                 return None
         except (ValueError, KeyError, OSError):
             return cls(None)
+        if (emulated or emulated_on_arm)():
+            return cls(None, state="unsupported")
         available = memory()
         if available is not None and available < NEURAL_MIN_MEMORY:
             return cls(None)

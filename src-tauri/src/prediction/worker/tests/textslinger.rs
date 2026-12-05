@@ -54,7 +54,7 @@ fn ready(e: &mut Engine) -> Batch {
 #[test]
 #[cfg_attr(
     all(target_os = "windows", target_arch = "aarch64"),
-    ignore = "the x64 runtime runs emulated on Windows ARM, where the neural model is too slow               for the worker's reply deadline and the n-gram model answers instead"
+    ignore = "the x64 runtime runs emulated on Windows on Arm, where the bridge leaves the neural model off"
 )]
 fn the_bundled_neural_model_reads_earlier_sentences() {
     let Some(runtime) = runtime() else { return };

@@ -27,6 +27,9 @@ BRIDGE = Path(__file__).resolve().parent.parent / "src-tauri/resources/textsling
 spec = importlib.util.spec_from_file_location("bridge", BRIDGE)
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
+# These tests also run on Windows on Arm CI, emulated: a helper must start
+# there unless a test says otherwise.
+bridge.emulated_on_arm = lambda: False
 spec = importlib.util.spec_from_file_location("neural", BRIDGE.with_name("neural.py"))
 neural = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(neural)
@@ -705,6 +708,9 @@ class NeuralHelperClient(unittest.TestCase):
 
             self.assertEqual(bridge.NeuralHelper.start(runtime, fails, slow_marker=SLOW_MARKER).status(),
                              "unavailable")
+            # Windows on Arm runs this x64 runtime emulated: no helper there.
+            arm = bridge.NeuralHelper.start(runtime, launch, slow_marker=SLOW_MARKER, emulated=lambda: True)
+            self.assertEqual((arm.status(), launched), ("unsupported", []))
             unknown = bridge.NeuralHelper.start(runtime, launch, memory=lambda: None, slow_marker=SLOW_MARKER)
             self.assertEqual(launched, [runtime])
             wait_for(lambda: unknown.status() == "ready")

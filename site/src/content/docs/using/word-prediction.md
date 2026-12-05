@@ -29,7 +29,7 @@ For example, after *I'm hungry. Can I have something to*, the larger model can o
 
 The larger model takes a little longer to load than the smaller one, usually under half a minute. Until it is ready, suggestions come from the smaller model. It loads again each time the keyboard closes, so if you open the keyboard again straight away, the first suggestions come from the smaller model. If the computer cannot keep up with it, Switchify PC uses the smaller model instead and tries the larger one again the next day. The larger model needs about 2 GB of memory, so it is not used on computers with less than 6 GB.
 
-On a Mac, suggestions always come from the smaller model. The larger model needs software that does not run on Intel Macs or on macOS 13.
+On a Mac, suggestions always come from the smaller model: the larger model needs software that does not run on Intel Macs or on macOS 13. On Windows on Arm, they also come from the smaller model, because the larger one would be too slow there.
 
 ## Nearby keys
 
