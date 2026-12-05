@@ -26,7 +26,7 @@ Signing in is optional. It uses the same Switchify account as the Android app: e
 
 **What syncs** between your computers: pointer, repeat, dwell and cursor settings; your switches and what they do; scanning preferences; keyboard layout; Switch Forwarding profiles; remote switch slots; and your [panels](/using/panels/), including rearranged built-in menus and the tiles you add around the mouse panel's and the keyboard's keys.
 
-**What never syncs:** paired devices and their pairing tokens, the **Approve phones on this account automatically** setting, the **Sync switches** setting, the **Let other apps edit my panels** setting, your diagnostics choice, setup progress, text size and start with system.
+**What never syncs:** paired devices and their pairing tokens, the **Approve phones on this account automatically** setting, the **Sync switches** setting, the **Let other apps edit my panels** setting, your diagnostics choice, setup progress, text size, update channel and start with system.
 
 ### Keep switches on one computer
 
@@ -44,7 +44,18 @@ Switchify PC checks for an update shortly after it starts, every six hours, and 
 
 *Check for updates* stays available while an update is waiting to download or install. If a newer version has come out since, Switchify PC drops the older download and offers the newer one. If the version you downloaded is still the latest, or the check cannot reach the update server, it stays ready to install.
 
-A release candidate, such as 1.0.0-rc.32, is offered only to people already running a release candidate. A stable release, such as 1.0.0, is offered to everyone, so a release candidate moves to the next stable release when it comes out. A stable install never installs a release candidate, even if one is offered to it.
+### Update channel
+
+**Update channel**, under **Settings**, then **Updates**, chooses which releases this computer is offered:
+
+- **Stable** offers finished releases only, such as 1.0.0.
+- **Pre-release** also offers release candidates, such as 1.0.0-rc.32. They have the newest changes before everyone else, and may have problems.
+
+Until you choose, the channel matches the version you installed: a release candidate is on Pre-release, and a stable release is on Stable. A stable release is offered on both channels, so Pre-release moves on to the next stable release when it comes out.
+
+Changing the channel checks for updates straight away, or as soon as a download in progress finishes. If you switch to Stable, a release candidate that was waiting to download or install is dropped, and one still downloading stops. Switching to Stable never goes back to an older version: you stay on the release candidate you have until a newer stable release comes out.
+
+The update channel stays on this computer and does not sync. Builds without updates, such as one you built yourself, don't show it.
 
 ## Version and licence
 

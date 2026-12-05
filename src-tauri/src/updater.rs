@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri_plugin_updater::Update;
 use tokio::sync::{watch, Notify};
 
@@ -44,11 +44,74 @@ impl UpdateArtifact for Update {
     }
 }
 
-/// Whether a build may install the version a feed offers. A stable build never
-/// installs a pre-release, whatever the feed holds. Otherwise the offered
-/// version must be newer than the running one, which is the updater's own rule.
-pub fn accepts_update(current: &semver::Version, offered: &semver::Version) -> bool {
-    if current.pre.is_empty() && !offered.pre.is_empty() {
+/// Which releases this install is offered. Stable is offered stable releases
+/// only; Pre-release is offered release candidates as well.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateChannel {
+    Stable,
+    Prerelease,
+}
+
+/// The update feed files the release workflow publishes, by channel. See
+/// `scripts/update-channel.mjs`.
+const STABLE_FEED: &str = "latest.json";
+const PRERELEASE_FEED: &str = "prerelease.json";
+
+impl UpdateChannel {
+    /// The channel a build belongs to when the user has not chosen one: a
+    /// pre-release build follows pre-releases, a stable build stable ones.
+    pub fn of_build(version: &semver::Version) -> Self {
+        if version.pre.is_empty() {
+            Self::Stable
+        } else {
+            Self::Prerelease
+        }
+    }
+
+    /// The channel the user chose, or else the build's own.
+    pub fn effective(chosen: Option<Self>, running: &semver::Version) -> Self {
+        chosen.unwrap_or_else(|| Self::of_build(running))
+    }
+
+    fn feed(self) -> &'static str {
+        match self {
+            Self::Stable => STABLE_FEED,
+            Self::Prerelease => PRERELEASE_FEED,
+        }
+    }
+}
+
+/// Reads a saved channel leniently. A value this build does not know, such
+/// as a channel saved by a newer build, reads as no choice rather than
+/// failing the whole settings load. The same holds for a save from the
+/// window, which only ever offers the known channels.
+pub fn deserialize_channel<'de, D>(deserializer: D) -> Result<Option<UpdateChannel>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
+/// The feed URL for `channel`, made from the feed this build was configured
+/// with. Only a release feed (one ending in a channel's file name) is
+/// switched; any other configured feed is a custom one and is left alone.
+pub fn channel_endpoint(configured: &str, channel: UpdateChannel) -> Option<String> {
+    let (base, file) = configured.rsplit_once('/')?;
+    (file == STABLE_FEED || file == PRERELEASE_FEED).then(|| format!("{base}/{}", channel.feed()))
+}
+
+/// Whether an install on `channel` may install the version a feed offers.
+/// The stable channel never installs a pre-release, whatever the feed holds.
+/// Otherwise the offered version must be newer than the running one, which is
+/// the updater's own rule, so leaving pre-releases never downgrades.
+pub fn accepts_update(
+    channel: UpdateChannel,
+    current: &semver::Version,
+    offered: &semver::Version,
+) -> bool {
+    if channel == UpdateChannel::Stable && !offered.pre.is_empty() {
         return false;
     }
     offered > current
@@ -332,6 +395,8 @@ struct RuntimeData<U> {
     available: Option<U>,
     downloaded: Option<Vec<u8>>,
     cancel_download: Option<watch::Sender<bool>>,
+    /// A check for a new channel is waiting to run.
+    channel_check_pending: bool,
 }
 
 /// The second field wakes callers waiting for an operation to finish.
@@ -345,6 +410,7 @@ impl<U> Default for UpdateManager<U> {
                 available: None,
                 downloaded: None,
                 cancel_download: None,
+                channel_check_pending: false,
             }),
             Notify::new(),
         )
@@ -384,6 +450,24 @@ impl<U: Clone> UpdateManager<U> {
     /// Install or Check during it is carried out once it ends, not dropped.
     /// Returns false if another kind of operation is active.
     pub async fn begin_after_check(&self, operation: Operation) -> bool {
+        self.begin_waiting(operation, |active| active == Operation::Check)
+            .await
+    }
+
+    /// Begins `operation` once nothing else is running, whatever it is. A
+    /// check after a channel change runs even when a download held the gate,
+    /// so what the download leaves behind is checked against the new channel.
+    pub async fn begin_when_idle(&self, operation: Operation) -> bool {
+        self.begin_waiting(operation, |_| true).await
+    }
+
+    /// Begins `operation`, waiting out an active operation `wait_out` accepts.
+    /// Returns false if one it does not accept is active.
+    async fn begin_waiting(
+        &self,
+        operation: Operation,
+        wait_out: impl Fn(Operation) -> bool,
+    ) -> bool {
         loop {
             let finished = self.1.notified();
             tokio::pin!(finished);
@@ -398,7 +482,7 @@ impl<U: Clone> UpdateManager<U> {
                         data.active = Some(operation);
                         return true;
                     }
-                    Some(Operation::Check) => {}
+                    Some(active) if wait_out(active) => {}
                     Some(_) => return false,
                 }
             }
@@ -446,6 +530,29 @@ impl<U: Clone> UpdateManager<U> {
             .cancel_download = Some(sender);
     }
 
+    /// Asks for a check of a new channel. Returns false when one is already
+    /// waiting, so switching channels again and again queues one check.
+    pub fn request_channel_check(&self) -> bool {
+        let mut data = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        !std::mem::replace(&mut data.channel_check_pending, true)
+    }
+
+    /// Called by every check once it holds the gate, since it reads the
+    /// channel as it is now. Returns whether a channel check was waiting; a
+    /// channel check that finds none waiting was covered by an earlier one.
+    pub fn take_channel_check(&self) -> bool {
+        std::mem::take(
+            &mut self
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .channel_check_pending,
+        )
+    }
+
     pub fn cancel_download(&self) -> bool {
         self.0
             .lock()
@@ -477,6 +584,31 @@ impl<U: UpdateArtifact> UpdateManager<U> {
         data.downloaded = None;
         false
     }
+
+    /// Drops the update found, and any download of it, unless `keep` accepts
+    /// its version. Returns whether one was dropped.
+    pub fn discard_unless(&self, keep: impl FnOnce(&str) -> bool) -> bool {
+        let mut data = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if data
+            .available
+            .as_ref()
+            .is_none_or(|update| keep(update.version()))
+        {
+            return false;
+        }
+        data.available = None;
+        data.downloaded = None;
+        true
+    }
+}
+
+/// Whether an update `channel` would offer may stay found or downloaded. A
+/// version that does not parse is never kept.
+pub fn channel_keeps(channel: UpdateChannel, current: &semver::Version, offered: &str) -> bool {
+    semver::Version::parse(offered).is_ok_and(|offered| accepts_update(channel, current, &offered))
 }
 
 #[cfg(test)]
@@ -491,28 +623,115 @@ mod tests {
         semver::Version::parse(text).unwrap()
     }
 
+    /// With no channel chosen, as every install was before channels.
+    fn accepts(current: &str, offered: &str) -> bool {
+        let current = v(current);
+        accepts_update(UpdateChannel::of_build(&current), &current, &v(offered))
+    }
+
     #[test]
     fn a_stable_build_never_installs_a_pre_release() {
-        assert!(!accepts_update(&v("1.0.0"), &v("1.0.1-rc.1")));
-        assert!(!accepts_update(&v("1.0.0"), &v("2.0.0-beta.1")));
-        assert!(accepts_update(&v("1.0.0"), &v("1.0.1")));
-        assert!(accepts_update(&v("1.0.0"), &v("2.0.0")));
+        assert!(!accepts("1.0.0", "1.0.1-rc.1"));
+        assert!(!accepts("1.0.0", "2.0.0-beta.1"));
+        assert!(accepts("1.0.0", "1.0.1"));
+        assert!(accepts("1.0.0", "2.0.0"));
     }
 
     #[test]
     fn a_pre_release_build_installs_anything_newer() {
-        assert!(accepts_update(&v("1.0.0-rc.32"), &v("1.0.0-rc.33")));
-        assert!(accepts_update(&v("1.0.0-rc.32"), &v("1.0.0")));
-        assert!(accepts_update(&v("1.0.0-rc.32"), &v("1.0.1-rc.1")));
+        assert!(accepts("1.0.0-rc.32", "1.0.0-rc.33"));
+        assert!(accepts("1.0.0-rc.32", "1.0.0"));
+        assert!(accepts("1.0.0-rc.32", "1.0.1-rc.1"));
     }
 
     #[test]
     fn no_build_installs_the_same_or_an_older_version() {
-        assert!(!accepts_update(&v("1.0.0"), &v("1.0.0")));
-        assert!(!accepts_update(&v("1.0.0"), &v("0.10.0")));
-        assert!(!accepts_update(&v("1.0.0-rc.32"), &v("1.0.0-rc.32")));
-        assert!(!accepts_update(&v("1.0.0-rc.32"), &v("1.0.0-rc.31")));
-        assert!(!accepts_update(&v("1.0.1"), &v("1.0.1-rc.1")));
+        assert!(!accepts("1.0.0", "1.0.0"));
+        assert!(!accepts("1.0.0", "0.10.0"));
+        assert!(!accepts("1.0.0-rc.32", "1.0.0-rc.32"));
+        assert!(!accepts("1.0.0-rc.32", "1.0.0-rc.31"));
+        assert!(!accepts("1.0.1", "1.0.1-rc.1"));
+    }
+
+    #[test]
+    fn a_stable_build_on_the_pre_release_channel_installs_release_candidates() {
+        let current = v("1.25.1");
+        let channel = UpdateChannel::Prerelease;
+        assert!(accepts_update(channel, &current, &v("1.26.0-rc.1")));
+        assert!(accepts_update(channel, &current, &v("1.26.0")));
+        assert!(!accepts_update(channel, &current, &v("1.25.1-rc.9")));
+    }
+
+    #[test]
+    fn a_pre_release_build_on_the_stable_channel_waits_for_a_newer_stable_release() {
+        let current = v("1.26.0-rc.1");
+        let channel = UpdateChannel::Stable;
+        assert!(!accepts_update(channel, &current, &v("1.26.0-rc.2")));
+        assert!(!accepts_update(channel, &current, &v("1.25.1")));
+        assert!(accepts_update(channel, &current, &v("1.26.0")));
+    }
+
+    #[test]
+    fn an_unchosen_channel_follows_the_build() {
+        use UpdateChannel::{Prerelease, Stable};
+        assert_eq!(UpdateChannel::effective(None, &v("1.0.0")), Stable);
+        assert_eq!(UpdateChannel::effective(None, &v("1.0.0-rc.1")), Prerelease);
+        assert_eq!(
+            UpdateChannel::effective(Some(Stable), &v("1.0.0-rc.1")),
+            Stable
+        );
+        assert_eq!(
+            UpdateChannel::effective(Some(Prerelease), &v("1.0.0")),
+            Prerelease
+        );
+    }
+
+    #[test]
+    fn the_channel_picks_the_release_feed() {
+        let base = "https://raw.githubusercontent.com/switchifyapp/switchify-pc/update-feed";
+        let stable = format!("{base}/latest.json");
+        let prerelease = format!("{base}/prerelease.json");
+        for configured in [&stable, &prerelease] {
+            assert_eq!(
+                channel_endpoint(configured, UpdateChannel::Stable).as_ref(),
+                Some(&stable)
+            );
+            assert_eq!(
+                channel_endpoint(configured, UpdateChannel::Prerelease).as_ref(),
+                Some(&prerelease)
+            );
+        }
+    }
+
+    #[test]
+    fn a_custom_feed_is_left_alone() {
+        assert_eq!(
+            channel_endpoint("https://example.com/feed.json", UpdateChannel::Stable),
+            None
+        );
+        assert_eq!(
+            channel_endpoint("no-slash", UpdateChannel::Prerelease),
+            None
+        );
+    }
+
+    #[test]
+    fn a_saved_channel_reads_leniently() {
+        #[derive(Deserialize)]
+        struct Saved {
+            #[serde(default, deserialize_with = "deserialize_channel")]
+            channel: Option<UpdateChannel>,
+        }
+        let read = |json: &str| serde_json::from_str::<Saved>(json).unwrap().channel;
+        assert_eq!(read(r#"{}"#), None);
+        assert_eq!(read(r#"{"channel":null}"#), None);
+        assert_eq!(read(r#"{"channel":"stable"}"#), Some(UpdateChannel::Stable));
+        assert_eq!(
+            read(r#"{"channel":"prerelease"}"#),
+            Some(UpdateChannel::Prerelease)
+        );
+        assert_eq!(read(r#"{"channel":"nightly"}"#), None);
+        assert_eq!(read(r#"{"channel":7}"#), None);
     }
 
     #[derive(Clone)]
@@ -754,6 +973,71 @@ mod tests {
     }
 
     #[test]
+    fn leaving_pre_releases_drops_a_waiting_release_candidate() {
+        let manager = UpdateManager::<FakeUpdate>::default();
+        manager.offer(Some(versioned("2.0.0-rc.1")));
+        manager.store_download(vec![1, 2, 3]);
+        let current = v("1.0.0");
+        assert!(!manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Prerelease,
+            &current,
+            offered
+        )));
+        assert_eq!(manager.download_len(), Some(3));
+        assert!(manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Stable,
+            &current,
+            offered
+        )));
+        assert_eq!(manager.download_len(), None);
+        assert!(manager.available().is_none());
+        // Nothing left to drop.
+        assert!(!manager.discard_unless(|_| false));
+    }
+
+    #[test]
+    fn a_download_finishing_after_leaving_pre_releases_leaves_nothing_to_install() {
+        let manager = UpdateManager::<FakeUpdate>::default();
+        manager.offer(Some(versioned("2.0.0-rc.1")));
+        assert!(manager.begin(Operation::Download));
+        // The user chooses Stable mid-download; the download drops the
+        // update when it ends, before the channel check gets the gate.
+        let current = v("1.0.0");
+        assert!(manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Stable,
+            &current,
+            offered
+        )));
+        manager.finish(Operation::Download);
+        assert!(manager.available().is_none());
+        assert_eq!(manager.download_len(), None);
+        assert!(manager.take_download().is_none());
+    }
+
+    #[test]
+    fn the_stable_channel_keeps_a_waiting_stable_release() {
+        let manager = UpdateManager::<FakeUpdate>::default();
+        manager.offer(Some(versioned("2.0.0")));
+        manager.store_download(vec![1, 2, 3]);
+        let current = v("2.0.0-rc.1");
+        assert!(!manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Stable,
+            &current,
+            offered
+        )));
+        assert_eq!(manager.download_len(), Some(3));
+    }
+
+    #[test]
+    fn an_unreadable_version_is_never_kept() {
+        assert!(!channel_keeps(
+            UpdateChannel::Prerelease,
+            &v("1.0.0"),
+            "not a version"
+        ));
+    }
+
+    #[test]
     fn an_offer_without_a_download_replaces_the_available_update() {
         let manager = UpdateManager::<FakeUpdate>::default();
         manager.offer(Some(versioned("2.0.0")));
@@ -784,6 +1068,83 @@ mod tests {
         assert!(!manager.begin_after_check(Operation::Install).await);
         manager.finish(Operation::Download);
         assert!(manager.begin_after_check(Operation::Install).await);
+    }
+
+    #[tokio::test]
+    async fn a_check_after_a_channel_change_waits_out_a_download() {
+        let manager = Arc::new(UpdateManager::<FakeUpdate>::default());
+        manager.offer(Some(versioned("2.0.0-rc.1")));
+        assert!(manager.begin(Operation::Download));
+        let waiting = tokio::spawn({
+            let manager = manager.clone();
+            async move { manager.begin_when_idle(Operation::Check).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        // The download stores its bytes just as the channel changes.
+        manager.store_download(vec![1, 2, 3]);
+        manager.finish(Operation::Download);
+        assert!(waiting.await.unwrap());
+        // The check then holds the gate and drops what Stable would not offer.
+        assert!(!manager.begin(Operation::Install));
+        let current = v("1.0.0");
+        assert!(manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Stable,
+            &current,
+            offered
+        )));
+        manager.finish(Operation::Check);
+        assert!(manager.take_download().is_none());
+    }
+
+    #[test]
+    fn switching_channels_again_and_again_queues_one_check() {
+        let manager = UpdateManager::<FakeUpdate>::default();
+        assert!(manager.begin(Operation::Download));
+        assert!(manager.request_channel_check());
+        assert!(!manager.request_channel_check());
+        assert!(!manager.request_channel_check());
+        manager.finish(Operation::Download);
+        // The waiting channel check takes the gate and runs.
+        assert!(manager.begin(Operation::Check));
+        assert!(manager.take_channel_check());
+        manager.finish(Operation::Check);
+        // The next change asks again.
+        assert!(manager.request_channel_check());
+    }
+
+    #[test]
+    fn a_check_that_reads_the_new_channel_covers_a_waiting_channel_check() {
+        let manager = UpdateManager::<FakeUpdate>::default();
+        assert!(manager.begin(Operation::Download));
+        assert!(manager.request_channel_check());
+        manager.finish(Operation::Download);
+        // The download's own recheck takes the gate first and clears it.
+        assert!(manager.begin(Operation::Check));
+        assert!(manager.take_channel_check());
+        manager.finish(Operation::Check);
+        // So the channel check finds nothing left to do.
+        assert!(manager.begin(Operation::Check));
+        assert!(!manager.take_channel_check());
+        manager.finish(Operation::Check);
+    }
+
+    #[tokio::test]
+    async fn a_check_after_a_channel_change_waits_out_an_install_and_a_check() {
+        let manager = Arc::new(UpdateManager::<FakeUpdate>::default());
+        assert!(manager.begin(Operation::Install));
+        let waiting = tokio::spawn({
+            let manager = manager.clone();
+            async move { manager.begin_when_idle(Operation::Check).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        manager.finish(Operation::Install);
+        assert!(manager.begin(Operation::Check));
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        manager.finish(Operation::Check);
+        assert!(waiting.await.unwrap());
     }
 
     #[tokio::test]

@@ -50,7 +50,11 @@ export type AppSettings = {
   textSizePercent: number;
   /** Other apps on this computer, such as the switchify command-line tool, may read and change panels. */
   otherAppsEditPanels: boolean;
+  /** Stable releases only, or pre-releases too; null follows the running build. Kept on this computer. */
+  updateChannel: UpdateChannel | null;
 };
+
+export type UpdateChannel = "stable" | "prerelease";
 
 export type PlatformCapabilities = {
   platform: "windows" | "macos" | "linux";

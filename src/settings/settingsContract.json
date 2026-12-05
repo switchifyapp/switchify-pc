@@ -25,7 +25,8 @@
     "shareDiagnostics": false,
     "startWithSystem": false,
     "syncSwitches": true,
-    "textSizePercent": 0
+    "textSizePercent": 0,
+    "updateChannel": null
   },
   "pointScan": {
     "autoSelectDelayMs": 1000,

@@ -124,6 +124,11 @@ pub struct AppSettings {
     /// one computer never opens another.
     #[serde(default)]
     pub other_apps_edit_panels: bool,
+    /// Whether updates come from stable releases only or pre-releases too,
+    /// or `None` to follow the running build. Local to this install, so
+    /// trying a release candidate on one computer leaves the others alone.
+    #[serde(default, deserialize_with = "crate::updater::deserialize_channel")]
+    pub update_channel: Option<crate::updater::UpdateChannel>,
 }
 
 /// Fixed text sizes the main window offers besides matching the system.
@@ -167,6 +172,7 @@ impl Default for AppSettings {
             sync_switches: default_sync_switches(),
             text_size_percent: 0,
             other_apps_edit_panels: false,
+            update_channel: None,
         }
     }
 }
@@ -986,6 +992,35 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_update_channel_survives_a_restart() {
+        let root = std::env::temp_dir().join(format!("switchify-channel-{}", uuid::Uuid::new_v4()));
+        let path = root.join("state.json");
+        let model = AppModel::with_storage_for_test(AppStorage::at(path.clone()));
+        let settings = AppSettings {
+            update_channel: Some(crate::updater::UpdateChannel::Prerelease),
+            ..AppSettings::default()
+        };
+        model.persist_settings(&settings).unwrap();
+
+        let restored = AppModel::with_storage_for_test(AppStorage::at(path));
+        assert_eq!(
+            restored.snapshot().settings.update_channel,
+            Some(crate::updater::UpdateChannel::Prerelease)
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_saved_update_channel_this_build_does_not_know_follows_the_build() {
+        let mut stored = serde_json::to_value(AppSettings::default()).unwrap();
+        stored["updateChannel"] = serde_json::json!("nightly");
+        stored["pointerScalePercent"] = serde_json::json!(150);
+        let settings: AppSettings = serde_json::from_value(stored).unwrap();
+        assert_eq!(settings.update_channel, None);
+        assert_eq!(settings.pointer_scale_percent, 150);
+    }
+
+    #[test]
     fn a_saved_text_size_this_build_does_not_offer_loads_as_match_system() {
         let root =
             std::env::temp_dir().join(format!("switchify-text-size-{}", uuid::Uuid::new_v4()));
@@ -1559,6 +1594,7 @@ mod tests {
         assert!(settings.auto_approve_account_devices);
         assert!(settings.sync_switches);
         assert_eq!(settings.text_size_percent, 0);
+        assert_eq!(settings.update_channel, None);
 
         // Everything that was stored survives untouched.
         assert_eq!(settings.pointer_scale_percent, 150);

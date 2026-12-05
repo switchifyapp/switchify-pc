@@ -723,6 +723,7 @@ fn apply_app_settings(app: &AppHandle, settings: AppSettings) -> Result<(), Stri
         previous_mouse_repeat_enabled,
         previous_key_repeat_enabled,
         previous_text_size,
+        previous_update_channel,
     ) = {
         let state = &model
             .shared
@@ -738,6 +739,7 @@ fn apply_app_settings(app: &AppHandle, settings: AppSettings) -> Result<(), Stri
             state.settings.mouse_repeat_enabled,
             state.settings.key_repeat_enabled,
             state.settings.text_size_percent,
+            state.settings.update_channel,
         )
     };
     if settings.start_with_system != previous_start_with_system {
@@ -769,9 +771,30 @@ fn apply_app_settings(app: &AppHandle, settings: AppSettings) -> Result<(), Stri
     }
     // Only a change rezooms, so an unrelated save keeps any Ctrl + or - zoom.
     let text_size_changed = settings.text_size_percent != previous_text_size;
+    // Choosing the channel already in use, such as the build's own, is no change.
+    let running = &app.package_info().version;
+    let channel_changed = updater::UpdateChannel::effective(settings.update_channel, running)
+        != updater::UpdateChannel::effective(previous_update_channel, running);
     overlay.apply_settings(settings);
     if text_size_changed {
         text_size::apply(app);
+    }
+    // A new channel checks again, so the panel shows what it offers and drops
+    // anything found on the old one that it would not. A download of such an
+    // update stops; it drops itself and checks when it ends. Changes made
+    // while a check waits share it.
+    if channel_changed {
+        let manager = app.state::<UpdateManager>();
+        if update_is_off_channel(app) {
+            manager.cancel_download();
+        }
+        if !manager.request_channel_check() {
+            return Ok(());
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            check_for_updates_inner(&app, CheckFrom::ChannelChange).await;
+        });
     }
     Ok(())
 }
@@ -1475,10 +1498,23 @@ fn update_failure(
     publish_update(app, model, UpdateView::failed(version, message, retry))
 }
 
-/// `asked` is true when the user asked for the check. A scheduled check over a
-/// download waiting to install stays quiet, so the Install button does not
-/// vanish and come back under someone using it.
-async fn check_for_updates_inner(app: &AppHandle, asked: bool) -> AppState {
+/// What started an update check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckFrom {
+    /// The six-hourly schedule. Over a download waiting to install it stays
+    /// quiet, so the Install button does not vanish and come back under
+    /// someone using it, unless it covers a pending channel change.
+    Schedule,
+    /// The user, directly or through a download or install that found the
+    /// update off the channel. Waits out a scheduled check.
+    User,
+    /// A change of channel. Waits out any operation, so a download that held
+    /// the gate is still checked against the new channel.
+    ChannelChange,
+}
+
+async fn check_for_updates_inner(app: &AppHandle, from: CheckFrom) -> AppState {
+    let asked = from != CheckFrom::Schedule;
     let model = app.state::<AppModel>();
     let manager = app.state::<UpdateManager>();
     if !updater_is_configured(app.config().plugins.0.get("updater")) {
@@ -1491,20 +1527,32 @@ async fn check_for_updates_inner(app: &AppHandle, asked: bool) -> AppState {
             "unavailable",
             Some("update endpoint or public key is missing"),
         );
+        manager.take_channel_check();
         return publish_update(app, &model, UpdateView::unconfigured());
     }
     // A download waiting to install does not stop the check: a newer release
     // may have shipped since, and the waiting one would then be outdated.
     // A check the user asks for waits out a scheduled one rather than being
     // dropped while the panel, kept quiet, still offers it.
-    let began = if asked {
-        manager.begin_after_check(UpdateOperation::Check).await
-    } else {
-        manager.begin(UpdateOperation::Check)
+    let began = match from {
+        CheckFrom::Schedule => manager.begin(UpdateOperation::Check),
+        CheckFrom::User => manager.begin_after_check(UpdateOperation::Check).await,
+        CheckFrom::ChannelChange => manager.begin_when_idle(UpdateOperation::Check).await,
     };
     if !began {
         return model.snapshot();
     }
+    // This check reads the channel as it is now, so it covers any channel
+    // check still waiting, and is then shown as a check the user asked for.
+    // A channel check that an earlier one covered stops.
+    let covers_channel_change = manager.take_channel_check();
+    if !covers_channel_change && from == CheckFrom::ChannelChange {
+        manager.finish(UpdateOperation::Check);
+        return model.snapshot();
+    }
+    let asked = asked || covers_channel_change;
+    let channel = update_channel(app);
+    drop_off_channel_update(app);
     // The download waiting to install, if any, and the version it belongs to.
     // The gate is held, so no download can store or replace it meanwhile.
     let ready = manager.download_len().zip(
@@ -1518,27 +1566,42 @@ async fn check_for_updates_inner(app: &AppHandle, asked: bool) -> AppState {
     if !quiet {
         publish_update(app, &model, UpdateView::checking());
     }
-    // A stable build never installs a pre-release, whatever the feed offers.
-    let updater = app
-        .updater_builder()
-        .version_comparator(|current, release| updater::accepts_update(&current, &release.version))
-        // The plugin's default hook tears the app down before the installer
-        // starts. If the installer then cannot start (its UAC prompt declined,
-        // for one), the process is left running with no window and without
-        // its single-instance guard. Only hide the tray icon, which
-        // process::exit would otherwise leave behind; a failed start shows it
-        // again. Windows ends the process right after a successful start,
-        // and its workers go with their job.
-        .on_before_exit({
-            let app = app.clone();
-            move || set_tray_visible(&app, false)
-        })
-        // Windows: the installer does not restart the app itself (no /R). The
-        // installer hooks start it through Explorer when they see this flag,
-        // so it comes back unelevated (#1560). macOS relaunches itself.
-        .restart_after_install(false)
-        .installer_arg("/SWITCHIFY_RELAUNCH")
-        .build();
+    // The channel picks the feed, and the stable channel never installs a
+    // pre-release, whatever the feed offers.
+    let builder = match channel_feed(app, channel) {
+        Some(feed) => tauri::Url::parse(&feed)
+            .map_err(|error| error.to_string())
+            .and_then(|feed| {
+                app.updater_builder()
+                    .endpoints(vec![feed])
+                    .map_err(|error| error.to_string())
+            }),
+        None => Ok(app.updater_builder()),
+    };
+    let updater = builder.and_then(|builder| {
+        builder
+            .version_comparator(move |current, release| {
+                updater::accepts_update(channel, &current, &release.version)
+            })
+            // The plugin's default hook tears the app down before the installer
+            // starts. If the installer then cannot start (its UAC prompt declined,
+            // for one), the process is left running with no window and without
+            // its single-instance guard. Only hide the tray icon, which
+            // process::exit would otherwise leave behind; a failed start shows it
+            // again. Windows ends the process right after a successful start,
+            // and its workers go with their job.
+            .on_before_exit({
+                let app = app.clone();
+                move || set_tray_visible(&app, false)
+            })
+            // Windows: the installer does not restart the app itself (no /R). The
+            // installer hooks start it through Explorer when they see this flag,
+            // so it comes back unelevated (#1560). macOS relaunches itself.
+            .restart_after_install(false)
+            .installer_arg("/SWITCHIFY_RELAUNCH")
+            .build()
+            .map_err(|error| error.to_string())
+    });
     // Bounded here, not with the builder's timeout, which would also cap the
     // download. Install and asked checks can be waiting on this check.
     let result = match updater {
@@ -1546,7 +1609,7 @@ async fn check_for_updates_inner(app: &AppHandle, asked: bool) -> AppState {
             Ok(result) => result.map_err(|error| error.to_string()),
             Err(_) => Err("the update server did not respond in time".to_owned()),
         },
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(error),
     };
     // The gate stays held until the outcome is recorded, so a download cannot
     // start against the update this check is about to replace.
@@ -1646,7 +1709,7 @@ fn check_outcome(
 
 #[tauri::command]
 async fn check_for_updates(app: AppHandle) -> Result<AppState, String> {
-    Ok(check_for_updates_inner(&app, true).await)
+    Ok(check_for_updates_inner(&app, CheckFrom::User).await)
 }
 
 #[tauri::command]
@@ -1655,6 +1718,9 @@ async fn download_update(app: AppHandle) -> Result<AppState, String> {
     let manager = app.state::<UpdateManager>();
     if !manager.begin(UpdateOperation::Download) {
         return Ok(model.snapshot());
+    }
+    if let Some(state) = recheck_if_off_channel(&app, UpdateOperation::Download).await {
+        return Ok(state);
     }
     let Some(update) = manager.available() else {
         manager.finish(UpdateOperation::Download);
@@ -1692,6 +1758,11 @@ async fn download_update(app: AppHandle) -> Result<AppState, String> {
         }
     });
     let result = result.await;
+    // The channel changed while downloading: these bytes are never kept, and
+    // a check shows what the new channel offers.
+    if let Some(state) = recheck_if_off_channel(&app, UpdateOperation::Download).await {
+        return Ok(state);
+    }
     // The gate stays held until the bytes are stored and the outcome is
     // published, so a check cannot slip in between and pair these bytes with
     // a different update, or be overwritten by this "ready".
@@ -1758,6 +1829,9 @@ async fn install_update(app: AppHandle) -> Result<AppState, String> {
     // A scheduled check may be running unannounced; install once it ends.
     if !manager.begin_after_check(UpdateOperation::Install).await {
         return Ok(model.snapshot());
+    }
+    if let Some(state) = recheck_if_off_channel(&app, UpdateOperation::Install).await {
+        return Ok(state);
     }
     let Some(update) = manager.available() else {
         manager.finish(UpdateOperation::Install);
@@ -1870,6 +1944,62 @@ fn record_update_failure(model: &AppModel, error: &str) -> String {
     error.to_owned()
 }
 
+/// The channel the user chose, or else the running build's own.
+fn update_channel(app: &AppHandle) -> updater::UpdateChannel {
+    let chosen = app.state::<AppModel>().snapshot().settings.update_channel;
+    updater::UpdateChannel::effective(chosen, &app.package_info().version)
+}
+
+/// Whether the channel in use would offer `offered`.
+fn channel_keeper(app: &AppHandle) -> impl Fn(&str) -> bool {
+    let channel = update_channel(app);
+    let current = app.package_info().version.clone();
+    move |offered| updater::channel_keeps(channel, &current, offered)
+}
+
+/// Whether the update found is one the channel would not offer, such as a
+/// release candidate found before the user chose Stable.
+fn update_is_off_channel(app: &AppHandle) -> bool {
+    let keeps = channel_keeper(app);
+    app.state::<UpdateManager>()
+        .available()
+        .is_some_and(|update| !keeps(update.version()))
+}
+
+/// Drops an update the channel would not offer, with any download of it, so
+/// it is never offered or installed. Call with the update gate held. Returns
+/// whether one was dropped.
+fn drop_off_channel_update(app: &AppHandle) -> bool {
+    app.state::<UpdateManager>()
+        .discard_unless(channel_keeper(app))
+}
+
+/// Ends `operation` and checks again if the update it was about to act on
+/// is off the channel, returning what the check shows. Call with the gate
+/// held for `operation`.
+async fn recheck_if_off_channel(app: &AppHandle, operation: UpdateOperation) -> Option<AppState> {
+    if !drop_off_channel_update(app) {
+        return None;
+    }
+    app.state::<UpdateManager>().finish(operation);
+    Some(check_for_updates_inner(app, CheckFrom::User).await)
+}
+
+/// The feed `channel` reads, made from the feed this build was configured
+/// with, or `None` to keep the configured feed (a custom one).
+fn channel_feed(app: &AppHandle, channel: updater::UpdateChannel) -> Option<String> {
+    let config = app.config();
+    let configured = config
+        .plugins
+        .0
+        .get("updater")?
+        .get("endpoints")?
+        .as_array()?
+        .first()?
+        .as_str()?;
+    updater::channel_endpoint(configured, channel)
+}
+
 fn updater_is_configured(config: Option<&serde_json::Value>) -> bool {
     let has_endpoints = config
         .and_then(|config| config.get("endpoints"))
@@ -1886,7 +2016,7 @@ fn start_update_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         loop {
-            let _ = check_for_updates_inner(&app, false).await;
+            let _ = check_for_updates_inner(&app, CheckFrom::Schedule).await;
             tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
         }
     });
