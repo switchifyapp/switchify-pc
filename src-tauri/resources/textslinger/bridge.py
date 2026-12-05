@@ -87,7 +87,7 @@ NEARBY_BUDGET_SECONDS = 0.6
 # 1.2 s reply deadline. On a fast PC most answers take 0.1-0.5 s.
 NEURAL_BUDGET_SECONDS = 0.8
 NEURAL_GRACE_SECONDS = 0.05
-# A helper still loading after this long is stopped: it holds about 1.5 GB.
+# A helper still loading after this long is stopped: it holds up to about 2 GB.
 NEURAL_LOAD_SECONDS = 120
 # Once the helper is stopped as too slow, later bridges, including the fresh
 # one started each time the keyboard closes, leave it off for this long.
@@ -100,7 +100,7 @@ NEURAL_SLOW_MARKER = Path(os.environ.get("SWITCHIFY_NEURAL_SLOW_MARKER")
 # is stopped for the session: the computer is too slow for it.
 NEURAL_MISSES = 5
 # Computers with less memory than this do not start the neural model, whose
-# helper uses about 1.5 GB. 8 GB computers report a little under 8 GiB.
+# helper uses about 2 GB. 8 GB computers report a little under 8 GiB.
 NEURAL_MIN_MEMORY = 6 * 1024**3
 # Characters that end a sentence. Keep in step with SENTENCE_ENDS in
 # src-tauri/src/prediction/context.rs.

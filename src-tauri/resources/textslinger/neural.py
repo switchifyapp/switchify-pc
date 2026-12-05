@@ -51,8 +51,8 @@ CHAT_SPEAK = frozenset({
 # for the rest of the computer, including Switchify itself.
 MAX_THREADS = 4
 # TextSlinger keeps model state for recent contexts, by default up to 2 GiB.
-# Typing measured as fast with 64 MiB, with about 1.5 GB working set in all
-# against 2.9 GB.
+# Typing measured as fast with 64 MiB. With opt-125m-aac it kept the working
+# set at about 1.5 GB against 2.9 GB; with GPT-Neo it is about 2 GB either way.
 CACHE_BYTES = 64 * 1024**2
 # A budget longer than this is not a valid request.
 MAX_BUDGET = 5.0
