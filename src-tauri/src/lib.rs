@@ -1543,11 +1543,14 @@ async fn check_for_updates_inner(app: &AppHandle, from: CheckFrom) -> AppState {
         return model.snapshot();
     }
     // This check reads the channel as it is now, so it covers any channel
-    // check still waiting. A channel check that an earlier one covered stops.
-    if !manager.take_channel_check() && from == CheckFrom::ChannelChange {
+    // check still waiting, and is then shown as a check the user asked for.
+    // A channel check that an earlier one covered stops.
+    let covers_channel_change = manager.take_channel_check();
+    if !covers_channel_change && from == CheckFrom::ChannelChange {
         manager.finish(UpdateOperation::Check);
         return model.snapshot();
     }
+    let asked = asked || covers_channel_change;
     let channel = update_channel(app);
     drop_off_channel_update(app);
     // The download waiting to install, if any, and the version it belongs to.
