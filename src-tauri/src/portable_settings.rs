@@ -49,8 +49,10 @@ pub struct Document {
 /// `share_diagnostics` (consent must be given on each install),
 /// `auto_approve_account_devices` (pairing is per install),
 /// `sync_switches` (each computer can have its own switch interface),
-/// `text_size_percent` (screens differ between computers) and
-/// `other_apps_edit_panels` (allowing it on one computer must not open another).
+/// `text_size_percent` (screens differ between computers),
+/// `other_apps_edit_panels` (allowing it on one computer must not open another)
+/// and `update_channel` (trying a pre-release on one computer must not move
+/// the others).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PortableAppSettings {
@@ -117,6 +119,7 @@ impl PortableAppSettings {
             sync_switches: local.sync_switches,
             text_size_percent: local.text_size_percent,
             other_apps_edit_panels: local.other_apps_edit_panels,
+            update_channel: local.update_channel,
             pointer_scale_percent: self.pointer_scale_percent,
             mouse_repeat_enabled: self.mouse_repeat_enabled,
             move_repeat_interval_ms: self.move_repeat_interval_ms,

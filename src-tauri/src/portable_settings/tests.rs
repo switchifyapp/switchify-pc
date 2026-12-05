@@ -45,6 +45,7 @@ fn local() -> Local {
             auto_approve_account_devices: false,
             text_size_percent: 150,
             other_apps_edit_panels: true,
+            update_channel: Some(crate::updater::UpdateChannel::Prerelease),
             ..AppSettings::default()
         },
         profiles,
@@ -1183,6 +1184,10 @@ fn plan_keeps_local_only_settings() {
     assert!(!settings.auto_approve_account_devices);
     assert_eq!(settings.text_size_percent, 150);
     assert!(settings.other_apps_edit_panels);
+    assert_eq!(
+        settings.update_channel,
+        Some(crate::updater::UpdateChannel::Prerelease)
+    );
     assert!(plan.switches.is_none() && plan.point_scan.is_none() && plan.remote.is_none());
 }
 
@@ -1196,6 +1201,18 @@ fn letting_other_apps_edit_panels_never_leaves_this_computer() {
     // A document that tries to carry it is refused.
     let mut incoming = sent;
     incoming["app"]["otherAppsEditPanels"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<Document>(incoming).is_err());
+}
+
+#[test]
+fn the_update_channel_never_leaves_this_computer() {
+    let local = local();
+    assert!(local.settings.update_channel.is_some());
+    let sent = serde_json::to_value(local.document()).unwrap();
+    assert!(!sent.to_string().contains("updateChannel"));
+    // A document that tries to carry it is refused.
+    let mut incoming = sent;
+    incoming["app"]["updateChannel"] = serde_json::json!("stable");
     assert!(serde_json::from_value::<Document>(incoming).is_err());
 }
 
