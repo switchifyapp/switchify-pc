@@ -395,6 +395,8 @@ struct RuntimeData<U> {
     available: Option<U>,
     downloaded: Option<Vec<u8>>,
     cancel_download: Option<watch::Sender<bool>>,
+    /// A check for a new channel is waiting to run.
+    channel_check_pending: bool,
 }
 
 /// The second field wakes callers waiting for an operation to finish.
@@ -408,6 +410,7 @@ impl<U> Default for UpdateManager<U> {
                 available: None,
                 downloaded: None,
                 cancel_download: None,
+                channel_check_pending: false,
             }),
             Notify::new(),
         )
@@ -525,6 +528,29 @@ impl<U: Clone> UpdateManager<U> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .cancel_download = Some(sender);
+    }
+
+    /// Asks for a check of a new channel. Returns false when one is already
+    /// waiting, so switching channels again and again queues one check.
+    pub fn request_channel_check(&self) -> bool {
+        let mut data = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        !std::mem::replace(&mut data.channel_check_pending, true)
+    }
+
+    /// Called by every check once it holds the gate, since it reads the
+    /// channel as it is now. Returns whether a channel check was waiting; a
+    /// channel check that finds none waiting was covered by an earlier one.
+    pub fn take_channel_check(&self) -> bool {
+        std::mem::take(
+            &mut self
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .channel_check_pending,
+        )
     }
 
     pub fn cancel_download(&self) -> bool {
@@ -974,9 +1000,8 @@ mod tests {
         let manager = UpdateManager::<FakeUpdate>::default();
         manager.offer(Some(versioned("2.0.0-rc.1")));
         assert!(manager.begin(Operation::Download));
-        // The user chooses Stable mid-download; the check it starts cannot
-        // take the gate, so the download drops the update when it ends.
-        assert!(!manager.begin(Operation::Check));
+        // The user chooses Stable mid-download; the download drops the
+        // update when it ends, before the channel check gets the gate.
         let current = v("1.0.0");
         assert!(manager.discard_unless(|offered| channel_keeps(
             UpdateChannel::Stable,
@@ -1070,6 +1095,38 @@ mod tests {
         )));
         manager.finish(Operation::Check);
         assert!(manager.take_download().is_none());
+    }
+
+    #[test]
+    fn switching_channels_again_and_again_queues_one_check() {
+        let manager = UpdateManager::<FakeUpdate>::default();
+        assert!(manager.begin(Operation::Download));
+        assert!(manager.request_channel_check());
+        assert!(!manager.request_channel_check());
+        assert!(!manager.request_channel_check());
+        manager.finish(Operation::Download);
+        // The waiting channel check takes the gate and runs.
+        assert!(manager.begin(Operation::Check));
+        assert!(manager.take_channel_check());
+        manager.finish(Operation::Check);
+        // The next change asks again.
+        assert!(manager.request_channel_check());
+    }
+
+    #[test]
+    fn a_check_that_reads_the_new_channel_covers_a_waiting_channel_check() {
+        let manager = UpdateManager::<FakeUpdate>::default();
+        assert!(manager.begin(Operation::Download));
+        assert!(manager.request_channel_check());
+        manager.finish(Operation::Download);
+        // The download's own recheck takes the gate first and clears it.
+        assert!(manager.begin(Operation::Check));
+        assert!(manager.take_channel_check());
+        manager.finish(Operation::Check);
+        // So the channel check finds nothing left to do.
+        assert!(manager.begin(Operation::Check));
+        assert!(!manager.take_channel_check());
+        manager.finish(Operation::Check);
     }
 
     #[tokio::test]

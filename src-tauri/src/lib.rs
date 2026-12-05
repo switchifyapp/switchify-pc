@@ -771,17 +771,25 @@ fn apply_app_settings(app: &AppHandle, settings: AppSettings) -> Result<(), Stri
     }
     // Only a change rezooms, so an unrelated save keeps any Ctrl + or - zoom.
     let text_size_changed = settings.text_size_percent != previous_text_size;
-    let channel_changed = settings.update_channel != previous_update_channel;
+    // Choosing the channel already in use, such as the build's own, is no change.
+    let running = &app.package_info().version;
+    let channel_changed = updater::UpdateChannel::effective(settings.update_channel, running)
+        != updater::UpdateChannel::effective(previous_update_channel, running);
     overlay.apply_settings(settings);
     if text_size_changed {
         text_size::apply(app);
     }
-    // A new channel checks again at once, so the panel shows what it offers
-    // and drops anything found on the old one that it would not. A download
-    // of such an update stops; it drops itself and checks when it ends.
+    // A new channel checks again, so the panel shows what it offers and drops
+    // anything found on the old one that it would not. A download of such an
+    // update stops; it drops itself and checks when it ends. Changes made
+    // while a check waits share it.
     if channel_changed {
+        let manager = app.state::<UpdateManager>();
         if update_is_off_channel(app) {
-            app.state::<UpdateManager>().cancel_download();
+            manager.cancel_download();
+        }
+        if !manager.request_channel_check() {
+            return Ok(());
         }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -1519,6 +1527,7 @@ async fn check_for_updates_inner(app: &AppHandle, from: CheckFrom) -> AppState {
             "unavailable",
             Some("update endpoint or public key is missing"),
         );
+        manager.take_channel_check();
         return publish_update(app, &model, UpdateView::unconfigured());
     }
     // A download waiting to install does not stop the check: a newer release
@@ -1531,6 +1540,12 @@ async fn check_for_updates_inner(app: &AppHandle, from: CheckFrom) -> AppState {
         CheckFrom::ChannelChange => manager.begin_when_idle(UpdateOperation::Check).await,
     };
     if !began {
+        return model.snapshot();
+    }
+    // This check reads the channel as it is now, so it covers any channel
+    // check still waiting. A channel check that an earlier one covered stops.
+    if !manager.take_channel_check() && from == CheckFrom::ChannelChange {
+        manager.finish(UpdateOperation::Check);
         return model.snapshot();
     }
     let channel = update_channel(app);
