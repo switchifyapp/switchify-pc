@@ -122,8 +122,7 @@ NEURAL_SLOW_REQUEST_SECONDS = 1.0
 # Requests in a row the helper fails to answer in time after which it is
 # stopped as too slow. Unusual words no longer cost a full search, so a run
 # this long means the computer cannot keep up, not that a word was rare.
-# Tests, which run many bridges at once on a busy machine, raise it.
-NEURAL_MISSES = int(os.environ.get("SWITCHIFY_NEURAL_MISSES") or 8)
+NEURAL_MISSES = 8
 # Computers with less memory than this do not start the neural model, whose
 # helper uses about 2 GB. 8 GB computers report a little under 8 GiB.
 NEURAL_MIN_MEMORY = 6 * 1024**3
