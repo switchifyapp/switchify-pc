@@ -109,7 +109,8 @@ NEURAL_SLOW_MARKER = Path(os.environ.get("SWITCHIFY_NEURAL_SLOW_MARKER")
 # machine, raise it: they check that the model works, not how fast.
 NEURAL_SPEED_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_SPEED_SECONDS") or 0.5)
 # A request the helper has not answered after this long means it is stuck.
-NEURAL_STUCK_SECONDS = 5
+# Tests, on a busy machine, raise it.
+NEURAL_STUCK_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_STUCK_SECONDS") or 5)
 # What the too-slow marker holds: one strike (a slow start, a load past its
 # allowance or a stuck helper), which may only have been a busy moment, or
 # the verdict that the computer is too slow, after a second strike or too
