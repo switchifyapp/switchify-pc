@@ -6,7 +6,7 @@
 use super::*;
 use crate::prediction::database::Status;
 use crate::prediction::model::Predict;
-use crate::prediction::textslinger::{command, prediction_reply, TextSlinger};
+use crate::prediction::textslinger::{command, prediction_reply, TextSlinger, NO_NEURAL};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -49,6 +49,49 @@ fn ready(e: &mut Engine) -> Batch {
         assert!(Instant::now() < until, "TextSlinger did not become ready");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+#[cfg_attr(
+    all(target_os = "windows", target_arch = "aarch64"),
+    ignore = "the x64 runtime runs emulated on Windows on Arm, where the bridge leaves the neural model off"
+)]
+fn the_bundled_neural_model_reads_earlier_sentences() {
+    let Some(runtime) = runtime() else { return };
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(runtime.join("manifest.json")).unwrap()).unwrap();
+    if manifest.get("neural").is_none() {
+        eprintln!("This TextSlinger runtime has no neural model.");
+        return;
+    }
+    let mut e = engine();
+    let mut argv = command(&runtime).unwrap();
+    argv.retain(|arg| arg != NO_NEURAL);
+    e.database = Database::textslinger(argv);
+    ready(&mut e);
+    // The n-gram model answers while the neural model loads. It reads only
+    // the current sentence, so only the neural model knows this is about food.
+    let until = Instant::now() + Duration::from_secs(180);
+    loop {
+        let batch = response_batch(e.respond(request(
+            vec![
+                edit(Edit::Reset),
+                append("I'm hungry. Can I have something to "),
+            ],
+            e.revision + 1,
+            None,
+        )));
+        if batch.words.iter().flatten().any(|word| word == "eat") {
+            break;
+        }
+        assert!(Instant::now() < until, "{:?}", batch.words);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    // With the neural model ready, an empty keyboard still offers the words
+    // that begin sentences: there is no context for it to read.
+    let batch = response_batch(e.respond(request(vec![edit(Edit::End)], e.revision + 1, None)));
+    let shown: Vec<_> = batch.words.iter().flatten().cloned().collect();
+    assert!(shown.contains(&"I".to_owned()), "{shown:?}");
 }
 
 #[test]

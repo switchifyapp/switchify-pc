@@ -4,6 +4,7 @@
 // Usage: node scripts/check-textslinger-runtime.mjs <folder containing textslinger/runtime>
 import { spawn } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,6 +54,19 @@ export function frames() {
   };
 }
 
+// The neural model's status once it has finished loading: the bridge answers
+// from the n-gram model while it loads.
+async function neuralStatus(child, next, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    child.stdin.write(frame({ neural: true }));
+    const { neural } = await next('neural model status');
+    if (neural !== 'loading') return neural;
+    if (Date.now() > deadline) throw new Error('Timed out waiting for the neural model');
+    await new Promise(done => setTimeout(done, 500));
+  }
+}
+
 export async function check(textslinger, { timeoutMs = 180000 } = {}) {
   const runtime = join(textslinger, 'runtime');
   const description = JSON.parse(await readFile(join(runtime, 'manifest.json'), 'utf8'));
@@ -61,7 +75,14 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
   const child = spawn(python, ['-I', '-B', join(textslinger, 'bridge.py'), '--runtime', runtime],
     // stderr is shown: the input is fixed text, and the bridge prints only
     // start-up errors, so a failing packaged runtime can say why.
-    { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+    // Its own too-slow marker, so a slow check never turns the neural model
+    // off for the app on this machine, and high limits on its speed, loading
+    // and answers: the check is that the model works, not how fast. The
+    // helper accepts budgets up to 5 s.
+    { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
+      env: { ...process.env, SWITCHIFY_NEURAL_SPEED_SECONDS: '10', SWITCHIFY_NEURAL_LOAD_SECONDS: '170',
+        SWITCHIFY_NEURAL_BUDGET_SECONDS: '4.5',
+        SWITCHIFY_NEURAL_SLOW_MARKER: join(tmpdir(), `switchify-check-neural-too-slow-${process.pid}`) } });
   const decode = frames();
   const replies = [];
   let waiting;
@@ -80,17 +101,34 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
     const ready = await next('ready');
     if (ready?.ready !== true) throw new Error('Bridge did not report ready');
     const readyMs = Date.now() - started;
-    child.stdin.write(frame({ id: 1, before: 'please open the ', prefix: '' }));
-    const reply = await next('suggestions');
-    if (reply?.id !== 1 || !Array.isArray(reply.words) || !reply.words.includes('door')) {
-      throw new Error(`Unexpected suggestions: ${JSON.stringify(reply)}`);
+    const neural = await neuralStatus(child, next, timeoutMs);
+    // On Windows on Arm the x64 runtime runs emulated, and the bridge must
+    // leave the neural model off: the n-gram model answers there.
+    const onArm = process.platform === 'win32' && process.arch === 'arm64';
+    const expected = !description.neural ? ['absent'] : onArm ? ['unsupported'] : ['ready'];
+    if (!expected.includes(neural)) {
+      throw new Error(`Unexpected neural model status: ${neural}`);
     }
+    const ask = async (id, before, expected) => {
+      child.stdin.write(frame({ id, before, prefix: '' }));
+      const reply = await next('suggestions');
+      if (reply?.id !== id || !Array.isArray(reply.words) || !reply.words.includes(expected)) {
+        throw new Error(`Unexpected suggestions: ${JSON.stringify(reply)}`);
+      }
+      return reply.words;
+    };
+    // Only a model that reads the earlier sentence knows what the second one
+    // is about; the n-gram model alone does not offer these.
+    const words = neural === 'ready'
+      ? [...await ask(1, "I'm hungry. Can I have something to ", 'eat'),
+        ...await ask(2, 'My tooth hurts. I need to go to the ', 'dentist')]
+      : await ask(1, 'please open the ', 'door');
     child.stdin.write(frame({ shutdown: true }));
     const stopped = await next('shutdown');
     if (stopped?.stopped !== true) throw new Error('Bridge did not stop cleanly');
     child.stdin.end();
     if ((await exited) !== 0) throw new Error('Bridge exited with an error after shutdown');
-    return { target: description.target, readyMs, words: reply.words };
+    return { target: description.target, readyMs, neural, words };
   } finally {
     if (child.exitCode === null) child.kill();
   }
@@ -105,7 +143,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   try {
     const result = await check(textslinger);
-    console.log(`TextSlinger ${result.target} ready in ${result.readyMs} ms; suggestions: ${result.words.join(', ')}`);
+    console.log(`TextSlinger ${result.target} ready in ${result.readyMs} ms; neural model ${result.neural}; suggestions: ${result.words.join(', ')}`);
   } catch (error) {
     console.error(error.message);
     process.exit(1);

@@ -14,9 +14,19 @@ that may have landed on a nearby key, so a word can correct the prefix
 instead of completing it. Without it, every word completes the prefix.
 A model whose alphabet has capitals suggests words with their capitals, and
 a typed lowercase letter may begin a capitalised word ("i" for I).
+"before" may hold earlier sentences too. When the runtime has a neural model,
+neural.py runs it in a helper process that reads all of "before"; the n-gram
+model only ever reads the current sentence. The n-gram model answers while
+the neural model loads, when its answer would come too late, and for words
+straight after punctuation.
+  -> {"neural": true}
+  <- {"neural": "absent" | "unsupported" | "loading" | "ready" | "unavailable"}
+"unsupported" means a computer the neural model cannot run usefully on, such
+as Windows on Arm, where this x64 runtime runs emulated.
   -> {"shutdown": true}
   <- {"stopped": true}
-On start it loads the model and sends {"ready": true}.
+On start it loads the n-gram model, starts loading the neural model, and
+sends {"ready": true}.
 """
 
 import argparse
@@ -24,8 +34,12 @@ import json
 import math
 import os
 from pathlib import Path
+import queue
+import re
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -68,6 +82,55 @@ NEARBY_MAX_PREFIX = 8
 # so a slow computer still answers well within the reply deadline: the
 # completion that follows takes about 0.05 s more.
 NEARBY_BUDGET_SECONDS = 0.6
+# How long the neural helper may take over one request, measured in the
+# helper, and the extra time the bridge waits for its answer to arrive. The
+# n-gram answer, nearby-key search included, is worked out meanwhile, so a
+# request takes at most this or the n-gram time, well inside the worker's
+# 1.2 s reply deadline. On a fast PC most answers take 0.1-0.5 s. The
+# runtime check, which has no reply deadline and runs on busy CI machines,
+# raises it: it checks that the model answers, not how fast.
+NEURAL_BUDGET_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_BUDGET_SECONDS") or 0.8)
+NEURAL_GRACE_SECONDS = 0.05
+# A helper still loading after this long is stopped: it holds up to about 2 GB.
+# The runtime check and tests, on busy machines, raise it.
+NEURAL_LOAD_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_LOAD_SECONDS") or 120)
+# Once the helper is stopped as too slow, later bridges, including the fresh
+# one started each time the keyboard closes, leave it off for this long.
+NEURAL_SLOW_SECONDS = 24 * 3600
+# Tests and the packaged runtime check use their own marker, so a busy test
+# machine never turns the neural model off for the app. Only the user's own
+# environment can set it.
+NEURAL_SLOW_MARKER = Path(os.environ.get("SWITCHIFY_NEURAL_SLOW_MARKER")
+                          or Path(tempfile.gettempdir()) / "switchify-pc-neural-too-slow")
+# The helper times a few typical requests once loaded. A computer that needs
+# longer than this for the fastest of them is too slow for it, and it is
+# stopped. The runtime check and tests, which may run emulated or on a busy
+# machine, raise it: they check that the model works, not how fast.
+NEURAL_SPEED_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_SPEED_SECONDS") or 0.5)
+# A request the helper has not answered after this long means it is stuck.
+NEURAL_STUCK_SECONDS = 5
+# What the too-slow marker holds: one strike (a slow start, a load past its
+# allowance or a stuck helper), which may only have been a busy moment, or
+# the verdict that the computer is too slow, after a second strike or too
+# many misses.
+SLOW_START = b"slow start"
+TOO_SLOW = b"too slow"
+# A request that, n-gram search included, takes longer than this counts as a
+# miss even when the helper's words arrived.
+NEURAL_SLOW_REQUEST_SECONDS = 1.0
+# Requests in a row the helper fails to answer in time after which it is
+# stopped as too slow. Unusual words no longer cost a full search, so a run
+# this long means the computer cannot keep up, not that a word was rare.
+NEURAL_MISSES = 8
+# Computers with less memory than this do not start the neural model, whose
+# helper uses about 2 GB. 8 GB computers report a little under 8 GiB.
+NEURAL_MIN_MEMORY = 6 * 1024**3
+# The native machines Windows reports for Arm64 and x64 computers.
+IMAGE_FILE_MACHINE_ARM64 = 0xAA64
+IMAGE_FILE_MACHINE_AMD64 = 0x8664
+# Characters that end a sentence. Keep in step with SENTENCE_ENDS in
+# src-tauri/src/prediction/context.rs.
+SENTENCE_ENDS = ".!?\n\r。！？"
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 # Each letter at most once, so the list is short.
 KEYS_LIMIT = len(LETTERS)
@@ -206,23 +269,26 @@ def completions(model, before, prefix, cased=False):
     return [prefix + p.replacement.text for p in result.top(CASED_CANDIDATES if cased else SUGGESTIONS)]
 
 
+def cased_words(model, context, count):
+    """A cased model's count likeliest next words after context, with their
+    capitals."""
+    return [p.word for p in model.predict_words(
+        left_context=context,
+        word_spelling_characters=CASED_SPELLING,
+        word_ending_characters=(" ",),
+        predict_lower=False,
+        nbest=count,
+    ).top(count)]
+
+
 def first_words(model):
     """Words that begin a sentence, for a cased model, each in the case it
     takes mid-sentence: "The" reads "the" but "I" stays "I". Switchify
     capitalises them when the keyboard knows a sentence starts here."""
-
-    def words(context, count):
-        return [p.word for p in model.predict_words(
-            left_context=context,
-            word_spelling_characters=CASED_SPELLING,
-            word_ending_characters=(" ",),
-            predict_lower=False,
-            nbest=count,
-        ).top(count)]
-
-    middle = {word: rank for rank, word in enumerate(reversed(words(MID_SENTENCE, FIRST_WORDS_CASES)))}
+    middle = {word: rank for rank, word in
+              enumerate(reversed(cased_words(model, MID_SENTENCE, FIRST_WORDS_CASES)))}
     result = []
-    for word in words("", CASED_CANDIDATES):
+    for word in cased_words(model, "", CASED_CANDIDATES):
         lower = word[:1].lower() + word[1:]
         # The lowercase form must be the likelier one mid-sentence.
         if middle.get(lower, -1) > middle.get(word, -1):
@@ -231,11 +297,78 @@ def first_words(model):
     return merged(result)
 
 
-def suggestions(model, before, prefix, positions=None, cased=False):
-    """Up to SUGGESTIONS words for prefix, or none. Each completes prefix,
+def current_sentence(before):
+    """The part of before after its last sentence end."""
+    end = max(before.rfind(character) for character in SENTENCE_ENDS)
+    return before[end + 1:]
+
+
+def at_word_start(before):
+    """Whether a word typed after before starts a new word for TextSlinger,
+    which takes anything after the last space as part of the word: after "("
+    or a quote its words would carry that character."""
+    return not before or before.endswith(" ")
+
+
+def spaced(text):
+    """text with each run of whitespace as one space, as TextSlinger splits
+    words: a line break or tab would otherwise join the words around it."""
+    return re.sub(r"\s+", " ", text)
+
+
+def nearby_prefix(prefix, positions):
+    """Whether the presses of prefix may have landed on nearby keys."""
+    return bool(positions and NEARBY_MIN_PREFIX <= len(prefix) <= NEARBY_MAX_PREFIX
+                and all(character.lower() in positions for character in prefix))
+
+
+def suggestions(model, before, prefix, positions=None, cased=False, neural=None):
+    """Up to SUGGESTIONS words for prefix, or none.
+
+    With a ready neural helper, the request goes to it first, and the n-gram
+    model works out its own answer for the current sentence while the helper
+    reads all of before. The helper's words come first, then the n-gram
+    model's best nearby-key correction in the last slot, and its completions
+    in any slots left. When the helper is not ready, busy or late, the n-gram
+    answer is already there. A request takes the longer of the two. With
+    nothing typed yet, there is no context to read: the n-gram model offers
+    the words that begin sentences.
+    """
+    start = time.monotonic()
+    context = spaced(before)
+    asked = (neural is not None and context.strip() and at_word_start(context)
+             and neural.send(context, prefix))
+    ngram = ngram_suggestions(model, spaced(current_sentence(before)), prefix, positions, cased)
+    if not asked:
+        return ngram
+    words = neural.receive(start + NEURAL_BUDGET_SECONDS + NEURAL_GRACE_SECONDS)
+    # The n-gram search competes with the helper for the processor: a request
+    # that ran long counts against the helper, though its words arrived.
+    if words is not None and time.monotonic() - start > NEURAL_SLOW_REQUEST_SECONDS:
+        neural.miss()
+    if words is None:
+        return ngram
+    return with_ngram(words, ngram, prefix)
+
+
+def with_ngram(words, ngram, prefix):
+    """The neural words, then the n-gram model's best word for presses of
+    prefix that landed on nearby keys in the last slot, then its other words
+    in any slots left: names and other words outside the neural model's word
+    list still appear."""
+    shown = {word.lower() for word in words}
+    corrections = [word for word in ngram
+                   if not word.lower().startswith(prefix.lower()) and word.lower() not in shown]
+    first = words[:SUGGESTIONS - 1] if corrections else words
+    return merged(first + corrections[:1] + ngram)
+
+
+def ngram_suggestions(model, before, prefix, positions, cased):
+    """Up to SUGGESTIONS words from the n-gram model. Each completes prefix,
     unless positions are given, when a word may instead correct presses that
-    landed on a nearby key. A lowercase model's words are lowercase; a cased
-    model keeps the context's case and suggests words with their capitals."""
+    landed on a nearby key. A lowercase model's
+    words are lowercase; a cased model keeps the context's case and suggests
+    words with their capitals."""
     if not cased:
         prefix = prefix.lower()
     # Nothing typed in this sentence: the keyboard has just opened, or a
@@ -245,21 +378,16 @@ def suggestions(model, before, prefix, positions=None, cased=False):
     spelling = CASED_SPELLING if cased else SPELLING
     # With no prefix, a non-space tail (an opening quote, a hyphen) is a
     # fragment in TextSlinger's word model, not the start of a fresh word.
-    boundary_supported = bool(prefix) or not before or before.endswith(" ")
+    boundary_supported = bool(prefix) or at_word_start(before)
     # An unsupported prefix (digits, accents) is an ordinary empty result, so
     # the next supported word still gets suggestions.
     if not boundary_supported or not all(character in spelling for character in prefix):
         return []
-    # Only at a word that starts after a space or at the start: TextSlinger
-    # takes anything after the last space as part of the word, so after "(" or
-    # a quote its words would carry that character.
-    at_word_start = not before or before.endswith(" ")
-    nearby = (positions and NEARBY_MIN_PREFIX <= len(prefix) <= NEARBY_MAX_PREFIX
-              and all(character.lower() in positions for character in prefix))
+    nearby = nearby_prefix(prefix, positions)
     # With a cased model, every short prefix goes through the channel, so a
     # lowercase letter can still begin a capitalised word.
     case_only = cased and 0 < len(prefix) <= NEARBY_MAX_PREFIX
-    if at_word_start and (nearby or case_only):
+    if at_word_start(before) and (nearby or case_only):
         words = channel_words(model, before, prefix, positions if nearby else None, cased)
         if words is not None:
             if not nearby:
@@ -275,45 +403,333 @@ def suggestions(model, before, prefix, positions=None, cased=False):
     return merged(words) if cased else words
 
 
-def serve(model, source, target, cased=False):
+def valid_request(request, optional=frozenset(), required=frozenset()):
+    """(id, before, prefix) from a suggestion request that has exactly those
+    keys and the required ones, plus any of the optional ones, or ValueError."""
+    if not isinstance(request, dict) or set(request) - set(optional) != {"id", "before", "prefix", *required}:
+        raise ValueError
+    sequence, before, prefix = request["id"], request["before"], request["prefix"]
+    if type(sequence) is not int or not 0 < sequence < 2**64:
+        raise ValueError
+    if not isinstance(before, str) or not isinstance(prefix, str):
+        raise ValueError
+    if len(before) + len(prefix) > CONTEXT_LIMIT:
+        raise ValueError
+    return sequence, before, prefix
+
+
+def serve(model, source, target, cased=False, neural=None):
     send(target, {"ready": True})
-    while True:
-        # Idle waiting has no deadline; EOF from Switchify exits at once.
-        request = receive(source)
-        timer = threading.Timer(REQUEST_WATCHDOG_SECONDS, lambda: os._exit(1))
-        timer.daemon = True
-        timer.start()
-        try:
-            if request == {"shutdown": True}:
-                send(target, {"stopped": True})
-                return
-            if not isinstance(request, dict) or set(request) - {"keys"} != {"id", "before", "prefix"}:
-                raise ValueError
-            sequence = request["id"]
-            if type(sequence) is not int or not 0 < sequence < 2**64:
-                raise ValueError
-            before, prefix = request["before"], request["prefix"]
-            if not isinstance(before, str) or not isinstance(prefix, str):
-                raise ValueError
-            if len(before) + len(prefix) > CONTEXT_LIMIT:
-                raise ValueError
-            positions = key_positions(request["keys"]) if "keys" in request else None
-            words = suggestions(model, before, prefix, positions, cased)
-            send(target, {"id": sequence, "words": words})
-        finally:
-            timer.cancel()
+    try:
+        while True:
+            # Idle waiting has no deadline; EOF from Switchify exits at once.
+            request = receive(source)
+            timer = threading.Timer(REQUEST_WATCHDOG_SECONDS, lambda: os._exit(1))
+            timer.daemon = True
+            timer.start()
+            try:
+                if request == {"shutdown": True}:
+                    send(target, {"stopped": True})
+                    return
+                if request == {"neural": True}:
+                    send(target, {"neural": neural.status() if neural else "absent"})
+                    continue
+                sequence, before, prefix = valid_request(request, optional={"keys"})
+                positions = key_positions(request["keys"]) if "keys" in request else None
+                words = suggestions(model, before, prefix, positions, cased, neural)
+                send(target, {"id": sequence, "words": words})
+            finally:
+                timer.cancel()
+    finally:
+        if neural is not None:
+            neural.stop()
+
+
+def read_manifest(runtime):
+    manifest = json.loads((Path(runtime) / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("format_version") != 1:
+        raise ValueError
+    return manifest
+
+
+def inside(runtime, relative):
+    """relative, under runtime, refusing a path that leads outside it."""
+    runtime = Path(runtime)
+    path = runtime / relative
+    if runtime.resolve() not in path.resolve().parents:
+        raise ValueError
+    return path
 
 
 def runtime_model(runtime):
     """The model path and alphabet the runtime's manifest.json declares."""
-    runtime = Path(runtime)
-    manifest = json.loads((runtime / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("format_version") != 1:
+    manifest = read_manifest(runtime)
+    return inside(runtime, manifest["model"]), tuple(manifest["model_alphabet"])
+
+
+def runtime_neural(runtime):
+    """The neural model folder and word list the runtime's manifest.json
+    declares, or None when it has no neural model."""
+    neural = read_manifest(runtime).get("neural")
+    if neural is None:
+        return None
+    if not isinstance(neural, dict) or not all(isinstance(neural.get(k), str) for k in ("model", "words")):
         raise ValueError
-    model = runtime / manifest["model"]
-    if runtime.resolve() not in model.resolve().parents:
-        raise ValueError
-    return model, tuple(manifest["model_alphabet"])
+    return inside(runtime, neural["model"]), inside(runtime, neural["words"])
+
+
+def total_memory():
+    """The computer's physical memory in bytes, or None when unknown."""
+    if os.name == "nt":
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in (
+                    "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                    "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual")]
+
+        status = MemoryStatus()
+        status.dwLength = ctypes.sizeof(status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return status.ullTotalPhys
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError):
+        return None
+
+
+def native_machine():
+    """The IMAGE_FILE_MACHINE_* value of the computer Windows runs on, or
+    None when it cannot be read: not Windows, or Windows 10 before version
+    1511, which lacks IsWow64Process2 and predates x64 emulation on Arm."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    # A private handle with the full signatures: without them ctypes passes
+    # the process handle truncated, and the call fails on every computer.
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    try:
+        is_wow64_process2 = kernel32.IsWow64Process2
+    except AttributeError:
+        return None
+    is_wow64_process2.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT),
+                                  ctypes.POINTER(wintypes.USHORT)]
+    is_wow64_process2.restype = wintypes.BOOL
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    process, native = wintypes.USHORT(), wintypes.USHORT()
+    if not is_wow64_process2(kernel32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
+        return None
+    return native.value
+
+
+def emulated_on_arm():
+    """Whether this x64 process runs emulated on an Arm computer, as the
+    Windows x64 runtime does on Windows on Arm. The neural model is far too
+    slow there: on an Arm CI runner its answers took several seconds. An
+    emulated x64 process is not WOW64, but Windows still reports the Arm64
+    computer underneath."""
+    return native_machine() == IMAGE_FILE_MACHINE_ARM64
+
+
+def launch_neural(runtime):
+    """Start neural.py with this interpreter. It inherits the bridge's
+    containment: Switchify's kill-on-close job on Windows, or its process
+    group on macOS."""
+    return subprocess.Popen(
+        [sys.executable, "-I", "-B", str(Path(__file__).with_name("neural.py")), "--runtime", str(runtime)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        # CREATE_NO_WINDOW: the bridge has no console for it to share.
+        creationflags=0x08000000 if os.name == "nt" else 0)
+
+
+class NeuralHelper:
+    """The neural model, run by neural.py in a helper process. Requests are
+    answered one at a time; a request sent while an earlier one is still
+    being answered gets no neural answer."""
+
+    def __init__(self, process, slow_marker=NEURAL_SLOW_MARKER, state=None):
+        self.process = process
+        self.state = state or ("loading" if process else "unavailable")
+        self.started = time.monotonic()
+        self.slow_marker = slow_marker
+        self.replies = queue.Queue()
+        self.sequence = 0
+        self.pending = None
+        self.sent = 0.0
+        self.misses = 0
+        if process:
+            threading.Thread(target=self.read, daemon=True).start()
+
+    @classmethod
+    def start(cls, runtime, launch=launch_neural, memory=total_memory, slow_marker=NEURAL_SLOW_MARKER,
+              emulated=None):
+        """A helper for the runtime's neural model, or None when it has
+        none. A helper that cannot run, or was recently too slow, is
+        unavailable from the start; on Windows on Arm it is unsupported."""
+        try:
+            if runtime_neural(runtime) is None:
+                return None
+        except (ValueError, KeyError, OSError):
+            return cls(None)
+        if (emulated or emulated_on_arm)():
+            return cls(None, state="unsupported")
+        available = memory()
+        if available is not None and available < NEURAL_MIN_MEMORY:
+            return cls(None)
+        if recently_too_slow(slow_marker):
+            return cls(None)
+        try:
+            return cls(launch(runtime), slow_marker)
+        except OSError:
+            return cls(None)
+
+    def read(self):
+        """Pass each reply on, then None once the helper's output ends."""
+        try:
+            while True:
+                self.replies.put(receive(self.process.stdout))
+        except Exception:
+            self.replies.put(None)
+
+    def handle(self, reply):
+        """Apply a reply that is not an answer to the current request."""
+        if reply is None:
+            self.stop()
+        elif isinstance(reply, dict) and "ready" in reply and self.state == "loading":
+            speed = reply.get("speed")
+            if (set(reply) != {"ready", "speed"} or reply["ready"] is not True
+                    or type(speed) not in (int, float) or not speed >= 0):
+                self.stop()
+            elif speed > NEURAL_SPEED_SECONDS:
+                self.strike()
+            else:
+                # A fast start: an earlier slow one was only a busy moment.
+                if marker_state(self.slow_marker) == SLOW_START:
+                    clear(self.slow_marker)
+                self.state = "ready"
+        elif isinstance(reply, dict) and reply.get("id") == self.pending:
+            # A late answer to an earlier request: the helper is free again.
+            self.pending = None
+
+    def status(self):
+        while True:
+            try:
+                self.handle(self.replies.get_nowait())
+            except queue.Empty:
+                break
+        if self.state == "loading" and time.monotonic() - self.started > NEURAL_LOAD_SECONDS:
+            self.strike()
+        return self.state
+
+    def send(self, before, prefix):
+        """Ask for words for prefix after before. False when the helper is
+        not ready, or still answering an earlier request."""
+        if self.status() != "ready":
+            return False
+        if self.pending is not None:
+            # Still finishing a request that already counted as a miss.
+            if time.monotonic() - self.sent > NEURAL_STUCK_SECONDS:
+                self.strike()
+            return False
+        self.sequence += 1
+        self.pending = self.sequence
+        self.sent = time.monotonic()
+        try:
+            send(self.process.stdin, {"id": self.sequence, "before": before, "prefix": prefix,
+                                      "budget": NEURAL_BUDGET_SECONDS})
+        except (OSError, ValueError):
+            self.stop()
+            return False
+        return True
+
+    def receive(self, deadline):
+        """The words for the request just sent, or None when they do not
+        arrive by deadline (time.monotonic())."""
+        while True:
+            try:
+                reply = self.replies.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                self.miss()
+                return None
+            if not isinstance(reply, dict) or reply.get("id") != self.sequence:
+                self.handle(reply)
+                if self.state != "ready":
+                    return None
+                continue
+            self.pending = None
+            return self.answer(reply)
+
+    def answer(self, reply):
+        if reply == {"id": self.sequence, "late": True}:
+            self.miss()
+            return None
+        words = reply.get("words")
+        if (set(reply) != {"id", "words"} or not isinstance(words, list) or len(words) > SUGGESTIONS
+                or not all(isinstance(word, str) for word in words)):
+            self.stop()
+            return None
+        self.misses = 0
+        return words
+
+    def strike(self):
+        """Stop a helper that started slowly, loaded too long or got stuck.
+        Once may have been a busy moment, such as signing in or a virus
+        scan; a second time before a fast start, within NEURAL_SLOW_SECONDS,
+        marks the computer too slow."""
+        slow_before = marker_state(self.slow_marker) in (SLOW_START, TOO_SLOW)
+        mark(self.slow_marker, TOO_SLOW if slow_before else SLOW_START)
+        self.stop()
+
+    def miss(self):
+        self.misses += 1
+        if self.misses >= NEURAL_MISSES:
+            mark(self.slow_marker, TOO_SLOW)
+            self.stop()
+
+    def stop(self):
+        self.state = "unavailable"
+        if self.process is not None and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+
+
+def mark(marker, state):
+    """Remember, across bridges, how the helper last fared: SLOW_START or
+    TOO_SLOW. The marker holds only that."""
+    try:
+        marker.write_bytes(state)
+    except OSError:
+        # Without the marker the next bridge only tries the helper again,
+        # and stops it again if it is still too slow.
+        return
+
+
+def clear(marker):
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError:
+        # A strike left behind only makes the next slow start count as the
+        # second.
+        return
+
+
+def marker_state(marker):
+    """What the marker holds, or None when it is missing or out of date."""
+    try:
+        if time.time() - marker.stat().st_mtime < NEURAL_SLOW_SECONDS:
+            return marker.read_bytes()
+    except OSError:
+        # No marker, or none that can be read: nothing is remembered.
+        return None
+    return None
+
+
+def recently_too_slow(marker):
+    return marker_state(marker) == TOO_SLOW
 
 
 def is_cased(alphabet):
@@ -341,6 +757,8 @@ def load_model(path, alphabet):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runtime", required=True)
+    # Never starts the neural model: tests that run many bridges at once use it.
+    parser.add_argument("--no-neural", action="store_true")
     args = parser.parse_args()
     # Keep a private handle for frames, then point fd 1 at stderr, which
     # Switchify discards, so even native-library writes cannot corrupt frames.
@@ -354,7 +772,7 @@ def main():
             # text. Shown by the packaged runtime check; the app discards it.
             traceback.print_exc()
             sys.exit(1)
-        serve(model, sys.stdin.buffer, target, is_cased(alphabet))
+        serve(model, sys.stdin.buffer, target, is_cased(alphabet), None if args.no_neural else NeuralHelper.start(args.runtime))
 
 
 if __name__ == "__main__":
