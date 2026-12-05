@@ -76,10 +76,12 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
     // stderr is shown: the input is fixed text, and the bridge prints only
     // start-up errors, so a failing packaged runtime can say why.
     // Its own too-slow marker, so a slow check never turns the neural model
-    // off for the app on this machine, and high limits on its speed and
-    // loading: the check is that the model works, not how fast.
+    // off for the app on this machine, and high limits on its speed, loading
+    // and answers: the check is that the model works, not how fast. The
+    // helper accepts budgets up to 5 s.
     { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
       env: { ...process.env, SWITCHIFY_NEURAL_SPEED_SECONDS: '10', SWITCHIFY_NEURAL_LOAD_SECONDS: '170',
+        SWITCHIFY_NEURAL_BUDGET_SECONDS: '4.5',
         SWITCHIFY_NEURAL_SLOW_MARKER: join(tmpdir(), `switchify-check-neural-too-slow-${process.pid}`) } });
   const decode = frames();
   const replies = [];
@@ -100,9 +102,10 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
     if (ready?.ready !== true) throw new Error('Bridge did not report ready');
     const readyMs = Date.now() - started;
     const neural = await neuralStatus(child, next, timeoutMs);
-    // On Windows on Arm the x64 runtime runs emulated, and the bridge leaves
-    // the neural model off: the n-gram model answers there.
-    const expected = description.neural ? ['ready', 'unsupported'] : ['absent'];
+    // On Windows on Arm the x64 runtime runs emulated, and the bridge must
+    // leave the neural model off: the n-gram model answers there.
+    const onArm = process.platform === 'win32' && process.arch === 'arm64';
+    const expected = !description.neural ? ['absent'] : onArm ? ['unsupported'] : ['ready'];
     if (!expected.includes(neural)) {
       throw new Error(`Unexpected neural model status: ${neural}`);
     }

@@ -86,8 +86,10 @@ NEARBY_BUDGET_SECONDS = 0.6
 # helper, and the extra time the bridge waits for its answer to arrive. The
 # n-gram answer, nearby-key search included, is worked out meanwhile, so a
 # request takes at most this or the n-gram time, well inside the worker's
-# 1.2 s reply deadline. On a fast PC most answers take 0.1-0.5 s.
-NEURAL_BUDGET_SECONDS = 0.8
+# 1.2 s reply deadline. On a fast PC most answers take 0.1-0.5 s. The
+# runtime check, which has no reply deadline and runs on busy CI machines,
+# raises it: it checks that the model answers, not how fast.
+NEURAL_BUDGET_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_BUDGET_SECONDS") or 0.8)
 NEURAL_GRACE_SECONDS = 0.05
 # A helper still loading after this long is stopped: it holds up to about 2 GB.
 # The runtime check and tests, on busy machines, raise it.
