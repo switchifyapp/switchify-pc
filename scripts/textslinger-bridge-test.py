@@ -838,6 +838,12 @@ class NeuralSuggestions(Serving):
 
 
 class NeuralProcess(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "asks Windows which computer it runs on")
+    def test_windows_says_which_computer_it_runs_on(self):
+        # The real call: a failed one would read as "not emulated" everywhere.
+        self.assertIn(bridge.native_machine(), (bridge.IMAGE_FILE_MACHINE_AMD64, bridge.IMAGE_FILE_MACHINE_ARM64))
+
+
     def test_the_helper_starts_in_isolated_mode_beside_the_bridge(self):
         # -I leaves the script's folder off sys.path; the helper must still
         # find bridge.py, which it needs before parsing its arguments.

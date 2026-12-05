@@ -123,8 +123,9 @@ NEURAL_MISSES = 8
 # Computers with less memory than this do not start the neural model, whose
 # helper uses about 2 GB. 8 GB computers report a little under 8 GiB.
 NEURAL_MIN_MEMORY = 6 * 1024**3
-# The native machine Windows reports for an Arm64 computer.
+# The native machines Windows reports for Arm64 and x64 computers.
 IMAGE_FILE_MACHINE_ARM64 = 0xAA64
+IMAGE_FILE_MACHINE_AMD64 = 0x8664
 # Characters that end a sentence. Keep in step with SENTENCE_ENDS in
 # src-tauri/src/prediction/context.rs.
 SENTENCE_ENDS = ".!?\n\r。！？"
@@ -497,22 +498,39 @@ def total_memory():
         return None
 
 
-def emulated_on_arm():
-    """Whether this x64 process runs emulated on an Arm computer, as the
-    Windows x64 runtime does on Windows on Arm. The neural model is far too
-    slow there: on an Arm CI runner its answers took several seconds."""
+def native_machine():
+    """The IMAGE_FILE_MACHINE_* value of the computer Windows runs on, or
+    None when it cannot be read: not Windows, or Windows 10 before version
+    1511, which lacks IsWow64Process2 and predates x64 emulation on Arm."""
     if os.name != "nt":
-        return False
+        return None
     import ctypes
     from ctypes import wintypes
 
+    # A private handle with the full signatures: without them ctypes passes
+    # the process handle truncated, and the call fails on every computer.
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    try:
+        is_wow64_process2 = kernel32.IsWow64Process2
+    except AttributeError:
+        return None
+    is_wow64_process2.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT),
+                                  ctypes.POINTER(wintypes.USHORT)]
+    is_wow64_process2.restype = wintypes.BOOL
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
     process, native = wintypes.USHORT(), wintypes.USHORT()
-    kernel32 = ctypes.windll.kernel32
-    # An emulated x64 process is not WOW64, so process reads "unknown"; the
-    # native machine still says Arm64.
-    if not kernel32.IsWow64Process2(kernel32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
-        return False
-    return native.value == IMAGE_FILE_MACHINE_ARM64
+    if not is_wow64_process2(kernel32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
+        return None
+    return native.value
+
+
+def emulated_on_arm():
+    """Whether this x64 process runs emulated on an Arm computer, as the
+    Windows x64 runtime does on Windows on Arm. The neural model is far too
+    slow there: on an Arm CI runner its answers took several seconds. An
+    emulated x64 process is not WOW64, but Windows still reports the Arm64
+    computer underneath."""
+    return native_machine() == IMAGE_FILE_MACHINE_ARM64
 
 
 def launch_neural(runtime):
