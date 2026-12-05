@@ -130,7 +130,9 @@ NEURAL_MIN_MEMORY = 6 * 1024**3
 IMAGE_FILE_MACHINE_ARM64 = 0xAA64
 IMAGE_FILE_MACHINE_AMD64 = 0x8664
 # The oldest macOS the runtime's PyTorch runs on. Switchify PC itself, and the
-# n-gram model, run on older versions.
+# n-gram model, run on older versions. Keep in step with macos_before_14 in
+# src-tauri/src/prediction/worker/tests/textslinger.rs and Darwin 23 in
+# scripts/check-textslinger-runtime.mjs.
 NEURAL_MIN_MACOS = 14
 # Characters that end a sentence. Keep in step with SENTENCE_ENDS in
 # src-tauri/src/prediction/context.rs.

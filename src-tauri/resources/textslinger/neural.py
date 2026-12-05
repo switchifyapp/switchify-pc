@@ -54,16 +54,9 @@ CHAT_SPEAK = frozenset({
 MAX_THREADS = 4
 # TextSlinger keeps model state for recent contexts, by default up to 2 GiB.
 # Typing measured as fast with 64 MiB. With opt-125m-aac it kept the working
-# set at about 1.5 GB against 2.9 GB; with GPT-Neo it is about 2 GB either way.
+# set at about 1.5 GB against 2.9 GB; with GPT-Neo at bf16, through a typing
+# session, it was about 2 GB either way.
 CACHE_BYTES = 64 * 1024**2
-# The model runs at fp32, though its weights are stored as bf16. Most
-# processors have no bf16 instructions, and on them bf16 is far slower than
-# the speed check allows (NEURAL_SPEED_SECONDS, 0.5 s). Speed checks, fastest
-# of three: bf16 took 1.88 s on an AVX2 EPYC 7763 CI runner against 0.42 s
-# for fp32, and 0.51 s on an Apple M1 runner with 4 threads against 0.27 s.
-# Where bf16 is native it was faster (0.20 s against 0.34 s on an EPYC 9V74),
-# but fp32 is well inside the check everywhere. It peaked at about 1.4 GB
-# against 1.1 GB.
 # Typical requests, a next word and two completions in fresh contexts, timed
 # once the model has loaded.
 SPEED_CHECKS = (("Can you ", ""), ("I would like a ", "c"), ("Thank you for ", "th"))
@@ -186,6 +179,14 @@ def load(runtime):
     from textslinger import CausalSubwordLanguageModel, Device, Precision
 
     torch.set_num_threads(max(1, min(MAX_THREADS, (os.cpu_count() or 2) // 2)))
+    # fp32, though the weights are stored as bf16: most processors have no
+    # bf16 instructions, and on them bf16 is far slower than the bridge's
+    # speed check allows (0.5 s). Speed checks, fastest of three: on an AVX2
+    # EPYC 7763 CI runner bf16 took 1.88 s against 0.42 s at fp32, and on an
+    # Apple M1 runner with 4 threads 0.51 s against 0.27 s. Where bf16 is
+    # native it was faster (0.20 s against 0.34 s on an EPYC 9V74), but fp32
+    # is well inside the check everywhere. Loaded and timed, the process
+    # peaked at about 1.4 GB at fp32 against 1.1 GB at bf16.
     neural = Neural(CausalSubwordLanguageModel(lang_model_name=str(model_path), device=Device.CPU,
                                                precision=Precision.FP32, cache_max_bytes=CACHE_BYTES),
                     read_words(words_path))
