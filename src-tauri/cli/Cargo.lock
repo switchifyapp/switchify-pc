@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "switchify-cli"
-version = "1.25.1"
+version = "1.26.0-rc.1"
 dependencies = [
  "libc",
  "serde_json",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "switchify-panel-ipc"
-version = "1.25.1"
+version = "1.26.0-rc.1"
 dependencies = [
  "libc",
  "windows-sys",
