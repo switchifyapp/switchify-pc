@@ -4,6 +4,7 @@
 // Usage: node scripts/check-textslinger-runtime.mjs <folder containing textslinger/runtime>
 import { spawn } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -74,7 +75,10 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
   const child = spawn(python, ['-I', '-B', join(textslinger, 'bridge.py'), '--runtime', runtime],
     // stderr is shown: the input is fixed text, and the bridge prints only
     // start-up errors, so a failing packaged runtime can say why.
-    { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+    // Its own too-slow marker: a slow check must not turn the neural model
+    // off for the app on this machine.
+    { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
+      env: { ...process.env, SWITCHIFY_NEURAL_SLOW_MARKER: join(tmpdir(), `switchify-check-neural-too-slow-${process.pid}`) } });
   const decode = frames();
   const replies = [];
   let waiting;
@@ -105,9 +109,12 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
       }
       return reply.words;
     };
-    const words = await ask(1, 'please open the ', 'door');
-    // Only a model that reads the earlier sentence knows what this is about.
-    if (description.neural) await ask(2, "I'm hungry. Can I have something to ", 'eat');
+    // Only a model that reads the earlier sentence knows what the second one
+    // is about; the n-gram model alone does not offer these.
+    const words = description.neural
+      ? [...await ask(1, "I'm hungry. Can I have something to ", 'eat'),
+        ...await ask(2, 'My tooth hurts. I need to go to the ', 'dentist')]
+      : await ask(1, 'please open the ', 'door');
     child.stdin.write(frame({ shutdown: true }));
     const stopped = await next('shutdown');
     if (stopped?.stopped !== true) throw new Error('Bridge did not stop cleanly');

@@ -33,9 +33,11 @@ import math
 import os
 from pathlib import Path
 import queue
+import re
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -78,22 +80,30 @@ NEARBY_MAX_PREFIX = 8
 # so a slow computer still answers well within the reply deadline: the
 # completion that follows takes about 0.05 s more.
 NEARBY_BUDGET_SECONDS = 0.6
-# Everything one request does stays within this, inside the worker's 1.2 s
-# reply deadline. A plain n-gram completion needs about COMPLETION_SECONDS of
-# it, so a nearby-key search only gets what is left after that.
-REQUEST_BUDGET_SECONDS = 1.0
-COMPLETION_SECONDS = 0.1
 # How long the neural helper may take over one request, measured in the
-# helper, and the extra time the bridge waits for its answer to arrive. On a
-# fast PC most answers take 0.1-0.5 s and a few up to 0.9 s.
+# helper, and the extra time the bridge waits for its answer to arrive. The
+# n-gram answer, nearby-key search included, is worked out meanwhile, so a
+# request takes at most this or the n-gram time, well inside the worker's
+# 1.2 s reply deadline. On a fast PC most answers take 0.1-0.5 s.
 NEURAL_BUDGET_SECONDS = 0.8
 NEURAL_GRACE_SECONDS = 0.05
+# A helper still loading after this long is stopped: it holds about 1.5 GB.
+NEURAL_LOAD_SECONDS = 120
+# Once the helper is stopped as too slow, later bridges, including the fresh
+# one started each time the keyboard closes, leave it off for this long.
+NEURAL_SLOW_SECONDS = 24 * 3600
+# Tests and the packaged runtime check use their own marker, so a busy test
+# machine never turns the neural model off for the app.
+NEURAL_SLOW_MARKER = Path(os.environ.get("SWITCHIFY_NEURAL_SLOW_MARKER")
+                          or Path(tempfile.gettempdir()) / "switchify-pc-neural-too-slow")
 # Requests in a row the neural helper fails to answer in time after which it
 # is stopped for the session: the computer is too slow for it.
 NEURAL_MISSES = 5
 # Computers with less memory than this do not start the neural model, whose
 # helper uses about 1.5 GB. 8 GB computers report a little under 8 GiB.
 NEURAL_MIN_MEMORY = 6 * 1024**3
+# Characters that end a sentence. Keep in step with SENTENCE_ENDS in
+# src-tauri/src/prediction/context.rs.
 SENTENCE_ENDS = ".!?\n\r。！？"
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 # Each letter at most once, so the list is short.
@@ -271,6 +281,12 @@ def at_word_start(before):
     return not before or before.endswith(" ")
 
 
+def spaced(text):
+    """text with each run of whitespace as one space, as TextSlinger splits
+    words: a line break or tab would otherwise join the words around it."""
+    return re.sub(r"\s+", " ", text)
+
+
 def nearby_prefix(prefix, positions):
     """Whether the presses of prefix may have landed on nearby keys."""
     return bool(positions and NEARBY_MIN_PREFIX <= len(prefix) <= NEARBY_MAX_PREFIX
@@ -280,37 +296,36 @@ def nearby_prefix(prefix, positions):
 def suggestions(model, before, prefix, positions=None, cased=False, neural=None):
     """Up to SUGGESTIONS words for prefix, or none.
 
-    With a ready neural helper, its words for all of before come first, and
-    the n-gram model adds its best nearby-key correction. Otherwise, or when
-    the helper does not answer in time, the n-gram model answers for the
-    current sentence. Together they stay within REQUEST_BUDGET_SECONDS.
+    With a ready neural helper, the request goes to it first, and the n-gram
+    model works out its own answer for the current sentence while the helper
+    reads all of before. The helper's words come first, then the n-gram
+    model's best nearby-key correction in the last slot, and its completions
+    in any slots left. When the helper is not ready, busy or late, the n-gram
+    answer is already there. A request takes the longer of the two.
     """
     start = time.monotonic()
+    asked = (neural is not None and at_word_start(spaced(before))
+             and neural.send(spaced(before), prefix))
+    ngram = ngram_suggestions(model, spaced(current_sentence(before)), prefix, positions, cased,
+                              NEARBY_BUDGET_SECONDS)
+    if not asked:
+        return ngram
+    words = neural.receive(start + NEURAL_BUDGET_SECONDS + NEURAL_GRACE_SECONDS)
+    if words is None:
+        return ngram
+    return with_ngram(words, ngram, prefix)
 
-    def nearby_budget():
-        left = REQUEST_BUDGET_SECONDS - COMPLETION_SECONDS - (time.monotonic() - start)
-        return max(0.0, min(NEARBY_BUDGET_SECONDS, left))
 
-    if neural is not None and at_word_start(before):
-        words = neural.ask(before, prefix)
-        if words is not None:
-            return with_correction(model, before, prefix, positions, cased, words, nearby_budget())
-    return ngram_suggestions(model, current_sentence(before), prefix, positions, cased, nearby_budget())
-
-
-def with_correction(model, before, prefix, positions, cased, words, budget):
-    """words, with the n-gram model's best word for presses of prefix that
-    landed on nearby keys in the last slot, when that word is not already a
-    completion of prefix."""
-    if budget <= 0 or not nearby_prefix(prefix, positions):
-        return words
-    corrections = channel_words(model, current_sentence(before), prefix, positions, cased, budget) or []
+def with_ngram(words, ngram, prefix):
+    """The neural words, then the n-gram model's best word for presses of
+    prefix that landed on nearby keys in the last slot, then its other words
+    in any slots left: names and other words outside the neural model's word
+    list still appear."""
     shown = {word.lower() for word in words}
-    corrections = [word for word in corrections
+    corrections = [word for word in ngram
                    if not word.lower().startswith(prefix.lower()) and word.lower() not in shown]
-    if not corrections:
-        return words
-    return merged(words[:SUGGESTIONS - 1] + corrections[:1])
+    first = words[:SUGGESTIONS - 1] if corrections else words
+    return merged(first + corrections[:1] + ngram)
 
 
 def ngram_suggestions(model, before, prefix, positions, cased, budget):
@@ -466,9 +481,11 @@ class NeuralHelper:
     answered one at a time; a request sent while an earlier one is still
     being answered gets no neural answer."""
 
-    def __init__(self, process):
+    def __init__(self, process, slow_marker=NEURAL_SLOW_MARKER):
         self.process = process
         self.state = "loading" if process else "unavailable"
+        self.started = time.monotonic()
+        self.slow_marker = slow_marker
         self.replies = queue.Queue()
         self.sequence = 0
         self.pending = None
@@ -477,9 +494,10 @@ class NeuralHelper:
             threading.Thread(target=self.read, daemon=True).start()
 
     @classmethod
-    def start(cls, runtime, launch=launch_neural, memory=total_memory):
+    def start(cls, runtime, launch=launch_neural, memory=total_memory, slow_marker=NEURAL_SLOW_MARKER):
         """A helper for the runtime's neural model, or None when it has
-        none. A helper that cannot run is unavailable from the start."""
+        none. A helper that cannot run, or was recently too slow, is
+        unavailable from the start."""
         try:
             if runtime_neural(runtime) is None:
                 return None
@@ -488,8 +506,10 @@ class NeuralHelper:
         available = memory()
         if available is not None and available < NEURAL_MIN_MEMORY:
             return cls(None)
+        if recently_too_slow(slow_marker):
+            return cls(None)
         try:
-            return cls(launch(runtime))
+            return cls(launch(runtime), slow_marker)
         except OSError:
             return cls(None)
 
@@ -516,16 +536,19 @@ class NeuralHelper:
             try:
                 self.handle(self.replies.get_nowait())
             except queue.Empty:
-                return self.state
+                break
+        if self.state == "loading" and time.monotonic() - self.started > NEURAL_LOAD_SECONDS:
+            self.stop()
+        return self.state
 
-    def ask(self, before, prefix):
-        """The helper's words for prefix after before, or None when it is not
-        ready or does not answer in time."""
+    def send(self, before, prefix):
+        """Ask for words for prefix after before. False when the helper is
+        not ready, or still answering an earlier request."""
         if self.status() != "ready":
-            return None
+            return False
         if self.pending is not None:
             self.miss()
-            return None
+            return False
         self.sequence += 1
         self.pending = self.sequence
         try:
@@ -533,8 +556,12 @@ class NeuralHelper:
                                       "budget": NEURAL_BUDGET_SECONDS})
         except (OSError, ValueError):
             self.stop()
-            return None
-        deadline = time.monotonic() + NEURAL_BUDGET_SECONDS + NEURAL_GRACE_SECONDS
+            return False
+        return True
+
+    def receive(self, deadline):
+        """The words for the request just sent, or None when they do not
+        arrive by deadline (time.monotonic())."""
         while True:
             try:
                 reply = self.replies.get(timeout=max(0.0, deadline - time.monotonic()))
@@ -564,6 +591,7 @@ class NeuralHelper:
     def miss(self):
         self.misses += 1
         if self.misses >= NEURAL_MISSES:
+            mark_too_slow(self.slow_marker)
             self.stop()
 
     def stop(self):
@@ -571,6 +599,24 @@ class NeuralHelper:
         if self.process is not None and self.process.poll() is None:
             self.process.kill()
             self.process.wait()
+
+
+def mark_too_slow(marker):
+    """Remember, across bridges, that the helper could not keep up. The
+    marker holds nothing; only its time matters."""
+    try:
+        marker.write_bytes(b"")
+    except OSError:
+        # Without the marker the next bridge only tries the helper again,
+        # and stops it again after NEURAL_MISSES slow answers.
+        return
+
+
+def recently_too_slow(marker):
+    try:
+        return time.time() - marker.stat().st_mtime < NEURAL_SLOW_SECONDS
+    except OSError:
+        return False
 
 
 def is_cased(alphabet):

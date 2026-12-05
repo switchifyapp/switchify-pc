@@ -11,7 +11,7 @@ receives.
       "budget": <seconds>}
   <- {"id": <same>, "words": [<up to five words>]}
   <- {"id": <same>, "late": true}        when the budget ran out first
-End of input ends it.
+End of input ends it at once, even while the model is still loading.
 
 "before" is all the text the keyboard has buffered, across sentences: the
 model reads the whole of it.
@@ -20,8 +20,10 @@ model reads the whole of it.
 import argparse
 import importlib.util
 import os
+import queue
 from pathlib import Path
 import sys
+import threading
 import time
 
 
@@ -193,13 +195,26 @@ def valid_request(request):
     return sequence, before, prefix, budget
 
 
-def serve(neural, source, target):
+def watch_input(source, requests, end=os._exit):
+    """Pass each request on, and end the process as soon as the bridge goes,
+    even while the model is still loading: a bridge killed for missing a
+    reply deadline must not leave a helper loading beside its replacement."""
+    try:
+        while True:
+            requests.put(bridge.receive(source))
+    except EOFError:
+        end(0)
+    except Exception:
+        end(1)
+
+
+def serve(neural, requests, target):
     from textslinger.cancellation import cancellation_scope
     from textslinger.exceptions import PredictionCancelled
 
     bridge.send(target, {"ready": True})
     while True:
-        sequence, before, prefix, budget = valid_request(bridge.receive(source))
+        sequence, before, prefix, budget = valid_request(requests.get())
         deadline = time.monotonic() + budget
         try:
             with cancellation_scope(lambda: time.monotonic() > deadline):
@@ -216,10 +231,18 @@ def main():
     args = parser.parse_args()
     # As in the bridge: frames go to a private handle, and fd 1 goes to
     # stderr, which the bridge discards.
-    with os.fdopen(os.dup(sys.stdout.fileno()), "wb") as target:
+    with os.fdopen(os.dup(sys.stdout.fileno()), "wb") as target, \
+            os.fdopen(os.dup(sys.stdin.fileno()), "rb") as source:
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        # The watcher keeps a read waiting on the pipe. On Windows, other
+        # calls on that pipe wait for it, and the imports check stdin, so
+        # stdin itself becomes the null device.
+        with open(os.devnull, "rb") as null:
+            os.dup2(null.fileno(), sys.stdin.fileno())
+        requests = queue.Queue()
+        threading.Thread(target=watch_input, args=(source, requests), daemon=True).start()
         neural = load(args.runtime)
-        serve(neural, sys.stdin.buffer, target)
+        serve(neural, requests, target)
 
 
 if __name__ == "__main__":

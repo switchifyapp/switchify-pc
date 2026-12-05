@@ -88,6 +88,16 @@ impl TextSlinger {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
+        // Tests start many bridges at once on a busy machine: their verdict
+        // that the neural model is too slow must not reach the app's bridges.
+        #[cfg(test)]
+        command.env(
+            "SWITCHIFY_NEURAL_SLOW_MARKER",
+            std::env::temp_dir().join(format!(
+                "switchify-test-neural-too-slow-{}",
+                std::process::id()
+            )),
+        );
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
