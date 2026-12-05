@@ -38,6 +38,7 @@
   "bundle": {
     "resources": [
       "resources/textslinger/bridge.py",
+      "resources/textslinger/neural.py",
       "resources/textslinger/runtime/**/*"
     ],
     "active": true,

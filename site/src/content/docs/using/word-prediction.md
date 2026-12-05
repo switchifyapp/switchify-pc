@@ -5,7 +5,7 @@ description: Five word suggestions above the keyboard, from a word model that ru
 
 When you open the scanning [keyboard](/using/keyboard/), and while you type on it, a row of up to five word suggestions appears above it. Select one to insert it and a space.
 
-Suggestions come from the [TextSlinger](https://github.com/kdv123/textslinger) word model, which is included with Switchify PC and runs on your computer. It starts loading when scanning starts, so it is usually ready by the time you open the keyboard. If it is still loading, the row stays empty for a moment; you can type as normal.
+Suggestions come from [TextSlinger](https://github.com/kdv123/textslinger) word models, which are included with Switchify PC and run on your computer. They start loading when scanning starts, so suggestions are usually ready by the time you open the keyboard. If they are still loading, the row stays empty for a moment; you can type as normal.
 
 The suggestion is typed one character at a time, with a very short gap between characters. This gives slower apps, such as Notepad, time to keep up. A normal word still appears almost at once.
 
@@ -20,6 +20,16 @@ When there are no suggestions at all, the row shows five empty outlines and the 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 
 Suggestions only change when they need to, so the scan does not restart under you.
+
+## Earlier sentences
+
+On Windows, Switchify PC also includes a larger word model that takes account of what you have typed since you last pressed Enter, clicked or switched windows, up to the last 500 or so characters, including earlier sentences. The smaller model only looks at the last few letters of the sentence you are in.
+
+For example, after *I'm hungry. Can I have something to*, the larger model can offer *eat*, because it reads the first sentence too.
+
+The larger model takes a little longer to load than the smaller one, usually under half a minute. Until it is ready, suggestions come from the smaller model. It loads again each time the keyboard closes, so if you open the keyboard again straight away, the first suggestions come from the smaller model. If the computer cannot keep up with it, Switchify PC uses the smaller model instead and tries the larger one again the next day. The larger model needs about 2 GB of memory, so it is not used on computers with less than 6 GB.
+
+On a Mac, suggestions always come from the smaller model. The larger model needs software that does not run on Intel Macs or on macOS 13.
 
 ## Nearby keys
 

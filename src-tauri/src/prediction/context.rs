@@ -1,5 +1,10 @@
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Characters that end a sentence. Keep in step with `SENTENCE_ENDS` in
+/// `resources/textslinger/bridge.py`, which gives the n-gram model only the
+/// text after the last of them.
+const SENTENCE_ENDS: [char; 8] = ['.', '!', '?', '\n', '\r', '。', '！', '？'];
+
 pub struct Context {
     pub prefix: String,
     /// Buffered text before `prefix`, without a clipped leading fragment.
@@ -8,44 +13,57 @@ pub struct Context {
     /// the true start of the text.
     pub partial: bool,
 }
+/// `before` holds every buffered sentence, not just the current one: a
+/// model that reads the whole context uses earlier sentences, and the bridge
+/// gives a model that does not only the current sentence.
 pub fn extract(text: &str, clipped: bool) -> Context {
-    let context = extract_words(text, clipped);
-    let boundary = text.rfind(['.', '!', '?', '\n', '\r', '。', '！', '？']);
-    let start = boundary.map_or(0, |i| i + text[i..].chars().next().unwrap().len_utf8());
-    let mut before = &text[start..text.len() - context.prefix.len()];
-    if clipped && start == 0 {
+    let start = sentence_start(text);
+    let prefix = prefix(&text[start..], clipped && start == 0);
+    let end = text.len() - prefix.len();
+    let mut sentence = &text[start..end];
+    let mut before = &text[..end];
+    if clipped {
+        // Drop the clipped leading fragment of a word: up to the first
+        // whitespace, or to just after a sentence end that comes sooner.
         before = before
-            .find(char::is_whitespace)
-            .map_or("", |i| &before[i..]);
+            .find(|c: char| c.is_whitespace() || SENTENCE_ENDS.contains(&c))
+            .map_or("", |i| {
+                let c = before[i..].chars().next().unwrap_or(' ');
+                &before[i + if c.is_whitespace() { 0 } else { c.len_utf8() }..]
+            });
+        if start == 0 {
+            sentence = before;
+        }
     }
-    Context {
-        partial: clipped && start == 0 && before.trim().is_empty(),
-        before: before.to_owned(),
-        ..context
-    }
-}
-fn extract_words(text: &str, clipped: bool) -> Context {
-    let boundary = text.rfind(['.', '!', '?', '\n', '\r', '。', '！', '？']);
-    let start = boundary.map_or(0, |i| i + text[i..].chars().next().unwrap().len_utf8());
-    let tail = &text[start..];
-    let mut tokens: Vec<_> = tail.unicode_word_indices().collect();
-    if clipped && start == 0 && tokens.first().is_some_and(|(i, _)| *i == 0) {
-        tokens.remove(0);
-    }
-    let prefix = if tokens.last().is_some_and(|(i, w)| {
-        i + w.len() == tail.len()
-            || (matches!(&tail[i + w.len()..], "'" | "’")
-                && w.chars().last().is_some_and(char::is_alphabetic))
-    }) {
-        let (i, _) = tokens.pop().unwrap();
-        tail[i..].to_owned()
-    } else {
-        String::new()
-    };
     Context {
         prefix,
-        before: String::new(),
-        partial: false,
+        partial: clipped && start == 0 && sentence.trim().is_empty(),
+        before: before.to_owned(),
+    }
+}
+/// Where the current sentence starts in `text`: just after its last
+/// sentence end, or at the start.
+fn sentence_start(text: &str) -> usize {
+    text.rfind(SENTENCE_ENDS).map_or(0, |i| {
+        i + text[i..].chars().next().map_or(0, char::len_utf8)
+    })
+}
+/// The word being typed at the end of `tail`, the current sentence. A
+/// clipped tail's first word is only a fragment, never the prefix.
+fn prefix(tail: &str, clipped: bool) -> String {
+    let mut tokens: Vec<_> = tail.unicode_word_indices().collect();
+    if clipped && tokens.first().is_some_and(|(i, _)| *i == 0) {
+        tokens.remove(0);
+    }
+    match tokens.last() {
+        Some(&(i, w))
+            if i + w.len() == tail.len()
+                || (matches!(&tail[i + w.len()..], "'" | "’")
+                    && w.chars().last().is_some_and(char::is_alphabetic)) =>
+        {
+            tail[i..].to_owned()
+        }
+        _ => String::new(),
     }
 }
 #[cfg(test)]
@@ -57,7 +75,7 @@ mod tests {
         assert_eq!(c.prefix, "cafe\u{301}");
         assert_eq!(
             extract("Hi. I would like wa", false).before,
-            " I would like "
+            "Hi. I would like "
         );
         assert_eq!(extract("agment whole pa", true).before, " whole ");
         assert_eq!(extract("agment", true).before, "");
@@ -66,8 +84,22 @@ mod tests {
         assert!(!extract("wa", false).partial);
         assert_eq!(extract("I think i’", false).prefix, "i’");
         assert_eq!(extract("I can'", false).prefix, "can'");
-        assert_eq!(extract("Old context。I need h", false).before, "I need ");
+        assert_eq!(
+            extract("Old context。I need h", false).before,
+            "Old context。I need "
+        );
         assert!(!extract("agment. h", true).partial);
         assert_eq!(extract("I can't", false).prefix, "can't");
+    }
+    #[test]
+    fn a_clipped_fragment_ends_at_a_sentence_end_that_comes_before_any_space() {
+        // The sentence after the fragment keeps its first word.
+        let c = extract("agment.Next words h", true);
+        assert_eq!(c.before, "Next words ");
+        assert_eq!(c.prefix, "h");
+        assert!(!c.partial);
+        assert_eq!(extract("agment。次 h", true).before, "次 ");
+        // A space that comes first still ends the fragment there.
+        assert_eq!(extract("agment more.Next h", true).before, " more.Next ");
     }
 }
