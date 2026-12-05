@@ -1503,7 +1503,7 @@ fn update_failure(
 enum CheckFrom {
     /// The six-hourly schedule. Over a download waiting to install it stays
     /// quiet, so the Install button does not vanish and come back under
-    /// someone using it.
+    /// someone using it, unless it covers a pending channel change.
     Schedule,
     /// The user, directly or through a download or install that found the
     /// update off the channel. Waits out a scheduled check.
