@@ -110,7 +110,8 @@ impl TextSlinger {
                 )),
             )
             .env("SWITCHIFY_NEURAL_SPEED_SECONDS", "10")
-            .env("SWITCHIFY_NEURAL_LOAD_SECONDS", "170");
+            .env("SWITCHIFY_NEURAL_LOAD_SECONDS", "170")
+            .env("SWITCHIFY_NEURAL_MISSES", "1000000");
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
