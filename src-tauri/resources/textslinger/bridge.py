@@ -96,9 +96,16 @@ NEURAL_SLOW_SECONDS = 24 * 3600
 # machine never turns the neural model off for the app.
 NEURAL_SLOW_MARKER = Path(os.environ.get("SWITCHIFY_NEURAL_SLOW_MARKER")
                           or Path(tempfile.gettempdir()) / "switchify-pc-neural-too-slow")
-# Requests in a row the neural helper fails to answer in time after which it
-# is stopped for the session: the computer is too slow for it.
-NEURAL_MISSES = 5
+# The helper times a few typical requests once loaded. A computer that needs
+# longer than this for them is too slow for it, and it is stopped.
+NEURAL_SPEED_SECONDS = 0.5
+# A request that, n-gram search included, takes longer than this counts as a
+# miss even when the helper's words arrived.
+NEURAL_SLOW_REQUEST_SECONDS = 1.0
+# Requests in a row the helper fails to answer in time after which it is
+# stopped as too slow. Unusual words no longer cost a full search, so a run
+# this long means the computer cannot keep up, not that a word was rare.
+NEURAL_MISSES = 8
 # Computers with less memory than this do not start the neural model, whose
 # helper uses about 2 GB. 8 GB computers report a little under 8 GiB.
 NEURAL_MIN_MEMORY = 6 * 1024**3
@@ -199,15 +206,15 @@ def merged(words):
     return result[:SUGGESTIONS]
 
 
-def channel_words(model, before, prefix, positions, cased=False, budget=NEARBY_BUDGET_SECONDS):
+def channel_words(model, before, prefix, positions, cased=False):
     """Words for the presses of prefix, each of which may have landed on a
     nearby key (with positions) or meant the other case (with a cased model),
-    or None when the search runs past budget seconds."""
+    or None when the search runs past NEARBY_BUDGET_SECONDS."""
     from textslinger import InputChannelConfig
     from textslinger.cancellation import cancellation_scope
     from textslinger.exceptions import PredictionCancelled
 
-    deadline = time.monotonic() + budget
+    deadline = time.monotonic() + NEARBY_BUDGET_SECONDS
     try:
         with cancellation_scope(lambda: time.monotonic() > deadline):
             result = model.predict_words(
@@ -243,23 +250,26 @@ def completions(model, before, prefix, cased=False):
     return [prefix + p.replacement.text for p in result.top(CASED_CANDIDATES if cased else SUGGESTIONS)]
 
 
+def cased_words(model, context, count):
+    """A cased model's count likeliest next words after context, with their
+    capitals."""
+    return [p.word for p in model.predict_words(
+        left_context=context,
+        word_spelling_characters=CASED_SPELLING,
+        word_ending_characters=(" ",),
+        predict_lower=False,
+        nbest=count,
+    ).top(count)]
+
+
 def first_words(model):
     """Words that begin a sentence, for a cased model, each in the case it
     takes mid-sentence: "The" reads "the" but "I" stays "I". Switchify
     capitalises them when the keyboard knows a sentence starts here."""
-
-    def words(context, count):
-        return [p.word for p in model.predict_words(
-            left_context=context,
-            word_spelling_characters=CASED_SPELLING,
-            word_ending_characters=(" ",),
-            predict_lower=False,
-            nbest=count,
-        ).top(count)]
-
-    middle = {word: rank for rank, word in enumerate(reversed(words(MID_SENTENCE, FIRST_WORDS_CASES)))}
+    middle = {word: rank for rank, word in
+              enumerate(reversed(cased_words(model, MID_SENTENCE, FIRST_WORDS_CASES)))}
     result = []
-    for word in words("", CASED_CANDIDATES):
+    for word in cased_words(model, "", CASED_CANDIDATES):
         lower = word[:1].lower() + word[1:]
         # The lowercase form must be the likelier one mid-sentence.
         if middle.get(lower, -1) > middle.get(word, -1):
@@ -301,16 +311,22 @@ def suggestions(model, before, prefix, positions=None, cased=False, neural=None)
     reads all of before. The helper's words come first, then the n-gram
     model's best nearby-key correction in the last slot, and its completions
     in any slots left. When the helper is not ready, busy or late, the n-gram
-    answer is already there. A request takes the longer of the two.
+    answer is already there. A request takes the longer of the two. With
+    nothing typed yet, there is no context to read: the n-gram model offers
+    the words that begin sentences.
     """
     start = time.monotonic()
-    asked = (neural is not None and at_word_start(spaced(before))
-             and neural.send(spaced(before), prefix))
-    ngram = ngram_suggestions(model, spaced(current_sentence(before)), prefix, positions, cased,
-                              NEARBY_BUDGET_SECONDS)
+    context = spaced(before)
+    asked = (neural is not None and context.strip() and at_word_start(context)
+             and neural.send(context, prefix))
+    ngram = ngram_suggestions(model, spaced(current_sentence(before)), prefix, positions, cased)
     if not asked:
         return ngram
     words = neural.receive(start + NEURAL_BUDGET_SECONDS + NEURAL_GRACE_SECONDS)
+    # The n-gram search competes with the helper for the processor: a request
+    # that ran long counts against the helper, though its words arrived.
+    if words is not None and time.monotonic() - start > NEURAL_SLOW_REQUEST_SECONDS:
+        neural.miss()
     if words is None:
         return ngram
     return with_ngram(words, ngram, prefix)
@@ -328,10 +344,10 @@ def with_ngram(words, ngram, prefix):
     return merged(first + corrections[:1] + ngram)
 
 
-def ngram_suggestions(model, before, prefix, positions, cased, budget):
+def ngram_suggestions(model, before, prefix, positions, cased):
     """Up to SUGGESTIONS words from the n-gram model. Each completes prefix,
     unless positions are given, when a word may instead correct presses that
-    landed on a nearby key, found within budget seconds. A lowercase model's
+    landed on a nearby key. A lowercase model's
     words are lowercase; a cased model keeps the context's case and suggests
     words with their capitals."""
     if not cased:
@@ -353,7 +369,7 @@ def ngram_suggestions(model, before, prefix, positions, cased, budget):
     # lowercase letter can still begin a capitalised word.
     case_only = cased and 0 < len(prefix) <= NEARBY_MAX_PREFIX
     if at_word_start(before) and (nearby or case_only):
-        words = channel_words(model, before, prefix, positions if nearby else None, cased, budget)
+        words = channel_words(model, before, prefix, positions if nearby else None, cased)
         if words is not None:
             if not nearby:
                 # Only a change of case is allowed here, and Switchify shows
@@ -525,8 +541,16 @@ class NeuralHelper:
         """Apply a reply that is not an answer to the current request."""
         if reply is None:
             self.stop()
-        elif reply == {"ready": True} and self.state == "loading":
-            self.state = "ready"
+        elif isinstance(reply, dict) and "ready" in reply and self.state == "loading":
+            speed = reply.get("speed")
+            if (set(reply) != {"ready", "speed"} or reply["ready"] is not True
+                    or type(speed) not in (int, float) or not speed >= 0):
+                self.stop()
+            elif speed > NEURAL_SPEED_SECONDS:
+                mark_too_slow(self.slow_marker)
+                self.stop()
+            else:
+                self.state = "ready"
         elif isinstance(reply, dict) and reply.get("id") == self.pending:
             # A late answer to an earlier request: the helper is free again.
             self.pending = None
@@ -538,6 +562,7 @@ class NeuralHelper:
             except queue.Empty:
                 break
         if self.state == "loading" and time.monotonic() - self.started > NEURAL_LOAD_SECONDS:
+            mark_too_slow(self.slow_marker)
             self.stop()
         return self.state
 
@@ -547,7 +572,7 @@ class NeuralHelper:
         if self.status() != "ready":
             return False
         if self.pending is not None:
-            self.miss()
+            # Still finishing a request that already counted as a miss.
             return False
         self.sequence += 1
         self.pending = self.sequence
@@ -644,6 +669,8 @@ def load_model(path, alphabet):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runtime", required=True)
+    # Never starts the neural model: tests that run many bridges at once use it.
+    parser.add_argument("--no-neural", action="store_true")
     args = parser.parse_args()
     # Keep a private handle for frames, then point fd 1 at stderr, which
     # Switchify discards, so even native-library writes cannot corrupt frames.
@@ -657,7 +684,7 @@ def main():
             # text. Shown by the packaged runtime check; the app discards it.
             traceback.print_exc()
             sys.exit(1)
-        serve(model, sys.stdin.buffer, target, is_cased(alphabet), NeuralHelper.start(args.runtime))
+        serve(model, sys.stdin.buffer, target, is_cased(alphabet), None if args.no_neural else NeuralHelper.start(args.runtime))
 
 
 if __name__ == "__main__":

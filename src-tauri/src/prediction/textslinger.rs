@@ -24,6 +24,10 @@ const STARTUP: Duration = Duration::from_secs(90);
 /// Within the worker's slow-call allowance and the parent's reply deadline.
 const REPLY: Duration = Duration::from_millis(1200);
 
+/// The bridge argument that keeps the neural model off.
+#[cfg(test)]
+pub(in crate::prediction) const NO_NEURAL: &str = "--no-neural";
+
 /// The command that starts the bridge with the runtime in `runtime`.
 pub(in crate::prediction) fn command(runtime: &Path) -> Result<Vec<String>, ()> {
     #[derive(Deserialize)]
@@ -50,7 +54,8 @@ pub(in crate::prediction) fn command(runtime: &Path) -> Result<Vec<String>, ()> 
         return Err(());
     }
     let text = |path: &Path| path.to_str().map(str::to_owned).ok_or(());
-    Ok(vec![
+    #[cfg_attr(not(test), expect(unused_mut, reason = "only tests add an argument"))]
+    let mut argv = vec![
         text(&python)?,
         // Isolated: no user site-packages or PYTHON* variables. No bytecode
         // is written, since the runtime may be in a read-only folder.
@@ -59,7 +64,12 @@ pub(in crate::prediction) fn command(runtime: &Path) -> Result<Vec<String>, ()> 
         text(&bridge)?,
         "--runtime".into(),
         text(runtime)?,
-    ])
+    ];
+    // Tests run many bridges at once, and each would load a neural model of
+    // about 2 GB. The test of the neural model takes this out.
+    #[cfg(test)]
+    argv.push(NO_NEURAL.into());
+    Ok(argv)
 }
 
 pub(in crate::prediction) struct TextSlinger {

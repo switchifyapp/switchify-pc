@@ -469,7 +469,7 @@ class FakeHelper:
     def run(self, source, respond, ready):
         try:
             if ready:
-                bridge.send(self.replies, {"ready": True})
+                bridge.send(self.replies, READY)
             while True:
                 request = bridge.receive(source)
                 self.requests.append(request)
@@ -487,6 +487,10 @@ class FakeHelper:
 
     def wait(self):
         return 0
+
+
+# A ready frame from a helper fast enough to use.
+READY = {"ready": True, "speed": 0.1}
 
 
 def answer(*words):
@@ -527,7 +531,7 @@ class NeuralHelperClient(unittest.TestCase):
         self.assertEqual(helper.status(), "loading")
         self.assertIsNone(ask(helper, "Have a nice ", ""))
         self.assertEqual(process.requests, [])
-        bridge.send(process.replies, {"ready": True})
+        bridge.send(process.replies, READY)
         wait_for(lambda: helper.status() == "ready")
         self.assertEqual(ask(helper, "Hi. Have a nice ", "d"), ["day", "time"])
         self.assertEqual(process.requests, [{"id": 1, "before": "Hi. Have a nice ", "prefix": "d",
@@ -558,6 +562,17 @@ class NeuralHelperClient(unittest.TestCase):
                                       slow_marker=SLOW_MARKER)
             self.assertEqual(launched, [runtime])
 
+    def test_a_helper_too_slow_once_loaded_is_stopped_for_a_day(self):
+        for ready, marked in (({"ready": True, "speed": bridge.NEURAL_SPEED_SECONDS + 0.1}, True),
+                              ({"ready": True}, False), ({"ready": True, "speed": "fast"}, False)):
+            SLOW_MARKER.unlink(missing_ok=True)
+            process = FakeHelper(answer(), ready=False)
+            helper = bridge.NeuralHelper(process, SLOW_MARKER)
+            bridge.send(process.replies, ready)
+            wait_for(lambda: helper.status() == "unavailable")
+            self.assertTrue(process.killed)
+            self.assertEqual(SLOW_MARKER.exists(), marked, ready)
+
     def test_a_helper_still_loading_after_its_allowance_is_stopped(self):
         process = FakeHelper(answer(), ready=False)
         helper = bridge.NeuralHelper(process, SLOW_MARKER)
@@ -565,8 +580,9 @@ class NeuralHelperClient(unittest.TestCase):
         with patch.object(bridge.time, "monotonic", return_value=time.monotonic() + bridge.NEURAL_LOAD_SECONDS + 1):
             self.assertEqual(helper.status(), "unavailable")
         self.assertTrue(process.killed)
-        # Slow loading is not a slow computer: the next bridge tries again.
-        self.assertFalse(SLOW_MARKER.exists())
+        # A computer that loads this slowly would load it again after every
+        # keyboard close: leave it off for a day.
+        self.assertTrue(SLOW_MARKER.exists())
 
     def test_an_answer_in_time_forgives_earlier_misses(self):
         replies = iter([[{"late": True}], [{"words": ["ok"]}]] * bridge.NEURAL_MISSES)
@@ -587,9 +603,10 @@ class NeuralHelperClient(unittest.TestCase):
         helper, process = ready_helper(respond)
         with patch.object(bridge, "NEURAL_BUDGET_SECONDS", 0.05):
             self.assertIsNone(ask(helper, "", "w"))
-            # Still answering the first request: the second is not sent.
+            # Still answering the first request: the second is not sent, and
+            # does not count as another miss.
             self.assertIsNone(ask(helper, "", "w"))
-            self.assertEqual(len(process.requests), 1)
+            self.assertEqual((len(process.requests), helper.misses), (1, 1))
             release.set()
             wait_for(lambda: helper.status() == "ready" and helper.pending is None)
             self.assertEqual(ask(helper, "", "w"), ["w2"])
@@ -677,6 +694,25 @@ class NeuralSuggestions(Serving):
         with patch.dict(sys.modules, self.textslinger_types()):
             words = bridge.suggestions(self.ngram(calls), "That is ", "co", None, True, helper)
         self.assertEqual(words, ["cool", "cop"])
+
+    def test_with_nothing_typed_the_ngram_model_offers_first_words(self):
+        calls = []
+        helper, process = ready_helper(answer("the"))
+        for before in ("", " ", "\n"):
+            bridge.suggestions(self.ngram(calls), before, "", None, False, helper)
+            bridge.suggestions(self.ngram(calls), before, "ho", None, False, helper)
+        self.assertEqual(process.requests, [])
+        bridge.suggestions(self.ngram(calls), "Done. ", "", None, False, helper)
+        self.assertEqual(len(process.requests), 1)
+
+    def test_a_request_that_ran_long_counts_against_the_helper(self):
+        helper, _ = ready_helper(answer("cool"))
+        words = bridge.suggestions(self.ngram([]), "That is ", "co", None, False, helper)
+        self.assertEqual((words, helper.misses), (["cool", "cop"], 0))
+        with patch.object(bridge, "NEURAL_SLOW_REQUEST_SECONDS", -1.0):
+            words = bridge.suggestions(self.ngram([]), "That is ", "co", None, False, helper)
+        # Its words are still shown.
+        self.assertEqual((words, helper.misses), (["cool", "cop"], 1))
 
     def test_a_line_break_or_tab_counts_as_a_space(self):
         calls = []
@@ -803,6 +839,20 @@ class NeuralModel(unittest.TestCase):
             neural.suggest(helper, "Have a nice ", prefix)
         self.assertEqual(model.calls.count("Have a nice "), 1)
 
+    def test_a_prefix_no_word_begins_with_costs_no_model_call(self):
+        model = FakeNeuralModel(["day"])
+        helper = neural.Neural(model, KNOWN)
+        for prefix in ("xq", "dayz", "Jx"):
+            self.assertEqual(neural.suggest(helper, "Have a nice ", prefix), [])
+        self.assertEqual(model.calls, [])
+        self.assertTrue(helper.begins_a_word("Da"))
+        self.assertTrue(helper.begins_a_word("paRI"))
+
+    def test_speed_is_the_median_of_the_typical_requests(self):
+        helper = neural.Neural(FakeNeuralModel(["can"], {"c": ["can"], "th": ["the"]}), {**KNOWN, "can": -2, "the": -1})
+        ticks = iter([0.0, 0.1, 1.0, 1.5, 2.0, 2.2])
+        self.assertAlmostEqual(neural.speed(helper, clock=lambda: next(ticks)), 0.2)
+
     def test_unsupported_prefixes_suggest_nothing(self):
         helper = neural.Neural(FakeNeuralModel(["day"]), KNOWN)
         for prefix in ("café", "2", "a-b"):
@@ -824,7 +874,7 @@ class NeuralModel(unittest.TestCase):
         modules = {"textslinger.cancellation": SimpleNamespace(cancellation_scope=cancellation_scope),
                    "textslinger.exceptions": SimpleNamespace(PredictionCancelled=Cancelled)}
         with patch.dict(sys.modules, modules), self.assertRaises(ValueError):
-            neural.serve(helper, source, target)
+            neural.serve(helper, source, target, 0.2)
         target.seek(0)
         replies = []
         while target.tell() < len(target.getvalue()):
@@ -834,7 +884,8 @@ class NeuralModel(unittest.TestCase):
     def test_serving_answers_within_the_budget_or_says_it_was_late(self):
         helper = neural.Neural(FakeNeuralModel(["day"]), KNOWN)
         request = {"id": 3, "before": "Have a nice ", "prefix": "", "budget": 0.5}
-        self.assertEqual(self.serve(helper, [request]), [{"ready": True}, {"id": 3, "words": ["day"]}])
+        self.assertEqual(self.serve(helper, [request]),
+                         [{"ready": True, "speed": 0.2}, {"id": 3, "words": ["day"]}])
         with patch.object(neural.time, "monotonic", side_effect=[0.0, 1.0]):
             self.assertEqual(self.serve(helper, [request])[1], {"id": 3, "late": True})
 
@@ -879,15 +930,26 @@ class NeuralModel(unittest.TestCase):
                                            Device=SimpleNamespace(CPU="cpu"),
                                            Precision=SimpleNamespace(BF16="bf16")),
         }
+        imported_offline = {}
+        real_import = __import__
+
+        def watched_import(name, *args, **kwargs):
+            if name in ("torch", "textslinger"):
+                imported_offline[name] = (os.environ.get("HF_HUB_OFFLINE"), os.environ.get("TRANSFORMERS_OFFLINE"))
+            return real_import(name, *args, **kwargs)
+
         with tempfile.TemporaryDirectory() as directory:
             runtime = Path(directory)
             (runtime / "model/neural").mkdir(parents=True)
             (runtime / "model/words.tsv").write_text("day\t-2.9\n", encoding="utf-8")
             Runtime.write_manifest(runtime, neural={"model": "model/neural", "words": "model/words.tsv"})
-            with patch.dict(sys.modules, modules), patch.dict(os.environ, {}, clear=False), \
-                    patch.object(neural.os, "cpu_count", return_value=32):
+            offline = {"HF_HUB_OFFLINE": "", "TRANSFORMERS_OFFLINE": ""}
+            with patch.dict(sys.modules, modules), patch.dict(os.environ, offline), \
+                    patch.object(neural.os, "cpu_count", return_value=32), \
+                    patch("builtins.__import__", watched_import):
                 loaded = neural.load(runtime)
-                self.assertEqual((os.environ["HF_HUB_OFFLINE"], os.environ["TRANSFORMERS_OFFLINE"]), ("1", "1"))
+        # Set before the imports, so nothing they do at import reaches the network.
+        self.assertEqual(imported_offline, {"torch": ("1", "1"), "textslinger": ("1", "1")})
         self.assertEqual(loaded.known, {"day": -2.9})
         self.assertEqual(threads, [neural.MAX_THREADS])
         self.assertEqual(created, [{"lang_model_name": str(runtime / "model/neural"), "device": "cpu",

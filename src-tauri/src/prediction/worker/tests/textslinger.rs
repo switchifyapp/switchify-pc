@@ -6,7 +6,7 @@
 use super::*;
 use crate::prediction::database::Status;
 use crate::prediction::model::Predict;
-use crate::prediction::textslinger::{command, prediction_reply, TextSlinger};
+use crate::prediction::textslinger::{command, prediction_reply, TextSlinger, NO_NEURAL};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -61,7 +61,9 @@ fn the_bundled_neural_model_reads_earlier_sentences() {
         return;
     }
     let mut e = engine();
-    e.database = Database::open(&runtime);
+    let mut argv = command(&runtime).unwrap();
+    argv.retain(|arg| arg != NO_NEURAL);
+    e.database = Database::textslinger(argv);
     ready(&mut e);
     // The n-gram model answers while the neural model loads. It reads only
     // the current sentence, so only the neural model knows this is about food.
@@ -81,6 +83,11 @@ fn the_bundled_neural_model_reads_earlier_sentences() {
         assert!(Instant::now() < until, "{:?}", batch.words);
         std::thread::sleep(Duration::from_millis(500));
     }
+    // With the neural model ready, an empty keyboard still offers the words
+    // that begin sentences: there is no context for it to read.
+    let batch = response_batch(e.respond(request(vec![edit(Edit::End)], e.revision + 1, None)));
+    let shown: Vec<_> = batch.words.iter().flatten().cloned().collect();
+    assert!(shown.contains(&"I".to_owned()), "{shown:?}");
 }
 
 #[test]

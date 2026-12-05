@@ -6,7 +6,8 @@ answers with. It speaks the bridge's framed JSON over stdin and stdout, never
 opens a network connection, and never logs, saves or prints the text it
 receives.
 
-  <- {"ready": true}                     once the model has loaded
+  <- {"ready": true, "speed": <seconds>} once the model has loaded, with the
+                                         median time of a few typical requests
   -> {"id": <1..2**64-1>, "before": <accepted text>, "prefix": <word being typed>,
       "budget": <seconds>}
   <- {"id": <same>, "words": [<up to five words>]}
@@ -18,6 +19,7 @@ model reads the whole of it.
 """
 
 import argparse
+import bisect
 import importlib.util
 import os
 import queue
@@ -54,6 +56,9 @@ MAX_THREADS = 4
 # Typing measured as fast with 64 MiB. With opt-125m-aac it kept the working
 # set at about 1.5 GB against 2.9 GB; with GPT-Neo it is about 2 GB either way.
 CACHE_BYTES = 64 * 1024**2
+# Typical requests, a next word and two completions in fresh contexts, timed
+# once the model has loaded.
+SPEED_CHECKS = (("Can you ", ""), ("I would like a ", "c"), ("Thank you for ", "th"))
 # A budget longer than this is not a valid request.
 MAX_BUDGET = 5.0
 # The frequency of a word the word list does not have.
@@ -69,35 +74,27 @@ class Neural:
         self.model = model
         # {word: log10 frequency}, as the runtime's word list gives it.
         self.known = known
+        # The words in lowercase and in order, to find whether any begins
+        # with a prefix.
+        self.sorted = sorted({word.lower() for word in known})
         self.cached_before = None
         self.cached_next = []
 
-    def words(self, context, nbest):
-        return [p.word for p in self.model.predict_words(
-            left_context=context,
-            word_spelling_characters=bridge.CASED_SPELLING,
-            word_ending_characters=(" ",),
-            predict_lower=False,
-            nbest=nbest,
-        ).top(nbest)]
-
     def next_words(self, before):
         if before != self.cached_before:
-            words = self.words(before, NEXT_WORDS)
+            words = bridge.cased_words(self.model, before, NEXT_WORDS)
             # Only cached once complete: a cancelled search leaves no entry.
             self.cached_before, self.cached_next = before, words
         return self.cached_next
 
     def completions(self, before, prefix):
         """Words that continue prefix as typed, in the model's order."""
-        result = self.model.predict_words(
-            left_context=before + prefix,
-            word_spelling_characters=bridge.CASED_SPELLING,
-            word_ending_characters=(" ",),
-            predict_lower=False,
-            nbest=bridge.CASED_CANDIDATES,
-        )
-        return [prefix + p.replacement.text for p in result.top(bridge.CASED_CANDIDATES)]
+        return bridge.completions(self.model, before, prefix, cased=True)
+
+    def begins_a_word(self, prefix):
+        """Whether any word in the word list begins with prefix, in any case."""
+        index = bisect.bisect_left(self.sorted, prefix.lower())
+        return index < len(self.sorted) and self.sorted[index].startswith(prefix.lower())
 
     def is_word(self, word):
         return word not in CHAT_SPEAK and (word in self.known or word.lower() in self.known)
@@ -124,6 +121,10 @@ def suggest(neural, before, prefix):
     since the keyboard decides sentence capitals.
     """
     if not all(character in bridge.CASED_SPELLING for character in prefix):
+        return []
+    # A typo or a rare word: the model would search its whole budget for
+    # words the list would then drop.
+    if not neural.begins_a_word(prefix):
         return []
     folded = prefix.lower()
     words = [w for w in neural.next_words(before)
@@ -186,6 +187,17 @@ def load(runtime):
     return neural
 
 
+def speed(neural, clock=time.monotonic):
+    """The median time the model takes for SPEED_CHECKS, which the bridge
+    uses to tell whether this computer can keep up."""
+    times = []
+    for before, prefix in SPEED_CHECKS:
+        start = clock()
+        suggest(neural, before, prefix)
+        times.append(clock() - start)
+    return sorted(times)[len(times) // 2]
+
+
 def valid_request(request):
     """(id, before, prefix, budget) from a request, or ValueError."""
     sequence, before, prefix = bridge.valid_request(request, required={"budget"})
@@ -208,11 +220,11 @@ def watch_input(source, requests, end=os._exit):
         end(1)
 
 
-def serve(neural, requests, target):
+def serve(neural, requests, target, measured):
     from textslinger.cancellation import cancellation_scope
     from textslinger.exceptions import PredictionCancelled
 
-    bridge.send(target, {"ready": True})
+    bridge.send(target, {"ready": True, "speed": measured})
     while True:
         sequence, before, prefix, budget = valid_request(requests.get())
         deadline = time.monotonic() + budget
@@ -242,7 +254,7 @@ def main():
         requests = queue.Queue()
         threading.Thread(target=watch_input, args=(source, requests), daemon=True).start()
         neural = load(args.runtime)
-        serve(neural, requests, target)
+        serve(neural, requests, target, speed(neural))
 
 
 if __name__ == "__main__":
