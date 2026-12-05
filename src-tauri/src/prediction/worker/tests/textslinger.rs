@@ -52,6 +52,38 @@ fn ready(e: &mut Engine) -> Batch {
 }
 
 #[test]
+fn the_bundled_neural_model_reads_earlier_sentences() {
+    let Some(runtime) = runtime() else { return };
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(runtime.join("manifest.json")).unwrap()).unwrap();
+    if manifest.get("neural").is_none() {
+        eprintln!("This TextSlinger runtime has no neural model.");
+        return;
+    }
+    let mut e = engine();
+    e.database = Database::open(&runtime);
+    ready(&mut e);
+    // The n-gram model answers while the neural model loads. It reads only
+    // the current sentence, so only the neural model knows this is about food.
+    let until = Instant::now() + Duration::from_secs(180);
+    loop {
+        let batch = response_batch(e.respond(request(
+            vec![
+                edit(Edit::Reset),
+                append("I'm hungry. Can I have something to "),
+            ],
+            e.revision + 1,
+            None,
+        )));
+        if batch.words.iter().flatten().any(|word| word == "eat") {
+            break;
+        }
+        assert!(Instant::now() < until, "{:?}", batch.words);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[test]
 fn a_runtime_command_needs_a_manifest_an_interpreter_inside_and_the_bridge() {
     let root = std::env::temp_dir().join(format!("switchify-ts-command-{}", std::process::id()));
     let runtime = root.join("runtime");

@@ -53,6 +53,19 @@ export function frames() {
   };
 }
 
+// The neural model's status once it has finished loading: the bridge answers
+// from the n-gram model while it loads.
+async function neuralStatus(child, next, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    child.stdin.write(frame({ neural: true }));
+    const { neural } = await next('neural model status');
+    if (neural !== 'loading') return neural;
+    if (Date.now() > deadline) throw new Error('Timed out waiting for the neural model');
+    await new Promise(done => setTimeout(done, 500));
+  }
+}
+
 export async function check(textslinger, { timeoutMs = 180000 } = {}) {
   const runtime = join(textslinger, 'runtime');
   const description = JSON.parse(await readFile(join(runtime, 'manifest.json'), 'utf8'));
@@ -80,17 +93,27 @@ export async function check(textslinger, { timeoutMs = 180000 } = {}) {
     const ready = await next('ready');
     if (ready?.ready !== true) throw new Error('Bridge did not report ready');
     const readyMs = Date.now() - started;
-    child.stdin.write(frame({ id: 1, before: 'please open the ', prefix: '' }));
-    const reply = await next('suggestions');
-    if (reply?.id !== 1 || !Array.isArray(reply.words) || !reply.words.includes('door')) {
-      throw new Error(`Unexpected suggestions: ${JSON.stringify(reply)}`);
+    const neural = await neuralStatus(child, next, timeoutMs);
+    if (neural !== (description.neural ? 'ready' : 'absent')) {
+      throw new Error(`Unexpected neural model status: ${neural}`);
     }
+    const ask = async (id, before, expected) => {
+      child.stdin.write(frame({ id, before, prefix: '' }));
+      const reply = await next('suggestions');
+      if (reply?.id !== id || !Array.isArray(reply.words) || !reply.words.includes(expected)) {
+        throw new Error(`Unexpected suggestions: ${JSON.stringify(reply)}`);
+      }
+      return reply.words;
+    };
+    const words = await ask(1, 'please open the ', 'door');
+    // Only a model that reads the earlier sentence knows what this is about.
+    if (description.neural) await ask(2, "I'm hungry. Can I have something to ", 'eat');
     child.stdin.write(frame({ shutdown: true }));
     const stopped = await next('shutdown');
     if (stopped?.stopped !== true) throw new Error('Bridge did not stop cleanly');
     child.stdin.end();
     if ((await exited) !== 0) throw new Error('Bridge exited with an error after shutdown');
-    return { target: description.target, readyMs, words: reply.words };
+    return { target: description.target, readyMs, neural, words };
   } finally {
     if (child.exitCode === null) child.kill();
   }
@@ -105,7 +128,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   try {
     const result = await check(textslinger);
-    console.log(`TextSlinger ${result.target} ready in ${result.readyMs} ms; suggestions: ${result.words.join(', ')}`);
+    console.log(`TextSlinger ${result.target} ready in ${result.readyMs} ms; neural model ${result.neural}; suggestions: ${result.words.join(', ')}`);
   } catch (error) {
     console.error(error.message);
     process.exit(1);

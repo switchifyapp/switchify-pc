@@ -65,7 +65,8 @@ foreach ($expected in @(
   'switchify-pc-startup.exe',
   'switchify.exe',
   'installer-hooks.nsh',
-  'bridge.py'
+  'bridge.py',
+  'neural.py'
 )) {
   if (-not $installerScript.Contains($expected)) {
     throw "Generated NSIS script is missing: $expected"

@@ -14,9 +14,17 @@ that may have landed on a nearby key, so a word can correct the prefix
 instead of completing it. Without it, every word completes the prefix.
 A model whose alphabet has capitals suggests words with their capitals, and
 a typed lowercase letter may begin a capitalised word ("i" for I).
+"before" may hold earlier sentences too. When the runtime has a neural model,
+neural.py runs it in a helper process that reads all of "before"; the n-gram
+model only ever reads the current sentence. The n-gram model answers while
+the neural model loads, when its answer would come too late, and for words
+straight after punctuation.
+  -> {"neural": true}
+  <- {"neural": "absent" | "loading" | "ready" | "unavailable"}
   -> {"shutdown": true}
   <- {"stopped": true}
-On start it loads the model and sends {"ready": true}.
+On start it loads the n-gram model, starts loading the neural model, and
+sends {"ready": true}.
 """
 
 import argparse
@@ -24,7 +32,9 @@ import json
 import math
 import os
 from pathlib import Path
+import queue
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -68,6 +78,23 @@ NEARBY_MAX_PREFIX = 8
 # so a slow computer still answers well within the reply deadline: the
 # completion that follows takes about 0.05 s more.
 NEARBY_BUDGET_SECONDS = 0.6
+# Everything one request does stays within this, inside the worker's 1.2 s
+# reply deadline. A plain n-gram completion needs about COMPLETION_SECONDS of
+# it, so a nearby-key search only gets what is left after that.
+REQUEST_BUDGET_SECONDS = 1.0
+COMPLETION_SECONDS = 0.1
+# How long the neural helper may take over one request, measured in the
+# helper, and the extra time the bridge waits for its answer to arrive. On a
+# fast PC most answers take 0.1-0.5 s and a few up to 0.9 s.
+NEURAL_BUDGET_SECONDS = 0.8
+NEURAL_GRACE_SECONDS = 0.05
+# Requests in a row the neural helper fails to answer in time after which it
+# is stopped for the session: the computer is too slow for it.
+NEURAL_MISSES = 5
+# Computers with less memory than this do not start the neural model, whose
+# helper uses about 1.5 GB. 8 GB computers report a little under 8 GiB.
+NEURAL_MIN_MEMORY = 6 * 1024**3
+SENTENCE_ENDS = ".!?\n\r。！？"
 LETTERS = "abcdefghijklmnopqrstuvwxyz"
 # Each letter at most once, so the list is short.
 KEYS_LIMIT = len(LETTERS)
@@ -162,15 +189,15 @@ def merged(words):
     return result[:SUGGESTIONS]
 
 
-def channel_words(model, before, prefix, positions, cased=False):
+def channel_words(model, before, prefix, positions, cased=False, budget=NEARBY_BUDGET_SECONDS):
     """Words for the presses of prefix, each of which may have landed on a
     nearby key (with positions) or meant the other case (with a cased model),
-    or None when the search runs past NEARBY_BUDGET_SECONDS."""
+    or None when the search runs past budget seconds."""
     from textslinger import InputChannelConfig
     from textslinger.cancellation import cancellation_scope
     from textslinger.exceptions import PredictionCancelled
 
-    deadline = time.monotonic() + NEARBY_BUDGET_SECONDS
+    deadline = time.monotonic() + budget
     try:
         with cancellation_scope(lambda: time.monotonic() > deadline):
             result = model.predict_words(
@@ -231,11 +258,67 @@ def first_words(model):
     return merged(result)
 
 
-def suggestions(model, before, prefix, positions=None, cased=False):
-    """Up to SUGGESTIONS words for prefix, or none. Each completes prefix,
+def current_sentence(before):
+    """The part of before after its last sentence end."""
+    end = max(before.rfind(character) for character in SENTENCE_ENDS)
+    return before[end + 1:]
+
+
+def at_word_start(before):
+    """Whether a word typed after before starts a new word for TextSlinger,
+    which takes anything after the last space as part of the word: after "("
+    or a quote its words would carry that character."""
+    return not before or before.endswith(" ")
+
+
+def nearby_prefix(prefix, positions):
+    """Whether the presses of prefix may have landed on nearby keys."""
+    return bool(positions and NEARBY_MIN_PREFIX <= len(prefix) <= NEARBY_MAX_PREFIX
+                and all(character.lower() in positions for character in prefix))
+
+
+def suggestions(model, before, prefix, positions=None, cased=False, neural=None):
+    """Up to SUGGESTIONS words for prefix, or none.
+
+    With a ready neural helper, its words for all of before come first, and
+    the n-gram model adds its best nearby-key correction. Otherwise, or when
+    the helper does not answer in time, the n-gram model answers for the
+    current sentence. Together they stay within REQUEST_BUDGET_SECONDS.
+    """
+    start = time.monotonic()
+
+    def nearby_budget():
+        left = REQUEST_BUDGET_SECONDS - COMPLETION_SECONDS - (time.monotonic() - start)
+        return max(0.0, min(NEARBY_BUDGET_SECONDS, left))
+
+    if neural is not None and at_word_start(before):
+        words = neural.ask(before, prefix)
+        if words is not None:
+            return with_correction(model, before, prefix, positions, cased, words, nearby_budget())
+    return ngram_suggestions(model, current_sentence(before), prefix, positions, cased, nearby_budget())
+
+
+def with_correction(model, before, prefix, positions, cased, words, budget):
+    """words, with the n-gram model's best word for presses of prefix that
+    landed on nearby keys in the last slot, when that word is not already a
+    completion of prefix."""
+    if budget <= 0 or not nearby_prefix(prefix, positions):
+        return words
+    corrections = channel_words(model, current_sentence(before), prefix, positions, cased, budget) or []
+    shown = {word.lower() for word in words}
+    corrections = [word for word in corrections
+                   if not word.lower().startswith(prefix.lower()) and word.lower() not in shown]
+    if not corrections:
+        return words
+    return merged(words[:SUGGESTIONS - 1] + corrections[:1])
+
+
+def ngram_suggestions(model, before, prefix, positions, cased, budget):
+    """Up to SUGGESTIONS words from the n-gram model. Each completes prefix,
     unless positions are given, when a word may instead correct presses that
-    landed on a nearby key. A lowercase model's words are lowercase; a cased
-    model keeps the context's case and suggests words with their capitals."""
+    landed on a nearby key, found within budget seconds. A lowercase model's
+    words are lowercase; a cased model keeps the context's case and suggests
+    words with their capitals."""
     if not cased:
         prefix = prefix.lower()
     # Nothing typed in this sentence: the keyboard has just opened, or a
@@ -245,22 +328,17 @@ def suggestions(model, before, prefix, positions=None, cased=False):
     spelling = CASED_SPELLING if cased else SPELLING
     # With no prefix, a non-space tail (an opening quote, a hyphen) is a
     # fragment in TextSlinger's word model, not the start of a fresh word.
-    boundary_supported = bool(prefix) or not before or before.endswith(" ")
+    boundary_supported = bool(prefix) or at_word_start(before)
     # An unsupported prefix (digits, accents) is an ordinary empty result, so
     # the next supported word still gets suggestions.
     if not boundary_supported or not all(character in spelling for character in prefix):
         return []
-    # Only at a word that starts after a space or at the start: TextSlinger
-    # takes anything after the last space as part of the word, so after "(" or
-    # a quote its words would carry that character.
-    at_word_start = not before or before.endswith(" ")
-    nearby = (positions and NEARBY_MIN_PREFIX <= len(prefix) <= NEARBY_MAX_PREFIX
-              and all(character.lower() in positions for character in prefix))
+    nearby = nearby_prefix(prefix, positions)
     # With a cased model, every short prefix goes through the channel, so a
     # lowercase letter can still begin a capitalised word.
     case_only = cased and 0 < len(prefix) <= NEARBY_MAX_PREFIX
-    if at_word_start and (nearby or case_only):
-        words = channel_words(model, before, prefix, positions if nearby else None, cased)
+    if at_word_start(before) and (nearby or case_only):
+        words = channel_words(model, before, prefix, positions if nearby else None, cased, budget)
         if words is not None:
             if not nearby:
                 # Only a change of case is allowed here, and Switchify shows
@@ -275,45 +353,224 @@ def suggestions(model, before, prefix, positions=None, cased=False):
     return merged(words) if cased else words
 
 
-def serve(model, source, target, cased=False):
+def valid_request(request, optional=frozenset(), required=frozenset()):
+    """(id, before, prefix) from a suggestion request that has exactly those
+    keys and the required ones, plus any of the optional ones, or ValueError."""
+    if not isinstance(request, dict) or set(request) - set(optional) != {"id", "before", "prefix", *required}:
+        raise ValueError
+    sequence, before, prefix = request["id"], request["before"], request["prefix"]
+    if type(sequence) is not int or not 0 < sequence < 2**64:
+        raise ValueError
+    if not isinstance(before, str) or not isinstance(prefix, str):
+        raise ValueError
+    if len(before) + len(prefix) > CONTEXT_LIMIT:
+        raise ValueError
+    return sequence, before, prefix
+
+
+def serve(model, source, target, cased=False, neural=None):
     send(target, {"ready": True})
-    while True:
-        # Idle waiting has no deadline; EOF from Switchify exits at once.
-        request = receive(source)
-        timer = threading.Timer(REQUEST_WATCHDOG_SECONDS, lambda: os._exit(1))
-        timer.daemon = True
-        timer.start()
-        try:
-            if request == {"shutdown": True}:
-                send(target, {"stopped": True})
-                return
-            if not isinstance(request, dict) or set(request) - {"keys"} != {"id", "before", "prefix"}:
-                raise ValueError
-            sequence = request["id"]
-            if type(sequence) is not int or not 0 < sequence < 2**64:
-                raise ValueError
-            before, prefix = request["before"], request["prefix"]
-            if not isinstance(before, str) or not isinstance(prefix, str):
-                raise ValueError
-            if len(before) + len(prefix) > CONTEXT_LIMIT:
-                raise ValueError
-            positions = key_positions(request["keys"]) if "keys" in request else None
-            words = suggestions(model, before, prefix, positions, cased)
-            send(target, {"id": sequence, "words": words})
-        finally:
-            timer.cancel()
+    try:
+        while True:
+            # Idle waiting has no deadline; EOF from Switchify exits at once.
+            request = receive(source)
+            timer = threading.Timer(REQUEST_WATCHDOG_SECONDS, lambda: os._exit(1))
+            timer.daemon = True
+            timer.start()
+            try:
+                if request == {"shutdown": True}:
+                    send(target, {"stopped": True})
+                    return
+                if request == {"neural": True}:
+                    send(target, {"neural": neural.status() if neural else "absent"})
+                    continue
+                sequence, before, prefix = valid_request(request, optional={"keys"})
+                positions = key_positions(request["keys"]) if "keys" in request else None
+                words = suggestions(model, before, prefix, positions, cased, neural)
+                send(target, {"id": sequence, "words": words})
+            finally:
+                timer.cancel()
+    finally:
+        if neural is not None:
+            neural.stop()
+
+
+def read_manifest(runtime):
+    manifest = json.loads((Path(runtime) / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("format_version") != 1:
+        raise ValueError
+    return manifest
+
+
+def inside(runtime, relative):
+    """relative, under runtime, refusing a path that leads outside it."""
+    runtime = Path(runtime)
+    path = runtime / relative
+    if runtime.resolve() not in path.resolve().parents:
+        raise ValueError
+    return path
 
 
 def runtime_model(runtime):
     """The model path and alphabet the runtime's manifest.json declares."""
-    runtime = Path(runtime)
-    manifest = json.loads((runtime / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("format_version") != 1:
+    manifest = read_manifest(runtime)
+    return inside(runtime, manifest["model"]), tuple(manifest["model_alphabet"])
+
+
+def runtime_neural(runtime):
+    """The neural model folder and word list the runtime's manifest.json
+    declares, or None when it has no neural model."""
+    neural = read_manifest(runtime).get("neural")
+    if neural is None:
+        return None
+    if not isinstance(neural, dict) or not all(isinstance(neural.get(k), str) for k in ("model", "words")):
         raise ValueError
-    model = runtime / manifest["model"]
-    if runtime.resolve() not in model.resolve().parents:
-        raise ValueError
-    return model, tuple(manifest["model_alphabet"])
+    return inside(runtime, neural["model"]), inside(runtime, neural["words"])
+
+
+def total_memory():
+    """The computer's physical memory in bytes, or None when unknown."""
+    if os.name == "nt":
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in (
+                    "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                    "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual")]
+
+        status = MemoryStatus()
+        status.dwLength = ctypes.sizeof(status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return status.ullTotalPhys
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError):
+        return None
+
+
+def launch_neural(runtime):
+    """Start neural.py with this interpreter. It inherits the bridge's
+    containment: Switchify's kill-on-close job on Windows, or its process
+    group on macOS."""
+    return subprocess.Popen(
+        [sys.executable, "-I", "-B", str(Path(__file__).with_name("neural.py")), "--runtime", str(runtime)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        # CREATE_NO_WINDOW: the bridge has no console for it to share.
+        creationflags=0x08000000 if os.name == "nt" else 0)
+
+
+class NeuralHelper:
+    """The neural model, run by neural.py in a helper process. Requests are
+    answered one at a time; a request sent while an earlier one is still
+    being answered gets no neural answer."""
+
+    def __init__(self, process):
+        self.process = process
+        self.state = "loading" if process else "unavailable"
+        self.replies = queue.Queue()
+        self.sequence = 0
+        self.pending = None
+        self.misses = 0
+        if process:
+            threading.Thread(target=self.read, daemon=True).start()
+
+    @classmethod
+    def start(cls, runtime, launch=launch_neural, memory=total_memory):
+        """A helper for the runtime's neural model, or None when it has
+        none. A helper that cannot run is unavailable from the start."""
+        try:
+            if runtime_neural(runtime) is None:
+                return None
+        except (ValueError, KeyError, OSError):
+            return cls(None)
+        available = memory()
+        if available is not None and available < NEURAL_MIN_MEMORY:
+            return cls(None)
+        try:
+            return cls(launch(runtime))
+        except OSError:
+            return cls(None)
+
+    def read(self):
+        """Pass each reply on, then None once the helper's output ends."""
+        try:
+            while True:
+                self.replies.put(receive(self.process.stdout))
+        except Exception:
+            self.replies.put(None)
+
+    def handle(self, reply):
+        """Apply a reply that is not an answer to the current request."""
+        if reply is None:
+            self.stop()
+        elif reply == {"ready": True} and self.state == "loading":
+            self.state = "ready"
+        elif isinstance(reply, dict) and reply.get("id") == self.pending:
+            # A late answer to an earlier request: the helper is free again.
+            self.pending = None
+
+    def status(self):
+        while True:
+            try:
+                self.handle(self.replies.get_nowait())
+            except queue.Empty:
+                return self.state
+
+    def ask(self, before, prefix):
+        """The helper's words for prefix after before, or None when it is not
+        ready or does not answer in time."""
+        if self.status() != "ready":
+            return None
+        if self.pending is not None:
+            self.miss()
+            return None
+        self.sequence += 1
+        self.pending = self.sequence
+        try:
+            send(self.process.stdin, {"id": self.sequence, "before": before, "prefix": prefix,
+                                      "budget": NEURAL_BUDGET_SECONDS})
+        except (OSError, ValueError):
+            self.stop()
+            return None
+        deadline = time.monotonic() + NEURAL_BUDGET_SECONDS + NEURAL_GRACE_SECONDS
+        while True:
+            try:
+                reply = self.replies.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                self.miss()
+                return None
+            if not isinstance(reply, dict) or reply.get("id") != self.sequence:
+                self.handle(reply)
+                if self.state != "ready":
+                    return None
+                continue
+            self.pending = None
+            return self.answer(reply)
+
+    def answer(self, reply):
+        if reply == {"id": self.sequence, "late": True}:
+            self.miss()
+            return None
+        words = reply.get("words")
+        if (set(reply) != {"id", "words"} or not isinstance(words, list) or len(words) > SUGGESTIONS
+                or not all(isinstance(word, str) for word in words)):
+            self.stop()
+            return None
+        self.misses = 0
+        return words
+
+    def miss(self):
+        self.misses += 1
+        if self.misses >= NEURAL_MISSES:
+            self.stop()
+
+    def stop(self):
+        self.state = "unavailable"
+        if self.process is not None and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
 
 
 def is_cased(alphabet):
@@ -354,7 +611,7 @@ def main():
             # text. Shown by the packaged runtime check; the app discards it.
             traceback.print_exc()
             sys.exit(1)
-        serve(model, sys.stdin.buffer, target, is_cased(alphabet))
+        serve(model, sys.stdin.buffer, target, is_cased(alphabet), NeuralHelper.start(args.runtime))
 
 
 if __name__ == "__main__":
