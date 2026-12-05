@@ -31,8 +31,12 @@ export function buildTarget(env = process.env, runner = spawnSync) {
   return host;
 }
 
+// The Windows runtime is about 400 MB: allow a slow connection, about
+// 4 Mbit/s, the time it needs.
+const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
+
 async function download(url, pin, fetcher) {
-  const response = await fetcher(url, { signal: AbortSignal.timeout(300000) });
+  const response = await fetcher(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
   if (!response.ok || !response.body) throw new Error(`TextSlinger runtime download failed: HTTP ${response.status}`);
   const chunks = [];
   let size = 0;
