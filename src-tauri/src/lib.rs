@@ -785,7 +785,7 @@ fn apply_app_settings(app: &AppHandle, settings: AppSettings) -> Result<(), Stri
         }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            check_for_updates_inner(&app, true).await;
+            check_for_updates_inner(&app, CheckFrom::ChannelChange).await;
         });
     }
     Ok(())
@@ -1490,10 +1490,23 @@ fn update_failure(
     publish_update(app, model, UpdateView::failed(version, message, retry))
 }
 
-/// `asked` is true when the user asked for the check. A scheduled check over a
-/// download waiting to install stays quiet, so the Install button does not
-/// vanish and come back under someone using it.
-async fn check_for_updates_inner(app: &AppHandle, asked: bool) -> AppState {
+/// What started an update check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckFrom {
+    /// The six-hourly schedule. Over a download waiting to install it stays
+    /// quiet, so the Install button does not vanish and come back under
+    /// someone using it.
+    Schedule,
+    /// The user, directly or through a download or install that found the
+    /// update off the channel. Waits out a scheduled check.
+    User,
+    /// A change of channel. Waits out any operation, so a download that held
+    /// the gate is still checked against the new channel.
+    ChannelChange,
+}
+
+async fn check_for_updates_inner(app: &AppHandle, from: CheckFrom) -> AppState {
+    let asked = from != CheckFrom::Schedule;
     let model = app.state::<AppModel>();
     let manager = app.state::<UpdateManager>();
     if !updater_is_configured(app.config().plugins.0.get("updater")) {
@@ -1512,10 +1525,10 @@ async fn check_for_updates_inner(app: &AppHandle, asked: bool) -> AppState {
     // may have shipped since, and the waiting one would then be outdated.
     // A check the user asks for waits out a scheduled one rather than being
     // dropped while the panel, kept quiet, still offers it.
-    let began = if asked {
-        manager.begin_after_check(UpdateOperation::Check).await
-    } else {
-        manager.begin(UpdateOperation::Check)
+    let began = match from {
+        CheckFrom::Schedule => manager.begin(UpdateOperation::Check),
+        CheckFrom::User => manager.begin_after_check(UpdateOperation::Check).await,
+        CheckFrom::ChannelChange => manager.begin_when_idle(UpdateOperation::Check).await,
     };
     if !began {
         return model.snapshot();
@@ -1678,7 +1691,7 @@ fn check_outcome(
 
 #[tauri::command]
 async fn check_for_updates(app: AppHandle) -> Result<AppState, String> {
-    Ok(check_for_updates_inner(&app, true).await)
+    Ok(check_for_updates_inner(&app, CheckFrom::User).await)
 }
 
 #[tauri::command]
@@ -1688,9 +1701,8 @@ async fn download_update(app: AppHandle) -> Result<AppState, String> {
     if !manager.begin(UpdateOperation::Download) {
         return Ok(model.snapshot());
     }
-    if drop_off_channel_update(&app) {
-        manager.finish(UpdateOperation::Download);
-        return Ok(check_for_updates_inner(&app, true).await);
+    if let Some(state) = recheck_if_off_channel(&app, UpdateOperation::Download).await {
+        return Ok(state);
     }
     let Some(update) = manager.available() else {
         manager.finish(UpdateOperation::Download);
@@ -1730,9 +1742,8 @@ async fn download_update(app: AppHandle) -> Result<AppState, String> {
     let result = result.await;
     // The channel changed while downloading: these bytes are never kept, and
     // a check shows what the new channel offers.
-    if drop_off_channel_update(&app) {
-        manager.finish(UpdateOperation::Download);
-        return Ok(check_for_updates_inner(&app, true).await);
+    if let Some(state) = recheck_if_off_channel(&app, UpdateOperation::Download).await {
+        return Ok(state);
     }
     // The gate stays held until the bytes are stored and the outcome is
     // published, so a check cannot slip in between and pair these bytes with
@@ -1801,9 +1812,8 @@ async fn install_update(app: AppHandle) -> Result<AppState, String> {
     if !manager.begin_after_check(UpdateOperation::Install).await {
         return Ok(model.snapshot());
     }
-    if drop_off_channel_update(&app) {
-        manager.finish(UpdateOperation::Install);
-        return Ok(check_for_updates_inner(&app, true).await);
+    if let Some(state) = recheck_if_off_channel(&app, UpdateOperation::Install).await {
+        return Ok(state);
     }
     let Some(update) = manager.available() else {
         manager.finish(UpdateOperation::Install);
@@ -1922,25 +1932,39 @@ fn update_channel(app: &AppHandle) -> updater::UpdateChannel {
     updater::UpdateChannel::effective(chosen, &app.package_info().version)
 }
 
+/// Whether the channel in use would offer `offered`.
+fn channel_keeper(app: &AppHandle) -> impl Fn(&str) -> bool {
+    let channel = update_channel(app);
+    let current = app.package_info().version.clone();
+    move |offered| updater::channel_keeps(channel, &current, offered)
+}
+
 /// Whether the update found is one the channel would not offer, such as a
 /// release candidate found before the user chose Stable.
 fn update_is_off_channel(app: &AppHandle) -> bool {
-    let channel = update_channel(app);
+    let keeps = channel_keeper(app);
     app.state::<UpdateManager>()
         .available()
-        .is_some_and(|update| {
-            !updater::channel_keeps(channel, &app.package_info().version, update.version())
-        })
+        .is_some_and(|update| !keeps(update.version()))
 }
 
 /// Drops an update the channel would not offer, with any download of it, so
 /// it is never offered or installed. Call with the update gate held. Returns
 /// whether one was dropped.
 fn drop_off_channel_update(app: &AppHandle) -> bool {
-    let channel = update_channel(app);
-    let current = &app.package_info().version;
     app.state::<UpdateManager>()
-        .retain(|offered| updater::channel_keeps(channel, current, offered))
+        .discard_unless(channel_keeper(app))
+}
+
+/// Ends `operation` and checks again if the update it was about to act on
+/// is off the channel, returning what the check shows. Call with the gate
+/// held for `operation`.
+async fn recheck_if_off_channel(app: &AppHandle, operation: UpdateOperation) -> Option<AppState> {
+    if !drop_off_channel_update(app) {
+        return None;
+    }
+    app.state::<UpdateManager>().finish(operation);
+    Some(check_for_updates_inner(app, CheckFrom::User).await)
 }
 
 /// The feed `channel` reads, made from the feed this build was configured
@@ -1974,7 +1998,7 @@ fn start_update_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         loop {
-            let _ = check_for_updates_inner(&app, false).await;
+            let _ = check_for_updates_inner(&app, CheckFrom::Schedule).await;
             tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
         }
     });

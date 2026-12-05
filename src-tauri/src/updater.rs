@@ -447,6 +447,24 @@ impl<U: Clone> UpdateManager<U> {
     /// Install or Check during it is carried out once it ends, not dropped.
     /// Returns false if another kind of operation is active.
     pub async fn begin_after_check(&self, operation: Operation) -> bool {
+        self.begin_waiting(operation, |active| active == Operation::Check)
+            .await
+    }
+
+    /// Begins `operation` once nothing else is running, whatever it is. A
+    /// check after a channel change runs even when a download held the gate,
+    /// so what the download leaves behind is checked against the new channel.
+    pub async fn begin_when_idle(&self, operation: Operation) -> bool {
+        self.begin_waiting(operation, |_| true).await
+    }
+
+    /// Begins `operation`, waiting out an active operation `wait_out` accepts.
+    /// Returns false if one it does not accept is active.
+    async fn begin_waiting(
+        &self,
+        operation: Operation,
+        wait_out: impl Fn(Operation) -> bool,
+    ) -> bool {
         loop {
             let finished = self.1.notified();
             tokio::pin!(finished);
@@ -461,7 +479,7 @@ impl<U: Clone> UpdateManager<U> {
                         data.active = Some(operation);
                         return true;
                     }
-                    Some(Operation::Check) => {}
+                    Some(active) if wait_out(active) => {}
                     Some(_) => return false,
                 }
             }
@@ -543,7 +561,7 @@ impl<U: UpdateArtifact> UpdateManager<U> {
 
     /// Drops the update found, and any download of it, unless `keep` accepts
     /// its version. Returns whether one was dropped.
-    pub fn retain(&self, keep: impl FnOnce(&str) -> bool) -> bool {
+    pub fn discard_unless(&self, keep: impl FnOnce(&str) -> bool) -> bool {
         let mut data = self
             .0
             .lock()
@@ -934,17 +952,21 @@ mod tests {
         manager.offer(Some(versioned("2.0.0-rc.1")));
         manager.store_download(vec![1, 2, 3]);
         let current = v("1.0.0");
-        assert!(!manager.retain(|offered| channel_keeps(
+        assert!(!manager.discard_unless(|offered| channel_keeps(
             UpdateChannel::Prerelease,
             &current,
             offered
         )));
         assert_eq!(manager.download_len(), Some(3));
-        assert!(manager.retain(|offered| channel_keeps(UpdateChannel::Stable, &current, offered)));
+        assert!(manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Stable,
+            &current,
+            offered
+        )));
         assert_eq!(manager.download_len(), None);
         assert!(manager.available().is_none());
         // Nothing left to drop.
-        assert!(!manager.retain(|_| false));
+        assert!(!manager.discard_unless(|_| false));
     }
 
     #[test]
@@ -956,7 +978,11 @@ mod tests {
         // take the gate, so the download drops the update when it ends.
         assert!(!manager.begin(Operation::Check));
         let current = v("1.0.0");
-        assert!(manager.retain(|offered| channel_keeps(UpdateChannel::Stable, &current, offered)));
+        assert!(manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Stable,
+            &current,
+            offered
+        )));
         manager.finish(Operation::Download);
         assert!(manager.available().is_none());
         assert_eq!(manager.download_len(), None);
@@ -969,7 +995,11 @@ mod tests {
         manager.offer(Some(versioned("2.0.0")));
         manager.store_download(vec![1, 2, 3]);
         let current = v("2.0.0-rc.1");
-        assert!(!manager.retain(|offered| channel_keeps(UpdateChannel::Stable, &current, offered)));
+        assert!(!manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Stable,
+            &current,
+            offered
+        )));
         assert_eq!(manager.download_len(), Some(3));
     }
 
@@ -1013,6 +1043,51 @@ mod tests {
         assert!(!manager.begin_after_check(Operation::Install).await);
         manager.finish(Operation::Download);
         assert!(manager.begin_after_check(Operation::Install).await);
+    }
+
+    #[tokio::test]
+    async fn a_check_after_a_channel_change_waits_out_a_download() {
+        let manager = Arc::new(UpdateManager::<FakeUpdate>::default());
+        manager.offer(Some(versioned("2.0.0-rc.1")));
+        assert!(manager.begin(Operation::Download));
+        let waiting = tokio::spawn({
+            let manager = manager.clone();
+            async move { manager.begin_when_idle(Operation::Check).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        // The download stores its bytes just as the channel changes.
+        manager.store_download(vec![1, 2, 3]);
+        manager.finish(Operation::Download);
+        assert!(waiting.await.unwrap());
+        // The check then holds the gate and drops what Stable would not offer.
+        assert!(!manager.begin(Operation::Install));
+        let current = v("1.0.0");
+        assert!(manager.discard_unless(|offered| channel_keeps(
+            UpdateChannel::Stable,
+            &current,
+            offered
+        )));
+        manager.finish(Operation::Check);
+        assert!(manager.take_download().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_check_after_a_channel_change_waits_out_an_install_and_a_check() {
+        let manager = Arc::new(UpdateManager::<FakeUpdate>::default());
+        assert!(manager.begin(Operation::Install));
+        let waiting = tokio::spawn({
+            let manager = manager.clone();
+            async move { manager.begin_when_idle(Operation::Check).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        manager.finish(Operation::Install);
+        assert!(manager.begin(Operation::Check));
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        manager.finish(Operation::Check);
+        assert!(waiting.await.unwrap());
     }
 
     #[tokio::test]
