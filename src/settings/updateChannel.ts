@@ -1,4 +1,9 @@
-import type { UpdateChannel } from "../types";
+import type { UpdateChannel, UpdateStatus } from "../types";
+
+/** A build with a signed update feed; one without has nothing to check or choose. */
+export function updatesConfigured(status: UpdateStatus) {
+  return status !== "unconfigured";
+}
 
 export const updateChannelOptions = [
   { value: "stable", label: "Stable" },

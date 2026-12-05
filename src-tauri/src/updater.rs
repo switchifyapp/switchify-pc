@@ -84,7 +84,8 @@ impl UpdateChannel {
 
 /// Reads a saved channel leniently. A value this build does not know, such
 /// as a channel saved by a newer build, reads as no choice rather than
-/// failing the whole settings load.
+/// failing the whole settings load. The same holds for a save from the
+/// window, which only ever offers the known channels.
 pub fn deserialize_channel<'de, D>(deserializer: D) -> Result<Option<UpdateChannel>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -944,6 +945,22 @@ mod tests {
         assert!(manager.available().is_none());
         // Nothing left to drop.
         assert!(!manager.retain(|_| false));
+    }
+
+    #[test]
+    fn a_download_finishing_after_leaving_pre_releases_leaves_nothing_to_install() {
+        let manager = UpdateManager::<FakeUpdate>::default();
+        manager.offer(Some(versioned("2.0.0-rc.1")));
+        assert!(manager.begin(Operation::Download));
+        // The user chooses Stable mid-download; the check it starts cannot
+        // take the gate, so the download drops the update when it ends.
+        assert!(!manager.begin(Operation::Check));
+        let current = v("1.0.0");
+        assert!(manager.retain(|offered| channel_keeps(UpdateChannel::Stable, &current, offered)));
+        manager.finish(Operation::Download);
+        assert!(manager.available().is_none());
+        assert_eq!(manager.download_len(), None);
+        assert!(manager.take_download().is_none());
     }
 
     #[test]

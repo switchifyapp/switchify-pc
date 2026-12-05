@@ -777,8 +777,12 @@ fn apply_app_settings(app: &AppHandle, settings: AppSettings) -> Result<(), Stri
         text_size::apply(app);
     }
     // A new channel checks again at once, so the panel shows what it offers
-    // and drops anything found on the old one that it would not.
+    // and drops anything found on the old one that it would not. A download
+    // of such an update stops; it drops itself and checks when it ends.
     if channel_changed {
+        if update_is_off_channel(app) {
+            app.state::<UpdateManager>().cancel_download();
+        }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             check_for_updates_inner(&app, true).await;
@@ -1516,12 +1520,8 @@ async fn check_for_updates_inner(app: &AppHandle, asked: bool) -> AppState {
     if !began {
         return model.snapshot();
     }
-    let current = app.package_info().version.clone();
-    let channel =
-        updater::UpdateChannel::effective(model.snapshot().settings.update_channel, &current);
-    // An update found on another channel, such as a release candidate found
-    // before the user chose Stable, is never offered or installed from this one.
-    manager.retain(|offered| updater::channel_keeps(channel, &current, offered));
+    let channel = update_channel(app);
+    drop_off_channel_update(app);
     // The download waiting to install, if any, and the version it belongs to.
     // The gate is held, so no download can store or replace it meanwhile.
     let ready = manager.download_len().zip(
@@ -1688,6 +1688,10 @@ async fn download_update(app: AppHandle) -> Result<AppState, String> {
     if !manager.begin(UpdateOperation::Download) {
         return Ok(model.snapshot());
     }
+    if drop_off_channel_update(&app) {
+        manager.finish(UpdateOperation::Download);
+        return Ok(check_for_updates_inner(&app, true).await);
+    }
     let Some(update) = manager.available() else {
         manager.finish(UpdateOperation::Download);
         return Ok(update_failure(
@@ -1724,6 +1728,12 @@ async fn download_update(app: AppHandle) -> Result<AppState, String> {
         }
     });
     let result = result.await;
+    // The channel changed while downloading: these bytes are never kept, and
+    // a check shows what the new channel offers.
+    if drop_off_channel_update(&app) {
+        manager.finish(UpdateOperation::Download);
+        return Ok(check_for_updates_inner(&app, true).await);
+    }
     // The gate stays held until the bytes are stored and the outcome is
     // published, so a check cannot slip in between and pair these bytes with
     // a different update, or be overwritten by this "ready".
@@ -1790,6 +1800,10 @@ async fn install_update(app: AppHandle) -> Result<AppState, String> {
     // A scheduled check may be running unannounced; install once it ends.
     if !manager.begin_after_check(UpdateOperation::Install).await {
         return Ok(model.snapshot());
+    }
+    if drop_off_channel_update(&app) {
+        manager.finish(UpdateOperation::Install);
+        return Ok(check_for_updates_inner(&app, true).await);
     }
     let Some(update) = manager.available() else {
         manager.finish(UpdateOperation::Install);
@@ -1900,6 +1914,33 @@ fn record_update_failure(model: &AppModel, error: &str) -> String {
     );
     model.record_updater("failed", Some(error));
     error.to_owned()
+}
+
+/// The channel the user chose, or else the running build's own.
+fn update_channel(app: &AppHandle) -> updater::UpdateChannel {
+    let chosen = app.state::<AppModel>().snapshot().settings.update_channel;
+    updater::UpdateChannel::effective(chosen, &app.package_info().version)
+}
+
+/// Whether the update found is one the channel would not offer, such as a
+/// release candidate found before the user chose Stable.
+fn update_is_off_channel(app: &AppHandle) -> bool {
+    let channel = update_channel(app);
+    app.state::<UpdateManager>()
+        .available()
+        .is_some_and(|update| {
+            !updater::channel_keeps(channel, &app.package_info().version, update.version())
+        })
+}
+
+/// Drops an update the channel would not offer, with any download of it, so
+/// it is never offered or installed. Call with the update gate held. Returns
+/// whether one was dropped.
+fn drop_off_channel_update(app: &AppHandle) -> bool {
+    let channel = update_channel(app);
+    let current = &app.package_info().version;
+    app.state::<UpdateManager>()
+        .retain(|offered| updater::channel_keeps(channel, current, offered))
 }
 
 /// The feed `channel` reads, made from the feed this build was configured

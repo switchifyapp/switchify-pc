@@ -9,7 +9,7 @@ import { afterSelectionLabels, lastModeName, modeAreasLabel, selectOpensHome, st
 import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
-import { effectiveUpdateChannel, updateChannelLabel } from "../settings/updateChannel";
+import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from "../settings/updateChannel";
 import { formatSeconds as seconds } from "../settings/timing";
 import { needsInputAccess } from "../inputAccess";
 
@@ -183,7 +183,7 @@ const catalogue = [
     value: (c) => c.settings ? (c.settings.otherAppsEditPanels ? "On" : "Off") : null, related: ["your-panels", "builtin-menus"] },
   { id: "updates", label: "Updates", words: ["version", "new version", "check for updates", "install", "download", "what version", "update"], page: "settings", section: "updates", status: true,
     value: (c) => `Switchify PC ${c.state.version}, ${({ unconfigured: "updates unavailable in this build", idle: "automatic checks on", checking: "checking", available: "an update is available", downloading: "downloading", readyToInstall: "ready to install", applying: "installing", current: "up to date", failed: "the last check failed", cancelled: "download cancelled" })[c.state.updater.status]}`, related: ["about", "startup", "update-channel"] },
-  { id: "update-channel", label: "Update channel", words: ["channel", "pre-release", "prerelease", "release candidate", "beta", "stable", "early access", "test versions", "rc"], page: "settings", section: "updates", when: (c) => c.state.updater.status !== "unconfigured",
+  { id: "update-channel", label: "Update channel", words: ["channel", "pre-release", "prerelease", "release candidate", "beta", "stable", "early access", "test versions", "rc"], page: "settings", section: "updates", when: (c) => updatesConfigured(c.state.updater.status),
     value: (c) => c.settings ? updateChannelLabel(effectiveUpdateChannel(c.settings.updateChannel, c.state.version)) : null, related: ["updates"] },
   { id: "licence", label: "Licence", words: ["license", "buy", "trial", "key", "pay", "purchase", "activate", "days left", "expired", "transfer"], page: "settings", section: "licence", status: true,
     value: (c) => c.state.licence?.configured ? c.state.licence.message : "Not needed in this build", related: ["account", "about"] },

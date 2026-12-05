@@ -53,7 +53,7 @@ Switchify PC checks for an update shortly after it starts, every six hours, and 
 
 Until you choose, the channel matches the version you installed: a release candidate is on Pre-release, and a stable release is on Stable. A stable release is offered on both channels, so Pre-release moves on to the next stable release when it comes out.
 
-Changing the channel checks for updates straight away. If you switch to Stable, a release candidate that was waiting to download or install is dropped. Switching to Stable never goes back to an older version: you stay on the release candidate you have until a newer stable release comes out.
+Changing the channel checks for updates straight away. If you switch to Stable, a release candidate that was waiting to download or install is dropped, and one still downloading stops. Switching to Stable never goes back to an older version: you stay on the release candidate you have until a newer stable release comes out.
 
 The update channel stays on this computer and does not sync. Builds without updates, such as one you built yourself, don't show it.
 

@@ -4,7 +4,7 @@ import { useEffect, useState, type Ref } from "react";
 import { api } from "../api";
 import type { AppSettings, AppState, UpdateChannel, UpdateProgress, UpdateState, UpdateStatus } from "../types";
 import { OptionGroup, SettingGroup, type SettingsUpdate } from "./controls";
-import { effectiveUpdateChannel, updateChannelOptions } from "./updateChannel";
+import { effectiveUpdateChannel, updateChannelOptions, updatesConfigured } from "./updateChannel";
 
 export type UpdateAction = "check" | "download" | "install";
 
@@ -107,11 +107,10 @@ export function UpdateControls({ update, run, cancel }: { update: UpdateState; r
 }
 
 // `update` is the app's updater state merged with the latest download progress.
-// A build without a signed feed has no channel to choose.
 export function UpdatesSection({ state, settings, change, update, run, cancel, sectionRef }: { state: AppState; settings: AppSettings; change: SettingsUpdate; update: UpdateState; run: (action: UpdateAction) => void; cancel: () => void; sectionRef: Ref<HTMLElement> }) {
   return <>
     <SettingGroup id="settings-updates" section="updates" setting="updates" sectionRef={sectionRef} focusable title="Updates" description={`Switchify PC ${state.version}`}><UpdateControls update={update} run={run} cancel={cancel} /></SettingGroup>
-    {update.status !== "unconfigured" && <SettingGroup section="updates" setting="update-channel" title="Update channel" description="Which releases this computer is offered.">
+    {updatesConfigured(update.status) && <SettingGroup section="updates" setting="update-channel" title="Update channel" description="Which releases this computer is offered.">
       <OptionGroup<UpdateChannel> legend="Channel" disabled={false} options={updateChannelOptions} value={effectiveUpdateChannel(settings.updateChannel, state.version)} onChange={(next) => change("updateChannel", next)}
         note={{ about: "update channels", summary: "Stable offers finished releases only. Pre-release also offers release candidates, which have the newest changes and may have problems.", detail: "Changing the channel checks for updates straight away. Switching to Stable never goes back to an older version: you stay on the release candidate until a newer stable release comes out. The choice stays on this computer and is not synced." }} />
     </SettingGroup>}
