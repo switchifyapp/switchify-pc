@@ -5,6 +5,7 @@ Run with any Python 3.10 or newer: python scripts/textslinger-bridge-test.py
 """
 
 import contextlib
+from enum import Enum
 import importlib.util
 import io
 import json
@@ -872,6 +873,10 @@ class NeuralProcess(unittest.TestCase):
         self.assertIn("--runtime", result.stdout)
 
 
+# TextSlinger's Precision: an unknown precision raises, as it does there.
+PRECISION = Enum("Precision", {"FP32": "fp32", "FP16": "fp16", "BF16": "bf16"}, type=str)
+
+
 class FakeNeuralModel:
     """Next words for an empty prefix, and completions keyed by the text
     after the last space."""
@@ -938,9 +943,6 @@ class NeuralModel(unittest.TestCase):
         # 0.4 s, 0.5 s and 0.2 s: a busy moment slows only some of them.
         ticks = iter([0.0, 0.4, 1.0, 1.5, 2.0, 2.2])
         self.assertAlmostEqual(neural.speed(helper, clock=lambda: next(ticks)), 0.2)
-
-    def test_macs_run_the_model_at_full_precision(self):
-        self.assertEqual([neural.precision(p) for p in ("win32", "darwin")], ["bf16", "fp32"])
 
     def test_unsupported_prefixes_suggest_nothing(self):
         helper = neural.Neural(FakeNeuralModel(["day"]), KNOWN)
@@ -1017,7 +1019,7 @@ class NeuralModel(unittest.TestCase):
             "torch": SimpleNamespace(set_num_threads=threads.append),
             "textslinger": SimpleNamespace(CausalSubwordLanguageModel=model_class,
                                            Device=SimpleNamespace(CPU="cpu"),
-                                           Precision=str),
+                                           Precision=PRECISION),
         }
         imported_offline = {}
         real_import = __import__
@@ -1033,16 +1035,20 @@ class NeuralModel(unittest.TestCase):
             (runtime / "model/words.tsv").write_text("day\t-2.9\n", encoding="utf-8")
             Runtime.write_manifest(runtime, neural={"model": "model/neural", "words": "model/words.tsv"})
             offline = {"HF_HUB_OFFLINE": "", "TRANSFORMERS_OFFLINE": ""}
-            with patch.dict(sys.modules, modules), patch.dict(os.environ, offline), \
-                    patch.object(neural.os, "cpu_count", return_value=32), \
-                    patch("builtins.__import__", watched_import):
-                loaded = neural.load(runtime)
+            # Macs run at full precision: the M1 has no bf16 instructions.
+            for platform in ("win32", "darwin"):
+                with patch.dict(sys.modules, modules), patch.dict(os.environ, offline), \
+                        patch.object(neural.os, "cpu_count", return_value=32), \
+                        patch.object(neural.sys, "platform", platform), \
+                        patch("builtins.__import__", watched_import):
+                    loaded = neural.load(runtime)
         # Set before the imports, so nothing they do at import reaches the network.
         self.assertEqual(imported_offline, {"torch": ("1", "1"), "textslinger": ("1", "1")})
         self.assertEqual(loaded.known, {"day": -2.9})
-        self.assertEqual(threads, [neural.MAX_THREADS])
+        self.assertEqual(threads, [neural.MAX_THREADS] * 2)
         self.assertEqual(created, [{"lang_model_name": str(runtime / "model/neural"), "device": "cpu",
-                                    "precision": neural.precision(), "cache_max_bytes": neural.CACHE_BYTES}])
+                                    "precision": precision, "cache_max_bytes": neural.CACHE_BYTES}
+                                   for precision in (PRECISION.BF16, PRECISION.FP32)])
 
 
 def fault_bridge(mode):

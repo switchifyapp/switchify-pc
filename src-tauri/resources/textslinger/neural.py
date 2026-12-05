@@ -168,13 +168,13 @@ def read_words(path):
     return known
 
 
-def precision(platform=sys.platform):
+def precision():
     """The precision the model runs at: "bf16" on Windows, "fp32" on macOS.
     The M1 has no bf16 instructions, and there bf16 took about twice as long
     as fp32. On an M1 CI runner the speed check took 0.51 s against 0.27 s
     with 4 threads, and 1.19 s against 0.48 s with 1; bf16 was over
     NEURAL_SPEED_SECONDS either way. fp32 peaked at 1.5 GB against 1.2 GB."""
-    return "fp32" if platform == "darwin" else "bf16"
+    return "fp32" if sys.platform == "darwin" else "bf16"
 
 
 def load(runtime):
