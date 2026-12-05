@@ -56,6 +56,14 @@ MAX_THREADS = 4
 # Typing measured as fast with 64 MiB. With opt-125m-aac it kept the working
 # set at about 1.5 GB against 2.9 GB; with GPT-Neo it is about 2 GB either way.
 CACHE_BYTES = 64 * 1024**2
+# The model runs at fp32, though its weights are stored as bf16. Most
+# processors have no bf16 instructions, and on them bf16 is far slower than
+# the speed check allows (NEURAL_SPEED_SECONDS, 0.5 s). Speed checks, fastest
+# of three: bf16 took 1.88 s on an AVX2 EPYC 7763 CI runner against 0.42 s
+# for fp32, and 0.51 s on an Apple M1 runner with 4 threads against 0.27 s.
+# Where bf16 is native it was faster (0.20 s against 0.34 s on an EPYC 9V74),
+# but fp32 is well inside the check everywhere. It peaked at about 1.4 GB
+# against 1.1 GB.
 # Typical requests, a next word and two completions in fresh contexts, timed
 # once the model has loaded.
 SPEED_CHECKS = (("Can you ", ""), ("I would like a ", "c"), ("Thank you for ", "th"))
@@ -168,15 +176,6 @@ def read_words(path):
     return known
 
 
-def precision():
-    """The precision the model runs at: "bf16" on Windows, "fp32" on macOS.
-    The M1 has no bf16 instructions, and there bf16 took about twice as long
-    as fp32. On an M1 CI runner the speed check took 0.51 s against 0.27 s
-    with 4 threads, and 1.19 s against 0.48 s with 1; bf16 was over
-    NEURAL_SPEED_SECONDS either way. fp32 peaked at 1.5 GB against 1.2 GB."""
-    return "fp32" if sys.platform == "darwin" else "bf16"
-
-
 def load(runtime):
     """The runtime's neural model and word list, warmed up, or an exception."""
     model_path, words_path = bridge.runtime_neural(runtime)
@@ -188,7 +187,7 @@ def load(runtime):
 
     torch.set_num_threads(max(1, min(MAX_THREADS, (os.cpu_count() or 2) // 2)))
     neural = Neural(CausalSubwordLanguageModel(lang_model_name=str(model_path), device=Device.CPU,
-                                               precision=Precision(precision()), cache_max_bytes=CACHE_BYTES),
+                                               precision=Precision.FP32, cache_max_bytes=CACHE_BYTES),
                     read_words(words_path))
     # Ready means a model that predicts, not just a constructor that returned.
     if not suggest(neural, "Have a nice ", ""):
