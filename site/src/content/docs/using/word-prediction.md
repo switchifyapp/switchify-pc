@@ -23,13 +23,13 @@ Suggestions only change when they need to, so the scan does not restart under yo
 
 ## Earlier sentences
 
-On Windows, Switchify PC also includes a larger word model that takes account of what you have typed since you last pressed Enter, clicked or switched windows, up to the last 500 or so characters, including earlier sentences. The smaller model only looks at the last few letters of the sentence you are in.
+On Windows and Mac, Switchify PC also includes a larger word model that takes account of what you have typed since you last pressed Enter, clicked or switched windows, up to the last 500 or so characters, including earlier sentences. The smaller model only looks at the last few letters of the sentence you are in.
 
 For example, after *I'm hungry. Can I have something to*, the larger model can offer *eat*, because it reads the first sentence too.
 
 The larger model takes a little longer to load than the smaller one, usually under half a minute. Until it is ready, suggestions come from the smaller model. It loads again each time the keyboard closes, so if you open the keyboard again straight away, the first suggestions come from the smaller model. If the computer cannot keep up with it, Switchify PC uses the smaller model instead and tries the larger one again the next day. The larger model needs about 2 GB of memory, so it is not used on computers with less than 6 GB.
 
-On a Mac, suggestions always come from the smaller model: the larger model needs software that does not run on Intel Macs or on macOS 13. On Windows on Arm, they also come from the smaller model, because the larger one would be too slow there.
+On Windows on Arm, suggestions always come from the smaller model, because the larger one would be too slow there.
 
 ## Nearby keys
 
