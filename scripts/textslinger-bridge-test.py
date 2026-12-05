@@ -939,6 +939,9 @@ class NeuralModel(unittest.TestCase):
         ticks = iter([0.0, 0.4, 1.0, 1.5, 2.0, 2.2])
         self.assertAlmostEqual(neural.speed(helper, clock=lambda: next(ticks)), 0.2)
 
+    def test_macs_run_the_model_at_full_precision(self):
+        self.assertEqual([neural.precision(p) for p in ("win32", "darwin")], ["bf16", "fp32"])
+
     def test_unsupported_prefixes_suggest_nothing(self):
         helper = neural.Neural(FakeNeuralModel(["day"]), KNOWN)
         for prefix in ("café", "2", "a-b"):
@@ -1014,7 +1017,7 @@ class NeuralModel(unittest.TestCase):
             "torch": SimpleNamespace(set_num_threads=threads.append),
             "textslinger": SimpleNamespace(CausalSubwordLanguageModel=model_class,
                                            Device=SimpleNamespace(CPU="cpu"),
-                                           Precision=SimpleNamespace(BF16="bf16")),
+                                           Precision=str),
         }
         imported_offline = {}
         real_import = __import__
@@ -1039,7 +1042,7 @@ class NeuralModel(unittest.TestCase):
         self.assertEqual(loaded.known, {"day": -2.9})
         self.assertEqual(threads, [neural.MAX_THREADS])
         self.assertEqual(created, [{"lang_model_name": str(runtime / "model/neural"), "device": "cpu",
-                                    "precision": "bf16", "cache_max_bytes": neural.CACHE_BYTES}])
+                                    "precision": neural.precision(), "cache_max_bytes": neural.CACHE_BYTES}])
 
 
 def fault_bridge(mode):
