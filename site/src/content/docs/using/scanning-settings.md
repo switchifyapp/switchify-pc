@@ -69,7 +69,8 @@ Choosing **Back** in a menu opens the menu above it afresh, scanning from the be
 - **Panel size**: small, medium or large. For the Switchify PC window itself, use [Text size](/account-and-privacy/#text-size).
 - **Panel theme**: match system, light or dark. This colours the keyboard, the mouse panel, Home, the action menus and [your own panels](/using/panels/). **Match system** follows your computer's light or dark setting, and the panels change when it does. On light panels the scanner colour is drawn in a deeper shade so the highlight stays easy to see.
 - **Colour the built-in panels**: on unless you turn it off. Each built-in panel shows its own colour on the bar along its top, beside its name, so you can tell where you are at a glance: the keyboard is blue, the mouse panel and the pages after you choose a point are green, and each menu has a colour of its own (see [Home](/using/home-menu/#colours)). Home's tiles share the colour of the panel they open. Off, the bars are plain, and so are Home's tiles unless you rearranged Home. A rearranged menu keeps the colours it was saved with, and colours you gave tiles yourself stay either way.
-- **Move away from the pointer** is not under Appearance. Find it under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
+
+**Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
 
 ## Point scanning
 
