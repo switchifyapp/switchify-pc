@@ -5069,8 +5069,6 @@ fn a_repeating_move_or_scroll_marks_its_key_until_it_stops() {
     assert!(marked(&workflow).is_empty());
 }
 
-mod navigation;
-
 #[test]
 fn a_panel_with_no_way_out_gets_a_back_tile_while_scanning() {
     let text = || PanelAction::Text {
@@ -5136,3 +5134,5 @@ fn a_panel_with_no_way_out_gets_a_back_tile_while_scanning() {
         );
     }
 }
+
+mod navigation;
