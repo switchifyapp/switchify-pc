@@ -5,7 +5,7 @@
 import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { afterSelectionLabels, lastModeName, modeAreasLabel, selectOpensHome, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
+import { afterSelectionLabels, lastModeName, modeAreasLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
 import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
@@ -98,8 +98,8 @@ const catalogue = [
   { id: "practice", label: "Test switches", words: ["practice", "try", "check my switch", "working", "safe"], page: "switches", section: "practice", status: true,
     value: () => "Try your saved switches safely", related: ["switch-list", "not-recognised"] },
   // Scanning
-  { id: "select-starts", label: "Select starts", words: ["home menu", "first press", "start", "last mode", "what select opens", "panels mode", "panel scanning", "point scanning"], page: "scanning", section: "starting",
-    value: (c) => c.config ? (selectOpensHome(c.config) ? "Home menu" : `Last mode used, ${lastModeName(c.config)}`) : null, related: ["movement", "builtin-menus"] },
+  { id: "select-starts", label: selectStartsLabels.legend, words: ["home menu", "first press", "start", "last mode", "what select opens", "panels mode", "panel scanning", "point scanning"], page: "scanning", section: "starting",
+    value: (c) => c.config ? (selectOpensHome(c.config) ? selectStartsLabels.home : `${selectStartsLabels.lastMode}, ${lastModeName(c.config)}`) : null, related: ["movement", "builtin-menus"] },
   { id: "start-panel", label: startPanelLabel, words: ["start panel", "first panel", "starts on", "open first", "keyboard first", "my panel", "begin on"], page: "scanning", section: "starting",
     value: (c) => c.config ? startPanelTitle(c.config.startPanel, c.panels) : null, related: ["select-starts", "builtin-menus"] },
   { id: "point-method", label: "Point scanning method", words: ["line", "grid", "line only", "grid then line", "grid size", "line speed", "point"], page: "scanning", section: "areas", area: "point",

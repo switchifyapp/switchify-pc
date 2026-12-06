@@ -66,6 +66,8 @@ export function startPanelName(panel: StartPanel | undefined, sources: StartPane
 export const pointDescription = `${modeCardNames.point} picks a place on the screen.`;
 /** The After a selection setting and its options, named the same in the control, Find and help. */
 export const afterSelectionLabels = { legend: "After a selection", automatic: "Keep scanning", wait: "Wait for Select" } as const;
+/** The Select starts setting and its options, named the same in the control, Find and help. */
+export const selectStartsLabels = { legend: "Select starts", home: "Home menu", lastMode: "Last mode used" } as const;
 /** How scanning continues after an action, as opposed to how Select starts it. */
 export const afterActionDescription = "After a click or other action, scanning stays in the same mode.";
 /** The section holding the mode cards, named the same in Find and on the page. */

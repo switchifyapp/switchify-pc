@@ -1,7 +1,7 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
@@ -102,11 +102,11 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     {area === 'shared' && <section className="scanner-areas" aria-label={modeAreasLabel} data-section="areas"><div className="scanner-area-cards">{(['point', 'mouse'] as const).map(key => <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}><strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong><span>{descriptions[key]}</span><span className="scanner-area-status" data-current={key === config.controlMode}>{key !== config.controlMode ? 'Open with a switch or scanned control' : opensHome ? 'Used last' : 'Select starts here'}</span></Button>)}</div></section>}
     {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting" description="">
       <OptionGroup<NonNullable<PointScanConfig['startWith']>>
-        legend="Select starts"
+        legend={selectStartsLabels.legend}
         disabled={disabled}
         value={config.startWith ?? 'home'}
         onChange={value => update('startWith', value)}
-        options={[{ value: 'home', label: 'Home menu' }, { value: 'lastMode', label: 'Last mode used' }]}
+        options={[{ value: 'home', label: selectStartsLabels.home }, { value: 'lastMode', label: selectStartsLabels.lastMode }]}
         note={{ summary: opensHome
           ? `Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. ${afterActionDescription} After Close menu or Stop scanning, the next Select opens Home.`
           : 'Select starts the last mode you used straight away. Open Home from the Point action menu or the Mouse panel.' }}
@@ -344,7 +344,7 @@ function StartPanelPicker({ value, panels, builtins, disabled, onChange }: { val
         <MyPanelOptions panels={panels ?? []} encode={custom => `custom:${custom}`} missing={missing ? { value: encodeStartPanel(value), label: panels ? undefined : 'Your panel' } : undefined} />
       </Select>
     </label>
-    <p id={noteId} className="setting-note">With Select starts set to Last mode used, Select opens this when you last used {modeNames.mouse}. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.</p>
+    <p id={noteId} className="setting-note">With {selectStartsLabels.legend} set to {selectStartsLabels.lastMode}, Select opens this when you last used {modeNames.mouse}. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.</p>
     {stuck && <p role="status" className="setting-note">{startPanelTitle(value, panels)} has no Back or Home tile, so Home opens instead. Add a Back tile on the Panels page to start on it.</p>}
   </div>;
 }
