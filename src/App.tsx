@@ -696,15 +696,15 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  const openSettingsSection = (section: string, then?: () => void) => afterDiscard(() => {
+    setQuery(""); viewRef.current = "settings"; setView("settings"); setSettingsSection(section); then?.();
+  });
   // Account and licence live on Settings; the sidebar opens them directly.
-  const showAccount = account?.available !== false;
+  // Shown only once accounts are confirmed, so the sidebar never shifts in builds without them.
+  const showAccount = account?.available === true;
   const accountOpen = view === "settings" && !query && (settingsSection === "account" || settingsSection === "licence");
-  const openAccount = () => afterDiscard(() => {
-    setQuery(""); viewRef.current = "settings"; setView("settings"); setSettingsSection("account");
-  });
-  const openUpdates = () => afterDiscard(() => {
-    setQuery(""); viewRef.current = "settings"; setView("settings"); setSettingsSection("updates"); setFocusUpdates(true);
-  });
+  const openAccount = () => openSettingsSection("account");
+  const openUpdates = () => openSettingsSection("updates", () => setFocusUpdates(true));
 
   const saveProfile = async (profile: SwitchProfile) => {
     setBusy(true); setError(null);
