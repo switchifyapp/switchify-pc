@@ -75,7 +75,7 @@ export const selectStartsLabels = { legend: "Select starts", home: "Home menu", 
 /** How scanning continues after an action, as opposed to how Select starts it. */
 export const afterActionDescription = "After a click or other action, scanning stays in the same mode.";
 /** The section holding each scanner's settings card, named the same in Find and on the page. */
-export const scannerCardsLabel = "Settings for each scanner";
+export const scannerCardsLabel = "Settings for each part";
 /** Each scanner's settings card, named the same on the page, in Find and in tests. */
 export const scannerCardNames = { ...modeCardNames, menu: "Menus", keyboard: "Keyboard" } as const satisfies Record<ScanArea, string>;
 export function lastModeName(config: PointScanConfig) {

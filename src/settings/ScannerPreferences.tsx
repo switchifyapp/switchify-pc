@@ -18,6 +18,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   const heading = useRef<HTMLHeadingElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const returnArea = useRef<ScanArea | null>(null);
+  const cardId = useId();
   const overviewScroll = useRef(0);
   const changedView = useRef(false);
   const scrollContainer = () => {
@@ -51,7 +52,6 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   }, [requestedArea]);
   // Where each shared setting lives, so a jump from Find can land on it.
   const settingIds: Partial<Record<keyof ScanOptions, SettingId>> = area === 'shared' ? { automatic: 'movement', intervalMs: 'scan-rate', nextScan: 'after-selection', direction: 'direction', passLimit: 'pass-limit', pattern: 'item-scanning', color: 'colour', thickness: 'thickness' } : {};
-  const names = scannerCardNames;
   const descriptions = {
     point: 'Choose a place on the screen with a moving line or grid, then choose what to do there.',
     mouse: 'Move the pointer with direction controls and a visible ring, then click, drag or scroll. The keyboard and other commands open from it.',
@@ -95,7 +95,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   return <div ref={container} className="scanner-preferences">
     {area !== 'shared' && <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
-      <h2 ref={heading} tabIndex={-1}>{names[area]}</h2><p>{descriptions[area]} Change any value to customise it; other settings follow the shared defaults.</p>
+      <h2 ref={heading} tabIndex={-1}>{scannerCardNames[area]}</h2><p>{descriptions[area]} Change any value to customise it; other settings follow the shared defaults.</p>
     </header>}
     {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting" description={`${pointDescription} ${panelsDescription}`}>
       <OptionGroup<NonNullable<PointScanConfig['startWith']>>
@@ -116,10 +116,10 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       <div className="scanner-area-cards">{(['point', 'mouse', 'menu', 'keyboard'] as const).map(key => {
         // Row groups are part of the item scanning setting, not one of their own.
         const count = Object.entries(resolved[key]).filter(([name, value]) => value != null && name !== 'rowGroups').length;
-        return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}>
-          <strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
-          <span>{descriptions[key]}</span>
-          <span className="scanner-area-badge">{count ? `${count} scan ${count === 1 ? 'setting' : 'settings'} changed` : 'Follows shared scan settings'}</span>
+        return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={() => openArea(key)}>
+          <strong>{scannerCardNames[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
+          <span id={`${cardId}-${key}-about`}>{descriptions[key]}</span>
+          <span id={`${cardId}-${key}-changed`} className="scanner-area-badge">{count ? `${count} scan ${count === 1 ? 'setting' : 'settings'} changed` : 'Follows shared scan settings'}</span>
         </Button>;
       })}</div>
     </section>}

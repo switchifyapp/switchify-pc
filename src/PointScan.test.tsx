@@ -705,8 +705,8 @@ it("shows every scanner's settings card and keeps advanced settings collapsed", 
   expect(screen.queryByRole("group", { name: "Method" })).toBeNull();
   expect(screen.getByRole("checkbox", { name: "Automatic scanning" })).toBeVisible();
   expect(screen.queryByRole("radio", { name: "Blue" })).toBeNull();
-  expect(screen.getByRole("heading", { name: "Settings for each scanner", level: 2 })).toBeVisible();
-  for (const name of ["point scanning", "mouse panel", "menus"]) expect(screen.getByRole("button", { name: `Customise ${name}` })).toHaveTextContent("Follows shared scan settings");
+  expect(screen.getByRole("heading", { name: "Settings for each part", level: 2 })).toBeVisible();
+  for (const name of ["point scanning", "mouse panel", "menus"]) expect(screen.getByRole("button", { name: `Customise ${name}` })).toHaveAccessibleDescription(/Follows shared scan settings$/);
   expect(screen.getByRole("button", { name: "Customise keyboard" })).toHaveTextContent("Follows shared scan settings");
   more();
   expect(screen.getByRole("radio", { name: "Blue" })).toBeChecked();

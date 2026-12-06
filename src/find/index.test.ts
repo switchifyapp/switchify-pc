@@ -15,6 +15,11 @@ function context(overrides: Partial<FindContext> = {}): FindContext {
 }
 
 describe("the settings index", () => {
+  it("finds the highlight settings without the per-panel settings", () => {
+    const found = search("highlight", context());
+    expect(found.slice(0, 2).map(entry => entry.id).sort()).toEqual(["colour", "thickness"]);
+    expect(found.filter(entry => entry.section === "areas")).toEqual([]);
+  });
   it("finds word prediction by what it does", () => {
     expect(search("word completion", context())[0].id).toBe("word-prediction");
     expect(search("next word", context())[0].id).toBe("word-prediction");
