@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PanelEditor } from "./PanelEditor";
 import { api } from "../api";
@@ -34,6 +34,18 @@ function mount(panel = starter()) {
 
 describe("PanelEditor", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("says scanning adds Back to a panel with no way out", () => {
+    const note = "This panel has no Back, Home or Close tile, so scanning adds a Back tile in a row of its own below it.";
+    mount({ ...starter(), rows: [[{ label: "Hello", action: { type: "text", text: "Hello" }, span: 1 }]] });
+    expect(screen.getByText(note)).toBeInTheDocument();
+    cleanup();
+    mount();
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    cleanup();
+    mount({ ...starter(), rows: [[{ label: "Close", action: { type: "close" }, span: 1 }]] });
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
 
   it("edits a tile's label, width and action from the searchable library", async () => {
     const { onSave, onDirtyChange } = mount();

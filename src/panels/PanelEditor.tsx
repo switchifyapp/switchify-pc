@@ -7,6 +7,7 @@ import { api } from "../api";
 import { PanelPicture, tileColors, toolbarAction, type TilePlace } from "./PanelPicture";
 import { PanelChooser } from "./PanelChooser";
 import { Toggle } from "../settings/controls";
+import { hasAWayOut } from "../scanning/useScanning";
 import { actionProblem, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
 
@@ -337,6 +338,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
           <section ref={rowsRef} tabIndex={-1} className="panel-grid-editor" aria-label="Tiles">
             <h2>As it will scan</h2>
             <p className="capability-note">{extras ? "Choose one of your tiles to change it, or a + to add one where it shows. Row tools sit beside the picture; labelled column tools sit below it." : "Choose a tile to change it, or a + to add one where it shows. Each row has its tools beside it."} Wide pictures scroll sideways while you edit.</p>
+            {!builtin && !extras && !hasAWayOut(draft) && <p className="capability-note">This panel has no Back, Home or Close tile, so scanning adds a Back tile in a row of its own below it.</p>}
             {problems.rows && <p className="field-error">{problems.rows}</p>}
             {problems.columns && <p className="field-error">{problems.columns}</p>}
             {[...draft.rows.map((_, index) => [`row-${index}`, `Row ${index + 1}`]), ...columns.map((_, index) => [`column-${index}`, `Column ${index + 1}`])].map(([key, place]) => problems[key] && <p key={key} className="field-error">{place}: {problems[key]}</p>)}

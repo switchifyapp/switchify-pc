@@ -264,7 +264,7 @@ impl Menu {
     /// One of the user's panels, tile for tile.
     pub fn custom(panel: &CustomPanel, options: crate::scan_preferences::Resolved) -> Self {
         let mut cells = Vec::new();
-        let rows = panel
+        let mut rows: Vec<Vec<Item>> = panel
             .rows
             .iter()
             .map(|row| {
@@ -281,6 +281,18 @@ impl Menu {
                     .collect()
             })
             .collect();
+        // Saved and synced panels may have no way out, so scanning adds Back
+        // in a row of its own rather than leave a Select-only user stuck.
+        if !panel.has_a_way_out() {
+            let back = crate::panel_actions::PanelAction::Back;
+            cells.push(CustomCell {
+                label: back.label(),
+                span: 1,
+                action: back,
+                color: None,
+            });
+            rows.push(vec![Item::Custom(cells.len() - 1)]);
+        }
         let mut menu = Self::with_rows(Kind::Custom, rows, options);
         menu.custom_id = Some(panel.id.clone());
         menu.title = Some(panel.name.clone());

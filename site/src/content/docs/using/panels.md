@@ -122,4 +122,6 @@ Press Select to open Home. Once you have made a panel, Home has a **My panels** 
 
 On a panel, **Back** returns to the list, and from the list Back returns to the page you came from: Home or the point's page. **Close** ends scanning, as Close menu does on Home.
 
+A panel with no **Back**, **Home** or **Close** tile would leave someone with only a Select switch no way off it. Switchify PC adds a **Back** tile to it while scanning, in a row of its own at the bottom, and the editor says so.
+
 If a tile opens a panel you have since deleted, a short message says the panel no longer exists and the current panel stays open. Press Select to carry on.

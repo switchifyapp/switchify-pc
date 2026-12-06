@@ -5070,3 +5070,69 @@ fn a_repeating_move_or_scroll_marks_its_key_until_it_stops() {
 }
 
 mod navigation;
+
+#[test]
+fn a_panel_with_no_way_out_gets_a_back_tile_while_scanning() {
+    let text = || PanelAction::Text {
+        text: "Hello".into(),
+    };
+    let mut session = Session::new(workflow_on(&last_mode(), SCREEN), true);
+    session.technique.set_panels(vec![
+        board(
+            "a",
+            "A",
+            vec![vec![
+                ("B", PanelAction::OpenCustomPanel { id: "b".into() }),
+                ("Back", PanelAction::Back),
+            ]],
+        ),
+        board("b", "B", vec![vec![("Hello", text())]]),
+        board(
+            "closes",
+            "Closes",
+            vec![vec![("Hello", text()), ("Close", PanelAction::Close)]],
+        ),
+        board(
+            "home",
+            "Home tile",
+            vec![vec![
+                ("Hello", text()),
+                (
+                    "Home",
+                    PanelAction::OpenPanel {
+                        panel: BuiltInPanel::Menu(Kind::Home),
+                    },
+                ),
+            ]],
+        ),
+    ]);
+    // Panel B, opened from panel A, only types text: Back is added below it.
+    session.action(Action::OpenCustomPanel("a".into()));
+    session.technique.selected(Item::Custom(0));
+    assert_eq!(session.technique.menu.custom_id.as_deref(), Some("b"));
+    assert_eq!(
+        session.technique.menu.frame_labels(),
+        vec![vec!["Hello".to_string()], vec!["Back".to_string()]]
+    );
+    assert_eq!(
+        session.technique.selected(Item::Custom(0)),
+        Some(Request::Text("Hello".into()))
+    );
+    session.technique.execution_succeeded();
+    assert_eq!(session.technique.menu.custom_id.as_deref(), Some("b"));
+    assert_eq!(session.technique.selected(Item::Custom(1)), None);
+    assert_eq!(session.technique.menu.custom_id.as_deref(), Some("a"));
+    // Opened by a switch, its Back leads Home.
+    session.action(Action::OpenCustomPanel("b".into()));
+    assert_eq!(session.technique.selected(Item::Custom(1)), None);
+    assert!(session.technique.home_open());
+    // Panels that already have Close or Home are scanned as saved.
+    for (id, last) in [("closes", "Close"), ("home", "Home")] {
+        session.action(Action::OpenCustomPanel(id.into()));
+        assert_eq!(
+            session.technique.menu.frame_labels(),
+            vec![vec!["Hello".to_string(), last.to_string()]],
+            "{id}"
+        );
+    }
+}
