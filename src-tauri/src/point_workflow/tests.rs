@@ -1626,6 +1626,58 @@ fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
 }
 
 #[test]
+fn more_clicks_opened_from_a_custom_panel_click_at_the_pointer() {
+    use crate::scan_menu::Command;
+    let mut panel = crate::custom_panels::sample("clicks", "Clicks");
+    panel.rows[0][0].action = PanelAction::OpenPanel {
+        panel: BuiltInPanel::Menu(Kind::Mouse),
+    };
+    assert_eq!(panel.validate(), Ok(()));
+    let mut session = Session::new(workflow_on(&last_mode(), SCREEN), true);
+    session.technique.set_panels(vec![panel]);
+    session.action(Action::OpenCustomPanel("clicks".into()));
+    session.technique.selected(Item::Custom(0));
+    assert_eq!(session.technique.menu.kind, Kind::Mouse);
+    // The runtime keeps the pointer current on this page.
+    assert!(session.technique.pointer_page_open());
+    session.technique.set_pointer(Some((321.4, 246.6)));
+    for command in [
+        Command::MiddleClick,
+        Command::TripleClick,
+        Command::ShiftClick,
+        Command::CtrlClick,
+        Command::AltClick,
+        Command::MetaClick,
+    ] {
+        session.action(Action::OpenCustomPanel("clicks".into()));
+        session.technique.selected(Item::Custom(0));
+        assert_eq!(
+            session.technique.selected(Item::Command(command)),
+            Some(Request::Command {
+                command,
+                point: (321, 247),
+            }),
+            "{command:?}"
+        );
+    }
+    // With no pointer it says so and clicks nowhere, never at the corner.
+    session.action(Action::OpenCustomPanel("clicks".into()));
+    session.technique.selected(Item::Custom(0));
+    session.technique.set_pointer(None);
+    assert_eq!(
+        session
+            .technique
+            .selected(Item::Command(Command::TripleClick)),
+        None
+    );
+    assert_eq!(
+        session.technique.error.as_deref(),
+        Some("Pointer unavailable. Try again.")
+    );
+    assert_eq!(session.technique.menu.kind, Kind::Mouse);
+}
+
+#[test]
 fn more_clicks_stop_and_unavailable_pointer_never_reuse_an_old_target() {
     use crate::scan_menu::Command;
     let screen = SCREEN;
