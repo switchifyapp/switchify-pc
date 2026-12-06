@@ -11,7 +11,7 @@ export const scannerColors: EveryScannerColor = scannerColorList;
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";
 }
-/** The Scanning page's cards for each mode's own settings. */
+/** Point scanning and the mouse panel, as their settings cards and the start panel picker name them. */
 export const modeCardNames = { point: "Point scanning", mouse: "Mouse panel" } as const satisfies Record<PointScanConfig["controlMode"], string>;
 /** The two modes' names: Point scanning, or Panel scanning, where panels stay open between actions. */
 export const modeNames = { point: modeCardNames.point, mouse: "Panel scanning" } as const satisfies Record<PointScanConfig["controlMode"], string>;
@@ -74,8 +74,8 @@ export const afterSelectionLabels = { legend: "After a selection", automatic: "K
 export const selectStartsLabels = { legend: "Select starts", home: "Home menu", lastMode: "Last mode used" } as const;
 /** How scanning continues after an action, as opposed to how Select starts it. */
 export const afterActionDescription = "After a click or other action, scanning stays in the same mode.";
-/** The section holding the mode cards, named the same in Find and on the page. */
-export const modeAreasLabel = `${modeCardNames.point} and ${modeCardNames.mouse}`;
+/** The section holding each scanner's settings card, named the same in Find and on the page. */
+export const scannerCardsLabel = "Settings for each scanner";
 export function lastModeName(config: PointScanConfig) {
   return modeNames[config.controlMode];
 }

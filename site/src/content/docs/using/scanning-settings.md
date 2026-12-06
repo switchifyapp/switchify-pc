@@ -22,11 +22,13 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 
 A menu or one of your panels opens as if you chose it from Home. After an action on it, the same panel opens again. If an action fails, the panel opens again with a message. A keyboard you open with a tile on it closes back to it. On a page you open from that keyboard, **Back** and actions that would otherwise return to Home lead back to it; actions that keep their page open, such as **Play / pause**, stay there as they do everywhere. In Panel scanning, a switch set to open the same menu or panel opens it as the start panel, as long as it has a **Back** or **Home** tile. **Back** goes to Home, where **Scanning** holds **Pause** and **Open Switchify**. When the keyboard is the start panel, **Close** on the keyboard goes to Home. If you delete the panel you chose, Home opens instead. Home also opens instead when the panel or menu has no **Back** or **Home** tile, so you can always get back to Home. The setting tells you when this happens.
 
-To get into Panel scanning, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
+There are two modes. **Point scanning** picks a place on the screen. In **Panel scanning**, panels stay open between actions. Under **Select starts**, the setting shows which mode you used last. To get into Panel scanning, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
 
 **Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
 
-Above **Select starts** are two cards, **Point scanning** and **Mouse panel**. Choose one to change scanning settings for just point scanning or just the mouse panel; anything you leave alone follows the shared settings.
+## Settings for each scanner
+
+Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus** and **Keyboard**. Each follows the shared settings on the rest of the page. Choose a card to give that one its own settings, such as a slower scan rate for the keyboard. A card shows how many settings you have changed for it. Inside a card, **Reset scanning overrides** puts it back to the shared settings.
 
 ## Movement
 
@@ -69,13 +71,9 @@ Choosing **Back** in a menu opens the menu above it afresh, scanning from the be
 - **Colour the built-in panels**: on unless you turn it off. Each built-in panel shows its own colour on the bar along its top, beside its name, so you can tell where you are at a glance: the keyboard is blue, the mouse panel and the pages after you choose a point are green, and each menu has a colour of its own (see [Home](/using/home-menu/#colours)). Home's tiles share the colour of the panel they open. Off, the bars are plain, and so are Home's tiles unless you rearranged Home. A rearranged menu keeps the colours it was saved with, and colours you gave tiles yourself stay either way.
 - Panels can move away from the pointer.
 
-## Different settings for menus and the keyboard
-
-Menus and the keyboard can each have their own movement, rate and pattern, or use the shared defaults. A reset returns them to the defaults.
-
 ## Point scanning
 
-Line speed, line-only or grid-then-line, grid size, and Auto select are on the [point scanning](/using/point-scanning/) page.
+Line speed, line-only or grid-then-line, grid size, and Auto select are on the **Point scanning** card. See [point scanning](/using/point-scanning/).
 
 ## Mouse pointer
 

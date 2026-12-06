@@ -229,13 +229,13 @@ it("saves what Select starts and explains Home without asking to focus an app", 
   const group = screen.getByRole("group", { name: "Select starts" });
   expect(group).toBeVisible();
   expect(screen.getByRole("button", { name: "Home menu" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText("Home", { selector: "strong" })).toBeInTheDocument();
+  expect(screen.getByText(/^Point scanning picks a place on the screen. In Panel scanning, panels stay open/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Last mode used" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: { ...defaultPointScanConfig, startWith: "lastMode" },
   }));
   expect(screen.getByRole("button", { name: "Last mode used" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText("Select starts here")).toBeInTheDocument();
+  expect(screen.getByText(/^Last mode used:/)).toHaveTextContent("Last mode used: Point scanning.");
 });
 
 it("saves the panel Panel scanning starts on, from the built-in panels, menus and the user's panels", async () => {
@@ -697,7 +697,7 @@ it.each([100, 250, 750, 10000])("adjusts and persists the shared interval from %
   }));
 });
 
-it("shows both modes before their settings and keeps advanced panels collapsed", async () => {
+it("shows every scanner's settings card and keeps advanced settings collapsed", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
   expect(screen.getByRole("button", { name: "Customise point scanning" })).toBeVisible();
@@ -705,10 +705,10 @@ it("shows both modes before their settings and keeps advanced panels collapsed",
   expect(screen.queryByRole("group", { name: "Method" })).toBeNull();
   expect(screen.getByRole("checkbox", { name: "Automatic scanning" })).toBeVisible();
   expect(screen.queryByRole("radio", { name: "Blue" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Customise keyboard" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Customise menus" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Customise keyboard" })).toHaveTextContent("Using shared settings");
   more();
   expect(screen.getByRole("radio", { name: "Blue" })).toBeChecked();
-  expect(screen.getByRole("button", { name: "Customise keyboard" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "More options" }));
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
   expect(screen.getByRole("group", { name: "Method" })).toBeVisible();
@@ -836,8 +836,7 @@ it("saves row groups beside the pattern older versions read and lets an area cho
   expect(screen.getByRole("button", { name: "Rows, groups, then items" })).toHaveAttribute("aria-pressed", "true");
   const card = (name: string) => screen.getByRole("button", { name: `Customise ${name}` });
   // Menus follow the shared choice; the keyboard keeps the pattern it saved.
-  expect(card("menus")).toHaveTextContent("Rows, groups, then items");
-  expect(card("keyboard")).toHaveTextContent("Groups, then items");
+  expect(card("menus")).toHaveTextContent("Using shared settings");
   expect(card("keyboard")).toHaveTextContent("1 custom setting");
   fireEvent.click(card("menus"));
   more();

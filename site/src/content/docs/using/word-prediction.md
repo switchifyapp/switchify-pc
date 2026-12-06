@@ -59,4 +59,4 @@ Words that are written with a capital come with it, such as *I*, *London* and *M
 
 ## Turning it off
 
-In **Settings > Scanning**, open **More options**, then **Customise keyboard**. Under **Suggestions**, turn off **Word prediction** to hide the row.
+In **Settings > Scanning**, choose the **Keyboard** card under **Settings for each scanner**. Under **Suggestions**, turn off **Word prediction** to hide the row.
