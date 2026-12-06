@@ -733,7 +733,8 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .scanner-inheritance .custom { color: var(--text); font-weight: 600; }
 .scanner-preferences .exact-speed { margin: 0; color: var(--text); }
 .scanner-areas { display: grid; gap: 12px; }
-.scanner-area-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 10px; }
+.scanner-area-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@container page (max-width: 700px) { .scanner-area-cards { grid-template-columns: 1fr; } }
 .btn.scanner-area-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; min-height: 160px; border-color: var(--border); border-radius: var(--radius-card); padding: 18px; color: var(--text); background: var(--surface-muted); text-align: left; }
 .btn.scanner-area-card:hover { background: var(--surface); }
 .scanner-area-card strong { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; font-size: 21px; font-weight: 600; }
