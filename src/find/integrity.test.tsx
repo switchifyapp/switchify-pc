@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, browserState } from "../api";
 import { available, index, pageLabels, sections, type FindContext, type Page } from "./index";
+import { scannerCardNames } from "../scanning/useScanning";
 
 // Every entry in the index must land somewhere real: a page the nav reaches,
 // a section that renders there, and an element marked with its id. Jumps,
@@ -54,11 +55,7 @@ describe("the index matches the rendered app", () => {
         if (e.page !== page || !available(e, ctx)) continue;
         if (page === "settings") openSettingsSection(e.section);
         if (e.area) {
-          const names = { point: "point scanning", mouse: "mouse panel", menu: "menus", keyboard: "keyboard" };
-          // Menus and Keyboard sit inside More options, opened as a person would.
-          const card = screen.getByRole("button", { name: `Customise ${names[e.area]}`, hidden: true });
-          if (card.closest("[hidden]")) fireEvent.click(card.closest(".more-options")!.querySelector<HTMLButtonElement>(".more-options-toggle")!);
-          fireEvent.click(screen.getByRole("button", { name: `Customise ${names[e.area]}` }));
+          fireEvent.click(screen.getByRole("button", { name: `Customise ${scannerCardNames[e.area].toLowerCase()}` }));
           await screen.findByRole("button", { name: "Back to scanning settings" });
         }
         await waitFor(() => expect(document.querySelector(`[data-setting="${e.id}"]`), `${page} setting ${e.id}`).not.toBeNull());

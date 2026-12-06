@@ -1,7 +1,7 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { afterActionDescription, afterSelectionLabels, lastModeName, modeCardNames, scannerCardsLabel, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, afterSelectionLabels, lastModeName, modeCardNames, scannerCardNames, scannerCardsLabel, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
@@ -51,7 +51,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   }, [requestedArea]);
   // Where each shared setting lives, so a jump from Find can land on it.
   const settingIds: Partial<Record<keyof ScanOptions, SettingId>> = area === 'shared' ? { automatic: 'movement', intervalMs: 'scan-rate', nextScan: 'after-selection', direction: 'direction', passLimit: 'pass-limit', pattern: 'item-scanning', color: 'colour', thickness: 'thickness' } : {};
-  const names = { ...modeCardNames, menu: 'Menus', keyboard: 'Keyboard' };
+  const names = scannerCardNames;
   const descriptions = {
     point: 'Choose a place on the screen with a moving line or grid, then choose what to do there.',
     mouse: 'Move the pointer with direction controls and a visible ring, then click, drag or scroll. The keyboard and other commands open from it.',
@@ -112,14 +112,14 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} builtins={builtins} disabled={disabled} onChange={value => update('startPanel', value)} />
     </SettingGroup>}
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
-      <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each one follows the shared settings below unless you change them for it.</p></header>
+      <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each one follows the shared scan settings below unless you change them for it, and has settings of its own.</p></header>
       <div className="scanner-area-cards">{(['point', 'mouse', 'menu', 'keyboard'] as const).map(key => {
         // Row groups are part of the item scanning setting, not one of their own.
         const count = Object.entries(resolved[key]).filter(([name, value]) => value != null && name !== 'rowGroups').length;
         return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}>
           <strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
           <span>{descriptions[key]}</span>
-          <span className="scanner-area-badge">{count ? `${count} custom ${count === 1 ? 'setting' : 'settings'}` : 'Using shared settings'}</span>
+          <span className="scanner-area-badge">{count ? `${count} scan ${count === 1 ? 'setting' : 'settings'} changed` : 'Follows shared scan settings'}</span>
         </Button>;
       })}</div>
     </section>}

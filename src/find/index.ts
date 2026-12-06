@@ -5,7 +5,7 @@
 import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { afterSelectionLabels, lastModeName, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
+import { afterSelectionLabels, lastModeName, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
 import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
@@ -136,8 +136,8 @@ const catalogue = [
     value: (c) => c.config ? ({ system: "Match system", light: "Light", dark: "Dark" })[resolveScanPreferences(c.config).panelTheme] : null, related: ["panel-size", "colour", "panel-colours"] },
   { id: "panel-colours", label: "Colour the built-in panels", words: ["panel colours", "colour coded", "tell panels apart", "which panel", "band", "home tiles", "color"], page: "scanning", section: "appearance",
     value: (c) => c.config ? (resolveScanPreferences(c.config).panelColors ? "On" : "Off") : null, related: ["panel-theme", "your-panels"] },
-  { id: "advanced", label: "Menus and keyboard scanning", words: ["menus", "keyboard speed", "own settings", "override", "different speed", "customise", "advanced"], page: "scanning", section: "areas",
-    value: (c) => c.config ? (["menu", "keyboard"] as ScanArea[]).map((a) => `${a === "menu" ? "Menus" : "Keyboard"}: ${auto(areaOptions(c.config!, a))}`).join(". ") : null, related: ["scan-rate", "item-scanning", "keyboard-layout"] },
+  { id: "advanced", label: scannerCardsLabel, words: ["menus", "keyboard speed", "mouse panel", "point scanning", "own settings", "override", "different speed", "customise", "advanced"], page: "scanning", section: "areas",
+    value: (c) => c.config ? (Object.keys(scannerCardNames) as ScanArea[]).map((a) => `${scannerCardNames[a]}: ${auto(areaOptions(c.config!, a))}`).join(". ") : null, related: ["scan-rate", "item-scanning", "keyboard-layout"] },
   { id: "keyboard-layout", label: "Keyboard layout", words: ["qwerty", "letters", "typing", "simple", "common letters first", "on-screen keyboard", "layout"], page: "scanning", section: "areas", area: "keyboard",
     value: (c) => c.config ? keyboardLayouts[c.config.keyboardLayout] : null, related: ["word-prediction", "panel-size"] },
   { id: "word-prediction", label: "Word prediction", words: ["suggestions", "predict", "next word", "word completion", "typing", "textslinger"], page: "scanning", section: "areas", area: "keyboard",

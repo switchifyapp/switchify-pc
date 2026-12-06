@@ -28,7 +28,7 @@ There are two modes. **Point scanning** picks a place on the screen. In **Panel 
 
 ## Settings for each scanner
 
-Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus** and **Keyboard**. Each follows the shared settings on the rest of the page. Choose a card to give that one its own settings, such as a slower scan rate for the keyboard. A card shows how many settings you have changed for it. Inside a card, **Reset scanning overrides** puts it back to the shared settings.
+Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus** and **Keyboard**. Each follows the shared scan settings on the rest of the page, such as the scan rate, colour and pattern. Choose a card to change those for just that one, such as a slower scan rate for the keyboard. A card also holds settings of its own, like the point scanning method or the keyboard layout. The card shows how many shared scan settings you have changed for it; its own settings are not counted. Inside a card, **Reset scanning overrides** puts the changed scan settings back.
 
 ## Movement
 
