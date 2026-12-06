@@ -32,7 +32,8 @@ export function SectionStrip({ page, ctx, jump }: { page: Page; ctx: FindContext
   if (!list.length) return null;
   return <nav className="strip" aria-label="On this page">
     {list.map((s) => {
-      const values = index.filter((e) => e.page === page && e.section === s.id && available(e, ctx)).map((e) => e.value(ctx)).filter((v): v is string => !!v);
+      // A setting inside a scanner's card is not on the section itself, so it does not sum it up.
+      const values = index.filter((e) => e.page === page && e.section === s.id && !e.area && available(e, ctx)).map((e) => e.value(ctx)).filter((v): v is string => !!v);
       const summary = values.slice(0, 2).join(". ");
       return <Button key={s.id} className="tile tile-strip" onClick={() => jump({ page, section: s.id })} aria-label={summary ? `${s.label}, ${summary}` : s.label}>
         <span className="strip-label">{s.label}</span>

@@ -6,7 +6,7 @@ import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
 import { afterSelectionLabels, lastModeName, scannerAreas, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
-import { changedScanSettings, changedScanSettingsLabel, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
+import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
 import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from "../settings/updateChannel";
@@ -102,7 +102,13 @@ const catalogue = [
   { id: "start-panel", label: startPanelLabel, words: ["start panel", "first panel", "starts on", "open first", "keyboard first", "my panel", "begin on"], page: "scanning", section: "starting",
     value: (c) => c.config ? startPanelTitle(c.config.startPanel, c.panels) : null, related: ["select-starts", "builtin-menus"] },
   { id: "advanced", label: scannerCardsLabel, words: ["menus", "keyboard speed", "mouse panel", "point scanning", "own settings", "override", "different speed", "customise", "advanced"], page: "scanning", section: "areas",
-    value: (c) => { const config = c.config; if (!config) return null; const changed = scannerAreas.filter((a) => changedScanSettings(config, a)); return changed.length ? changed.map((a) => `${scannerCardNames[a]}: ${changedScanSettingsLabel(changedScanSettings(config, a))}`).join(". ") : "All follow shared scan settings"; }, related: ["scan-rate", "item-scanning", "keyboard-layout"] },
+    value: (c) => {
+      const config = c.config;
+      if (!config) return null;
+      const changes = scannerAreas.flatMap((a) => { const change = scanSettingsChange(config, a); return change ? [`${scannerCardNames[a]}: ${change}`] : []; });
+      return changes.length ? changes.join(". ") : "All follow shared scan settings";
+    },
+    related: ["scan-rate", "item-scanning", "keyboard-layout"] },
   { id: "point-method", label: "Point scanning method", words: ["line", "grid", "line only", "grid then line", "grid size", "line speed", "point"], page: "scanning", section: "areas", area: "point",
     value: (c) => c.config ? `${c.config.mode === "grid" ? `Grid then line, ${c.config.gridSize} by ${c.config.gridSize}` : "Line only"}, speed ${c.config.speed + 1} of 5` : null, related: ["auto-select", "scan-rate"] },
   { id: "auto-select", label: "Auto select", words: ["click options", "auto click", "automatic click", "delay", "dwell", "toggle auto select"], page: "scanning", section: "areas", area: "point",

@@ -102,6 +102,8 @@ describe("the settings index", () => {
     expect(entry("select-starts").value(ctx)).toBe("Home menu");
     expect(entry("advanced").value(ctx)).toBe("All follow shared scan settings");
     expect(entry("advanced").value(context({ config: { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard: { intervalMs: 2000 } } } }))).toBe("Keyboard: 1 scan setting changed");
+    // The mouse panel scans manually with a manual keyboard until it has its own choice.
+    expect(entry("advanced").value(context({ config: { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false } } } }))).toBe("Mouse panel: Scans automatically or manually as the keyboard does. Keyboard: 1 scan setting changed");
     const lastMode = (controlMode: "point" | "mouse") => context({ config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode } });
     expect(entry("select-starts").value(lastMode("mouse"))).toBe("Last mode used, Panel scanning");
     expect(entry("select-starts").value(lastMode("point"))).toBe("Last mode used, Point scanning");

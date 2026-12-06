@@ -3,7 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ChevronRight } from 'lucide-react';
 import { afterActionDescription, afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, changedScanSettings, changedScanSettingsLabel, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
@@ -117,7 +117,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
         return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={() => openArea(key)}>
           <strong>{scannerCardNames[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
           <span id={`${cardId}-${key}-about`}>{descriptions[key]}</span>
-          <span id={`${cardId}-${key}-changed`} className="scanner-area-badge">{changedScanSettingsLabel(changedScanSettings(config, key))}</span>
+          <span id={`${cardId}-${key}-changed`} className="scanner-area-badge">{scanSettingsChange(config, key) ?? followsSharedScanSettings}</span>
         </Button>;
       })}</div>
     </section>}
