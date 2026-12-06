@@ -70,6 +70,44 @@ fn insert_for(word: &str, typed: &str) -> (usize, String) {
     }
 }
 
+/// The suggestions after `text`, typed afresh.
+fn batch_for(e: &mut Engine, text: &str, layout: Option<KeyboardLayout>) -> Batch {
+    let revision = e.revision + 1;
+    response_batch(e.respond(layout_request(text, revision, layout)))
+}
+
+/// The suggestions after `text`, with the keyboard saying a sentence starts.
+fn sentence_start(e: &mut Engine, text: &str) -> Batch {
+    let revision = e.revision + 1;
+    response_batch(e.respond(Request::Query {
+        generation: 0,
+        edits: vec![edit(Edit::Reset), append(text)],
+        revision,
+        displayed: None,
+        shift: Shift::Off,
+        caps: false,
+        sentence_start: true,
+        layout: None,
+    }))
+}
+
+/// Times a QWERTY search is asked before it counts as finding nothing.
+const SEARCHES: usize = 5;
+
+/// A word found by the bridge's nearby-key and case search, and the batch
+/// holding it. A busy computer can run past the search's time budget, and
+/// then gets plain completions, so the search is asked again a few times.
+fn searched(e: &mut Engine, text: &str, found: impl Fn(&str) -> bool) -> Option<(Batch, usize)> {
+    (0..SEARCHES).find_map(|_| {
+        let batch = batch_for(e, text, Some(KeyboardLayout::Qwerty));
+        let index = batch
+            .words
+            .iter()
+            .position(|word| word.as_deref().is_some_and(&found))?;
+        Some((batch, index))
+    })
+}
+
 /// Whether this Mac runs a macOS older than 14, which the runtime's PyTorch
 /// needs; the bridge then reports the neural model unsupported.
 fn macos_before_14() -> bool {
@@ -294,21 +332,15 @@ fn the_bundled_runtime_corrects_a_nearby_key_and_keeps_correct_typing() {
     e.database = Database::open(&runtime);
     e.respond(request(vec![append("hello ")], 1, None));
     ready(&mut e);
-    let words = |e: &mut Engine, text: &str, layout| {
-        let revision = e.revision + 1;
-        response_batch(e.respond(layout_request(text, revision, layout)))
-    };
     let layout = Some(KeyboardLayout::Qwerty);
     // With key positions, a word may replace letters that landed on a nearby
     // key; accepting it deletes them and types the whole word.
     let mut corrections = 0;
     for text in ["can you hrl", "thank yoi", "i lobe"] {
-        let batch = words(&mut e, text, layout);
         let typed = typed(text);
-        let Some(index) = batch.words.iter().position(|word| {
-            word.as_ref()
-                .is_some_and(|w| !w.to_lowercase().starts_with(typed))
-        }) else {
+        let Some((batch, index)) =
+            searched(&mut e, text, |word| !word.to_lowercase().starts_with(typed))
+        else {
             continue;
         };
         corrections += 1;
@@ -327,8 +359,8 @@ fn the_bundled_runtime_corrects_a_nearby_key_and_keeps_correct_typing() {
         "see you tomo",
         "i want to fo",
     ] {
-        let near = shown(&words(&mut e, text, layout));
-        let exact = shown(&words(&mut e, text, None));
+        let near = shown(&batch_for(&mut e, text, layout));
+        let exact = shown(&batch_for(&mut e, text, None));
         assert_eq!(near.first(), exact.first(), "{text}: {near:?} {exact:?}");
     }
 }
@@ -340,17 +372,13 @@ fn the_bundled_runtime_suggests_capitals_and_restores_them() {
     e.database = Database::open(&runtime);
     e.respond(request(vec![append("hello ")], 1, None));
     ready(&mut e);
-    let layout = Some(KeyboardLayout::Qwerty);
     // A lowercase letter can begin a capitalised word; accepting it deletes
     // the typed prefix and types the word with its capital.
     let mut capitals = 0;
     for text in ["Yesterday i", "see you on mon", "we went to paris"] {
-        let revision = e.revision + 1;
-        let batch = response_batch(e.respond(layout_request(text, revision, layout)));
         let typed = typed(text);
-        let Some(index) = batch.words.iter().position(|word| {
-            word.as_ref()
-                .is_some_and(|w| w.to_lowercase().starts_with(typed) && !w.starts_with(typed))
+        let Some((batch, index)) = searched(&mut e, text, |word| {
+            word.to_lowercase().starts_with(typed) && !word.starts_with(typed)
         }) else {
             continue;
         };
@@ -367,8 +395,7 @@ fn the_bundled_runtime_suggests_capitals_and_restores_them() {
     // nothing before the word, as here after a reset, it suggests as if
     // mid-sentence, and the keyboard alone decides sentence starts.
     for text in ["w", "Done. w"] {
-        let revision = e.revision + 1;
-        let batch = response_batch(e.respond(layout_request(text, revision, layout)));
+        let batch = batch_for(&mut e, text, Some(KeyboardLayout::Qwerty));
         let first = batch.words[0].as_deref().unwrap();
         assert_eq!(first, first.to_lowercase(), "{text}: {:?}", batch.words);
     }
@@ -403,21 +430,6 @@ fn the_bundled_runtime_suggests_first_words_when_the_keyboard_opens() {
             .all(|word| word.chars().next().is_some_and(char::is_uppercase)),
         "{words:?}"
     );
-}
-
-/// The suggestions after `text`, with the keyboard saying a sentence starts.
-fn sentence_start(e: &mut Engine, text: &str) -> Batch {
-    let revision = e.revision + 1;
-    response_batch(e.respond(Request::Query {
-        generation: 0,
-        edits: vec![edit(Edit::Reset), append(text)],
-        revision,
-        displayed: None,
-        shift: Shift::Off,
-        caps: false,
-        sentence_start: true,
-        layout: None,
-    }))
 }
 
 #[test]
@@ -575,8 +587,8 @@ fn a_missed_reply_restarts_the_bridge_until_it_fails_three_times_in_a_row() {
     assert_eq!(e.database.status(), Status::Unavailable);
 }
 
-/// The words the bundled model is expected to suggest. They depend on the
-/// model and on how far it has loaded, so this is not part of the usual run.
+/// The words the bundled model is expected to suggest. They are the model's
+/// choice, not the app's, so this is not part of the usual run.
 #[test]
 #[ignore = "checks the model's own words; run with --ignored before a release"]
 fn the_bundled_runtime_suggests_the_expected_words() {
@@ -585,24 +597,17 @@ fn the_bundled_runtime_suggests_the_expected_words() {
     e.database = Database::open(&runtime);
     e.respond(request(vec![append("I would like a cup of ")], 1, None));
     assert_eq!(ready(&mut e).words[0].as_deref(), Some("tea"));
-    let mut words = |text: &str, layout| {
-        let revision = e.revision + 1;
-        shown(&response_batch(
-            e.respond(layout_request(text, revision, layout)),
-        ))
-    };
     for (text, word) in [
         ("I would like a co", "couple"),
         ("please open the ", "app"),
         ("I would like a cup of CO", "COFFEE"),
         ("I would like a cup of co", "coffee"),
     ] {
-        let found = words(text, None);
+        let found = shown(&batch_for(&mut e, text, None));
         assert_eq!(found.first().map(String::as_str), Some(word), "{text}");
     }
     // Slips on a nearby key, and lowercase letters that begin a capitalised
     // word.
-    let layout = Some(KeyboardLayout::Qwerty);
     for (text, word) in [
         ("can you hrl", "help"),
         ("thank yoi", "you"),
@@ -612,8 +617,8 @@ fn the_bundled_runtime_suggests_the_expected_words() {
         ("we went to paris", "Paris"),
         ("I think ", "I"),
     ] {
-        let found = words(text, layout);
-        assert!(found.iter().any(|w| w == word), "{text}: {found:?}");
+        let found = searched(&mut e, text, |w| w == word);
+        assert!(found.is_some(), "{text}");
     }
     // Words that begin sentences, in the case they take mid-sentence until
     // the keyboard says a capital is due.

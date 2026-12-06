@@ -1207,10 +1207,12 @@ mod tests {
     }
     #[test]
     fn a_batch_built_while_loading_is_never_reported_ready() {
+        use crate::prediction::database::Loaded;
         use std::cell::{Cell, RefCell};
+        use std::sync::mpsc::SyncSender;
         thread_local! {
             static CALLS: Cell<u8> = const { Cell::new(0) };
-            static LOADED: RefCell<Option<std::sync::mpsc::SyncSender<crate::prediction::database::Loaded>>> =
+            static LOADED: RefCell<Option<SyncSender<Loaded>>> =
                 const { RefCell::new(None) };
         }
         let mut e = engine();
