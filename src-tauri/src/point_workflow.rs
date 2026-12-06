@@ -1046,8 +1046,9 @@ impl Workflow {
     fn chosen_point(&self) -> Option<Point> {
         (self.parent_menu.first() == Some(&PageRef::Kind(Kind::Actions))).then_some(self.source)
     }
-    /// Where a pointer action on a custom panel lands: at the chosen point
-    /// when there is one, otherwise at the pointer, which is not always known.
+    /// Where a pointer action on a custom panel or More clicks lands: at the
+    /// chosen point when there is one, otherwise at the pointer, which is not
+    /// always known.
     fn pointer_point(&mut self) -> Option<Point> {
         if let Some(point) = self.chosen_point() {
             return Some(point);
@@ -1058,6 +1059,16 @@ impl Workflow {
                 self.error = Some("Pointer unavailable. Try again.".into());
                 None
             }
+        }
+    }
+    /// Where a command acts. Modifier clicks act at the chosen point or the
+    /// pointer, wherever they were chosen from; the rest act on the window in
+    /// front and need no point.
+    fn command_point(&mut self, command: crate::scan_menu::Command) -> Option<Point> {
+        if command.at_point() {
+            self.pointer_point()
+        } else {
+            Some(self.source)
         }
     }
     /// Opens one of the user's panels, or reports that it is gone.
@@ -1203,12 +1214,7 @@ impl Workflow {
             }
             PanelAction::Command { command } if builtin => self.selected(Item::Command(command)),
             PanelAction::Command { command } => {
-                // Modifier clicks act at the pointer; the rest need no point.
-                let point = if command.at_point() {
-                    self.pointer_point()?
-                } else {
-                    self.source
-                };
+                let point = self.command_point(command)?;
                 if command.repeats() {
                     self.repeat_request(Request::Command { command, point });
                 }
@@ -1849,14 +1855,8 @@ impl Workflow {
                 self.push_menu(next);
             }
             Item::Command(command) => {
-                // Modifier clicks act at the chosen point, or else at the
-                // pointer, wherever More clicks was opened from. Taken now,
-                // before Home resets the source below.
-                let point = if command.at_point() {
-                    self.pointer_point()?
-                } else {
-                    self.source
-                };
+                // Taken before the page changes below.
+                let point = self.command_point(command)?;
                 if command.repeats() {
                     self.repeat_request(Request::Command { command, point });
                 }
