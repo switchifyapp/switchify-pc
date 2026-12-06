@@ -26,7 +26,7 @@ pub enum Status {
     Unavailable,
 }
 
-type Loaded = Result<Box<dyn Predict>, ()>;
+pub(in crate::prediction) type Loaded = Result<Box<dyn Predict>, ()>;
 enum State {
     /// Not started yet: the worker starts the model once the parent has
     /// contained it, on its first request.

@@ -432,7 +432,13 @@ impl Engine {
                 }
                 self.set_layout(layout);
                 let batch = self.query(edits, revision, shift, caps, sentence_start);
-                self.status = self.database.status();
+                // A batch goes with the status it was built under. Reading it
+                // again could pair Ready with an empty batch built while the
+                // model loaded, if loading finished in between; the next query
+                // predicts instead.
+                if batch.is_none() {
+                    self.status = self.database.status();
+                }
                 let tracking = self
                     .target
                     .is_some_and(|target| self.stable(target, self.activity));
@@ -1198,6 +1204,50 @@ mod tests {
             e.query(vec![], 1, Shift::Off, false, false).unwrap().token,
             ready.token
         );
+    }
+    #[test]
+    fn a_batch_built_while_loading_is_never_reported_ready() {
+        use crate::prediction::database::Loaded;
+        use std::cell::{Cell, RefCell};
+        use std::sync::mpsc::SyncSender;
+        thread_local! {
+            static CALLS: Cell<u8> = const { Cell::new(0) };
+            static LOADED: RefCell<Option<SyncSender<Loaded>>> =
+                const { RefCell::new(None) };
+        }
+        let mut e = engine();
+        let (loading, loaded) = Database::pending_fixture();
+        e.database = loading;
+        LOADED.with(|slot| *slot.borrow_mut() = Some(loaded));
+        // The third look at activity is the check after the batch is built:
+        // the model finishes loading just then.
+        e.observe = || {
+            CALLS.with(|calls| calls.set(calls.get() + 1));
+            if CALLS.with(Cell::get) == 3 {
+                if let Some(loaded) = LOADED.with(|slot| slot.borrow_mut().take()) {
+                    loaded
+                        .send(Ok(Box::new(Deferred { pending: false })))
+                        .unwrap();
+                }
+            }
+            (0, true)
+        };
+        let Response::Suggestions { batch, status, .. } =
+            e.respond(request(vec![append("wa")], 1, None))
+        else {
+            panic!("suggestions expected")
+        };
+        // Once more for tracking, after the model was delivered.
+        assert_eq!(CALLS.with(Cell::get), 4);
+        assert!(batch.unwrap().words.iter().all(Option::is_none));
+        assert_eq!(status, Status::Loading);
+        // The next query, with no new edit, predicts with the loaded model.
+        let Response::Suggestions { batch, status, .. } = e.respond(request(vec![], 1, None))
+        else {
+            panic!("suggestions expected")
+        };
+        assert_eq!(status, Status::Ready);
+        assert_eq!(batch.unwrap().words[0].as_deref(), Some("water"));
     }
     #[test]
     fn first_letter_and_completion_chain_use_only_buffer() {
