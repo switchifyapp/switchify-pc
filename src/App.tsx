@@ -6,9 +6,9 @@ import { needsInputAccess } from "./inputAccess";
 import { bluetoothDescriptions, bluetoothLabels, MobileInstallCards } from "./mobile";
 import { AccessibilityCopy, SetupGuide } from "./setup/SetupGuide";
 import { Demonstration, DemonstrationProvider } from "./help/Demonstration";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Accessibility, Bluetooth, Download,
+  Accessibility, Bluetooth, CircleUserRound, Download,
   Copy, KeyRound, Plus, Power, RefreshCw, Save,
   Trash2, Wrench, X,
 } from "lucide-react";
@@ -32,6 +32,14 @@ import { AlsoSee, CommonTasks, FindResults, FindTile, PageHead, RecentlyChanged,
 import { pageLabels, type FindContext, type Page, type Target } from "./find/index";
 
 type View = Page;
+
+/** A sidebar entry. The note, when given, is a second line such as the signed-in email. */
+function NavTile({ utility, active, icon, label, note, onClick }: { utility?: string; active: boolean; icon: ReactNode; label: string; note?: string | null; onClick: () => void }) {
+  return <Button className="tile tile-nav" data-utility={utility} data-active={active} aria-current={active ? "page" : undefined} aria-label={note ? `${label}, ${note}` : undefined} onClick={onClick}>
+    <span className="tile-icon" aria-hidden="true">{icon}</span>
+    {note ? <span className="tile-nav-text"><span>{label}</span><small>{note}</small></span> : <span>{label}</span>}
+  </Button>;
+}
 
 /** The pages, in sidebar order. */
 const pages: Page[] = ["home", "switches", "scanning", "panels", "mobile", "settings", "support"];
@@ -688,9 +696,15 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const openUpdates = () => afterDiscard(() => {
-    setQuery(""); viewRef.current = "settings"; setView("settings"); setSettingsSection("updates"); setFocusUpdates(true);
+  const openSettingsSection = (section: string, then?: () => void) => afterDiscard(() => {
+    setQuery(""); viewRef.current = "settings"; setView("settings"); setSettingsSection(section); then?.();
   });
+  // Account and licence live on Settings; the sidebar opens them directly.
+  // Shown only once accounts are confirmed, so the sidebar never shifts in builds without them.
+  const showAccount = account?.available === true;
+  const accountOpen = view === "settings" && !query && (settingsSection === "account" || settingsSection === "licence");
+  const openAccount = () => openSettingsSection("account");
+  const openUpdates = () => openSettingsSection("updates", () => setFocusUpdates(true));
 
   const saveProfile = async (profile: SwitchProfile) => {
     setBusy(true); setError(null);
@@ -723,7 +737,10 @@ export function App() {
   return <DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
     <header className="app-bar" inert={modal}>
       <div className="brand"><img className="brand-mark" src={brandIconUrl} alt="" aria-hidden="true" /><div><strong>Switchify</strong><small>PC</small></div></div>
-      <nav aria-label="Pages">{pages.map(id => <Button key={id} className="tile tile-nav" data-utility={id === "settings" || id === "support" ? id : undefined} data-active={view === id && !query} aria-current={view === id && !query ? "page" : undefined} onClick={() => selectView(id)}><span className="tile-icon" aria-hidden="true"><PageIcon page={id} /></span><span>{pageLabels[id]}</span></Button>)}</nav>
+      <nav aria-label="Pages">{pages.map(id => <Fragment key={id}>
+        {id === "support" && showAccount && <NavTile utility="account" active={accountOpen} icon={<CircleUserRound size={24} />} label="Account" note={account?.signedIn ? account.email : null} onClick={openAccount} />}
+        <NavTile utility={id === "settings" || id === "support" ? id : undefined} active={view === id && !query && !(id === "settings" && accountOpen)} icon={<PageIcon page={id} />} label={pageLabels[id]} onClick={() => selectView(id)} />
+      </Fragment>)}</nav>
     </header>
     <DemonstrationProvider platform={state.capabilities.platform} suspended={modal || switches.capturing || !!switches.state?.capture.active}><main inert={modal}>
       <div className="workspace-toolbar"><span className="workspace-location">{query ? "Find settings" : pageLabels[view]}</span><FindTile query={query} onChange={changeQuery} inputRef={findRef} shortcut={state.capabilities.platform === "macos" ? "⌘ K" : "Ctrl K"} /></div>

@@ -248,6 +248,8 @@ button.tile:disabled { cursor: default; opacity: .55; }
 .btn.tile-nav[data-active="true"] { color: var(--brand-label); background: var(--brand-container); }
 .btn.tile-nav[data-active="true"]::after { content: ""; position: absolute; top: calc(50% - 12px); left: 0; width: 4px; height: 24px; border-radius: 3px; background: currentColor; }
 .btn.tile-nav[data-active="true"] .tile-icon { color: inherit; }
+.tile-nav-text { display: grid; gap: 2px; min-width: 0; }
+.tile-nav-text small { overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 
 .tile-find { min-height: 64px; flex-direction: row; align-items: center; gap: 10px; padding: 0 12px; cursor: text; color: var(--muted); background: var(--app-background); border-radius: var(--radius-control); }
 .tile-find:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
@@ -962,6 +964,7 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
   .app-bar nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .btn.tile-nav { justify-content: center; flex-direction: column; gap: 4px; font-size: 16px; padding: 8px; }
   .btn.tile-nav[data-utility="settings"] { margin-top: 0; }
+  .tile-nav-text small { display: none; }
   .workspace-toolbar { padding: 12px; }
   .workspace-location { display: none; }
   .workspace-toolbar .tile-find { width: 100%; }

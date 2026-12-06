@@ -88,7 +88,7 @@ You can skip the guide with **Skip setup for now** and reopen it later from Help
 
 Home shows **Ready** when Switchify PC is waiting for your switches. Press and release your Select switch to open the Home menu.
 
-The sidebar on the left opens Home, Switches, Scanning, Panels, Mobile, Settings and Help. The current page has a red background and a short marker beside it. The sidebar and search bar stay available while you scroll. In a very narrow window, the page buttons move above the workspace. Scanning choices keep your chosen scanner colour and thickness.
+The sidebar on the left opens Home, Switches, Scanning, Panels, Mobile, Settings, Account and Help. The current page has a red background and a short marker beside it. The sidebar and search bar stay available while you scroll. In a very narrow window, the page buttons move above the workspace. Scanning choices keep your chosen scanner colour and thickness.
 
 ![The Switchify PC Home page with its sidebar, Find a setting at the top, a Ready status panel and shortcuts for common tasks.](../../../assets/screenshots/home.png)
 
