@@ -397,7 +397,7 @@ impl Adapter for PointScan {
             environment.following = false;
             // An open menu moves out of the pointer's way as the panels do.
             let menu_pointer = |technique: &Workflow| {
-                (technique.custom_panel_open()
+                (technique.pointer_page_open()
                     || (technique.menu_open() && technique.panel_avoids_pointer()))
                 .then(|| display_navigation::pointer(app).ok())
                 .flatten()

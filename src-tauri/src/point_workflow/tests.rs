@@ -1625,6 +1625,107 @@ fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
     assert_eq!(workflow.mouse_feedback(), None);
 }
 
+/// Every command that acts at a point: the clicks on More clicks.
+fn modifier_clicks() -> Vec<crate::scan_menu::Command> {
+    let clicks: Vec<_> = crate::scan_menu::all_commands()
+        .filter(|command| command.at_point())
+        .collect();
+    assert!(!clicks.is_empty());
+    clicks
+}
+
+/// One of the user's panels whose first tile opens More clicks.
+fn more_clicks_panel() -> CustomPanel {
+    let mut panel = crate::custom_panels::sample("clicks", "Clicks");
+    panel.rows[0][0].action = PanelAction::OpenPanel {
+        panel: BuiltInPanel::Menu(Kind::Mouse),
+    };
+    assert_eq!(panel.validate(), Ok(()));
+    panel
+}
+
+#[test]
+fn more_clicks_opened_from_a_custom_panel_click_at_the_pointer() {
+    use crate::scan_menu::Command;
+    let mut session = Session::new(workflow_on(&last_mode(), SCREEN), true);
+    session.technique.set_panels(vec![more_clicks_panel()]);
+    // Opened by a switch, and from Home, then My panels, as in #1712.
+    fn by_switch(s: &mut Session<Workflow>) {
+        s.action(Action::OpenCustomPanel("clicks".into()));
+        s.technique.selected(Item::Custom(0));
+    }
+    fn from_home(s: &mut Session<Workflow>) {
+        s.technique.selected(Item::Home);
+        s.technique.selected(Item::Panels);
+        s.technique.selected(Item::OpenCustom(0));
+        s.technique.selected(Item::Custom(0));
+    }
+    type Open = fn(&mut Session<Workflow>);
+    let opens: [Open; 2] = [by_switch, from_home];
+    session.technique.set_pointer(Some((321.4, 246.6)));
+    for open in opens {
+        for command in modifier_clicks() {
+            open(&mut session);
+            assert_eq!(session.technique.menu.kind, Kind::Mouse);
+            // The runtime keeps the pointer current on this page.
+            assert!(session.technique.pointer_page_open());
+            assert_eq!(
+                session.technique.selected(Item::Command(command)),
+                Some(Request::Command {
+                    command,
+                    point: (321, 247),
+                }),
+                "{command:?}"
+            );
+        }
+    }
+    // With no pointer it says so and clicks nowhere, never at the corner.
+    by_switch(&mut session);
+    session.technique.set_pointer(None);
+    assert_eq!(
+        session
+            .technique
+            .selected(Item::Command(Command::TripleClick)),
+        None
+    );
+    assert_eq!(
+        session.technique.error.as_deref(),
+        Some("Pointer unavailable. Try again.")
+    );
+    assert_eq!(session.technique.menu.kind, Kind::Mouse);
+}
+
+#[test]
+fn more_clicks_after_a_point_click_at_that_point_not_the_pointer() {
+    let pointers = [None, Some((-900.0, 900.0))];
+    for (command, pointer) in modifier_clicks()
+        .into_iter()
+        .flat_map(|command| pointers.map(|pointer| (command, pointer)))
+    {
+        let mut s = board_session(vec![]);
+        s.action(Action::Select);
+        assert_eq!(choose_in(&mut s, 0, 0), Some(Request::OpenPoint));
+        s.action(Action::Select);
+        s.action(Action::Select);
+        assert_eq!(s.technique.menu.kind, Kind::Actions);
+        let chosen = s.technique.source;
+        assert_ne!(chosen, (0, 0));
+        s.technique.selected(Item::Group(Kind::Mouse));
+        assert_eq!(s.technique.menu.kind, Kind::Mouse);
+        // Neither a missing pointer nor one elsewhere moves the click.
+        s.technique.set_pointer(pointer);
+        assert_eq!(
+            s.technique.selected(Item::Command(command)),
+            Some(Request::Command {
+                command,
+                point: chosen,
+            }),
+            "{command:?} with pointer {pointer:?}"
+        );
+        assert_eq!(s.technique.error, None);
+    }
+}
+
 #[test]
 fn more_clicks_stop_and_unavailable_pointer_never_reuse_an_old_target() {
     use crate::scan_menu::Command;

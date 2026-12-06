@@ -606,11 +606,12 @@ impl Workflow {
     pub fn menu_open(&self) -> bool {
         self.stage == Stage::Menu
     }
-    /// One of the user's panels is open. Its pointer tiles act at the pointer, or
-    /// at the chosen point when it was opened from the point's page, so the
-    /// runtime keeps the pointer position current while it is open.
-    pub fn custom_panel_open(&self) -> bool {
-        self.stage == Stage::Menu && self.menu.custom_id.is_some()
+    /// One of the user's panels, or More clicks, is open. Their pointer actions
+    /// land at the pointer, or at the chosen point when opened from the point's
+    /// page, so the runtime keeps the pointer position current while one is open.
+    pub fn pointer_page_open(&self) -> bool {
+        self.stage == Stage::Menu
+            && (self.menu.custom_id.is_some() || self.menu.kind == Kind::Mouse)
     }
     pub fn keyboard_open(&self) -> bool {
         matches!(self.stage, Stage::Keyboard | Stage::KeyboardOpening)
@@ -1045,8 +1046,9 @@ impl Workflow {
     fn chosen_point(&self) -> Option<Point> {
         (self.parent_menu.first() == Some(&PageRef::Kind(Kind::Actions))).then_some(self.source)
     }
-    /// Where a pointer action on a custom panel lands: at the chosen point
-    /// when there is one, otherwise at the pointer, which is not always known.
+    /// Where a pointer action on a custom panel or More clicks lands: at the
+    /// chosen point when there is one, otherwise at the pointer, which is not
+    /// always known.
     fn pointer_point(&mut self) -> Option<Point> {
         if let Some(point) = self.chosen_point() {
             return Some(point);
@@ -1057,6 +1059,16 @@ impl Workflow {
                 self.error = Some("Pointer unavailable. Try again.".into());
                 None
             }
+        }
+    }
+    /// Where a command acts. Modifier clicks act at the chosen point or the
+    /// pointer, wherever they were chosen from; the rest act on the window in
+    /// front and need no point.
+    fn command_point(&mut self, command: crate::scan_menu::Command) -> Option<Point> {
+        if command.at_point() {
+            self.pointer_point()
+        } else {
+            Some(self.source)
         }
     }
     /// Opens one of the user's panels, or reports that it is gone.
@@ -1202,12 +1214,7 @@ impl Workflow {
             }
             PanelAction::Command { command } if builtin => self.selected(Item::Command(command)),
             PanelAction::Command { command } => {
-                // Modifier clicks act at the pointer; the rest need no point.
-                let point = if command.at_point() {
-                    self.pointer_point()?
-                } else {
-                    self.source
-                };
+                let point = self.command_point(command)?;
                 if command.repeats() {
                     self.repeat_request(Request::Command { command, point });
                 }
@@ -1848,26 +1855,10 @@ impl Workflow {
                 self.push_menu(next);
             }
             Item::Command(command) => {
-                if self.mouse_page_open()
-                    && matches!(
-                        command,
-                        crate::scan_menu::Command::MiddleClick
-                            | crate::scan_menu::Command::TripleClick
-                            | crate::scan_menu::Command::ShiftClick
-                            | crate::scan_menu::Command::CtrlClick
-                            | crate::scan_menu::Command::AltClick
-                            | crate::scan_menu::Command::MetaClick
-                    )
-                    && self.pointer.is_none()
-                {
-                    self.error = Some("Pointer unavailable. Try again.".into());
-                    return None;
-                }
+                // Taken before the page changes below.
+                let point = self.command_point(command)?;
                 if command.repeats() {
-                    self.repeat_request(Request::Command {
-                        command,
-                        point: self.source,
-                    });
+                    self.repeat_request(Request::Command { command, point });
                 }
                 if command.stays_open() {
                     self.menu.continue_after_selection();
@@ -1888,10 +1879,7 @@ impl Workflow {
                 } else {
                     self.used();
                 }
-                return Some(Request::Command {
-                    command,
-                    point: self.source,
-                });
+                return Some(Request::Command { command, point });
             }
             Item::Setting(setting) => return Some(Request::Setting(setting)),
             Item::Key { keys, repeat, .. } => {
