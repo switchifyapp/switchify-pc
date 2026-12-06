@@ -887,3 +887,10 @@ it("offers word prediction on its own, with no retired suggestion options", asyn
     config: expect.objectContaining({ wordPrediction: false })
   }));
 });
+
+it("says Select starts scanning again only after the pass limit or when waiting for Select", async () => {
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  expect(screen.getByText(/After reaching the pass limit, or after an action with After a selection set to Wait for Select, use Select to start again\./)).toBeInTheDocument();
+  expect(screen.queryByText(/After clicking or reaching the pass limit/)).not.toBeInTheDocument();
+});
