@@ -39,7 +39,7 @@ then at most 16 KiB of JSON) over private pipes:
 ### The neural model
 
 When the runtime's `manifest.json` has a `neural` entry (the Windows x64 and Apple
-Silicon runtimes from switchify-prediction v0.10.0: GPT-Neo 125M and a word list), the
+Silicon runtimes from switchify-prediction v0.10.0 on: GPT-Neo 125M and a word list), the
 bridge starts
 `neural.py` in a second process with the same interpreter, and loads it there so the
 n-gram model is never held up. The helper inherits the bridge's containment and
