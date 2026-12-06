@@ -70,7 +70,9 @@ export const followsSharedScanSettings = 'Follows shared scan settings';
 export function scanSettingsChange(config: PointScanConfig, area: ScanArea): string | null {
   const overrides = resolveScanPreferences(config)[area];
   const count = Object.entries(overrides).filter(([name, value]) => value != null && name !== 'rowGroups').length;
-  if (count) return `${count} scan ${count === 1 ? 'setting' : 'settings'} changed`;
-  if (area === 'mouse' && areaOptions(config, area).automatic !== sharedOptions(config).automatic) return 'Scans automatically or manually as the keyboard does';
-  return null;
+  const changed = count ? `${count} scan ${count === 1 ? 'setting' : 'settings'} changed` : null;
+  const likeKeyboard = area === 'mouse' && areaOptions(config, area).automatic !== sharedOptions(config).automatic && overrides.automatic == null;
+  if (!likeKeyboard) return changed;
+  const keyboard = 'Scans automatically or manually as the keyboard does';
+  return changed ? `${changed}. ${keyboard}` : keyboard;
 }
