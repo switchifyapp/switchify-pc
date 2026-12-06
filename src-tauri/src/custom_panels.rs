@@ -91,6 +91,17 @@ impl CustomPanel {
             )
         })
     }
+    /// A tile leaves the panel: one that leads to Home, or Close, which ends
+    /// scanning. Without one, a switch user with only Select is stuck on it.
+    pub fn has_a_way_out(&self) -> bool {
+        use crate::panel_actions::PanelAction;
+        self.leads_home()
+            || self
+                .rows
+                .iter()
+                .flatten()
+                .any(|cell| cell.action == PanelAction::Close)
+    }
     /// Everything except the version, which the store owns.
     pub fn same_content(&self, other: &Self) -> bool {
         self.name == other.name && self.description == other.description && self.rows == other.rows

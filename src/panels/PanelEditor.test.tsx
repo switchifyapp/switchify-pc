@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PanelEditor } from "./PanelEditor";
 import { api } from "../api";
-import type { CustomPanel, PanelActionEntry } from "../types";
+import type { CustomPanel, PanelActionEntry, PanelCell } from "../types";
 
 const catalogue: PanelActionEntry[] = [
   { id: "key", name: "Press keys", category: "typing", categoryLabel: "Typing", keywords: ["shortcut"], action: { type: "key", keys: [] }, parameter: { kind: "keys", min: 1, max: 4 }, needsPoint: false },
@@ -34,6 +34,16 @@ function mount(panel = starter()) {
 
 describe("PanelEditor", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it.each<[string, PanelCell, boolean]>([
+    ["only types text", { label: "Hello", action: { type: "text", text: "Hello" }, span: 1 }, true],
+    ["has Back", { label: "Back", action: { type: "back" }, span: 1 }, false],
+    ["has Close", { label: "Close", action: { type: "close" }, span: 1 }, false],
+  ])("says whether scanning adds Back when the panel %s", (_, cell, added) => {
+    mount({ ...starter(), rows: [[cell]] });
+    const note = screen.queryByText("This panel has no Back, Home or Close tile, so scanning adds a Back tile in a row of its own below it.");
+    expect(note !== null).toBe(added);
+  });
 
   it("edits a tile's label, width and action from the searchable library", async () => {
     const { onSave, onDirtyChange } = mount();

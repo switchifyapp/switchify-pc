@@ -26,6 +26,10 @@ export function leadsHome(panel: Pick<CustomPanel, "rows">) {
   return panel.rows.flat().some(({ action }) => action.type === "back"
     || (action.type === "openPanel" && typeof action.panel === "object" && (action.panel.menu === "home" || action.panel.menu === "more")));
 }
+/** A tile leaves the panel: one that leads Home, or Close. Without one, scanning adds Back. Matches `CustomPanel::has_a_way_out`. */
+export function hasAWayOut(panel: Pick<CustomPanel, "rows">) {
+  return leadsHome(panel) || panel.rows.flat().some(({ action }) => action.type === "close");
+}
 /** The scanning area Select starts in: Home's menus, the point scan, or the start panel's. */
 export function startArea(config: PointScanConfig): ScanArea {
   if (selectOpensHome(config)) return "menu";
