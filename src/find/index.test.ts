@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { browserState } from "../api";
 import { defaultPointScanConfig } from "../scanning/useScanning";
-import { available, close, commonTasks, entry, index, normalise, search, sections, type FindContext } from "./index";
+import { available, close, commonTasks, entry, entryLocation, index, normalise, search, sections, type FindContext } from "./index";
 import type { StartPanel } from "../types";
 
 function context(overrides: Partial<FindContext> = {}): FindContext {
@@ -15,6 +15,12 @@ function context(overrides: Partial<FindContext> = {}): FindContext {
 }
 
 describe("the settings index", () => {
+  it("finds a card's settings by the card they are on", () => {
+    const ids = (query: string) => search(query, context()).map(entry => entry.id);
+    expect(ids("keyboard")).toContain("panel-position");
+    expect(ids("point scanning")).toContain("auto-select");
+    expect(entryLocation(entry("word-prediction"))).toBe("Settings for each part, Keyboard");
+  });
   it("finds the highlight settings without the per-panel settings", () => {
     const found = search("highlight", context());
     expect(found.slice(0, 2).map(entry => entry.id).sort()).toEqual(["colour", "thickness"]);

@@ -217,6 +217,8 @@ export const entry = (id: string): Entry => index.find((e) => e.id === id)!;
 export const targetOf = (e: Entry): Target => ({ page: e.page, section: e.section, setting: e.id, area: e.area });
 export const available = (e: Entry, ctx: FindContext) => !e.when || e.when(ctx);
 export const sectionLabel = (page: Page, id: string) => sections[page].find((s) => s.id === id)?.label ?? "";
+/** Where an entry lives on its page: its section, and for a setting inside a scanner's card, that card. */
+export const entryLocation = (e: Pick<Entry, "page" | "section" | "area">) => [sectionLabel(e.page, e.section), e.area && scannerCardNames[e.area]].filter(Boolean).join(", ");
 
 /** Entries matching a query, best first: a label that starts with the word, then one of the words people use for it, then a label containing it, then anything else that mentions it. */
 /* --- Matching ------------------------------------------------------------
@@ -293,7 +295,7 @@ export function search(query: string, ctx: FindContext): Entry[] {
   const score = (e: Entry) => {
     const { labelTokens, wordTokens, rawTokens, phrases } = indexedOf(e);
     const label = e.label.toLowerCase();
-    const haystack = [label, ...phrases, pageLabels[e.page].toLowerCase(), sectionLabel(e.page, e.section).toLowerCase(), (e.value(ctx) ?? "").toLowerCase()];
+    const haystack = [label, ...phrases, pageLabels[e.page].toLowerCase(), entryLocation(e).toLowerCase(), (e.value(ctx) ?? "").toLowerCase()];
     const haystackTokens = tokens(haystack.join(" "));
     let total = 0;
     for (const [typed, t] of pairs) {
@@ -324,7 +326,7 @@ export const commonTasks: { label: string; setting: SettingId }[] = [
 ];
 
 /** The text that stands for an entry when matching by meaning: what it is called, what people call it, and where it lives. */
-export const entryText = (e: Entry) => `${e.label}. ${e.words.join(", ")}. ${pageLabels[e.page]}, ${sectionLabel(e.page, e.section)}.`;
+export const entryText = (e: Entry) => `${e.label}. ${e.words.join(", ")}. ${pageLabels[e.page]}, ${entryLocation(e)}.`;
 
 /** Cached, static entry vectors. No current values or user data are embedded. */
 export type SemanticIndex = { model: StaticModel; vectors: Map<string, Float32Array | null> };
