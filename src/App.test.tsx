@@ -1436,6 +1436,23 @@ describe("Switchify PC shell", () => {
       expect(screen.getByRole("button", { name: "Back to settings" })).toBeInTheDocument();
     });
 
+    it("opens the account from the sidebar, above Help, and shows the signed-in email", async () => {
+      mockAccount(signedIn);
+      render(<App />);
+      const navigation = await screen.findByRole("navigation", { name: "Pages" });
+      const account = await within(navigation).findByRole("button", { name: "Account, me@example.com" });
+      const names = within(navigation).getAllByRole("button").map((button) => button.textContent);
+      expect(names.slice(-3)).toEqual(["Settings", "Accountme@example.com", "Help"]);
+      fireEvent.click(account);
+      expect(await screen.findByRole("heading", { name: "me@example.com" })).toBeInTheDocument();
+      expect(account).toHaveAttribute("aria-current", "page");
+      expect(within(navigation).getByRole("button", { name: "Settings" })).not.toHaveAttribute("aria-current");
+      fireEvent.click(within(navigation).getByRole("button", { name: "Settings" }));
+      expect(screen.getByRole("button", { name: "Account and licence" })).toBeInTheDocument();
+      expect(within(navigation).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+      expect(within(navigation).getByRole("button", { name: "Account, me@example.com" })).not.toHaveAttribute("aria-current");
+    });
+
     it("offers sign-in when signed out and follows account changes", async () => {
       const receive = mockAccount(signedOut);
       render(<App />);
@@ -1478,6 +1495,7 @@ describe("Switchify PC shell", () => {
       fireEvent.click(screen.getByRole("button", { name: "Back to settings" }));
       expect(screen.getByRole("button", { name: "Licence" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Account and licence" })).not.toBeInTheDocument();
+      expect(within(screen.getByRole("navigation", { name: "Pages" })).queryByRole("button", { name: /^Account/ })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "About" }));
       expect(screen.getByRole("region", { name: "About" })).toHaveTextContent(`Switchify PC ${browserState.version}`);
     });
