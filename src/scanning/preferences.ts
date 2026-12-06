@@ -58,3 +58,21 @@ export function areaOptions(config: PointScanConfig, area: ScanArea): ScanOption
     rowGroups: area !== 'point' && (overrides.rowGroups ?? (overrides.pattern == null && shared.rowGroups)),
     ...(area === 'point' ? { pattern: 'grouped' as const } : {}) };
 }
+
+/** The card label of a scanner that changes nothing for itself. */
+export const followsSharedScanSettings = 'Follows shared scan settings';
+/**
+ * How a scanner's scan settings differ from the shared ones, in words, or
+ * null when it follows them all. Row groups belong to its item scanning
+ * choice, not a setting of their own. The mouse panel takes automatic or
+ * manual scanning from the keyboard until it has its own.
+ */
+export function scanSettingsChange(config: PointScanConfig, area: ScanArea): string | null {
+  const overrides = resolveScanPreferences(config)[area];
+  const count = Object.entries(overrides).filter(([name, value]) => value != null && name !== 'rowGroups').length;
+  const changed = count ? `${count} scan ${count === 1 ? 'setting' : 'settings'} changed` : null;
+  const likeKeyboard = area === 'mouse' && areaOptions(config, area).automatic !== sharedOptions(config).automatic && overrides.automatic == null;
+  if (!likeKeyboard) return changed;
+  const keyboard = 'Scans automatically or manually as the keyboard does';
+  return changed ? `${changed}. ${keyboard}` : keyboard;
+}

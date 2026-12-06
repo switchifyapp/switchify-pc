@@ -22,11 +22,13 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 
 A menu or one of your panels opens as if you chose it from Home. After an action on it, the same panel opens again. If an action fails, the panel opens again with a message. A keyboard you open with a tile on it closes back to it. On a page you open from that keyboard, **Back** and actions that would otherwise return to Home lead back to it; actions that keep their page open, such as **Play / pause**, stay there as they do everywhere. In Panel scanning, a switch set to open the same menu or panel opens it as the start panel, as long as it has a **Back** or **Home** tile. **Back** goes to Home, where **Scanning** holds **Pause** and **Open Switchify**. When the keyboard is the start panel, **Close** on the keyboard goes to Home. If you delete the panel you chose, Home opens instead. Home also opens instead when the panel or menu has no **Back** or **Home** tile, so you can always get back to Home. The setting tells you when this happens.
 
-To get into Panel scanning, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
+There are two modes. **Point scanning** picks a place on the screen. In **Panel scanning**, panels stay open between actions. Under **Select starts**, the setting shows which mode you used last. To get into Panel scanning, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
 
 **Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
 
-Above **Select starts** are two cards, **Point scanning** and **Mouse panel**. Choose one to change scanning settings for just point scanning or just the mouse panel; anything you leave alone follows the shared settings.
+## Settings for each part
+
+Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus** and **Keyboard**. Each follows the shared scan settings on the rest of the page, such as the scan rate and colour. The mouse panel is the exception: until you choose automatic or manual scanning for it, it does what the keyboard does, and its card says so when that differs from the shared setting. Choose a card to change those for just that one, such as a slower scan rate for the keyboard. A card also holds settings of its own, like the point scanning method or the keyboard layout. The card shows how many shared scan settings you have changed for it; its own settings are not counted. Inside a card, **Reset scanning overrides** puts the changed scan settings back.
 
 ## Movement
 
@@ -67,15 +69,12 @@ Choosing **Back** in a menu opens the menu above it afresh, scanning from the be
 - **Panel size**: small, medium or large. For the Switchify PC window itself, use [Text size](/account-and-privacy/#text-size).
 - **Panel theme**: match system, light or dark. This colours the keyboard, the mouse panel, Home, the action menus and [your own panels](/using/panels/). **Match system** follows your computer's light or dark setting, and the panels change when it does. On light panels the scanner colour is drawn in a deeper shade so the highlight stays easy to see.
 - **Colour the built-in panels**: on unless you turn it off. Each built-in panel shows its own colour on the bar along its top, beside its name, so you can tell where you are at a glance: the keyboard is blue, the mouse panel and the pages after you choose a point are green, and each menu has a colour of its own (see [Home](/using/home-menu/#colours)). Home's tiles share the colour of the panel they open. Off, the bars are plain, and so are Home's tiles unless you rearranged Home. A rearranged menu keeps the colours it was saved with, and colours you gave tiles yourself stay either way.
-- Panels can move away from the pointer.
 
-## Different settings for menus and the keyboard
-
-Menus and the keyboard can each have their own movement, rate and pattern, or use the shared defaults. A reset returns them to the defaults.
+**Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
 
 ## Point scanning
 
-Line speed, line-only or grid-then-line, grid size, and Auto select are on the [point scanning](/using/point-scanning/) page.
+Line speed, line-only or grid-then-line, grid size, and Auto select are on the **Point scanning** card. See [point scanning](/using/point-scanning/).
 
 ## Mouse pointer
 

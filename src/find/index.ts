@@ -5,8 +5,8 @@
 import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { afterSelectionLabels, lastModeName, modeAreasLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
-import { areaOptions, itemScanning, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
+import { afterSelectionLabels, lastModeName, scannerAreas, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
+import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
 import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from "../settings/updateChannel";
@@ -59,7 +59,6 @@ export type Entry = {
 export type Section = { id: string; label: string; when?: (ctx: FindContext) => boolean };
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const auto = (o: { automatic: boolean; intervalMs: number }) => (o.automatic ? `Automatic, every ${seconds(o.intervalMs)}` : "Manual");
 const bluetoothWords: Record<AppState["bluetooth"], string> = {
   initializing: "Starting Bluetooth", advertising: "Waiting for a nearby mobile device", connected: "Mobile device connected", poweredOff: "Bluetooth is off",
   unauthorized: "Bluetooth access needed", conflict: "Another Switchify PC is running", unsupported: "Bluetooth unsupported", error: "Bluetooth could not start",
@@ -70,8 +69,8 @@ export const sections: Record<Page, Section[]> = {
   home: [],
   switches: [{ id: "switches", label: "Your switches" }, { id: "timing", label: "Press timing" }, { id: "hold", label: "Hold timing" }, { id: "practice", label: "Practice" }],
   scanning: [
-    { id: "starting", label: "Starting" }, { id: "areas", label: modeAreasLabel }, { id: "movement", label: "Movement" }, { id: "after", label: afterSelectionLabels.legend },
-    { id: "appearance", label: "Appearance" }, { id: "advanced", label: "Menus and keyboard" }, { id: "pointer", label: "Mouse pointer" },
+    { id: "starting", label: "Starting" }, { id: "areas", label: scannerCardsLabel }, { id: "movement", label: "Movement" }, { id: "after", label: afterSelectionLabels.legend },
+    { id: "appearance", label: "Appearance" }, { id: "pointer", label: "Mouse pointer" },
   ],
   panels: [{ id: "yours", label: "Your panels" }, { id: "builtin", label: "Built-in menus", when: (c) => c.builtins.length > 0 }],
   mobile: [
@@ -102,6 +101,14 @@ const catalogue = [
     value: (c) => c.config ? (selectOpensHome(c.config) ? selectStartsLabels.home : `${selectStartsLabels.lastMode}, ${lastModeName(c.config)}`) : null, related: ["movement", "builtin-menus"] },
   { id: "start-panel", label: startPanelLabel, words: ["start panel", "first panel", "starts on", "open first", "keyboard first", "my panel", "begin on"], page: "scanning", section: "starting",
     value: (c) => c.config ? startPanelTitle(c.config.startPanel, c.panels) : null, related: ["select-starts", "builtin-menus"] },
+  { id: "advanced", label: scannerCardsLabel, words: ["menus", "keyboard speed", "mouse panel", "point scanning", "own settings", "override", "different speed", "customise", "advanced"], page: "scanning", section: "areas",
+    value: (c) => {
+      const config = c.config;
+      if (!config) return null;
+      const changes = scannerAreas.flatMap((a) => { const change = scanSettingsChange(config, a); return change ? [`${scannerCardNames[a]}: ${change}`] : []; });
+      return changes.length ? changes.join(". ") : "All follow shared scan settings";
+    },
+    related: ["scan-rate", "item-scanning", "keyboard-layout"] },
   { id: "point-method", label: "Point scanning method", words: ["line", "grid", "line only", "grid then line", "grid size", "line speed", "point"], page: "scanning", section: "areas", area: "point",
     value: (c) => c.config ? `${c.config.mode === "grid" ? `Grid then line, ${c.config.gridSize} by ${c.config.gridSize}` : "Line only"}, speed ${c.config.speed + 1} of 5` : null, related: ["auto-select", "scan-rate"] },
   { id: "auto-select", label: "Auto select", words: ["click options", "auto click", "automatic click", "delay", "dwell", "toggle auto select"], page: "scanning", section: "areas", area: "point",
@@ -136,13 +143,11 @@ const catalogue = [
     value: (c) => c.config ? ({ system: "Match system", light: "Light", dark: "Dark" })[resolveScanPreferences(c.config).panelTheme] : null, related: ["panel-size", "colour", "panel-colours"] },
   { id: "panel-colours", label: "Colour the built-in panels", words: ["panel colours", "colour coded", "tell panels apart", "which panel", "band", "home tiles", "color"], page: "scanning", section: "appearance",
     value: (c) => c.config ? (resolveScanPreferences(c.config).panelColors ? "On" : "Off") : null, related: ["panel-theme", "your-panels"] },
-  { id: "advanced", label: "Menus and keyboard scanning", words: ["menus", "keyboard speed", "own settings", "override", "different speed", "customise", "advanced"], page: "scanning", section: "advanced",
-    value: (c) => c.config ? (["menu", "keyboard"] as ScanArea[]).map((a) => `${a === "menu" ? "Menus" : "Keyboard"}: ${auto(areaOptions(c.config!, a))}`).join(". ") : null, related: ["scan-rate", "item-scanning", "keyboard-layout"] },
-  { id: "keyboard-layout", label: "Keyboard layout", words: ["qwerty", "letters", "typing", "simple", "common letters first", "on-screen keyboard", "layout"], page: "scanning", section: "advanced", area: "keyboard",
+  { id: "keyboard-layout", label: "Keyboard layout", words: ["qwerty", "letters", "typing", "simple", "common letters first", "on-screen keyboard", "layout"], page: "scanning", section: "areas", area: "keyboard",
     value: (c) => c.config ? keyboardLayouts[c.config.keyboardLayout] : null, related: ["word-prediction", "panel-size"] },
-  { id: "word-prediction", label: "Word prediction", words: ["suggestions", "predict", "next word", "word completion", "typing", "textslinger"], page: "scanning", section: "advanced", area: "keyboard",
+  { id: "word-prediction", label: "Word prediction", words: ["suggestions", "predict", "next word", "word completion", "typing", "textslinger"], page: "scanning", section: "areas", area: "keyboard",
     value: (c) => c.config ? (c.config.wordPrediction ? "On" : "Off") : null, related: ["keyboard-layout"] },
-  { id: "panel-position", label: "Move panels away from the pointer", words: ["panel position", "covering", "in the way", "avoid pointer"], page: "scanning", section: "advanced", area: "keyboard",
+  { id: "panel-position", label: "Move panels away from the pointer", words: ["panel position", "covering", "in the way", "avoid pointer"], page: "scanning", section: "areas", area: "keyboard",
     value: (c) => c.config ? (c.config.panelAvoidsPointer ? "On" : "Off") : null, related: ["panel-size"] },
   { id: "pointer-speed", label: "Pointer speed", words: ["mouse", "cursor speed", "how far the pointer moves", "slow pointer", "fast pointer", "fine tune"], page: "scanning", section: "pointer",
     value: (c) => c.settings ? `Level ${speedLevelLabel(c.settings.pointerScalePercent)} of 10` : null, related: ["repeat", "radar"] },
@@ -216,7 +221,9 @@ export const index: readonly Entry[] = catalogue;
 export const entry = (id: string): Entry => index.find((e) => e.id === id)!;
 export const targetOf = (e: Entry): Target => ({ page: e.page, section: e.section, setting: e.id, area: e.area });
 export const available = (e: Entry, ctx: FindContext) => !e.when || e.when(ctx);
-export const sectionLabel = (page: Page, id: string) => sections[page].find((s) => s.id === id)?.label ?? "";
+const sectionLabel = (page: Page, id: string) => sections[page].find((s) => s.id === id)?.label ?? "";
+/** Where an entry lives on its page: its section, and for a setting inside a scanner's card, that card. */
+export const entryLocation = (e: Pick<Entry, "page" | "section" | "area">) => [sectionLabel(e.page, e.section), e.area && scannerCardNames[e.area]].filter(Boolean).join(", ");
 
 /** Entries matching a query, best first: a label that starts with the word, then one of the words people use for it, then a label containing it, then anything else that mentions it. */
 /* --- Matching ------------------------------------------------------------
@@ -293,7 +300,7 @@ export function search(query: string, ctx: FindContext): Entry[] {
   const score = (e: Entry) => {
     const { labelTokens, wordTokens, rawTokens, phrases } = indexedOf(e);
     const label = e.label.toLowerCase();
-    const haystack = [label, ...phrases, pageLabels[e.page].toLowerCase(), sectionLabel(e.page, e.section).toLowerCase(), (e.value(ctx) ?? "").toLowerCase()];
+    const haystack = [label, ...phrases, pageLabels[e.page].toLowerCase(), entryLocation(e).toLowerCase(), (e.value(ctx) ?? "").toLowerCase()];
     const haystackTokens = tokens(haystack.join(" "));
     let total = 0;
     for (const [typed, t] of pairs) {
@@ -324,7 +331,7 @@ export const commonTasks: { label: string; setting: SettingId }[] = [
 ];
 
 /** The text that stands for an entry when matching by meaning: what it is called, what people call it, and where it lives. */
-export const entryText = (e: Entry) => `${e.label}. ${e.words.join(", ")}. ${pageLabels[e.page]}, ${sectionLabel(e.page, e.section)}.`;
+export const entryText = (e: Entry) => `${e.label}. ${e.words.join(", ")}. ${pageLabels[e.page]}, ${entryLocation(e)}.`;
 
 /** Cached, static entry vectors. No current values or user data are embedded. */
 export type SemanticIndex = { model: StaticModel; vectors: Map<string, Float32Array | null> };

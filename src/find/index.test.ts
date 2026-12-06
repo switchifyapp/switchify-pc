@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { browserState } from "../api";
 import { defaultPointScanConfig } from "../scanning/useScanning";
-import { available, close, commonTasks, entry, index, normalise, search, sections, type FindContext } from "./index";
+import { defaultScanPreferences } from "../scanning/preferences";
+import { available, close, commonTasks, entry, entryLocation, index, normalise, search, sections, type FindContext } from "./index";
 import type { StartPanel } from "../types";
 
 function context(overrides: Partial<FindContext> = {}): FindContext {
@@ -15,6 +16,17 @@ function context(overrides: Partial<FindContext> = {}): FindContext {
 }
 
 describe("the settings index", () => {
+  it("finds a card's settings by the card they are on", () => {
+    const ids = (query: string) => search(query, context()).map(entry => entry.id);
+    expect(ids("keyboard")).toContain("panel-position");
+    expect(ids("point scanning")).toContain("auto-select");
+    expect(entryLocation(entry("word-prediction"))).toBe("Settings for each part, Keyboard");
+  });
+  it("finds the highlight settings without the per-panel settings", () => {
+    const found = search("highlight", context());
+    expect(found.slice(0, 2).map(entry => entry.id).sort()).toEqual(["colour", "thickness"]);
+    expect(found.filter(entry => entry.section === "areas")).toEqual([]);
+  });
   it("finds word prediction by what it does", () => {
     expect(search("word completion", context())[0].id).toBe("word-prediction");
     expect(search("next word", context())[0].id).toBe("word-prediction");
@@ -88,6 +100,11 @@ describe("the settings index", () => {
     expect(entry("switch-list").value(context({ bindings: null }))).toBeNull();
     expect(entry("movement").value(ctx)).toBe("Automatic");
     expect(entry("select-starts").value(ctx)).toBe("Home menu");
+    expect(entry("advanced").value(ctx)).toBe("All follow shared scan settings");
+    expect(entry("advanced").value(context({ config: { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard: { intervalMs: 2000 } } } }))).toBe("Keyboard: 1 scan setting changed");
+    // The mouse panel scans manually with a manual keyboard until it has its own choice.
+    expect(entry("advanced").value(context({ config: { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false }, mouse: { intervalMs: 2000 } } } }))).toBe("Mouse panel: 1 scan setting changed. Scans automatically or manually as the keyboard does. Keyboard: 1 scan setting changed");
+    expect(entry("advanced").value(context({ config: { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false } } } }))).toBe("Mouse panel: Scans automatically or manually as the keyboard does. Keyboard: 1 scan setting changed");
     const lastMode = (controlMode: "point" | "mouse") => context({ config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode } });
     expect(entry("select-starts").value(lastMode("mouse"))).toBe("Last mode used, Panel scanning");
     expect(entry("select-starts").value(lastMode("point"))).toBe("Last mode used, Point scanning");

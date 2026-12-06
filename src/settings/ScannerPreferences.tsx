@@ -1,12 +1,12 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { afterActionDescription, afterSelectionLabels, lastModeName, modeAreasLabel, modeCardNames, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
-import { autoSelectDelayRange, firstItemRange, formatSeconds, scanRateRange } from './timing';
+import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
 import type { SettingId } from '../find/index';
 
 // `requestedArea` opens a scanning area (or returns to the shared settings) on
@@ -18,6 +18,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   const heading = useRef<HTMLHeadingElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const returnArea = useRef<ScanArea | null>(null);
+  const cardId = useId();
   const overviewScroll = useRef(0);
   const changedView = useRef(false);
   const scrollContainer = () => {
@@ -51,11 +52,10 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   }, [requestedArea]);
   // Where each shared setting lives, so a jump from Find can land on it.
   const settingIds: Partial<Record<keyof ScanOptions, SettingId>> = area === 'shared' ? { automatic: 'movement', intervalMs: 'scan-rate', nextScan: 'after-selection', direction: 'direction', passLimit: 'pass-limit', pattern: 'item-scanning', color: 'colour', thickness: 'thickness' } : {};
-  const names = { ...modeCardNames, menu: 'Menus', keyboard: 'Keyboard' };
   const descriptions = {
     point: 'Choose a place on the screen with a moving line or grid, then choose what to do there.',
-    mouse: 'Move the pointer with direction controls and a visible ring. Click, drag, scroll, open Actions for other commands, or open the keyboard from the mouse panel.',
-    menu: 'Choose what to control in Home, and actions after selecting a point. Menus sit where the keyboard and mouse panels do.',
+    mouse: 'Move the pointer with direction controls and a visible ring, then click, drag or scroll. The keyboard and other commands open from it.',
+    menu: 'Home, its menus of commands, and the actions after you choose a point.',
     keyboard: 'Choose keys and word suggestions when the scanning keyboard is open.',
   };
   const disabled = !state?.supported;
@@ -93,14 +93,11 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     </div>;
   };
   return <div ref={container} className="scanner-preferences">
-    {area === 'shared' ? <header className="scanner-panel-heading"><h2>Two ways to control your PC</h2><p>{opensHome
-      ? <>Select opens <strong>Home</strong>. After an action, it carries on in the last mode you used: <strong>{lastModeName(config)}</strong>.</>
-      : <>Select starts the last mode you used: <strong>{lastModeName(config)}</strong>.</>} {pointDescription} {panelsDescription} Give a switch Point or Mouse, under Open a panel, to change modes. You can also switch from a scanned panel.</p></header> : <header className="scanner-panel-heading">
+    {area !== 'shared' && <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
-      <h2 ref={heading} tabIndex={-1}>{names[area]}</h2><p>{descriptions[area]} Change any value to customise it; other settings follow the shared defaults.</p>
+      <h2 ref={heading} tabIndex={-1}>{scannerCardNames[area]}</h2><p>{descriptions[area]} Change any value to customise it; other settings follow the shared defaults.</p>
     </header>}
-    {area === 'shared' && <section className="scanner-areas" aria-label={modeAreasLabel} data-section="areas"><div className="scanner-area-cards">{(['point', 'mouse'] as const).map(key => <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}><strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong><span>{descriptions[key]}</span><span className="scanner-area-status" data-current={key === config.controlMode}>{key !== config.controlMode ? 'Open with a switch or scanned control' : opensHome ? 'Used last' : 'Select starts here'}</span></Button>)}</div></section>}
-    {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting" description="">
+    {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting" description={`${pointDescription} ${panelsDescription}`}>
       <OptionGroup<NonNullable<PointScanConfig['startWith']>>
         legend={selectStartsLabels.legend}
         disabled={disabled}
@@ -111,8 +108,19 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
           ? `Home offers Point, Mouse and Keyboard, plus Apps and windows to bring another app forward, without focusing it first. ${afterActionDescription} After Close menu or Stop scanning, the next Select opens Home.`
           : 'Select starts the last mode you used straight away. Open Home from the Point action menu or the Mouse panel.' }}
       />
+      <p className="setting-note">Last mode used: <strong>{lastModeName(config)}</strong>. To change mode, choose Point or Mouse on Home, or give a switch Point or Mouse, under Open a panel.</p>
       <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} builtins={builtins} disabled={disabled} onChange={value => update('startPanel', value)} />
     </SettingGroup>}
+    {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
+      <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each one follows the shared scan settings below unless you change them for it, and has settings of its own.</p></header>
+      <div className="scanner-area-cards">{scannerAreas.map(key => {
+        return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={() => openArea(key)}>
+          <strong>{scannerCardNames[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
+          <span id={`${cardId}-${key}-about`}>{descriptions[key]}</span>
+          <span id={`${cardId}-${key}-changed`} className="scanner-area-badge">{scanSettingsChange(config, key) ?? followsSharedScanSettings}</span>
+        </Button>;
+      })}</div>
+    </section>}
     {area === 'mouse' && <p className="setting-note">The ring stays visible while Mouse is open. Select a direction to move or a scroll tile to scroll; with Repeat mouse movement and scrolling on, {mouseRepeatStopInstruction(config).toLowerCase()} either action. Home opens editing, window, browser, media, display and scanning commands; choose Mouse there to come back. More clicks, on the Speed and more page, use the current pointer and then return to Mouse. End a drag before opening Home or More clicks. Pointer speed and repeat controls are under Mouse pointer, after the shared scanning settings. Close stops scanning.</p>}
     {area === 'mouse' && <SettingGroup setting="radar" title="Radar" description="Radar picks an area, then a direction, then a distance to move the pointer.">
       <OptionGroup<number>
@@ -287,21 +295,6 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       <span className={`scanner-sample-selection ${effective.thickness}`}>Selected area</span>
     </div>
     </SettingGroup>
-    {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="advanced" data-setting="advanced">
-      <header><h2 id="scanner-areas-title">Menus and keyboard</h2><p>Menus and Keyboard can use different scan settings from the shared defaults.</p></header>
-      <div className="scanner-area-cards">{(['menu', 'keyboard'] as const).map(key => {
-        const options = areaOptions(config, key);
-        // Row groups are part of the item scanning setting, not one of their own.
-        const count = Object.entries(resolved[key]).filter(([name, value]) => value != null && name !== 'rowGroups').length;
-        return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${names[key].toLowerCase()}`} onClick={() => openArea(key)}>
-          <strong>{names[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
-          <span>{options.automatic ? `Automatic · ${formatSeconds(options.intervalMs)}` : 'Manual'} · {options.direction === 'forward' ? 'Forward' : 'Reverse'}</span>
-          <span>{itemScanningLabels[itemScanning(options)]}</span>
-          <span className="scanner-area-appearance"><i className={`color-swatch ${options.color}`} aria-hidden="true" />{options.color} · {options.thickness}</span>
-          <span className="scanner-area-badge">{count ? `${count} custom ${count === 1 ? 'setting' : 'settings'}` : 'Using defaults'}</span>
-        </Button>;
-      })}</div>
-    </section>}
     </MoreOptions>
     {area === 'shared' && pointer}
     {area !== 'shared' && <Button type="button" className="secondary" disabled={disabled || Object.values(resolved[area]).every(value => value == null)} onClick={() => update('scanPreferences', { ...settings, [area]: {} })}>Reset scanning overrides</Button>}

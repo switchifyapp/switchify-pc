@@ -733,16 +733,13 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .scanner-inheritance .custom { color: var(--text); font-weight: 600; }
 .scanner-preferences .exact-speed { margin: 0; color: var(--text); }
 .scanner-areas { display: grid; gap: 12px; }
-.scanner-area-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.scanner-area-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@container page (max-width: 700px) { .scanner-area-cards { grid-template-columns: 1fr; } }
 .btn.scanner-area-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; min-height: 160px; border-color: var(--border); border-radius: var(--radius-card); padding: 18px; color: var(--text); background: var(--surface-muted); text-align: left; }
 .btn.scanner-area-card:hover { background: var(--surface); }
 .scanner-area-card strong { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; font-size: 21px; font-weight: 600; }
 .scanner-area-card strong > svg { flex: none; color: var(--muted); }
-.scanner-area-card > .scanner-area-status { margin-top: auto; }
-.scanner-area-card > .scanner-area-status[data-current="true"] { border-radius: 999px; padding: 2px 12px; color: var(--status-ok); background: var(--status-ok-soft); font-weight: 600; }
 .scanner-area-card > span { color: var(--muted); font-size: 16px; font-weight: 400; line-height: 1.5; }
-.scanner-area-appearance { display: flex; align-items: center; gap: 8px; text-transform: capitalize; }
-.scanner-area-appearance .color-swatch { width: 24px; height: 24px; margin: 0; border-radius: 50%; }
 .scanner-area-badge { align-self: flex-start; margin-top: auto; }
 .scanner-save-note { margin-top: 0; }
 .scanner-sample { --scanner-colour: #64a6ff; height: 100px; margin-top: 4px; border-radius: 8px; padding: 16px; background: #1e232e; }

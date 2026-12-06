@@ -7,7 +7,7 @@ import { useSemantic } from "./useSemantic";
 import { Gauge, Maximize2, Palette, Search, X } from "lucide-react";
 import { PageIcon } from "../ui/PageIcon";
 import { Button } from "../ui/controls";
-import { available, commonTasks, entry, index, pageLabels, searchWithMeaning, sectionLabel, sections, targetOf, type Entry, type FindContext, type Page, type Target } from "./index";
+import { available, commonTasks, entry, index, pageLabels, entryLocation, searchWithMeaning, sections, targetOf, type Entry, type FindContext, type Page, type Target } from "./index";
 
 export type Jump = (target: Target) => void;
 
@@ -16,7 +16,7 @@ const taskIcons = { "scan-rate": <Gauge size={24} />, colour: <Palette size={24}
 /** A tile that takes you to one setting, showing where it is and what it is set to. */
 export function JumpTile({ e, ctx, jump, task, raised }: { e: Entry; ctx: FindContext; jump: Jump; task?: string; raised?: boolean }) {
   const value = e.value(ctx);
-  const where = `${pageLabels[e.page]}, ${sectionLabel(e.page, e.section)}`;
+  const where = `${pageLabels[e.page]}, ${entryLocation(e)}`;
   const icon = task ? taskIcons[e.id as keyof typeof taskIcons] : undefined;
   return <Button className={raised ? "tile tile-jump tile-raised" : "tile tile-jump"} onClick={() => jump(targetOf(e))} aria-label={`${task ?? e.label}, ${where}${value ? `, ${value}` : ""}`}>
     <span className="task-heading">{icon && <span className="task-icon" aria-hidden="true">{icon}</span>}<span className="tile-title">{task ?? e.label}</span></span>
@@ -32,7 +32,8 @@ export function SectionStrip({ page, ctx, jump }: { page: Page; ctx: FindContext
   if (!list.length) return null;
   return <nav className="strip" aria-label="On this page">
     {list.map((s) => {
-      const values = index.filter((e) => e.page === page && e.section === s.id && available(e, ctx)).map((e) => e.value(ctx)).filter((v): v is string => !!v);
+      // A setting inside a scanner's card is not on the section itself, so it does not sum it up.
+      const values = index.filter((e) => e.page === page && e.section === s.id && !e.area && available(e, ctx)).map((e) => e.value(ctx)).filter((v): v is string => !!v);
       const summary = values.slice(0, 2).join(". ");
       return <Button key={s.id} className="tile tile-strip" onClick={() => jump({ page, section: s.id })} aria-label={summary ? `${s.label}, ${summary}` : s.label}>
         <span className="strip-label">{s.label}</span>
