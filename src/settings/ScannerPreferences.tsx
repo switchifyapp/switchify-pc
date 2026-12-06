@@ -1,9 +1,9 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { afterActionDescription, afterSelectionLabels, lastModeName, modeCardNames, scannerCardNames, scannerCardsLabel, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
+import { afterActionDescription, afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, changedScanSettings, changedScanSettingsLabel, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
@@ -113,13 +113,11 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     </SettingGroup>}
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
       <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each one follows the shared scan settings below unless you change them for it, and has settings of its own.</p></header>
-      <div className="scanner-area-cards">{(['point', 'mouse', 'menu', 'keyboard'] as const).map(key => {
-        // Row groups are part of the item scanning setting, not one of their own.
-        const count = Object.entries(resolved[key]).filter(([name, value]) => value != null && name !== 'rowGroups').length;
+      <div className="scanner-area-cards">{scannerAreas.map(key => {
         return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={() => openArea(key)}>
           <strong>{scannerCardNames[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
           <span id={`${cardId}-${key}-about`}>{descriptions[key]}</span>
-          <span id={`${cardId}-${key}-changed`} className="scanner-area-badge">{count ? `${count} scan ${count === 1 ? 'setting' : 'settings'} changed` : 'Follows shared scan settings'}</span>
+          <span id={`${cardId}-${key}-changed`} className="scanner-area-badge">{changedScanSettingsLabel(changedScanSettings(config, key))}</span>
         </Button>;
       })}</div>
     </section>}

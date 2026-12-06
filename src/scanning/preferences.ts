@@ -58,3 +58,12 @@ export function areaOptions(config: PointScanConfig, area: ScanArea): ScanOption
     rowGroups: area !== 'point' && (overrides.rowGroups ?? (overrides.pattern == null && shared.rowGroups)),
     ...(area === 'point' ? { pattern: 'grouped' as const } : {}) };
 }
+
+/** How many shared scan settings a scanner changes for itself. Row groups belong to its item scanning choice, not a setting of their own. */
+export function changedScanSettings(config: Pick<PointScanConfig, 'scanPreferences'>, area: ScanArea) {
+  return Object.entries(resolveScanPreferences(config)[area]).filter(([name, value]) => value != null && name !== 'rowGroups').length;
+}
+/** A scanner's changed scan settings in words, as its card and Find show them. */
+export function changedScanSettingsLabel(count: number) {
+  return count ? `${count} scan ${count === 1 ? 'setting' : 'settings'} changed` : 'Follows shared scan settings';
+}

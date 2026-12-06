@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { browserState } from "../api";
 import { defaultPointScanConfig } from "../scanning/useScanning";
+import { defaultScanPreferences } from "../scanning/preferences";
 import { available, close, commonTasks, entry, entryLocation, index, normalise, search, sections, type FindContext } from "./index";
 import type { StartPanel } from "../types";
 
@@ -99,6 +100,8 @@ describe("the settings index", () => {
     expect(entry("switch-list").value(context({ bindings: null }))).toBeNull();
     expect(entry("movement").value(ctx)).toBe("Automatic");
     expect(entry("select-starts").value(ctx)).toBe("Home menu");
+    expect(entry("advanced").value(ctx)).toBe("All follow shared scan settings");
+    expect(entry("advanced").value(context({ config: { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard: { intervalMs: 2000 } } } }))).toBe("Keyboard: 1 scan setting changed");
     const lastMode = (controlMode: "point" | "mouse") => context({ config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode } });
     expect(entry("select-starts").value(lastMode("mouse"))).toBe("Last mode used, Panel scanning");
     expect(entry("select-starts").value(lastMode("point"))).toBe("Last mode used, Point scanning");

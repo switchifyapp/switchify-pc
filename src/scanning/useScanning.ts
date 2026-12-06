@@ -78,6 +78,8 @@ export const afterActionDescription = "After a click or other action, scanning s
 export const scannerCardsLabel = "Settings for each part";
 /** Each scanner's settings card, named the same on the page, in Find and in tests. */
 export const scannerCardNames = { ...modeCardNames, menu: "Menus", keyboard: "Keyboard" } as const satisfies Record<ScanArea, string>;
+/** The scanners with a settings card, in the order the page shows them. */
+export const scannerAreas = ["point", "mouse", "menu", "keyboard"] as const satisfies readonly ScanArea[];
 export function lastModeName(config: PointScanConfig) {
   return modeNames[config.controlMode];
 }
