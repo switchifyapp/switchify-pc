@@ -1625,18 +1625,14 @@ fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
     assert_eq!(workflow.mouse_feedback(), None);
 }
 
-/// Every click on More clicks, each of which acts at a point.
-const MODIFIER_CLICKS: [crate::scan_menu::Command; 6] = {
-    use crate::scan_menu::Command;
-    [
-        Command::MiddleClick,
-        Command::TripleClick,
-        Command::ShiftClick,
-        Command::CtrlClick,
-        Command::AltClick,
-        Command::MetaClick,
-    ]
-};
+/// Every command that acts at a point: the clicks on More clicks.
+fn modifier_clicks() -> Vec<crate::scan_menu::Command> {
+    let clicks: Vec<_> = crate::scan_menu::all_commands()
+        .filter(|command| command.at_point())
+        .collect();
+    assert!(!clicks.is_empty());
+    clicks
+}
 
 /// One of the user's panels whose first tile opens More clicks.
 fn more_clicks_panel() -> CustomPanel {
@@ -1668,7 +1664,7 @@ fn more_clicks_opened_from_a_custom_panel_click_at_the_pointer() {
     let opens: [Open; 2] = [by_switch, from_home];
     session.technique.set_pointer(Some((321.4, 246.6)));
     for open in opens {
-        for command in MODIFIER_CLICKS {
+        for command in modifier_clicks() {
             open(&mut session);
             assert_eq!(session.technique.menu.kind, Kind::Mouse);
             // The runtime keeps the pointer current on this page.
@@ -1701,7 +1697,11 @@ fn more_clicks_opened_from_a_custom_panel_click_at_the_pointer() {
 
 #[test]
 fn more_clicks_after_a_point_click_at_that_point_not_the_pointer() {
-    for command in MODIFIER_CLICKS {
+    let pointers = [None, Some((-900.0, 900.0))];
+    for (command, pointer) in modifier_clicks()
+        .into_iter()
+        .flat_map(|command| pointers.map(|pointer| (command, pointer)))
+    {
         let mut s = board_session(vec![]);
         s.action(Action::Select);
         assert_eq!(choose_in(&mut s, 0, 0), Some(Request::OpenPoint));
@@ -1713,15 +1713,14 @@ fn more_clicks_after_a_point_click_at_that_point_not_the_pointer() {
         s.technique.selected(Item::Group(Kind::Mouse));
         assert_eq!(s.technique.menu.kind, Kind::Mouse);
         // Neither a missing pointer nor one elsewhere moves the click.
-        s.technique.set_pointer(None);
-        s.technique.set_pointer(Some((-900.0, 900.0)));
+        s.technique.set_pointer(pointer);
         assert_eq!(
             s.technique.selected(Item::Command(command)),
             Some(Request::Command {
                 command,
                 point: chosen,
             }),
-            "{command:?}"
+            "{command:?} with pointer {pointer:?}"
         );
         assert_eq!(s.technique.error, None);
     }
