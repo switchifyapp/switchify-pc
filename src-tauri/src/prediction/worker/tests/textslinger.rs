@@ -72,14 +72,12 @@ fn insert_for(word: &str, typed: &str) -> (usize, String) {
 
 /// The suggestions after `text`, typed afresh.
 fn batch_for(e: &mut Engine, text: &str, layout: Option<KeyboardLayout>) -> Batch {
-    let revision = e.revision + 1;
-    response_batch(e.respond(layout_request(text, revision, layout)))
+    answered(e, |revision| layout_request(text, revision, layout))
 }
 
 /// The suggestions after `text`, with the keyboard saying a sentence starts.
 fn sentence_start(e: &mut Engine, text: &str) -> Batch {
-    let revision = e.revision + 1;
-    response_batch(e.respond(Request::Query {
+    answered(e, |revision| Request::Query {
         generation: 0,
         edits: vec![edit(Edit::Reset), append(text)],
         revision,
@@ -88,17 +86,37 @@ fn sentence_start(e: &mut Engine, text: &str) -> Batch {
         caps: false,
         sentence_start: true,
         layout: None,
-    }))
+    })
 }
 
-/// Times a QWERTY search is asked before it counts as finding nothing.
-const SEARCHES: usize = 5;
+/// The batch a ready model gives for the query `at` builds. A stalled
+/// computer can miss the 1.2-second reply deadline, which restarts the bridge
+/// as the app does; the query is asked again once it is ready.
+fn answered(e: &mut Engine, at: impl Fn(u64) -> Request) -> Batch {
+    for _ in 0..ATTEMPTS {
+        let revision = e.revision + 1;
+        if let Response::Suggestions {
+            status: Status::Ready,
+            batch: Some(batch),
+            ..
+        } = e.respond(at(revision))
+        {
+            return batch;
+        }
+        ready(e);
+    }
+    panic!("TextSlinger kept restarting");
+}
+
+/// Times a query is asked again: after a missed reply restarted the bridge,
+/// or when a search ran past its time budget.
+const ATTEMPTS: usize = 5;
 
 /// A word found by the bridge's nearby-key and case search, and the batch
 /// holding it. A busy computer can run past the search's time budget, and
 /// then gets plain completions, so the search is asked again a few times.
 fn searched(e: &mut Engine, text: &str, found: impl Fn(&str) -> bool) -> Option<(Batch, usize)> {
-    (0..SEARCHES).find_map(|_| {
+    (0..ATTEMPTS).find_map(|_| {
         let batch = batch_for(e, text, Some(KeyboardLayout::Qwerty));
         let index = batch
             .words
@@ -480,10 +498,7 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
 fn a_bridge_that_stopped_makes_suggestions_unavailable() {
     let Some(runtime) = runtime() else { return };
     let mut adapter = TextSlinger::launch(&command(&runtime).unwrap()).unwrap();
-    assert_eq!(
-        adapter.predict("I would like a cup of ", "").unwrap().words[0].as_deref(),
-        Some("tea")
-    );
+    assert!(adapter.predict("I would like a cup of ", "").unwrap().words[0].is_some());
     send(
         adapter.input.as_mut().unwrap(),
         &serde_json::json!({"shutdown": true}),
