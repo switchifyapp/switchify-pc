@@ -99,14 +99,14 @@ export function Disclosure({ label, expanded, onToggle, controls, children }: { 
 }
 
 // A one-line summary, optionally with further detail behind a disclosure. The
-// summary has at most `noteSummaryWordLimit` words, so a note stays one short
-// line by default; anything longer goes in `detail`. noteLength.test.ts checks
-// every note in the app. The detail must only add to the summary, never
-// restate it, so nothing is read twice when it is open. `about` names the
-// setting in the button label: several notes can share a panel, and an
-// unqualified "More about this" would leave a screen-reader or switch-access
-// user with identically named controls in their list.
-export const noteSummaryWordLimit = 12;
+// summary is short, static text (`npm run lint` holds every summary in the app
+// to `noteSummaryWordLimit` in scripts/check-code-standards.mjs), so a note
+// stays one line by default; anything longer goes in `detail`, and live values
+// go in a status line. The detail must only add to the summary, never restate
+// it, so nothing is read twice when it is open. `about` names the setting in
+// the button label: several notes can share a panel, and an unqualified "More
+// about this" would leave a screen-reader or switch-access user with
+// identically named controls in their list.
 export type NoteProps = { summary: string; about?: never; detail?: never } | { summary: string; about: string; detail: ReactNode };
 
 // A time set a step at a time with − and +, for settings that take any value
@@ -139,10 +139,14 @@ export function TimeStepper({ label, value, range, onChange, disabled = false, z
 }
 
 export function SettingNote({ id, summary, about, detail }: NoteProps & { id?: string }) {
-  // Open for the note it was opened on: when the same place shows a different
-  // note (another `about`), it starts closed again.
-  const [expandedAbout, setExpandedAbout] = useState<string>();
-  const expanded = about !== undefined && expandedAbout === about;
+  // When the same place shows a different note (another `about`), it starts
+  // closed again, including when an earlier note comes back.
+  const [expanded, setExpanded] = useState(false);
+  const [shownAbout, setShownAbout] = useState(about);
+  if (shownAbout !== about) {
+    setShownAbout(about);
+    setExpanded(false);
+  }
   const generatedId = useId();
   const summaryId = id ?? generatedId;
   const detailId = `${summaryId}-detail`;
@@ -151,7 +155,7 @@ export function SettingNote({ id, summary, about, detail }: NoteProps & { id?: s
     {about && detail && <Disclosure
       label={expanded ? `Show less about ${about}` : `More about ${about}`}
       expanded={expanded}
-      onToggle={() => setExpandedAbout(expanded ? undefined : about)}
+      onToggle={() => setExpanded(!expanded)}
       controls={detailId}
     >
       <p className="setting-note" id={detailId}>{detail}</p>

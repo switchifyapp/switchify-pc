@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findViolations, typeScriptFiles } from "./check-code-standards.mjs";
+import { findNoteViolations, findViolations, noteSummaryWordLimit, typeScriptFiles } from "./check-code-standards.mjs";
 
 const byteOrderMark = String.fromCharCode(0xfeff);
 const lines = (source, fileName = "example.ts") => findViolations(source, fileName).map(({ line }) => line);
@@ -91,5 +91,79 @@ describe("code standards check", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+const long = "one two three four five six seven eight nine ten eleven twelve thirteen";
+const noteViolations = (files) => findNoteViolations(Object.entries(files).map(([path, lines]) => ({ path, text: lines.join("\n") })))
+  .map(({ path, line, message }) => `${path}:${line} ${message.split(";")[0]}`);
+
+describe("settings note summary check", () => {
+  it(`keeps every branch of a summary to ${noteSummaryWordLimit} words, through constants and imports`, () => {
+    assert.deepEqual(noteViolations({
+      "src/text.ts": [`export const advice = "${long}";`, `export const names = { slow: "one two three four five six seven eight nine ten" } as const;`],
+      "src/screen.tsx": [
+        `import { advice, names } from "./text";`,
+        `const short = "Short enough.";`,
+        `<Toggle note={{ summary: on ? short : "${long}" }} />;`,
+        `<SettingNote summary={advice} />;`,
+        `<OptionGroup note={{ about: "rate", summary: \`Every \${items.length} seconds.\`, detail: "${long} ${long}" }} />;`,
+        `const row = { summary: "${long}", title: "Not a note" };`,
+        `<SettingNote summary={\`Uses \${names.slow} for now.\`} />;`,
+        `<SettingNote summary={null} />;`,
+      ],
+    }), [
+      "src/screen.tsx:3 A note summary can be 13 words",
+      "src/screen.tsx:4 A note summary can be 13 words",
+      "src/screen.tsx:7 A note summary can be 13 words",
+      "src/screen.tsx:8 Cannot measure this note summary: it can be empty.",
+    ]);
+  });
+
+  it("resolves names by scope and refuses parameters, lets, shadowed names and calls", () => {
+    assert.deepEqual(noteViolations({
+      "src/screen.tsx": [
+        `const label = "Short.";`,
+        `function View({ label: shadow }, count) {`,
+        `  let changing = "Short.";`,
+        `  const local = "Short too.";`,
+        `  return <>`,
+        `    <SettingNote summary={local} />`,
+        `    <SettingNote summary={changing} />`,
+        `    <SettingNote summary={count} />`,
+        `    <SettingNote summary={format(count)} />`,
+        `  </>;`,
+        `}`,
+        `function Other(label) { return <SettingNote summary={label} />; }`,
+        `function Top() { return <SettingNote summary={label} />; }`,
+      ],
+    }), [
+      "src/screen.tsx:7 Cannot measure this note summary: `changing` is a let or destructured binding.",
+      "src/screen.tsx:8 Cannot measure this note summary: `count` is a parameter.",
+      "src/screen.tsx:9 Cannot measure this note summary: it uses a CallExpression that cannot be measured",
+      "src/screen.tsx:12 Cannot measure this note summary: `label` is a parameter.",
+    ]);
+  });
+
+  it("follows notes passed as variables, spreads and returned objects, and refuses what it cannot follow", () => {
+    assert.deepEqual(noteViolations({
+      "src/screen.tsx": [
+        `const noteFor = (on) => on ? { summary: "Short." } : { about: "x", summary: "${long}", detail: "More." };`,
+        `function View({ note }, on) {`,
+        `  const chosen = noteFor(on);`,
+        `  return <>`,
+        `    <SettingNote {...chosen} />`,
+        `    <Toggle note={note} />`,
+        `    <SettingNote {...props.note} />`,
+        `    <Toggle note={{ about: "rate", ...more }} />`,
+        `    <NavTile note={account.email} />`,
+        `  </>;`,
+        `}`,
+      ],
+    }), [
+      "src/screen.tsx:1 A note summary can be 13 words",
+      "src/screen.tsx:7 Cannot check this note: a note comes from a MemberExpression that cannot be followed",
+      "src/screen.tsx:8 A note object has a spread",
+    ]);
   });
 });

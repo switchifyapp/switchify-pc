@@ -29,6 +29,10 @@ describe("settings controls", () => {
     rerender(note("the last mode"));
     expect(screen.getByRole("button", { name: "More about the last mode", expanded: false })).toBeInTheDocument();
     expect(screen.queryByText("Detail for the last mode.")).not.toBeInTheDocument();
+    // The first note coming back starts closed too.
+    rerender(note("the Home menu"));
+    expect(screen.getByRole("button", { name: "More about the Home menu", expanded: false })).toBeInTheDocument();
+    expect(screen.queryByText("Detail for the Home menu.")).not.toBeInTheDocument();
   });
 
   it("shows a setting group's description only when it has one", () => {

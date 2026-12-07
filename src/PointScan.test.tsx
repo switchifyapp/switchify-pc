@@ -445,7 +445,8 @@ it("offers accessible saved keyboard layouts and keeps the prior choice when sav
   expect(screen.getByRole("group", { name: "Keyboard layout" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "QWERTY" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: "Simple QWERTY" })).toBeInTheDocument();
-  expect(screen.queryByText(/Static English key order/)).not.toBeInTheDocument();
+  expect(screen.getByText("Familiar QWERTY key rows.")).toBeInTheDocument();
+  expect(screen.queryByText("Frequent English letters and Space come first.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Simple QWERTY" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_keyboard_layout", { layout: "simpleQwerty" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Simple QWERTY" })).toHaveAttribute("aria-pressed", "true"));
@@ -637,7 +638,7 @@ it("saves a choice for every scanner and shows it in each", async () => {
   expect(screen.getByText("The keyboard waits for Select, as saved earlier.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Keep scanning" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.nextScan).toBe("automatic"));
-  expect(screen.queryByText(/The keyboard waits, as saved earlier/)).not.toBeInTheDocument();
+  expect(screen.queryByText("The keyboard waits for Select, as saved earlier.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Where I selected" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.startFrom).toBe("selection"));
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));

@@ -647,9 +647,7 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText("Your scanning uses its own pace. Choose one to change it.")).toBeInTheDocument();
-    showNoteDetail("your pace");
-    expect(screen.getByText(/It uses 1.2 s on each item/)).toBeInTheDocument();
+    expect(screen.getByText(/Your own pace: 1.2 s on each item/)).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Scanning pace" })).queryAllByRole("button", { pressed: true })).toHaveLength(0);
   });
 

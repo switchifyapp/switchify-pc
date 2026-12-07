@@ -58,7 +58,8 @@ export function PaceStep({ scanning, suspended = false }: { scanning: ScanningCo
     {/* Only an unsaved change can be retried; a failed load has nothing of the person's to save. */}
     {scanning.error && scanning.unsaved && <FeedbackMessage className="switch-error"><span>Your pace was not saved. {scanning.error}</span><Button type="button" className="secondary" disabled={!!scanning.pending || !validSwitches(scanning.config)} onClick={scanning.retry}>Retry save</Button></FeedbackMessage>}
     {scanning.error && !scanning.unsaved && <FeedbackMessage>{scanning.error}</FeedbackMessage>}
-    {supported && !current && <SettingNote about="your pace" summary="Your scanning uses its own pace. Choose one to change it." detail={`It uses ${seconds(blockIntervalMs)} on each item, with Line speed ${lineSpeedNames[speed] ?? speed}.`} />}
+    {/* A live pace, so it is a status line: a note summary holds only text the length check can measure. */}
+    {supported && !current && <p className="setting-note">Your own pace: {seconds(blockIntervalMs)} on each item, Line speed {lineSpeedNames[speed] ?? speed}. Choose one to change it.</p>}
     {ownRates.length > 0 && <SettingNote about="own scan rates" summary={oneOwnRate ? "One part keeps its own scan rate, which paces do not change." : "Some parts keep their own scan rate, which paces do not change."}
       detail={`${list(ownRates.map(area => areaNames[area])).replace(/^./, c => c.toUpperCase())} ${oneOwnRate ? "keeps its" : "keep their"} own scan rate. Change ${oneOwnRate ? "it" : "them"} in Scanning.`} />}
     <div className="setup-pace-demo">

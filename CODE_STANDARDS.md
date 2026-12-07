@@ -12,6 +12,7 @@ Some existing code was written before these rules and does not follow them yet. 
 | --- | --- |
 | TypeScript compiles in strict mode with no unused locals or parameters | `npm run lint` (`tsc --noEmit`) |
 | No written `any` type, and no `@ts-ignore` or `@ts-nocheck` comment, in `src/` (including `.d.ts` files) and `vite.config.ts` | `npm run lint` (`scripts/check-code-standards.mjs`) |
+| Every settings note summary in `src/` is at most 12 words, in every branch, and built only from text the check can measure | `npm run lint` (`scripts/check-code-standards.mjs`) |
 | Rust is formatted | `cargo fmt --check` |
 | Clippy warnings fail the build | `cargo clippy --all-targets -- -D warnings` |
 | No `dbg!`, `todo!` or `unimplemented!` in Rust | `[lints.clippy]` in `src-tauri/Cargo.toml` |

@@ -283,8 +283,7 @@ it("shows hold timing computed from the interval", async () => {
   expect(within(interval).getByRole("status", { name: "Hold action interval" })).toHaveTextContent("2 s");
   await screen.findByRole("button", { name: "Hold 2 s: Next" });
   expect(screen.getByRole("button", { name: "Hold 4 s: Stop scanning" })).toBeTruthy();
-  showNoteDetail("hold timing");
-  await screen.findByText(/Holding any switch for 8 s resets the scan/);
+  await screen.findByText("Holding any switch for 8 s resets the scan.");
 });
 it("preserves failed switch edits until a retry succeeds", async () => {
   render(<Shell />);
@@ -755,8 +754,7 @@ it("saves press timing, which starts off", async () => {
   open("Head switch");
   await screen.findByRole("button", { name: "Hold 1.3 s: Next" });
   expect(screen.getByRole("button", { name: "Hold 2.3 s: Stop scanning" })).toBeTruthy();
-  showNoteDetail("hold timing");
-  await screen.findByText(/Holding any switch for 4.3 s resets the scan/);
+  await screen.findByText("Holding any switch for 4.3 s resets the scan.");
 });
 
 it("assigns built-in and custom panels to local presses and holds", async () => {

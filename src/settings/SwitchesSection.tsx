@@ -405,9 +405,9 @@ function SwitchEditor({
               </div>
             </div>
           )}
-          <SettingNote about="hold actions" {...(holds.length
-            ? { summary: "Keep holding to step through; release runs the action shown.", detail: "Choose a hold to change, move or remove it." }
-            : { summary: "Holding pauses the scan highlight.", detail: "Add actions to offer them one by one while held; Mouse repeat follows the Stop repeating choice under Scanning, Mouse pointer instead." })} />
+          <SettingNote {...(holds.length
+            ? { about: "changing hold actions", summary: "Keep holding to step through; release runs the action shown.", detail: "Choose a hold to change, move or remove it." }
+            : { about: "adding hold actions", summary: "Holding pauses the scan highlight.", detail: "Add actions to offer them one by one while held; Mouse repeat follows the Stop repeating choice under Scanning, Mouse pointer instead." })} />
         </div>
       </section>
       <div className="switch-editor-footer">
@@ -1016,7 +1016,9 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
             }
           />
           <SettingNote about="hold timing" summary="Each hold action appears one interval after the last."
-            detail={`The first appears after one interval, and the last action stays offered. Set from 0.25 to 5 seconds. Holding any switch for ${formatSeconds(escapeMs)} resets the scan.`} />
+            detail="The first appears after one interval, and the last action stays offered. Set from 0.25 to 5 seconds." />
+          {/* A live time, so it stays in view rather than in the note's detail. */}
+          <p className="setting-note">Holding any switch for {formatSeconds(escapeMs)} resets the scan.</p>
         </div>
       </SettingGroup>
       <MoreOptions label="Switch help">        <div className="switch-source-summary">

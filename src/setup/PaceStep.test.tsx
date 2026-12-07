@@ -47,9 +47,7 @@ describe("setup pace step", () => {
 
   it("names the line speed when only it differs from a pace", () => {
     render(<PaceStep scanning={controller({ blockIntervalMs: 1000, speed: 4 })} />);
-    expect(screen.getByText("Your scanning uses its own pace. Choose one to change it.")).toBeInTheDocument();
-    showNoteDetail("your pace");
-    expect(screen.getByText(/1 s on each item, with Line speed Very fast/)).toBeInTheDocument();
+    expect(screen.getByText("Your own pace: 1 s on each item, Line speed Very fast. Choose one to change it.")).toBeInTheDocument();
   });
 
   it("explains why the paces are unavailable when scanning is not supported", () => {
