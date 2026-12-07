@@ -6,7 +6,7 @@ import { PageIcon } from "../ui/PageIcon";
 import { IconButton, Button, Input, Select, MoreOptions } from "../ui/controls";
 import { Demonstration, SwitchDemonstrations } from "../help/Demonstration";
 import type { DemoPlatform } from "../help/demonstrations";
-import { interfaceModeAdvice, keysNotLearned, mouseModeAdvice, reservedKeyAdvice, switchKeyLabel, unavailableKeyReason } from "../help/keyAvailability";
+import { keysNotLearned, switchInterfaceAdvice, switchKeyLabel, unavailableKeyReason } from "../help/keyAvailability";
 import { SwitchPractice } from "../scanning/SwitchPractice";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
@@ -406,7 +406,7 @@ function SwitchEditor({
             </div>
           )}
           <SettingNote about="hold actions" {...(holds.length
-            ? { summary: "Keep holding to move along the holds; release to run one.", detail: "Release runs the action shown. Choose a hold to change, move or remove it." }
+            ? { summary: "Keep holding to step through; release runs the action shown.", detail: "Choose a hold to change, move or remove it." }
             : { summary: "Holding pauses the scan highlight.", detail: "Add actions to offer them one by one while held; Mouse repeat follows the Stop repeating choice under Scanning, Mouse pointer instead." })} />
         </div>
       </section>
@@ -725,7 +725,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     escapeHoldMs(remoteRows.map(({ slot, index }) => remoteBinding(slot, index)), settings.holdIntervalMs),
   );
   const listId = useId();
-  const interfaceNote = { about: "switch interfaces", summary: interfaceModeAdvice, detail: `${mouseModeAdvice} ${reservedKeyAdvice(platform)}` };
+  const interfaceNote = switchInterfaceAdvice(platform);
   const captureName =
     target === newId
       ? "the new switch"

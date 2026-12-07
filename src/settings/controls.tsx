@@ -139,7 +139,10 @@ export function TimeStepper({ label, value, range, onChange, disabled = false, z
 }
 
 export function SettingNote({ id, summary, about, detail }: NoteProps & { id?: string }) {
-  const [expanded, setExpanded] = useState(false);
+  // Open for the note it was opened on: when the same place shows a different
+  // note (another `about`), it starts closed again.
+  const [expandedAbout, setExpandedAbout] = useState<string>();
+  const expanded = about !== undefined && expandedAbout === about;
   const generatedId = useId();
   const summaryId = id ?? generatedId;
   const detailId = `${summaryId}-detail`;
@@ -148,7 +151,7 @@ export function SettingNote({ id, summary, about, detail }: NoteProps & { id?: s
     {about && detail && <Disclosure
       label={expanded ? `Show less about ${about}` : `More about ${about}`}
       expanded={expanded}
-      onToggle={() => setExpanded(!expanded)}
+      onToggle={() => setExpandedAbout(expanded ? undefined : about)}
       controls={detailId}
     >
       <p className="setting-note" id={detailId}>{detail}</p>

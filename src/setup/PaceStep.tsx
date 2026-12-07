@@ -28,6 +28,7 @@ export function PaceStep({ scanning, suspended = false }: { scanning: ScanningCo
   const current = paces.find(pace => pace.intervalMs === blockIntervalMs && pace.speed === speed);
   const supported = !!scanning.state?.supported;
   const ownRates = (Object.keys(areaNames) as ScanArea[]).filter(area => scanning.config.scanPreferences?.[area]?.intervalMs != null);
+  const oneOwnRate = ownRates.length === 1;
   const id = useId();
   const reduced = useReducedMotion();
   // Motion waits to be asked for when the person prefers less of it.
@@ -58,7 +59,8 @@ export function PaceStep({ scanning, suspended = false }: { scanning: ScanningCo
     {scanning.error && scanning.unsaved && <FeedbackMessage className="switch-error"><span>Your pace was not saved. {scanning.error}</span><Button type="button" className="secondary" disabled={!!scanning.pending || !validSwitches(scanning.config)} onClick={scanning.retry}>Retry save</Button></FeedbackMessage>}
     {scanning.error && !scanning.unsaved && <FeedbackMessage>{scanning.error}</FeedbackMessage>}
     {supported && !current && <SettingNote about="your pace" summary="Your scanning uses its own pace. Choose one to change it." detail={`It uses ${seconds(blockIntervalMs)} on each item, with Line speed ${lineSpeedNames[speed] ?? speed}.`} />}
-    {ownRates.length > 0 && <SettingNote about="own scan rates" summary={`${list(ownRates.map(area => areaNames[area])).replace(/^./, c => c.toUpperCase())} ${ownRates.length === 1 ? "keeps its" : "keep their"} own scan rate.`} detail={`A pace here does not change ${ownRates.length === 1 ? "it" : "them"}. Change ${ownRates.length === 1 ? "it" : "them"} in Scanning.`} />}
+    {ownRates.length > 0 && <SettingNote about="own scan rates" summary={oneOwnRate ? "One part keeps its own scan rate, which paces do not change." : "Some parts keep their own scan rate, which paces do not change."}
+      detail={`${list(ownRates.map(area => areaNames[area])).replace(/^./, c => c.toUpperCase())} ${oneOwnRate ? "keeps its" : "keep their"} own scan rate. Change ${oneOwnRate ? "it" : "them"} in Scanning.`} />}
     <div className="setup-pace-demo">
       <div className="setup-pace-demo-head">
         <h4>Demo</h4>

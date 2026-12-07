@@ -21,9 +21,9 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); delete (w
 describe("setup pace step", () => {
   it("says which scanners keep their own rate", () => {
     render(<PaceStep scanning={controller({ scanPreferences: { ...defaultScanPreferences, menu: { intervalMs: 1800 }, keyboard: { intervalMs: 1200 } } })} />);
-    expect(screen.getByText("The Home menu and the keyboard keep their own scan rate.")).toBeInTheDocument();
+    expect(screen.getByText("Some parts keep their own scan rate, which paces do not change.")).toBeInTheDocument();
     showNoteDetail("own scan rates");
-    expect(screen.getByText("A pace here does not change them. Change them in Scanning.")).toBeInTheDocument();
+    expect(screen.getByText("The Home menu and the keyboard keep their own scan rate. Change them in Scanning.")).toBeInTheDocument();
   });
 
   it("shows a failed save with a way to retry", () => {

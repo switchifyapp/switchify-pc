@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ColourSwatches, SettingGroup, TimeStepper, Toggle } from "./controls";
+import { ColourSwatches, SettingGroup, SettingNote, TimeStepper, Toggle } from "./controls";
 
 describe("settings controls", () => {
   it("links a toggle's note summary to the switch as its description", () => {
@@ -21,11 +21,20 @@ describe("settings controls", () => {
     expect(screen.queryByText("Your typing never leaves this computer.")).not.toBeInTheDocument();
   });
 
+  it("closes a note's detail when the same place shows a different note", () => {
+    const note = (about: string) => <SettingNote about={about} summary={`Summary for ${about}.`} detail={`Detail for ${about}.`} />;
+    const { rerender } = render(note("the Home menu"));
+    fireEvent.click(screen.getByRole("button", { name: "More about the Home menu" }));
+    expect(screen.getByText("Detail for the Home menu.")).toBeInTheDocument();
+    rerender(note("the last mode"));
+    expect(screen.getByRole("button", { name: "More about the last mode", expanded: false })).toBeInTheDocument();
+    expect(screen.queryByText("Detail for the last mode.")).not.toBeInTheDocument();
+  });
+
   it("shows a setting group's description only when it has one", () => {
-    const { container } = render(<><SettingGroup title="Movement"><span>Controls</span></SettingGroup><SettingGroup title="Radar" description="Radar picks an area."><span>Speed</span></SettingGroup></>);
-    const [movement, radar] = container.querySelectorAll("header");
-    expect(movement.querySelector("p")).toBeNull();
-    expect(radar.querySelector("p")).toHaveTextContent("Radar picks an area.");
+    render(<><SettingGroup id="movement" title="Movement"><span>Controls</span></SettingGroup><SettingGroup id="radar" title="Radar" description="Radar picks an area."><span>Speed</span></SettingGroup></>);
+    expect(within(screen.getByRole("region", { name: "Movement" })).queryByRole("paragraph")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Radar" })).getByRole("paragraph")).toHaveTextContent("Radar picks an area.");
   });
 
   it("leaves a toggle without a note undescribed", () => {

@@ -5,7 +5,7 @@ import { afterActionDescription, afterSelectionLabels, lastModeName, modeCardNam
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
-import { SettingGroup, SettingNote, Toggle, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
+import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
 import type { SettingId } from '../find/index';
 
@@ -68,6 +68,20 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   const usual = area === 'shared' ? null : usualAfterSelection(config, area);
   const nextScan = effective.nextScan === 'standard' && usual ? usual.nextScan : effective.nextScan;
   const startFrom = effective.startFrom === 'standard' && usual ? usual.startFrom : effective.startFrom;
+  // A wait saved earlier as the keyboard's After typing choice is the person's own setting, so it stays in view.
+  const savedWait = area === 'shared' && savedKeyboardWait(config) ? 'The keyboard waits for Select, as saved earlier.'
+    : area === 'keyboard' && savedKeyboardWait(config) ? 'Waiting is the default here, saved earlier as After typing.' : null;
+  const afterSelectionNote: NoteProps = area !== 'point' && area !== 'shared' && !effective.automatic
+    ? { summary: 'Used in automatic scanning. Your choice is kept while scanning manually.' }
+    : { about: 'scanning after a selection', summary: savedWait ?? 'Whether scanning starts again by itself or waits for Select.',
+      detail: (savedWait ? 'Scanning starts again by itself or waits for Select. ' : '') + (area === 'point' ? 'This applies after a click. Scanning still stops at the pass limit.'
+        : area === 'shared' ? 'This applies after a selection that does something, such as typing a key or clicking. Usually, scanning waits after a click and starts again after anything else. Waiting applies to scanners that scan automatically.'
+        : 'This applies after a selection that does something, such as typing a key or scrolling.') };
+  const startAgainNote: NoteProps = area === 'keyboard'
+    ? { about: 'where scanning starts again', summary: 'Where scanning starts after typing a key.', detail: 'After a suggestion, or when changing page, it starts from the beginning.' }
+    : { about: 'where scanning starts again', summary: 'Where scanning starts after a selection that does something.', detail: area === 'shared'
+      ? 'Usually, menus stay where you selected, and the keyboard and mouse panel return to the beginning. Point scanning always starts from the beginning.'
+      : 'Opening another page or menu starts from its beginning.' };
   const usualOption = area === 'shared' ? [{ value: 'standard' as const, label: 'Usual for each scanner' }] : [];
   const change = <K extends keyof ScanOptions>(key: K, value: ScanOptions[K] | undefined) => {
     if (area !== 'shared') {
@@ -108,7 +122,8 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
           ? { about: 'the Home menu', summary: 'Select opens Home, which offers Point, Mouse and Keyboard.', detail: `Home also has Apps and windows, to bring another app forward without focusing it first. ${afterActionDescription} After Close menu or Stop scanning, the next Select opens Home.` }
           : { about: 'starting in the last mode', summary: 'Select starts the last mode you used straight away.', detail: 'Open Home from the Point action menu or the Mouse panel.' }}
       />
-      <SettingNote about="changing mode" summary={`Last mode used: ${lastModeName(config)}.`} detail="To change mode, choose Point or Mouse on Home, or give a switch Point or Mouse, under Open a panel." />
+      <p className="setting-note">Last mode used: <strong>{lastModeName(config)}</strong>.</p>
+      <SettingNote about="changing mode" summary="To change mode, choose Point or Mouse on Home." detail="You can also give a switch Point or Mouse, under Open a panel." />
       <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} builtins={builtins} disabled={disabled} onChange={value => update('startPanel', value)} />
     </SettingGroup>}
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
@@ -131,7 +146,9 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
         value={config.radarSpeed ?? config.speed}
         onChange={value => update('radarSpeed', value)}
         options={lineSpeedOptions}
-        note={{ about: 'radar speed', summary: 'How fast the beam turns and grows.', detail: 'Areas move at the auto scan rate.' + (config.radarSpeed == null ? ' Follows Line speed in Point scanning until you choose a speed here.' : '') }}
+        note={config.radarSpeed == null
+          ? { about: 'radar speed', summary: 'Follows Line speed in Point scanning until you choose a speed here.', detail: 'Sets how fast the beam turns and grows. Areas move at the auto scan rate.' }
+          : { about: 'radar speed', summary: 'How fast the beam turns and grows.', detail: 'Areas move at the auto scan rate.' }}
       />
       {config.radarSpeed != null && <Button type="button" className="text-button" disabled={disabled} onClick={event => {
         const group = event.currentTarget.closest<HTMLElement>('.setting-group');
@@ -211,11 +228,11 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
             { value: 'simpleQwerty', label: 'Simple QWERTY' },
             { value: 'commonLetters', label: 'Common letters first' },
           ]}
-          note={{ about: 'this layout', ...(config.keyboardLayout === 'commonLetters'
-            ? { summary: 'Frequent English letters and Space come first.', detail: 'Static English key order: Space E T A O I Backspace; N S H R D L U Enter; C M F W Y P V B; G K J Q X Z Tab Caps lock; comma, full stop, apostrophe and question mark. Modifiers follow, and every other UK keyboard symbol is on Symbols.' }
+          note={config.keyboardLayout === 'commonLetters'
+            ? { about: 'the Common letters first layout', summary: 'Frequent English letters and Space come first.', detail: 'Static English key order: Space E T A O I Backspace; N S H R D L U Enter; C M F W Y P V B; G K J Q X Z Tab Caps lock; comma, full stop, apostrophe and question mark. Modifiers follow, and every other UK keyboard symbol is on Symbols.' }
             : config.keyboardLayout === 'simpleQwerty'
-              ? { summary: 'Three familiar letter rows, with fewer keys.', detail: 'Q W E R T Y U I O P Backspace; A S D F G H J K L Enter; Shift Z X C V B N M full stop; then Ctrl, Alt, Space and Windows (Option and Command on a Mac). Every other UK keyboard symbol is on Symbols.' }
-              : { summary: 'Familiar QWERTY key rows.', detail: 'Q W E R T Y U I O P; A S D F G H J K L apostrophe; Z X C V B N M comma full stop question mark. Every other UK keyboard symbol is on Symbols.' }) }}
+              ? { about: 'the Simple QWERTY layout', summary: 'Three familiar letter rows, with fewer keys.', detail: 'Q W E R T Y U I O P Backspace; A S D F G H J K L Enter; Shift Z X C V B N M full stop; then Ctrl, Alt, Space and Windows (Option and Command on a Mac). Every other UK keyboard symbol is on Symbols.' }
+              : { about: 'the QWERTY layout', summary: 'Familiar QWERTY key rows.', detail: 'Q W E R T Y U I O P; A S D F G H J K L apostrophe; Z X C V B N M comma full stop question mark. Every other UK keyboard symbol is on Symbols.' }}
         />
         <SettingNote about="keyboard layouts" summary="The keyboard footer cycles through all three layouts."
           detail="The choice is saved. Simple QWERTY keeps the letter order with fewer keys on its Letters page. Common letters first puts frequent English letters and Space early in row scanning." />
@@ -258,17 +275,10 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     <div className="scanner-after" data-section="after" role="group" aria-label={afterSelectionLabels.legend}>
     {field('nextScan', afterSelectionLabels.legend, locked => <OptionGroup<ScanOptions['nextScan']> legend={afterSelectionLabels.legend} columns={area === 'shared' ? 'three' : undefined} disabled={locked || (area !== 'shared' && area !== 'point' && !effective.automatic)} value={nextScan}
       options={[...usualOption, { value: 'automatic', label: afterSelectionLabels.automatic }, { value: 'wait', label: afterSelectionLabels.wait }]} onChange={value => change('nextScan', value)}
-      note={area !== 'point' && area !== 'shared' && !effective.automatic ? { summary: 'Used in automatic scanning. Your choice is kept while scanning manually.' }
-        : { about: 'scanning after a selection', summary: 'Whether scanning starts again by itself or waits for Select.', detail: area === 'point' ? 'This applies after a click. Scanning still stops at the pass limit.'
-          : area === 'shared' ? 'This applies after a selection that does something, such as typing a key or clicking. Usually, scanning waits after a click and starts again after anything else.' + (savedKeyboardWait(config) ? ' The keyboard waits, as saved earlier.' : '') + ' Waiting applies to scanners that scan automatically.'
-          : 'This applies after a selection that does something, such as typing a key or scrolling.' + (area === 'keyboard' && savedKeyboardWait(config) ? ' Waiting is the default here because it was saved earlier as After typing.' : '') }} />)}
+      note={afterSelectionNote} />)}
     {area !== 'point' && field('startFrom', 'Start again from', locked => <OptionGroup<ScanOptions['startFrom']> legend="Start again from" columns={area === 'shared' ? 'three' : undefined} disabled={locked} value={startFrom}
       options={[...usualOption, { value: 'beginning', label: 'The beginning' }, { value: 'selection', label: 'Where I selected' }]} onChange={value => change('startFrom', value)}
-      note={{ about: 'where scanning starts again', ...(area === 'keyboard'
-        ? { summary: 'Where scanning starts after typing a key.', detail: 'After a suggestion, or when changing page, it starts from the beginning.' }
-        : { summary: 'Where scanning starts after a selection that does something.', detail: area === 'shared'
-          ? 'Usually, menus stay where you selected, and the keyboard and mouse panel return to the beginning. Point scanning always starts from the beginning.'
-          : 'Opening another page or menu starts from its beginning.' }) }} />)}
+      note={startAgainNote} />)}
     {field('direction', 'Initial direction', locked => <OptionGroup<ScanOptions['direction']> legend="Initial direction" disabled={locked} value={effective.direction} options={[{ value: 'forward', label: 'Forward' }, { value: 'reverse', label: 'Reverse' }]} onChange={value => change('direction', value)} />)}
     {field('passLimit', 'Pass limit', locked => <OptionGroup<number> legend="Pass limit" disabled={locked} value={effective.passLimit} options={[1, 2, 3, 5, 0].map(value => ({ value, label: value ? `${value} ${value === 1 ? 'pass' : 'passes'}` : 'Unlimited' }))} onChange={value => change('passLimit', value)}
       note={{ about: 'the pass limit', summary: 'After this many automatic passes, scanning waits for Select.', detail: 'Unlimited keeps scanning until you pause or stop.' }} />)}
@@ -341,8 +351,8 @@ function StartPanelPicker({ value, panels, builtins, disabled, onChange }: { val
         <MyPanelOptions panels={panels ?? []} encode={custom => `custom:${custom}`} missing={missing ? { value: encodeStartPanel(value), label: panels ? undefined : 'Your panel' } : undefined} />
       </Select>
     </label>
-    <SettingNote id={noteId} about="the start panel" summary={`Select opens this when you last used ${modeNames.mouse}.`}
-      detail={`This applies with ${selectStartsLabels.legend} set to ${selectStartsLabels.lastMode}. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.`} />
+    <SettingNote id={noteId} about="the start panel" summary={`With ${selectStartsLabels.lastMode}, Select opens this after ${modeNames.mouse}.`}
+      detail={`${selectStartsLabels.lastMode} is a choice under ${selectStartsLabels.legend}. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.`} />
     {stuck && <p role="status" className="setting-note">{startPanelTitle(value, panels)} has no Back or Home tile, so Home opens instead. Add a Back tile on the Panels page to start on it.</p>}
   </div>;
 }

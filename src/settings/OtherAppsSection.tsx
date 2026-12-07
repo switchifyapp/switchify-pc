@@ -13,7 +13,7 @@ export const assistantSetupMessage = "Install the Switchify PC skill from https:
 const allowNote: NoteProps = {
   about: "other apps editing panels",
   summary: "Other apps on this computer can see and change your panels.",
-  detail: "Such an app could be an AI agent your therapist or teacher uses. It can see your panels and the text on them, make new panels, change them, delete them and rearrange the built-in menus. Other apps use the switchify command-line tool. Changes sync to your other computers like your own. This setting stays on this computer, and the Panels page shows which panels another app changed.",
+  detail: "Such an app could be an AI agent your therapist or teacher uses. Besides reading the text on your panels, it can make new panels, delete them and rearrange the built-in menus. Other apps use the switchify command-line tool. Changes sync to your other computers like your own. This setting stays on this computer, and the Panels page shows which panels another app changed.",
 };
 
 const toolAbout = "the command-line tool";

@@ -60,7 +60,7 @@ describe("OtherAppsSection", () => {
     expect(toggle).not.toBeChecked();
     expect(toggle).toHaveAccessibleDescription("Other apps on this computer can see and change your panels.");
     showNoteDetail("other apps editing panels");
-    expect(screen.getByText(/can see your panels and the text on them/)).toBeInTheDocument();
+    expect(screen.getByText(/reading the text on your panels/)).toBeInTheDocument();
     expect(screen.getByText(/stays on this computer/)).toBeInTheDocument();
     fireEvent.click(toggle);
     expect(update).toHaveBeenCalledWith("otherAppsEditPanels", true);

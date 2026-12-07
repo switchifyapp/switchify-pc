@@ -245,7 +245,7 @@ it("saves the panel Panel scanning starts on, from the built-in panels, menus an
   await screen.findByText(initial.message);
   const picker = screen.getByRole("combobox", { name: "Panel scanning starts on" });
   expect(picker).toHaveValue("mouse");
-  expect(picker).toHaveAccessibleDescription(/^Select opens this when you last used/);
+  expect(picker).toHaveAccessibleDescription("With Last mode used, Select opens this after Panel scanning.");
   showNoteDetail("the start panel");
   expect(screen.getByText(/Back leads to Home, which has Pause and Open Switchify/)).toBeInTheDocument();
   const options = (group: string) => within(picker).getAllByRole("option").filter(option => option.closest("optgroup")?.getAttribute("label") === group).map(option => option.textContent);
@@ -453,7 +453,7 @@ it("offers accessible saved keyboard layouts and keeps the prior choice when sav
   fireEvent.click(screen.getByRole("button", { name: "Common letters first" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_keyboard_layout", { layout: "commonLetters" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Common letters first" })).toHaveAttribute("aria-pressed", "true"));
-  showNoteDetail("this layout");
+  showNoteDetail("the Common letters first layout");
   expect(screen.getByText(/Static English key order/)).toBeInTheDocument();
   mocks.invoke.mockImplementation(async (command) => {
     if (command === "set_keyboard_layout") throw new Error("Cannot save scanning settings.");
@@ -564,7 +564,6 @@ it("sets the radar speed on the mouse page, following line speed until chosen", 
   fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   const radar = screen.getByRole("group", { name: "Radar speed" });
   expect(within(radar).getByRole("button", { name: "Slow" })).toHaveAttribute("aria-pressed", "true");
-  showNoteDetail("radar speed");
   expect(screen.getByText(/Follows Line speed in Point scanning until you choose a speed here/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Follow line speed" })).not.toBeInTheDocument();
   fireEvent.click(within(radar).getByRole("button", { name: "Very fast" }));
@@ -634,8 +633,8 @@ it("saves a choice for every scanner and shows it in each", async () => {
   more();
   // Point scanning and scanners with their own setting still use it.
   expect(screen.getByRole("button", { name: "Keep scanning" })).toBeEnabled();
-  showNoteDetail("scanning after a selection");
-  expect(screen.getByText(/The keyboard waits, as saved earlier/)).toBeInTheDocument();
+  // The saved wait is the person's own setting, so it shows without opening the detail.
+  expect(screen.getByText("The keyboard waits for Select, as saved earlier.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Keep scanning" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.nextScan).toBe("automatic"));
   expect(screen.queryByText(/The keyboard waits, as saved earlier/)).not.toBeInTheDocument();
@@ -673,8 +672,7 @@ it("keeps a saved wait after typing as the keyboard's usual behaviour", async ()
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
   more();
-  showNoteDetail("scanning after a selection");
-  expect(screen.getByText(/saved earlier as After typing/)).toBeInTheDocument();
+  expect(screen.getByText("Waiting is the default here, saved earlier as After typing.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Wait for Select" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: "Keep scanning" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.keyboard).toEqual({ nextScan: "automatic" }));
