@@ -19,7 +19,8 @@ export function keysNotLearned(platform?: DemoPlatform) {
   return null;
 }
 
-export const interfaceModeAdvice = "Set your switch interface to a keyboard or gamepad mode. Mouse-click modes cannot be learned as switches.";
+export const interfaceModeAdvice = "Set your switch interface to a keyboard or gamepad mode.";
+export const mouseModeAdvice = "Mouse-click modes cannot be learned as switches.";
 
 // How a saved key reads on a badge: keyboard keys by name, controller
 // buttons as "Gamepad 1" to "Gamepad 8".

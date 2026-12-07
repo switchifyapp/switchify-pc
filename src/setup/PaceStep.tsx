@@ -5,7 +5,7 @@ import { FeedbackMessage } from "../ui/patterns";
 import { useReducedMotion } from "../help/Demonstration";
 import { validSwitches, type ScanningController } from "../scanning/useScanning";
 import type { ScanArea } from "../types";
-import { lineSpeedNames } from "../settings/controls";
+import { lineSpeedNames, SettingNote } from "../settings/controls";
 import { formatSeconds as seconds } from "../settings/timing";
 
 /** A scan rate and line speed chosen together. Medium is the app's default pace. */
@@ -57,8 +57,8 @@ export function PaceStep({ scanning, suspended = false }: { scanning: ScanningCo
     {/* Only an unsaved change can be retried; a failed load has nothing of the person's to save. */}
     {scanning.error && scanning.unsaved && <FeedbackMessage className="switch-error"><span>Your pace was not saved. {scanning.error}</span><Button type="button" className="secondary" disabled={!!scanning.pending || !validSwitches(scanning.config)} onClick={scanning.retry}>Retry save</Button></FeedbackMessage>}
     {scanning.error && !scanning.unsaved && <FeedbackMessage>{scanning.error}</FeedbackMessage>}
-    {supported && !current && <p className="setting-note">Your scanning uses its own pace: {seconds(blockIntervalMs)} on each item, with Line speed {lineSpeedNames[speed] ?? speed}. Choose one of these to change it.</p>}
-    {ownRates.length > 0 && <p className="setting-note">{list(ownRates.map(area => areaNames[area])).replace(/^./, c => c.toUpperCase())} {ownRates.length === 1 ? "keeps its" : "keep their"} own scan rate, which a pace here does not change. Change {ownRates.length === 1 ? "it" : "them"} in Scanning.</p>}
+    {supported && !current && <SettingNote about="your pace" summary="Your scanning uses its own pace. Choose one to change it." detail={`It uses ${seconds(blockIntervalMs)} on each item, with Line speed ${lineSpeedNames[speed] ?? speed}.`} />}
+    {ownRates.length > 0 && <SettingNote about="own scan rates" summary={`${list(ownRates.map(area => areaNames[area])).replace(/^./, c => c.toUpperCase())} ${ownRates.length === 1 ? "keeps its" : "keep their"} own scan rate.`} detail={`A pace here does not change ${ownRates.length === 1 ? "it" : "them"}. Change ${ownRates.length === 1 ? "it" : "them"} in Scanning.`} />}
     <div className="setup-pace-demo">
       <div className="setup-pace-demo-head">
         <h4>Demo</h4>

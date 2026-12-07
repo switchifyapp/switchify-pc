@@ -16,6 +16,7 @@ import { defaultScanPreferences } from "./scanning/preferences";
 import { PointerSettings } from "./settings/ScanningSection";
 import { browserState } from "./api";
 import { ScanningSection } from "./settings/ScanningSection";
+import { showNoteDetail } from "./test-utils";
 function more() {
   const button = screen.getByRole("button", { name: "More options" });
   if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
@@ -244,7 +245,9 @@ it("saves the panel Panel scanning starts on, from the built-in panels, menus an
   await screen.findByText(initial.message);
   const picker = screen.getByRole("combobox", { name: "Panel scanning starts on" });
   expect(picker).toHaveValue("mouse");
-  expect(picker).toHaveAccessibleDescription(/Back leads to Home, which has Pause and Open Switchify/);
+  expect(picker).toHaveAccessibleDescription(/^Select opens this when you last used/);
+  showNoteDetail("the start panel");
+  expect(screen.getByText(/Back leads to Home, which has Pause and Open Switchify/)).toBeInTheDocument();
   const options = (group: string) => within(picker).getAllByRole("option").filter(option => option.closest("optgroup")?.getAttribute("label") === group).map(option => option.textContent);
   expect(options("Panels")).toEqual(["Mouse panel", "Keyboard"]);
   expect(options("Menus")).toContain("Home");
@@ -407,10 +410,12 @@ it("customises individual settings, restores defaults and returns focus without 
   expect(screen.getByRole("heading", { name: "Keyboard" })).toHaveFocus();
   expect(screen.queryByRole("checkbox", { name: "Auto select" })).not.toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "Word prediction" })).toBeEnabled();
+  showNoteDetail("word prediction");
   expect(screen.getByText(/Your typing never leaves this computer/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: "Word prediction" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Word prediction" }));
   mocks.invoke.mockClear();
+  showNoteDetail("symbols and punctuation");
   expect(screen.getByText(/The scanning keyboard spaces prose punctuation for you/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Reverse" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
@@ -448,6 +453,7 @@ it("offers accessible saved keyboard layouts and keeps the prior choice when sav
   fireEvent.click(screen.getByRole("button", { name: "Common letters first" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("set_keyboard_layout", { layout: "commonLetters" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Common letters first" })).toHaveAttribute("aria-pressed", "true"));
+  showNoteDetail("this layout");
   expect(screen.getByText(/Static English key order/)).toBeInTheDocument();
   mocks.invoke.mockImplementation(async (command) => {
     if (command === "set_keyboard_layout") throw new Error("Cannot save scanning settings.");
@@ -469,8 +475,8 @@ it("names the auto scan rate stepper and describes toggles by their notes", asyn
   expect(screen.getByRole("checkbox", { name: "Colour the built-in panels" })).toHaveAccessibleDescription(/^Each built-in panel shows its own colour/);
   expect(within(screen.getByRole("group", { name: "Scanner colour" })).getByRole("radio", { name: "Blue" })).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
-  expect(screen.getByRole("checkbox", { name: "Word prediction" })).toHaveAccessibleDescription(/Your typing never leaves this computer\.$/);
-  expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toHaveAccessibleDescription(/moves to the other side of the screen/);
+  expect(screen.getByRole("checkbox", { name: "Word prediction" })).toHaveAccessibleDescription("Suggests up to five words as you type, on this computer.");
+  expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toHaveAccessibleDescription("Moves a panel or menu away while the pointer is over it.");
 });
 
 it("keeps rate values in manual mode and preserves keyboard settings when resetting overrides", async () => {
@@ -558,6 +564,7 @@ it("sets the radar speed on the mouse page, following line speed until chosen", 
   fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   const radar = screen.getByRole("group", { name: "Radar speed" });
   expect(within(radar).getByRole("button", { name: "Slow" })).toHaveAttribute("aria-pressed", "true");
+  showNoteDetail("radar speed");
   expect(screen.getByText(/Follows Line speed in Point scanning until you choose a speed here/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Follow line speed" })).not.toBeInTheDocument();
   fireEvent.click(within(radar).getByRole("button", { name: "Very fast" }));
@@ -627,6 +634,7 @@ it("saves a choice for every scanner and shows it in each", async () => {
   more();
   // Point scanning and scanners with their own setting still use it.
   expect(screen.getByRole("button", { name: "Keep scanning" })).toBeEnabled();
+  showNoteDetail("scanning after a selection");
   expect(screen.getByText(/The keyboard waits, as saved earlier/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Keep scanning" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.nextScan).toBe("automatic"));
@@ -665,6 +673,7 @@ it("keeps a saved wait after typing as the keyboard's usual behaviour", async ()
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
   more();
+  showNoteDetail("scanning after a selection");
   expect(screen.getByText(/saved earlier as After typing/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Wait for Select" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: "Keep scanning" }));

@@ -6,9 +6,10 @@ import { formatSeconds, stepTime, type TimeRange } from "./timing";
 
 // With labelledBy, the row's own heading (and optional description) names
 // the switch, which then sits alone at the end of the row. A labelled toggle
-// can carry a `note`, shown after the row and linked to the switch with
-// aria-describedby, so a screen reader reads it with the switch.
-type ToggleName = { label: string; note?: ReactNode; labelledBy?: never; describedBy?: never } | { label?: never; note?: never; labelledBy: string; describedBy?: string };
+// can carry a `note`, shown after the row as a SettingNote and linked to the
+// switch with aria-describedby, so a screen reader reads its summary with the
+// switch.
+type ToggleName = { label: string; note?: NoteProps; labelledBy?: never; describedBy?: never } | { label?: never; note?: never; labelledBy: string; describedBy?: string };
 export function Toggle({ checked, disabled = false, label, note, labelledBy, describedBy, onChange }: { checked: boolean; disabled?: boolean; onChange: (next: boolean) => void } & ToggleName) {
   const noteId = useId();
   const row = <label className={labelledBy ? "toggle-row toggle-bare" : "toggle-row"} data-disabled={disabled}>
@@ -16,14 +17,14 @@ export function Toggle({ checked, disabled = false, label, note, labelledBy, des
     <Input type="checkbox" checked={checked} disabled={disabled} aria-labelledby={labelledBy} aria-describedby={note ? noteId : describedBy} onChange={(event) => onChange(event.target.checked)} />
     <span className="toggle" aria-hidden="true" />
   </label>;
-  return note ? <>{row}<p className="setting-note" id={noteId}>{note}</p></> : row;
+  return note ? <>{row}<SettingNote id={noteId} {...note} /></> : row;
 }
 
 // `section` names the group for the page strip and Find; `setting` marks it as
 // the home of one indexed setting, so a jump can land on it.
-export function SettingGroup({ title, description, children, id, sectionRef, focusable = false, section, setting }: { title: string; description: string; children: ReactNode; id?: string; sectionRef?: Ref<HTMLElement>; focusable?: boolean; section?: string; setting?: SettingId }) {
+export function SettingGroup({ title, description, children, id, sectionRef, focusable = false, section, setting }: { title: string; description?: string; children: ReactNode; id?: string; sectionRef?: Ref<HTMLElement>; focusable?: boolean; section?: string; setting?: SettingId }) {
   const headingId = id ? `${id}-heading` : undefined;
-  return <section className="setting-group" id={id} ref={sectionRef} tabIndex={focusable ? -1 : undefined} aria-labelledby={headingId} data-section={section} data-setting={setting}><header><h2 id={headingId}>{title}</h2><p>{description}</p></header><div className="setting-controls">{children}</div></section>;
+  return <section className="setting-group" id={id} ref={sectionRef} tabIndex={focusable ? -1 : undefined} aria-labelledby={headingId} data-section={section} data-setting={setting}><header><h2 id={headingId}>{title}</h2>{description && <p>{description}</p>}</header><div className="setting-controls">{children}</div></section>;
 }
 
 // `note` renders beside the fieldset rather than inside it, by construction: a
@@ -98,12 +99,15 @@ export function Disclosure({ label, expanded, onToggle, controls, children }: { 
 }
 
 // A one-line summary, optionally with further detail behind a disclosure. The
-// detail must only add to the summary, never restate it, so nothing is read
-// twice when it is open. `about` names the setting in the button label:
-// several notes can share a panel, and an unqualified "More about this" would
-// leave a screen-reader or switch-access user with identically named controls
-// in their list.
-export type NoteProps = { summary: string; about?: string; detail?: ReactNode };
+// summary has at most `noteSummaryWordLimit` words, so a note stays one short
+// line by default; anything longer goes in `detail`. noteLength.test.ts checks
+// every note in the app. The detail must only add to the summary, never
+// restate it, so nothing is read twice when it is open. `about` names the
+// setting in the button label: several notes can share a panel, and an
+// unqualified "More about this" would leave a screen-reader or switch-access
+// user with identically named controls in their list.
+export const noteSummaryWordLimit = 12;
+export type NoteProps = { summary: string; about?: never; detail?: never } | { summary: string; about: string; detail: ReactNode };
 
 // A time set a step at a time with − and +, for settings that take any value
 // in a range. `zeroLabel` names a time of 0, such as "Off". `keepOffStep`

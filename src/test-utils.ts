@@ -1,3 +1,4 @@
+import { fireEvent, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { api } from "./api";
 
@@ -16,4 +17,9 @@ export function captureHandler<K extends Subscription>(name: K) {
   }) as never);
   const emit = (...args: Parameters<Handler<K>>) => (handler as ((...values: Parameters<Handler<K>>) => void) | undefined)?.(...args);
   return Object.assign(emit, { spy });
+}
+
+/** Opens a SettingNote's detail, found by what the note is about. */
+export function showNoteDetail(about: string, container: Pick<typeof screen, "getByRole"> = screen) {
+  fireEvent.click(container.getByRole("button", { name: `More about ${about}` }));
 }

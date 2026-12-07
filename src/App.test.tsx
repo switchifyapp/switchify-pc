@@ -7,7 +7,7 @@ import type { AccountView, BluetoothState, SwitchProfile, SwitchSettings } from 
 import * as switchHooks from "./scanning/useSwitches";
 import * as scanHooks from "./scanning/useScanning";
 import { defaultScanPreferences } from "./scanning/preferences";
-import { captureHandler } from "./test-utils";
+import { captureHandler, showNoteDetail } from "./test-utils";
 
 const defaultBrowserState = structuredClone(browserState);
 
@@ -647,7 +647,9 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText(/Your scanning uses its own pace: 1.2 s on each item/)).toBeInTheDocument();
+    expect(screen.getByText("Your scanning uses its own pace. Choose one to change it.")).toBeInTheDocument();
+    showNoteDetail("your pace");
+    expect(screen.getByText(/It uses 1.2 s on each item/)).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Scanning pace" })).queryAllByRole("button", { pressed: true })).toHaveLength(0);
   });
 
@@ -727,7 +729,10 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "A switch on this computer" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(within(screen.getByRole("dialog", { name: "Add your switch" })).getByText(/Mouse-click modes cannot be learned/)).toBeInTheDocument();
+    const dialog = within(screen.getByRole("dialog", { name: "Add your switch" }));
+    expect(dialog.getByText("Set your switch interface to a keyboard or gamepad mode.")).toBeInTheDocument();
+    showNoteDetail("switch interfaces", dialog);
+    expect(dialog.getByText(/Mouse-click modes cannot be learned/)).toBeInTheDocument();
   });
 
   it("drops a phone choice when Bluetooth stops being usable", async () => {

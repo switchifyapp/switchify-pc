@@ -1,13 +1,31 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ColourSwatches, TimeStepper, Toggle } from "./controls";
+import { ColourSwatches, SettingGroup, TimeStepper, Toggle } from "./controls";
 
 describe("settings controls", () => {
-  it("links a toggle's note to the switch as its description", () => {
-    render(<Toggle label="Word prediction" checked={false} onChange={() => {}} note="Suggests up to five words as you type." />);
+  it("links a toggle's note summary to the switch as its description", () => {
+    render(<Toggle label="Word prediction" checked={false} onChange={() => {}} note={{ summary: "Suggests up to five words as you type." }} />);
     const toggle = screen.getByRole("checkbox", { name: "Word prediction" });
     expect(toggle).toHaveAccessibleDescription("Suggests up to five words as you type.");
     expect(screen.getByText("Suggests up to five words as you type.")).toHaveClass("setting-note");
+    expect(screen.queryByRole("button", { name: /^More about/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps a toggle's note detail behind a named disclosure", () => {
+    render(<Toggle label="Word prediction" checked={false} onChange={() => {}} note={{ about: "word prediction", summary: "Suggests words as you type.", detail: "Your typing never leaves this computer." }} />);
+    expect(screen.getByRole("checkbox", { name: "Word prediction" })).toHaveAccessibleDescription("Suggests words as you type.");
+    expect(screen.queryByText("Your typing never leaves this computer.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More about word prediction", expanded: false }));
+    expect(screen.getByText("Your typing never leaves this computer.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show less about word prediction", expanded: true }));
+    expect(screen.queryByText("Your typing never leaves this computer.")).not.toBeInTheDocument();
+  });
+
+  it("shows a setting group's description only when it has one", () => {
+    const { container } = render(<><SettingGroup title="Movement"><span>Controls</span></SettingGroup><SettingGroup title="Radar" description="Radar picks an area."><span>Speed</span></SettingGroup></>);
+    const [movement, radar] = container.querySelectorAll("header");
+    expect(movement.querySelector("p")).toBeNull();
+    expect(radar.querySelector("p")).toHaveTextContent("Radar picks an area.");
   });
 
   it("leaves a toggle without a note undescribed", () => {
