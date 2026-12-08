@@ -8,15 +8,23 @@ const host = process.env.TAURI_DEV_HOST;
 // package.json here instead of being hand-edited on every release.
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 
+// Licence files shipped beside the bundled parts they cover, as [source, shipped name].
+// The find model's are absent (with the model) on a checkout that has not fetched it.
+const bundledNotices = [
+  ["./src/find/model/LICENSE", "assets/find-model.LICENSE"],
+  ["./src/find/model/NOTICE", "assets/find-model.NOTICE"],
+  // The font's SIL Open Font License must travel with the font files.
+  ["./node_modules/@fontsource-variable/atkinson-hyperlegible-next/LICENSE", "assets/atkinson-hyperlegible-next.LICENSE"],
+] as const;
+
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [react(), tailwindcss(), {
-    name: "find-model-notices",
+    name: "bundled-notices",
     generateBundle() {
-      // Shipped beside the model; absent (with the model) on a checkout that has not fetched it.
-      for (const name of ["LICENSE", "NOTICE"]) {
-        const file = new URL("./src/find/model/" + name, import.meta.url);
-        if (existsSync(file)) this.emitFile({ type: "asset", fileName: "assets/find-model." + name, source: readFileSync(file) });
+      for (const [source, fileName] of bundledNotices) {
+        const file = new URL(source, import.meta.url);
+        if (existsSync(file)) this.emitFile({ type: "asset", fileName, source: readFileSync(file) });
       }
     },
   }],

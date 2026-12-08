@@ -45,7 +45,7 @@ html.modifier-overlay-document #root {
   padding: 0 14px;
   color: #fff;
   background: #d32f2f;
-  font: 700 13px/1 Inter, "Segoe UI", system-ui, sans-serif;
+  font: 700 13px/1 var(--font-ui);
   white-space: nowrap;
 }
 
