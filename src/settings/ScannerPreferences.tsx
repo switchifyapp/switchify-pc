@@ -310,7 +310,6 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   </div>;
 }
 
-/** A start panel as an option value: its name, or `menu:` or `custom:` and the menu or panel id. */
 // Switches pause while the delay has focus, so a switch on a digit or
 // Backspace edits it instead of running its action.
 function AutoSelectDelayField({ disabled, delayMs, onChange }: { disabled: boolean; delayMs: number; onChange: (next: number) => void }) {
@@ -326,6 +325,7 @@ function AutoSelectDelayField({ disabled, delayMs, onChange }: { disabled: boole
   </div>;
 }
 
+/** A start panel as an option value: its name, or `menu:` or `custom:` and the menu or panel id. */
 function encodeStartPanel(panel: StartPanel) {
   if (typeof panel === 'string') return panel;
   return 'menu' in panel ? `menu:${panel.menu}` : `custom:${panel.custom}`;

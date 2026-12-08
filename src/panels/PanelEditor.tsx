@@ -439,7 +439,6 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
     <h2>{selection.column ? "Column" : "Row"} {selection.row + 1}, tile {selection.cell + 1}</h2>
     <label className="field"><span>Label</span><Input value={cell.label} maxLength={maxLabelChars} aria-invalid={labelProblem ? true : undefined} aria-describedby={labelProblem ? `${ids}-label-error` : undefined} onChange={(event) => onChange({ ...cell, label: event.target.value })} /></label>
     {labelProblem && <p id={`${ids}-label-error`} className="field-error">{labelProblem}</p>}
-    <TypingPauseControl typing={typing} />
     <label className="field"><span>Width</span><Select value={cell.span} aria-label="Tile width" onChange={(event) => onChange({ ...cell, span: Number(event.target.value) })}>{Array.from({ length: maxSpan }, (_, index) => index + 1).map((span) => <option key={span} value={span}>{span === 1 ? "Normal" : `${span} tiles wide`}</option>)}</Select></label>
     <label className="field"><span>Colour</span><Select value={cell.color ?? ""} aria-label="Tile colour" onChange={(event) => onChange(withColor(cell, event.target.value as TileColor | ""))}><option value="">Default</option>{tileColors.map((colour) => <option key={colour.value} value={colour.value}>{colour.label}</option>)}</Select></label>
     <label className="field"><span>{selection.column ? "Column" : "Row"}</span><Select value={String(selection.row)} aria-label={`Move tile to ${lineNoun}`} onChange={(event) => { const value = event.target.value; if (value === "new") onMoveTo("new"); else if (Number(value) !== selection.row) onMoveTo(Number(value)); }}>
@@ -470,5 +469,7 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
         </div>)}
       </div>
     </section>
+    {/* Last, so appearing when a field is first used moves nothing else. */}
+    <TypingPauseControl typing={typing} />
   </div>;
 }

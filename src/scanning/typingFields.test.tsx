@@ -5,22 +5,28 @@ import { api } from "../api";
 import { FindTile } from "../find/Find";
 import { PanelEditor } from "../panels/PanelEditor";
 import { AccountSection } from "../settings/AccountSection";
-import type { AccountView, CustomPanel, PanelActionEntry, SwitchState } from "../types";
+import { spaceSwitchSettings, spaceSwitchState } from "../test-utils";
+import type { AccountView, CustomPanel, PanelActionEntry } from "../types";
 import { idleResumeMs, TypingPauseProvider, type TypingController } from "./usePauseSwitchesForTyping";
 
-// Switch control with one switch on Space, recording each pause (true) and
-// resume (false) asked for. Nothing reaches the real input layer.
-const settings = { schemaVersion: 1, holdIntervalMs: 1000, bindings: [{ id: "one", name: "Head switch", key: "Space", pressAction: "select" as const, holdActions: [] }] };
-const baseState: SwitchState = { settings, capture: { active: false, key: null, error: null }, supported: true, keyboardEntry: false, error: null, escapeHoldMs: 4000, resumeHoldMs: 3000, unavailableKeys: [] };
+// Switch control with one switch on Space (or the switches in `keys`),
+// recording each pause (true) and resume (false) asked for, and refusing
+// pauses while `refusing` is set. Nothing reaches the real input layer.
 let calls: boolean[] = [];
+let keys = ["Space"];
+let refusing = false;
+let paused = () => false;
 function FakeSwitches({ children }: { children: ReactNode }) {
   const [keyboardEntry, setKeyboardEntry] = useState(false);
+  paused = () => keyboardEntry;
+  const settings = { ...spaceSwitchSettings, bindings: keys.map((key, index) => ({ ...spaceSwitchSettings.bindings[0], id: `switch-${index}`, key })) };
   const controller: TypingController = {
     settings,
-    state: { ...baseState, keyboardEntry },
+    state: { ...spaceSwitchState, settings, keyboardEntry },
     setKeyboardEntry: async (active) => {
       calls.push(active);
       await Promise.resolve();
+      if (active && refusing) return { ok: false, error: "Switch practice is running." };
       setKeyboardEntry(active);
       return { ok: true };
     },
@@ -43,8 +49,10 @@ function Editor() {
   return <PanelEditor panel={panel} panels={[panel]} theme="dark" busy={false} error={null} onClose={() => undefined} onSave={async () => undefined} onDelete={async () => undefined} onDirtyChange={() => undefined} />;
 }
 
-function renderWith(children: ReactNode) {
+function renderWith(children: ReactNode, switchKeys = ["Space"]) {
   calls = [];
+  keys = switchKeys;
+  refusing = false;
   vi.spyOn(api, "panelActions").mockResolvedValue(catalogue);
   return render(<FakeSwitches>{children}</FakeSwitches>);
 }
@@ -80,7 +88,9 @@ describe("pausing switches while typing in other fields", () => {
 
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     act(() => searchBox().focus());
-    expect(await screen.findByText("Switches paused while you search. To use them, hold a switch for 3 s and release it, or leave the search.")).toBeInTheDocument();
+    expect(await screen.findByText("Switches paused while you search.")).toBeInTheDocument();
+    expect(screen.getByText("To use your switches, hold a switch for 3 s and release it, or leave this box.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use my switches to type" })).not.toBeInTheDocument();
     expect(calls).toEqual([true]);
     leaveTo(elsewhere);
     await waitFor(() => expect(calls).toEqual([true, false]));
@@ -177,4 +187,82 @@ describe("pausing switches while typing in other fields", () => {
     leaveTo(screen.getByRole("button", { name: "Elsewhere" }));
     await waitFor(() => expect(calls).toEqual([true, false]));
   });
+  it("does not end a pause that its own field asked for again before the resume went out", async () => {
+    renderWith(<><Search /><button type="button">Clear</button></>);
+    tabInto(searchBox());
+    await waitFor(() => expect(calls).toEqual([true]));
+    // Out and straight back in, as the Clear button does, before the resume
+    // from leaving has gone out.
+    act(() => screen.getByRole("button", { name: "Clear" }).focus());
+    act(() => searchBox().focus());
+    await settle();
+    expect(calls).toEqual([true, true]);
+    expect(paused()).toBe(true);
+  });
+
+  it("sends a resume it left to another field when that field's pause is refused", async () => {
+    renderWith(<><Search /><Editor /></>);
+    tabInto(searchBox());
+    await waitFor(() => expect(calls).toEqual([true]));
+    refusing = true;
+    clickInto(screen.getByRole("textbox", { name: "Panel name" }));
+    expect(await screen.findByText("Your switches are still on. Switch practice is running.")).toBeInTheDocument();
+    await waitFor(() => expect(calls).toEqual([true, true, false]));
+    expect(paused()).toBe(false);
+  });
+
+  it("keeps the search's pause across switching to another app and back, and forgets keys pressed before", async () => {
+    const hasFocus = vi.spyOn(document, "hasFocus");
+    renderWith(<><Search /><input aria-label="Other" /></>);
+    tabInto(searchBox());
+    await waitFor(() => expect(calls).toEqual([true]));
+    // Another app takes focus: switches come back, and the visit goes on.
+    hasFocus.mockReturnValue(false);
+    act(() => { searchBox().blur(); fireEvent.blur(window); });
+    await waitFor(() => expect(calls).toEqual([true, false]));
+    hasFocus.mockReturnValue(true);
+    act(() => { fireEvent.focus(window); searchBox().focus(); });
+    await waitFor(() => expect(calls).toEqual([true, false, true]));
+
+    // A key pressed before the window lost focus does not count when the
+    // search next gets focus.
+    leaveTo(screen.getByRole("textbox", { name: "Other" }));
+    await waitFor(() => expect(calls).toEqual([true, false, true, false]));
+    fireEvent.keyDown(window, { key: "a" });
+    act(() => { fireEvent.blur(window); fireEvent.focus(window); searchBox().focus(); });
+    await settle();
+    expect(calls).toEqual([true, false, true, false]);
+  });
+
+  it("says why the search leaves switches on when a gamepad switch is saved", async () => {
+    renderWith(<Search />, ["Space", "Gamepad1"]);
+    tabInto(searchBox());
+    expect(await screen.findByText("Your switches stay on here, because your gamepad switches would stop too. Keys your switches use will not type.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pause switches to type" })).not.toBeInTheDocument();
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it("never writes back into a key recorder when a held switch brings switches back", async () => {
+    renderWith(<Editor />);
+    fireEvent.click(screen.getByRole("button", { name: /Row 1, tile 1: Back/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Press keys" }));
+    const recorder = screen.getByRole("textbox", { name: "Keys" });
+    clickInto(recorder);
+    await waitFor(() => expect(calls).toEqual([true]));
+    await waitFor(() => expect(paused()).toBe(true));
+    const writes = vi.fn();
+    recorder.addEventListener("input", writes);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.keyDown(recorder, { key: " ", code: "Space" });
+    expect(recorder).toHaveValue("Space");
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    fireEvent.keyUp(recorder, { key: " ", code: "Space" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(calls).toEqual([true, false]);
+    // What it recorded stays: nothing is written back into it.
+    expect(writes).not.toHaveBeenCalled();
+    expect(recorder).toHaveValue("Space");
+  });
+
 });

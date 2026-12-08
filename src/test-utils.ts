@@ -2,6 +2,7 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { api } from "./api";
+import type { SwitchSettings, SwitchState } from "./types";
 
 type Api = typeof api;
 type Subscription = { [K in keyof Api]: K extends `on${string}` ? K : never }[keyof Api];
@@ -30,3 +31,8 @@ export async function openSettingsCategory(label: string) {
   fireEvent.click(within(await screen.findByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Settings" }));
   fireEvent.click(within(screen.getByRole("navigation", { name: "Settings categories" })).getByRole("button", { name: label }));
 }
+
+/** Saved switches with one switch on Space, a key that types. */
+export const spaceSwitchSettings: SwitchSettings = { schemaVersion: 1, holdIntervalMs: 1000, bindings: [{ id: "one", name: "Head switch", key: "Space", pressAction: "select", holdActions: [] }] };
+/** Switch control listening with `spaceSwitchSettings`, not paused for typing. */
+export const spaceSwitchState: SwitchState = { settings: spaceSwitchSettings, capture: { active: false, key: null, error: null }, supported: true, keyboardEntry: false, error: null, escapeHoldMs: 4000, resumeHoldMs: 3000, unavailableKeys: [] };

@@ -170,6 +170,15 @@ export function App() {
   const switches=useSwitches();
   const scanning=useScanning();
   const [state, setState] = useState<AppState | null>(null);
+  // What text fields need to pause switches while someone types, kept the
+  // same between renders unless it changes. The controller is a new object
+  // each render, so its parts are taken, and its setter through a ref.
+  const setKeyboardEntry = useRef(switches.setKeyboardEntry);
+  setKeyboardEntry.current = switches.setKeyboardEntry;
+  const typingPause = useMemo(() => ({
+    controller: { settings: switches.settings, state: switches.state, setKeyboardEntry: (active: boolean) => setKeyboardEntry.current(active) },
+    platform: state?.capabilities.platform,
+  }), [switches.settings, switches.state, state?.capabilities.platform]);
   // The one download-progress listener, owned here so the Updates section shows
   // the latest sample even when it mounts mid-download.
   const liveUpdater = useUpdateProgress(state?.updater);
@@ -557,7 +566,7 @@ export function App() {
   const modal = setupOpen || state.pendingPairings.length > 0 || discard !== null;
   const current = ctx!;
   // Text fields anywhere below pause switches while someone types in them.
-  return <TypingPauseProvider value={{ controller: switches, platform: state.capabilities.platform }}><DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
+  return <TypingPauseProvider value={typingPause}><DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
     <header className="app-bar" inert={modal}>
       <div className="brand"><img className="brand-mark" src={brandIconUrl} alt="" aria-hidden="true" /><div><strong>Switchify</strong><small>PC</small></div></div>
       <nav aria-label="Pages">

@@ -3,10 +3,7 @@ import { useRef } from "react";
 import { expect, it, vi } from "vitest";
 import { usePauseSwitchesForTyping, useTypingPauseLeftOver } from "./usePauseSwitchesForTyping";
 import type { KeyboardEntryResult, SwitchController } from "./useSwitches";
-import type { SwitchState } from "../types";
-
-const settings = { schemaVersion: 1, holdIntervalMs: 1000, bindings: [{ id: "one", name: "Head switch", key: "Space", pressAction: "select" as const, holdActions: [] }] };
-const state: SwitchState = { settings, capture: { active: false, key: null, error: null }, supported: true, keyboardEntry: false, error: null, escapeHoldMs: 4000, resumeHoldMs: 3000, unavailableKeys: [] };
+import { spaceSwitchSettings as settings, spaceSwitchState as state } from "../test-utils";
 
 // A name field with the hook, on a controller whose pause request fails
 // outright rather than answering with a refusal.

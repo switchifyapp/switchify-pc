@@ -57,7 +57,7 @@ The ways back are the same as for a switch's name: leave the box, choose **Use m
 
 The **Keys** boxes record the keys you press. Pausing lets them record a key that one of your switches also uses, such as Space. Holding a switch there for 3 seconds records that key before your switches come back, so record the key you want again afterwards.
 
-**Find a setting** is different, because you may reach it often by scanning. Choosing the box, with a mouse or with scanning, leaves your switches on. Your switches pause only when you open it from the keyboard: with Ctrl+K on Windows, Command+K on a Mac, `/`, or Tab. A line under the box says so. It has no buttons: leave the box, or hold a switch for 3 seconds and let go, to use your switches again. They also come back by themselves after 20 seconds if you press nothing but your switches.
+**Find a setting** is different, because you may reach it often by scanning. Choosing the box, with a mouse or with scanning, leaves your switches on. Your switches pause only when you open it from the keyboard: with Ctrl+K on Windows, Command+K on a Mac, `/`, or Tab. A line under the box says so. It has no buttons: leave the box, or hold a switch for 3 seconds and let go, to use your switches again. They also come back by themselves after 20 seconds if you press nothing but your switches. If one of your switches is a gamepad button, the search never pauses them, and the line under the box says why. If your switches are not paused for another reason, such as switch practice, the line says that too.
 
 Each key belongs to one switch, but several switches can run the same action.
 

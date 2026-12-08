@@ -53,6 +53,10 @@ function anotherWants(owner: object) {
   for (const [other, claim] of claims) if (other !== owner && claim.wants) return true;
   return false;
 }
+// A resume was left to a field that wanted the pause, which has not paused
+// or resumed since. If that field's pause is refused, the resume is sent
+// then, so a pause is never left with no field holding it.
+let resumeOwed = false;
 type Send = (active: boolean) => Promise<KeyboardEntryResult>;
 /**
  * Asks for a pause or a resume as `owner`. `refused` hears a refusal of its
@@ -61,7 +65,8 @@ type Send = (active: boolean) => Promise<KeyboardEntryResult>;
  * One from an effect (`afterEffects`) waits until the other effects of its
  * commit have run: when focus moves between fields, each field asks in its
  * own effect, children first, so the field focus moved to may only ask for
- * its pause after this resume, which would otherwise end it.
+ * its pause after this resume, which would otherwise end it. A deferred
+ * resume is dropped if this field asked again in the meantime.
  */
 function request(owner: object, active: boolean, send: Send, { refused, afterEffects = false }: { refused?: (reason: string) => void; afterEffects?: boolean } = {}) {
   const claim = claimOf(owner);
@@ -71,16 +76,27 @@ function request(owner: object, active: boolean, send: Send, { refused, afterEff
   claim.inFlight += 1;
   if (!active) claim.confirmed = false;
   claimsChanged();
-  const resume = () => anotherWants(owner) ? Promise.resolve<KeyboardEntryResult>({ ok: true }) : send(false);
+  const skipped = Promise.resolve<KeyboardEntryResult>({ ok: true });
+  const resume = () => {
+    if (claim.latest !== id) return skipped;
+    if (anotherWants(owner)) {
+      resumeOwed = true;
+      return skipped;
+    }
+    resumeOwed = false;
+    return send(false);
+  };
   const sent = active ? send(true) : afterEffects ? Promise.resolve().then(resume) : resume();
   // A send that fails outright is a refusal, and is no longer on its way.
   const settled = sent.catch((reason: unknown): KeyboardEntryResult => ({ ok: false, error: String(reason) }));
   return settled.then((result) => {
     claim.inFlight -= 1;
     const latest = claim.latest === id;
+    if (active && result.ok) resumeOwed = false;
     if (active && !result.ok && latest) {
       claim.wants = false;
       refused?.(result.error);
+      if (resumeOwed && !anotherWants(owner)) void request(owner, false, send);
     }
     if (claim.closing && !holds(claim)) claims.delete(owner);
     claimsChanged();
@@ -291,9 +307,11 @@ function useFieldFocus(fieldRef: RefObject<HTMLElement | null>, field: string | 
 
 type FieldSnapshot = { field: TextField; value: string; start: number | null; end: number | null };
 
-// Only ever the field typed in, never whatever else has focus.
+// Only ever the field typed in, never whatever else has focus. Never a
+// read-only field, such as a key recorder: its value is set by its own
+// code, and writing to it would disagree with what it recorded.
 function snapshotOf(field: TextField | null): FieldSnapshot | null {
-  if (!field) return null;
+  if (!field || field.readOnly) return null;
   return { field, value: field.value, start: field.selectionStart, end: field.selectionEnd };
 }
 
