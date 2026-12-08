@@ -32,11 +32,31 @@ export function AccessibilityCopy({ state, detailed = false }: { state: AppState
 
 /** How the person reaches this computer: a switch plugged into it, or Switchify on a phone or tablet. */
 type Connection = "computer" | "phone";
-type Step = "access" | "connect" | "switch" | "phone" | "pace" | "try" | "choices";
+type Step = "access" | "connect" | "pace" | "choices" | "switch" | "phone" | "try";
 const titles: Record<Step, string> = {
-  access: "Input access", connect: "How will you connect?", switch: "Add your switch", phone: "Connect your phone", pace: "Scanning pace",
-  try: "Try it", choices: "Last choices",
+  access: "Input access", connect: "How will you connect?", pace: "Scanning pace", choices: "Last choices",
+  switch: "Add your switch", phone: "Connect your phone", try: "Try it",
 };
+
+/** What the person still has to do before Next moves on, or null when nothing is missing. */
+function missingChoice(step: Step, { connected, hasSwitch, paired, startup, diagnostics }: {
+  connected: boolean; hasSwitch: boolean; paired: boolean; startup: boolean; diagnostics: boolean;
+}): string | null {
+  switch (step) {
+    case "connect": return connected ? null : "Choose how you will connect first.";
+    case "switch": return hasSwitch ? null : "Add and save a switch first, or choose Set up switches later.";
+    case "phone": return paired ? null : "Pair your phone or tablet first, or choose Pair later.";
+    case "choices":
+      if (!startup && !diagnostics) return "Choose how Switchify starts and whether to share diagnostics.";
+      if (!startup) return "Choose Start with system or Start manually.";
+      return diagnostics ? null : "Choose whether to share diagnostics.";
+    case "access": case "pace": case "try": return null;
+    default: {
+      const unhandled: never = step;
+      return unhandled;
+    }
+  }
+}
 
 export function SetupGuide({ state, switches, scanning, suspended, busy, error, skip, finish, close, accessibility }: {
   state: AppState;
@@ -61,8 +81,14 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
   const connection = chosen === "phone" && phoneUnavailable ? null : chosen;
   const savedSwitches = !!switches.state?.settings.bindings.length;
   useEffect(() => { if (savedSwitches) setConnection(current => current ?? "computer"); }, [savedSwitches]);
-  const steps: Step[] = [...(inputAccessRequired ? ["access" as const] : []), "connect", ...(connection === "phone" ? ["phone" as const] : ["switch" as const, "pace" as const]), "try", "choices"];
-  const [requestedStep, setStep] = useState<Step>(() => inputAccessRequired ? "access" : "connect");
+  // The quick choices come first, so the one hands-on step (adding a switch or
+  // pairing a phone) is last, with Try it straight after it.
+  const steps: Step[] = [...(inputAccessRequired ? ["access" as const] : []), "connect", ...(connection === "phone" ? [] : ["pace" as const]), "choices",
+    connection === "phone" ? "phone" : "switch", "try"];
+  const [requestedStep, setRequestedStep] = useState<Step>(() => inputAccessRequired ? "access" : "connect");
+  // The step where Next was pressed with something still missing, so the guide says what.
+  const [explainedStep, setExplainedStep] = useState<Step | null>(null);
+  const setStep = (target: Step) => { setExplainedStep(null); setRequestedStep(target); };
   // Permission can arrive while this guide is open. Move straight on without
   // losing saved choices.
   // A step can also leave the list, such as the phone step when Bluetooth stops
@@ -70,7 +96,7 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
   const step = requestedStep === "access" && !inputAccessRequired ? "connect" : steps.includes(requestedStep) ? requestedStep : "connect";
   const index = steps.indexOf(step);
   useEffect(() => {
-    if (!inputAccessRequired && requestedStep === "access") setStep("connect");
+    if (!inputAccessRequired && requestedStep === "access") setRequestedStep("connect");
   }, [inputAccessRequired, requestedStep]);
   const [startupChoice, setStartupChoice] = useState<boolean | null>(state.setup.completed ? state.settings.startWithSystem : null);
   const [diagnosticsChoice, setDiagnosticsChoice] = useState<boolean | null>(state.setup.completed && state.telemetry.consent !== "undecided" ? state.telemetry.consent === "enabled" : null);
@@ -82,14 +108,17 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
   const switchBusy = step === "switch" && (capturing || !!switches.pending || switches.unsaved || switchDraft);
   const paired = state.pairedDevices.length > 0;
   const hasSwitch = !!switches.state?.settings.bindings.length;
-  const canContinue = step === "connect" ? connection !== null
-    : step === "switch" ? !switchBusy && hasSwitch
-      : step === "phone" ? paired
-        : step === "choices" ? startupChoice !== null && diagnosticsChoice !== null : true;
+  const missing = missingChoice(step, { connected: connection !== null, hasSwitch, paired, startup: startupChoice !== null, diagnostics: diagnosticsChoice !== null });
   const last = index === steps.length - 1;
   // Setup is saved before the ready screen, so closing it any way keeps the choices.
   const [ready, setReady] = useState(false);
-  const next = () => last ? void finish(startupChoice!, diagnosticsChoice!).then(done => { if (done) setReady(true); }) : setStep(steps[index + 1]);
+  // Last choices come before the final steps, so both are answered by the time setup can finish.
+  const finishSetup = () => {
+    if (startupChoice === null || diagnosticsChoice === null) return setStep("choices");
+    void finish(startupChoice, diagnosticsChoice).then(done => { if (done) setReady(true); });
+  };
+  // Next stays available so pressing it can say what is missing instead of doing nothing.
+  const next = () => missing ? setExplainedStep(step) : last ? finishSetup() : setStep(steps[index + 1]);
   const guidanceId = useId();
   const escapeSeconds = switches.state ? inSeconds(switches.state.escapeHoldMs) : 4;
   const navigationGuidance = !switchBusy ? null : capturing
@@ -99,23 +128,9 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
       : switches.unsaved
         ? "Your switch changes have not saved. Retry saving before continuing."
         : "Save or cancel the new switch before continuing.";
-  const stepGuidance = busy
-            ? "Please wait while setup saves your changes."
-            : step === "connect" && connection === null
-              ? "Choose how you will connect to enable Next."
-              : step === "switch" && !hasSwitch
-                ? "Add and save a switch to enable Next, or choose Set up switches later."
-                : step === "phone" && !paired
-                  ? "Pair your phone or tablet to enable Next, or choose Pair later."
-                  : step === "choices" && startupChoice === null && diagnosticsChoice === null
-                    ? "Choose how Switchify starts and whether to share diagnostics to enable Finish."
-                    : step === "choices" && startupChoice === null
-                      ? "Choose Start with system or Start manually to enable Finish."
-                      : step === "choices" && diagnosticsChoice === null
-                        ? "Choose whether to share diagnostics to enable Finish."
-                        : null;
-
-  const guidance = navigationGuidance ?? stepGuidance;
+  const guidance = navigationGuidance ?? (busy ? "Please wait while setup saves your changes." : explainedStep === step ? missing : null);
+  // The steps after Last choices each have their own way to finish, so Skip would be one exit too many.
+  const finalSteps = index > steps.indexOf("choices");
 
   useEffect(() => { if (!suspended && !capturing) dialogRef.current?.focus(); }, [step, ready, suspended]);
 
@@ -173,12 +188,12 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
     </div>
     <p id={guidanceId} className="setup-navigation-guidance" role="status">{guidance}</p>
     <footer>
-      <Button className="text-button" disabled={busy || switchBusy} onClick={() => void skip()}>Skip setup for now</Button>
-      {step === "switch" && !hasSwitch && <Button className="secondary" disabled={busy || switchBusy} onClick={next}>Set up switches later</Button>}
-      {step === "phone" && !paired && <Button className="secondary" disabled={busy} onClick={next}>Pair later</Button>}
+      {!finalSteps && <Button className="text-button" disabled={busy} onClick={() => void skip()}>Skip setup for now</Button>}
+      {step === "switch" && !hasSwitch && <Button className="secondary" disabled={busy || switchBusy} onClick={finishSetup}>Set up switches later</Button>}
+      {step === "phone" && !paired && <Button className="secondary" disabled={busy} onClick={finishSetup}>Pair later</Button>}
       <span />
       <Button className="secondary" disabled={busy || switchBusy || index === 0} onClick={() => setStep(steps[index - 1])}>Back</Button>
-      <Button className="primary" aria-describedby={guidance ? guidanceId : undefined} disabled={busy || switchBusy || !canContinue} onClick={next}>{last ? "Finish" : "Next"}</Button>
+      <Button className="primary" aria-describedby={guidance ? guidanceId : undefined} disabled={busy || switchBusy} onClick={next}>{last ? "Finish" : "Next"}</Button>
     </footer>
   </Dialog>;
 }
