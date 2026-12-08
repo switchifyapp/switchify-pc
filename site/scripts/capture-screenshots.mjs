@@ -261,14 +261,9 @@ for (const platform of ["windows", "macos"]) {
   await shot(page, `setup-input-access-${platform}`, ".setup-dialog");
   if (platform === "windows") {
     // The connection choices name themselves with their bold line, not their whole text.
-    // The phone path asks the last choices before pairing, its final step.
     await click(page, "Switchify on my Android phone or tablet", ".setup-connection strong");
     await click(page, "Next");
-    await click(page, "Start with system");
-    await click(page, "Don’t share");
-    await click(page, "Next");
     await shot(page, "setup-connect-phone", ".setup-dialog");
-    await click(page, "Back");
     await click(page, "Back");
     await click(page, "A switch on this computer", ".setup-connection strong");
     await shot(page, "setup-connect", ".setup-dialog");
@@ -276,7 +271,8 @@ for (const platform of ["windows", "macos"]) {
     // Reduced motion is emulated, so the demo starts paused on the first item.
     await shot(page, "setup-pace", ".setup-dialog");
     await click(page, "Next");
-    // The answers given on the phone path are kept.
+    await click(page, "Start with system");
+    await click(page, "Don’t share");
     await shot(page, "setup-last-choices", ".setup-dialog");
     await click(page, "Next");
     await shot(page, "setup-add-switch-empty", ".setup-dialog");

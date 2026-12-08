@@ -6,6 +6,7 @@ import type { AccountView, BluetoothState, SwitchProfile, SwitchSettings } from 
 
 import * as switchHooks from "./scanning/useSwitches";
 import * as scanHooks from "./scanning/useScanning";
+import * as practiceModule from "./scanning/SwitchPractice";
 import { defaultScanPreferences } from "./scanning/preferences";
 import { captureHandler, openSettingsCategory, showNoteDetail } from "./test-utils";
 
@@ -131,6 +132,7 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add switch" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeDisabled());
     expect(screen.queryByRole("button", { name: "Set up switches later" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip setup for now" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Save or cancel the new switch before continuing.");
     fireEvent.click(screen.getByRole("button", { name: "Cancel new switch" }));
@@ -158,6 +160,7 @@ describe("Switchify PC shell", () => {
     rerender(<App />);
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription(message);
+    expect(screen.getByRole("button", { name: "Skip setup for now" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Set up switches later" })).not.toBeInTheDocument();
     switches.capturing = false;
@@ -175,7 +178,7 @@ describe("Switchify PC shell", () => {
     const receive = captureHandler("onState");
     render(<App />);
     await continueThrough(["Input access", ...toSwitchStep]);
-    const pending ={ ...structuredClone(browserState), pendingPairings: [{ requestId: "one", deviceId: "phone", deviceName: "Phone", verificationCode: "123456", expiresAt: 100 }] };
+    const pending = { ...structuredClone(browserState), pendingPairings: [{ requestId: "one", deviceId: "phone", deviceName: "Phone", verificationCode: "123456", expiresAt: 100 }] };
     switches.state!.capture.active = true;
     act(() => receive(pending));
     await screen.findByRole("dialog", { name: "Pairing requests" });
@@ -585,7 +588,11 @@ describe("Switchify PC shell", () => {
     expect(screen.getByRole("button", { name: "Next" })).not.toHaveAccessibleDescription();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("dialog", { name: "How will you connect?" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Choose how you will connect first.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Choose how you will connect first."));
+    // Pressing Next again clears the status and fills it again, so a screen reader repeats it.
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("button", { name: "Next" })).not.toHaveAccessibleDescription();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Choose how you will connect first."));
     // Without Bluetooth, pairing a phone is not possible, and the choice says why.
     expect(screen.getByRole("button", { name: "Switchify on my Android phone or tablet" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Switchify on my Android phone or tablet" })).toHaveAccessibleDescription(/Not available/);
@@ -598,7 +605,7 @@ describe("Switchify PC shell", () => {
     expect(screen.getByRole("dialog", { name: "Last choices" })).toBeInTheDocument();
     expect(screen.getByLabelText("Step 3 of 5")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Choose how Switchify starts and whether to share diagnostics.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Choose how Switchify starts and whether to share diagnostics."));
     // What diagnostics never include stays in view before anyone chooses.
     expect(screen.getByText(/Never your typing, commands, pairing secrets, device names or full paths/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Don’t share" }));
@@ -606,13 +613,13 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start manually" }));
     expect(screen.getByRole("button", { name: "Next" })).not.toHaveAccessibleDescription();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    // Adding a switch is the last setup step, with fewer ways out.
+    // Adding a switch is the last setup step before Try it.
     expect(screen.getByRole("dialog", { name: "Add your switch" })).toBeInTheDocument();
     expect(screen.getByLabelText("Step 4 of 5")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Skip setup for now" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skip setup for now" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("dialog", { name: "Add your switch" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Add and save a switch first, or choose Set up switches later.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Add and save a switch first, or choose Set up switches later."));
     // The guide shows only what a first switch needs.
     expect(screen.queryByRole("button", { name: "Add remote switch" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /More options/ })).not.toBeInTheDocument();
@@ -651,7 +658,6 @@ describe("Switchify PC shell", () => {
     await continueThrough([...toSwitchStep, "Add your switch"]);
     expect(await screen.findByRole("dialog", { name: "Try it" })).toBeInTheDocument();
     expect(screen.getByLabelText("Step 5 of 5")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Skip setup for now" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Finish" }));
     await screen.findByRole("dialog", { name: "You’re ready" });
     expect(screen.getByText("Press and release Select to open Home.")).toBeInTheDocument();
@@ -678,8 +684,9 @@ describe("Switchify PC shell", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "Switchify on my Android phone or tablet" }));
-    await continueThrough(["How will you connect?", "Last choices", "Connect your phone"]);
-    expect(await screen.findByRole("dialog", { name: "Try it" })).toBeInTheDocument();
+    await continueThrough(["How will you connect?", "Connect your phone", "Try it"]);
+    fireEvent.click(screen.getByRole("button", { name: "Start manually" }));
+    fireEvent.click(screen.getByRole("button", { name: "Don’t share" }));
     fireEvent.click(screen.getByRole("button", { name: "Finish" }));
     expect(await screen.findByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Open PC control in Switchify on your phone to start. To stop scanning, press Escape or hold any switch for 6.4 seconds.");
   });
@@ -692,14 +699,61 @@ describe("Switchify PC shell", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     // A paired phone already answers how this person connects.
-    await continueThrough(["How will you connect?", "Last choices", "Connect your phone"]);
-    expect(await screen.findByRole("dialog", { name: "Try it" })).toBeInTheDocument();
+    await continueThrough(["How will you connect?", "Connect your phone", "Try it"]);
+    fireEvent.click(screen.getByRole("button", { name: "Start manually" }));
+    fireEvent.click(screen.getByRole("button", { name: "Don’t share" }));
     fireEvent.click(screen.getByRole("button", { name: "Finish" }));
     const ready = await screen.findByRole("dialog", { name: "You’re ready" });
     expect(ready).toHaveAccessibleDescription("Open PC control in Switchify on your phone to start.");
     fireEvent.keyDown(ready, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["unchanged", false],
+    ["changed", true],
+  ] as const)("saves a reopened guide's last choices from Set up switches later only when they are %s", async (_label, change) => {
+    browserState.setup = { shown: true, completed: true, autoOpenEligible: false };
+    browserState.settings.startWithSystem = true;
+    browserState.telemetry = { ...browserState.telemetry, consent: "disabled" };
+    const complete = vi.spyOn(api, "completeSetup").mockImplementation(async () => structuredClone(browserState));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
+    fireEvent.click(await screen.findByRole("button", { name: "A switch on this computer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    // The saved answers are already chosen.
+    expect(screen.getByRole("dialog", { name: "Last choices" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start with system" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Don’t share" })).toHaveAttribute("aria-pressed", "true");
+    if (change) fireEvent.click(screen.getByRole("button", { name: "Start manually" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set up switches later" }));
+    expect(await screen.findByRole("dialog", { name: "You’re ready" })).toBeInTheDocument();
+    if (change) expect(complete).toHaveBeenCalledWith(false, false);
+    else expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("ends practice before Finish saves setup", async () => {
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
+    vi.spyOn(practiceModule, "practiceAvailable").mockReturnValue(true);
+    const calls: string[] = [];
+    const practising = { active: true, source: "This computer", message: "Use Select to start.", input: "", action: null, completed: 0, lastChoice: null, automatic: true, blocks: [{ id: "0", label: "Block 1", selected: false }] };
+    vi.spyOn(api, "beginSwitchPractice").mockResolvedValue(practising);
+    vi.spyOn(api, "switchPractice").mockResolvedValue(practising);
+    vi.spyOn(api, "endSwitchPractice").mockImplementation(async () => { calls.push("end practice"); });
+    vi.spyOn(api, "completeSetup").mockImplementation(async () => { calls.push("complete setup"); return { ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }; });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
+    await continueThrough([...toSwitchStep, "Add your switch"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Start practice" }));
+    await screen.findByRole("list", { name: "Practice blocks" });
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    await screen.findByRole("dialog", { name: "You’re ready" });
+    expect(calls.slice(0, 2)).toEqual(["end practice", "complete setup"]);
   });
 
   it("stays on the switch step when saving setup fails", async () => {
@@ -764,15 +818,15 @@ describe("Switchify PC shell", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "Switchify on my Android phone or tablet" }));
-    await continueThrough(["How will you connect?", "Last choices"]);
-    // Pairing is the last setup step on the phone path, with Try it straight after.
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    // The phone path keeps its own order: pairing comes straight after choosing it.
     expect(screen.getByRole("dialog", { name: "Connect your phone" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Step 3 of 4")).toBeInTheDocument();
+    expect(screen.getByLabelText("Step 2 of 4")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "QR code for Switchify on Google Play" })).toBeInTheDocument();
     expect(within(screen.getByRole("dialog", { name: "Connect your phone" })).getByText("Ready to connect")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("dialog", { name: "Connect your phone" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription(/Pair later/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription(/Pair later/));
     act(() => receive({ ...structuredClone(browserState), pairedDevices: [{ deviceId: "phone", deviceName: "Pixel", pairedAt: 1, lastSeenAt: 1 }] }));
     await waitFor(() => expect(screen.getByText("Paired with Pixel")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Next" })).not.toHaveAccessibleDescription();
@@ -796,12 +850,11 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     expect(await screen.findByRole("button", { name: "Skip setup for now" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Switchify on my Android phone or tablet" }));
-    await continueThrough(["How will you connect?", "Last choices"]);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("dialog", { name: "Connect your phone" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pair later" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
     // On the switch step the same failure is shown and holds the guide until retried.
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.click(screen.getByRole("button", { name: "A switch on this computer" }));
     await continueThrough(toSwitchStep);
@@ -844,7 +897,7 @@ describe("Switchify PC shell", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Switchify on my Android phone or tablet" })).toHaveAttribute("aria-pressed", "false"));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("dialog", { name: "How will you connect?" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Choose how you will connect first.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Choose how you will connect first."));
   });
 
   it("asks again how to connect when Bluetooth fails on the phone step", async () => {
@@ -854,7 +907,7 @@ describe("Switchify PC shell", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "Switchify on my Android phone or tablet" }));
-    await continueThrough(["How will you connect?", "Last choices"]);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("dialog", { name: "Connect your phone" })).toBeInTheDocument();
     act(() => receive({ ...structuredClone(browserState), bluetooth: "error" }));
     expect(await screen.findByRole("dialog", { name: "How will you connect?" })).toBeInTheDocument();
@@ -863,18 +916,15 @@ describe("Switchify PC shell", () => {
     expect(screen.getByRole("button", { name: "Switchify on my Android phone or tablet" })).toBeDisabled();
   });
 
-  it("finishes setup without pairing when the phone is set up later", async () => {
+  it("continues without pairing when the phone is set up later", async () => {
     browserState.bluetooth = "advertising";
-    const complete = vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     fireEvent.click(await screen.findByRole("button", { name: "Switchify on my Android phone or tablet" }));
-    await continueThrough(["How will you connect?", "Last choices"]);
-    expect(screen.queryByRole("button", { name: "Skip setup for now" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Pair later" }));
-    await waitFor(() => expect(complete).toHaveBeenCalledWith(false, false));
-    expect(await screen.findByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Pair your phone in Settings under Mobile when you are ready, then open PC control in Switchify.");
+    expect(screen.getByRole("dialog", { name: "Try it" })).toBeInTheDocument();
   });
 
   it("shows the compact diagnostic history in troubleshooting", async () => {
