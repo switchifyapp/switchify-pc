@@ -28,7 +28,7 @@ export function TryItStep({ hasSwitch, phone, automatic, escapeSeconds, suspende
   }, [open]);
   if (phone) return <div className="setup-try">
     <h3>Try it from your phone</h3>
-    <p>On your phone, open Switchify, choose <strong>PC control</strong>, then pick this computer.</p>
+    <p>On your phone, open Switchify, choose <strong>PC control</strong>, then pick this computer. Scanning on this computer pauses while the phone is connected.</p>
   </div>;
   const missed = !!view?.lastChoice && !reached;
   const highlighted = view?.blocks.find(block => block.selected)?.label;
@@ -36,7 +36,7 @@ export function TryItStep({ hasSwitch, phone, automatic, escapeSeconds, suspende
     <h3>Choose {goalBlock} with your switch</h3>
     {!hasSwitch ? <p>Add a switch first, or practise later in <strong>Switches</strong>.</p> : <>
       <p>{practiceInstructions(view?.automatic ?? automatic)} Nothing here clicks or types.</p>
-      <p>To stop, choose <strong>Stop practice</strong>, press <strong>Escape</strong>, or hold any switch for {escapeSeconds} seconds.</p>
+      <p>To stop, choose <strong>Stop practice</strong>, press <strong>Escape</strong>, or hold any switch for {escapeSeconds} seconds. Practice also stops after two minutes.</p>
       {!open && <Button ref={startRef} type="button" className="primary" disabled={pending || suspended || !practiceAvailable()} onClick={() => void begin(false)}>Start practice</Button>}
       {open && <div className="setup-try-practice">
         <ul className="switch-practice-blocks" aria-label="Practice blocks">
