@@ -3,6 +3,7 @@ import { PageIcon } from "../ui/PageIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "../ui/controls";
+import { SettingNote } from "../settings/controls";
 import { PanelPicture } from "./PanelPicture";
 import { PanelEditor, type BuiltinEditing, type ExtrasEditing, type PanelChange } from "./PanelEditor";
 import type { PanelsController } from "./usePanels";
@@ -180,7 +181,9 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
       })}</ul>}
     </section>
     {(onHome || afterPoint || unplaced.length > 0) && <section className="panel-group" data-section="builtin" data-setting="builtin-menus" aria-labelledby="builtin-heading">
-      <SectionHeader headingId="builtin-heading" title="Built-in menus and panels" description="Listed under the page that opens them. Home holds every app menu; More clicks opens from the page after you choose a point. Rearrange a menu or put it back the way it came, or add tiles of your own around the mouse panel's and the keyboard's keys." />
+      <SectionHeader headingId="builtin-heading" title="Built-in menus and panels" />
+      <SettingNote about="built-in menus and panels" summary="Rearrange or reset a menu, or add tiles around built-in keys."
+        detail="Each is listed under the page that opens it. Home holds every app menu; More clicks opens from the page after you choose a point. Resetting puts a menu back the way it came. Your own tiles go around the mouse panel's and the keyboard's keys." />
       <div className="menu-lists">
         {onHome && <section>
           <h3 id="home-list-heading">On Home</h3>
