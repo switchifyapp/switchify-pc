@@ -4825,7 +4825,7 @@ fn command_failure_preserves_point_and_requires_acknowledgement() {
     // The longest messages an action can fail with.
     for message in [
         "Release modifiers and end switch forwarding before selecting an action.",
-        "Typing with the keyboard. Resume switch control in Switches when finished.",
+        crate::switch_runtime::KEYBOARD_ENTRY_MESSAGE,
     ] {
         for dock in [
             crate::scan_panel::Dock { column: 1, row: 0 },

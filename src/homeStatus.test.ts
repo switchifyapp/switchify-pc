@@ -20,6 +20,12 @@ describe("homeStatus", () => {
     ["a mobile connection without a local Select", { bluetooth: "connected", hasSelect: false }, "Paused for mobile", "neutral"],
     ["released switch keys", { switchKeysReleased: true, scanning: { ...scanning, enabled: false } }, "Listening paused", "neutral"],
     ["Remote in control while the keys are released", { switchKeysReleased: true, scanning: { ...scanning, remote: true } }, "Remote in control", "neutral"],
+    ["switches paused for typing", { switchesPausedForTyping: true, scanning: { ...scanning, enabled: false } }, "Paused for typing", "attention"],
+    // A pause left behind stops every switch, so its way out is never hidden.
+    ["a manual pause while also paused for typing", { switchKeysReleased: true, switchesPausedForTyping: true }, "Paused for typing", "attention"],
+    ["an error while paused for typing", { switchesPausedForTyping: true, error: "Could not resume switches." }, "Paused for typing", "attention"],
+    ["a mobile connection while paused for typing", { switchesPausedForTyping: true, bluetooth: "connected" }, "Paused for typing", "attention"],
+    ["Remote in control while paused for typing", { switchesPausedForTyping: true, scanning: { ...scanning, remote: true } }, "Paused for typing", "attention"],
     ["no Select switch", { hasSelect: false }, "Finish setting up", "attention"],
     ["paused", { scanning: { ...scanning, paused: true } }, "Paused", "neutral"],
     ["scanning off", { scanning: { ...scanning, enabled: false } }, "Switch control", "neutral"],
@@ -30,6 +36,9 @@ describe("homeStatus", () => {
   it("keeps the message on the same case as the title", () => {
     expect(homeStatus({ ...ready, bluetooth: "connected", hasSelect: false }).message).toBe("Local scanning is paused while a mobile device is connected.");
     expect(homeStatus({ ...ready, switchesLoaded: false, hasSelect: false }).message).toBe("Loading switch control...");
+    expect(homeStatus({ ...ready, switchesPausedForTyping: true })).toMatchObject({ action: "resumeSwitches", message: "Your switches are paused for typing in Switchify PC. Choose Resume switches to use them again." });
+    expect(homeStatus({ ...ready, switchesPausedForTyping: true, error: "Could not resume switches." }).message).toBe("Could not resume switches. Your switches are paused for typing in Switchify PC. Choose Resume switches to use them again.");
+    expect(homeStatus({ ...ready, switchKeysReleased: true, scanning: { ...scanning, enabled: false } }).action).toBeUndefined();
     expect(homeStatus({ ...ready, scanning: { ...scanning, supported: false, message: "Unsupported." }, hasSelect: false }).message).toBe("Unsupported.");
   });
 

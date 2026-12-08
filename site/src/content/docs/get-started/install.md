@@ -66,7 +66,7 @@ The first time Switchify PC opens, a guide walks you through the steps below. If
    ![The Last choices step, with Start with system chosen and Don’t share chosen.](../../../assets/screenshots/setup-last-choices.png)
 
 5. **Add your switch** or **Connect your phone**, depending on your choice. Add your switch comes after the quicker choices, just before Try it. Connect your phone comes straight after you choose a phone.
-   - **Add your switch.** Choose **Add switch**, press your switch once so Switchify PC learns the key it sends, then name it. [Add a switch](/get-started/add-a-switch/) shows each part of this. This step shows only your switches. Timing, hold timing and switches forwarded from a phone are in **Switches** after setup. If you choose **Next** before a switch is saved, the guide says what is missing. To finish setup without a switch, choose **Set up switches later**. Home then shows **Finish setting up** until you add one in **Switches**.
+   - **Add your switch.** Choose **Add switch**, press your switch once so Switchify PC learns the key it sends, then name it or keep the suggested name. [Add a switch](/get-started/add-a-switch/) shows each part of this. This step shows only your switches. Timing, hold timing and switches forwarded from a phone are in **Switches** after setup. If you choose **Next** before a switch is saved, the guide says what is missing. To finish setup without a switch, choose **Set up switches later**. Home then shows **Finish setting up** until you add one in **Switches**.
 
      ![The Add your switch step with one saved switch, called Head switch, on the Space key, set to Select.](../../../assets/screenshots/setup-add-switch-saved.png)
 

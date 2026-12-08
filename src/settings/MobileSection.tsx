@@ -9,6 +9,7 @@ import type { ProfileExitAction } from "../api";
 import type { AppSettings, AppState, SwitchProfile } from "../types";
 import { CursorSection } from "./CursorSection";
 import { SettingNote, type SettingsUpdate } from "./controls";
+import { canonicalKey, friendlyKey, isLetterOrDigitKey, isNamedKey, modifierKeys } from "../panels/actions";
 import { AlsoSee, SectionStrip, type Jump } from "../find/Find";
 import { mobileCategory, sectionLabel, type FindContext } from "../find/index";
 
@@ -46,20 +47,6 @@ const isBindingType = (value: string): value is BindingType => Object.hasOwn(bin
 // Menu order is the labels' order.
 const bindingTypes = Object.keys(bindingTypeLabels).filter(isBindingType);
 
-const modifierKeys = ["Ctrl", "Alt", "Shift", "Meta"];
-const namedKeys = new Set(["Space", "Enter", "Escape", "Tab", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", ...modifierKeys, ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)]);
-const friendlyKeys: Record<string, string> = { ArrowUp: "Up Arrow", ArrowDown: "Down Arrow", ArrowLeft: "Left Arrow", ArrowRight: "Right Arrow", Meta: "Command / Windows" };
-
-function canonicalKey(key: string) {
-  const aliases: Record<string, string> = { " ": "Space", Esc: "Escape", Control: "Ctrl", OS: "Meta" };
-  const canonical = aliases[key] ?? key;
-  return canonical.length === 1 ? canonical.toUpperCase() : canonical;
-}
-
-function friendlyKey(key: string) {
-  return friendlyKeys[key] ?? key;
-}
-
 function bindingLabel(binding: SwitchProfile["bindings"][number]) {
   return binding.type === "shortcut"
     ? (binding.keys ?? []).map(friendlyKey).join(" + ")
@@ -67,7 +54,7 @@ function bindingLabel(binding: SwitchProfile["bindings"][number]) {
 }
 
 function isValidKey(key: string) {
-  return namedKeys.has(key) || /^[A-Z0-9]$/.test(key);
+  return isNamedKey(key) || isLetterOrDigitKey(key);
 }
 
 function bindingSignature(binding: SwitchProfile["bindings"][number]) {
@@ -176,7 +163,7 @@ function ProfileEditor({ profile, profiles, onClose, onSave, onDelete, onDuplica
   };
   const recordKey = (index: number, binding: SwitchProfile["bindings"][number], event: React.KeyboardEvent<HTMLInputElement>) => {
     event.preventDefault();
-    const pressed = canonicalKey(event.key);
+    const pressed = canonicalKey(event.key) ?? event.key;
     const modifiers = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", event.metaKey && "Meta"].filter((key): key is string => Boolean(key));
     const keys = [...new Set([...modifiers, pressed])];
     setBinding(index, binding.type, binding.type === "key" ? pressed : undefined, binding.type === "shortcut" ? keys : undefined);

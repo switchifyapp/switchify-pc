@@ -35,6 +35,8 @@ export function actionLabel(action: SwitchAction, panels?: { id: string; name: s
   if ("openMenu" in action) return `Open ${menuName(action.openMenu)}`;
   return `Open ${panels?.find((p) => p.id === action.openCustomPanel)?.name ?? (panels ? "custom panel (unavailable)" : "custom panel")}`;
 }
+/** Whether pausing or resuming switches for typing took effect, and if not, why. */
+export type KeyboardEntryResult = { ok: true } | { ok: false; error: string };
 export const defaultSwitchSettings: SwitchSettings = {
   schemaVersion: 1,
   holdIntervalMs: 1000,
@@ -56,7 +58,14 @@ export function useSwitches() {
   const captureRequest = useRef(0);
   const queue = useRef(Promise.resolve());
   const runtime = useRef(0);
+  // The newest view received. Events and command replies are not ordered,
+  // so an older view that arrives late is dropped.
+  const viewRevision = useRef(0);
   const receive = (next: SwitchState) => {
+    if (next.revision !== undefined) {
+      if (next.revision < viewRevision.current) return;
+      viewRevision.current = next.revision;
+    }
     model.current.state = next;
     setState(next);
     if (
@@ -77,6 +86,8 @@ export function useSwitches() {
         supported: false,
         error: null,
         escapeHoldMs: 4000,
+        // Nothing pauses without the backend.
+        resumeHoldMs: 0,
         unavailableKeys: [],
       });
       return;
@@ -192,23 +203,24 @@ export function useSwitches() {
       setError(String(e));
     }
   };
-  const setKeyboardEntry = (active: boolean): Promise<boolean> => {
-    if (!hasBackend()) return Promise.resolve(false);
-    const m = model.current;
-    m.pending++;
-    setPending(m.pending);
-    const operation = queue.current.then(async () => {
-      setError(null);
+  // Queued behind saves, so learning, which waits for the queue, starts only
+  // once a pause for typing has ended. It is not a save, so it does not show
+  // as saving or hold up removing a switch.
+  const setKeyboardEntry = (active: boolean): Promise<KeyboardEntryResult> => {
+    if (!hasBackend()) return Promise.resolve({ ok: false, error: "Switch control is unavailable here." });
+    const operation = queue.current.then(async (): Promise<KeyboardEntryResult> => {
       const stamp = runtime.current;
       const result = await api.setSwitchKeyboardEntry(active);
       if (stamp === runtime.current) receive(result);
-      return true;
-    }).catch((reason) => {
-      setError(String(reason));
-      return false;
-    }).finally(() => {
-      m.pending--;
-      setPending(m.pending);
+      setError(null);
+      return { ok: true };
+    }).catch((reason): KeyboardEntryResult => {
+      const message = String(reason);
+      // A refused pause leaves the switches working, so the caller explains
+      // it. A failed resume leaves them paused, which needs attention here
+      // and on Home.
+      if (!active) setError(message);
+      return { ok: false, error: message };
     });
     queue.current = operation.then(() => {});
     return operation;

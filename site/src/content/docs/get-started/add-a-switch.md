@@ -22,11 +22,27 @@ Switchify PC sees a switch as a key press or a gamepad button press. Anything th
 
    ![The learning dialog: Press and release your switch, with a Cancel capture button.](../../../assets/screenshots/add-switch-waiting.png)
 
-3. Give the switch a name, such as *Head switch* or *Foot pedal*, choose what a press does, and choose **Save switch**.
+3. Name the switch, or keep the name Switchify PC suggests, such as *Switch 2*. The suggestion is selected, so typing a name such as *Head switch* or *Foot pedal* replaces it. Choose what a press does, then choose **Save switch**.
 
    ![A new switch after learning the Space key, named Head switch, with Press and release set to Select and Save switch and Cancel buttons.](../../../assets/screenshots/add-switch-learned.png)
 
-While the learning dialog is open it holds keyboard focus, so a press cannot scroll Settings or activate a button. Press Escape to cancel. If you need to type the name with the keyboard, choose **Type with keyboard** under the name, which pauses switch control while you do. **Show me how** at the top of the editor shows how to learn a switch and how to select with one.
+While the learning dialog is open it holds keyboard focus, so a press cannot scroll Settings or activate a button. Press Escape to cancel. **Show me how** at the top of the editor shows how to learn a switch and how to select with one.
+
+## Typing a name while switches are paused
+
+While you are in a switch's **Name** field, Switchify PC pauses your switches, so a switch on Space or a letter key types into the name instead of running its action. After a new switch's key is learned, the name field is selected for you, so the pause starts straight away. The editor shows **Switches paused while you name this switch**, and scanning stops until your switches come back. Opening a switch to change what it does leaves your switches on.
+
+Your switches come back when you leave the name field, save, cancel, close or remove the switch, leave Switches, or move to another app. A question such as **Discard this new switch?** also brings them back, so you can answer it with your switches. If you return to the name field, they pause again. If they do not, choose **Pause switches to type**.
+
+If you type with your switches and the scanning keyboard, choose **Use my switches to type**, or hold one of your switches, including the one you have just learned, for 3 seconds and then release it. When you have held it long enough, the editor says **Release the switch to use your switches**, and your switches come back when you let go. Holding works with a switch that sends a key, pressed on its own: a key held with Ctrl, Alt or Command does not count. A switch interface that sends a stream of presses while you hold the switch counts as holding too. If yours cannot hold at all, wait: when nothing but your switches has been pressed for 20 seconds after the pause starts, your switches come back by themselves. Typing any other key keeps them paused. What your switches typed is removed: if nothing but your switches changed the name since the pause began, it goes back to how it was, including the suggested name. A paste or anything else you typed is kept. Your switches then stay on until you close that switch. To pause them again, choose **Pause switches to type**.
+
+If you type with a keyboard, a key that is also one of your switches works as normal, including when you hold it down. Holding it for 3 seconds or more and then letting go brings your switches back and undoes what that key did, so hold Backspace or an arrow key for less time than that.
+
+If one of your switches is a gamepad button, your switches are not paused unless you choose **Pause switches to type**, because gamepad switches would stop too and cannot be held to bring them back. A switch that sends a key can still be held to resume.
+
+Your switches are not paused if none of them uses a key that types, for example when they all send F13 or higher, or gamepad buttons. They also stay on during switch practice, while Switchify Remote is forwarding switches, or if Switchify PC is not the active window. The editor says why, and **Pause switches to type** tries again.
+
+If switches are ever left paused this way, Home shows **Paused for typing** with a **Resume switches** button, ahead of anything else it would show, and so does the Switches page. Learning a key or adding a switch ends such a pause first. This is separate from **Pause listening** below: if you paused listening, it stays paused after you close the editor.
 
 Each key belongs to one switch, but several switches can run the same action.
 
@@ -62,7 +78,7 @@ In the switch editor, hold actions are tiles under **Hold**, in the order holdin
 
 Choose a tile to open its panel. There you can pick a different **Action**, **Move earlier** or **Move later** to change the order, or **Remove** it. **Close** closes the panel.
 
-![Editing Head switch: This switch shows the key and name side by side. Under What it does, a press and release runs Select, and two hold tiles follow: Hold 1 s, Open keyboard, then Hold 2 s, Pause / resume, with a tile to add another.](../../../assets/screenshots/switch-editor.png)
+![Editing Head switch: This switch shows the key and name side by side, a note that switches pause while you type a name, and a Use my switches to type button. Under What it does, a press and release runs Select, and two hold tiles follow: Hold 1 s, Open keyboard, then Hold 2 s, Pause / resume, with a tile to add another.](../../../assets/screenshots/switch-editor.png)
 
 ## Press timing
 

@@ -685,6 +685,7 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .switch-identity .key-badge { min-width: 88px; min-height: 56px; justify-content: center; color: var(--text); font-size: 20px; }
 .switch-typing { display: grid; justify-items: start; gap: 10px; }
 .switch-typing .setting-note { margin: 0; }
+.switch-typing [role="status"] { margin: 0; font-weight: 700; }
 /* Hold actions as tiles, in the order holding reaches them; the list wraps. */
 .hold-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .hold-tiles li { display: grid; }

@@ -24,6 +24,7 @@ import { useSwitches, type SwitchController } from "./scanning/useSwitches";
 import { lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
 import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
 import { homeStatus } from "./homeStatus";
+import { resumeSwitchesLabel, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 import { BuyLicence } from "./licensing/BuyLicence";
 import { switchInterfaceAdvice } from "./help/keyAvailability";
 import { SwitchesSection } from "./settings/SwitchesSection";
@@ -57,7 +58,8 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
   const saved = switches.state?.settings.bindings ?? [];
   const hasSelect = saved.some((binding) => binding.pressAction === "select" || binding.holdActions.includes("select"));
   // The hero names the state in words, so its colour is never the only cue.
-  const { title, tone, message } = homeStatus({ accessibility: state.accessibility, bluetooth: state.bluetooth, switchesLoaded: !!switches.state, hasSelect, error: switches.error ?? scanning.error, scanning: scanning.state, switchKeysReleased: state.switchKeysReleased, startSources: { panels: ctx.panels, builtins: ctx.builtins } });
+  const pausedForTyping = useTypingPauseLeftOver(!!switches.state?.keyboardEntry);
+  const { title, tone, message, action } = homeStatus({ accessibility: state.accessibility, bluetooth: state.bluetooth, switchesLoaded: !!switches.state, hasSelect, error: switches.error ?? scanning.error, scanning: scanning.state, switchKeysReleased: state.switchKeysReleased, switchesPausedForTyping: pausedForTyping, startSources: { panels: ctx.panels, builtins: ctx.builtins } });
   const ready = tone === "ready";
   const mobileConnected = state.bluetooth === "connected";
   const released = state.switchKeysReleased;
@@ -66,7 +68,10 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
     <section className="connection-band status-hero" data-tone={tone} aria-labelledby="home-status-title">
       <StatusIcon ok={ready ? true : tone === "attention" ? false : undefined}><PageIcon page="switches" size={26} /></StatusIcon>
       <div><h2 id="home-status-title">{title}</h2><p role="status">{message}</p></div>
-      {released
+      {/* Its own action first; listening paused keeps its way back even when another state wins the hero. */}
+      {action === "resumeSwitches"
+        ? <Button className="primary" onClick={() => { void switches.setKeyboardEntry(false); }}>{resumeSwitchesLabel}</Button>
+        : released
         ? <Button className="primary" onClick={() => onReleaseSwitchKeys(false)}>Resume listening</Button>
         : <Button className={ready ? "secondary" : "primary"} onClick={() => navigate("switches")}>{hasSelect ? "Edit switches" : "Set up switches"}</Button>}
     </section>
@@ -580,7 +585,7 @@ export function App() {
       <p id="settings-updates-notice" className="sr-only" aria-live={updateFailure ? updateLiveness(updateFailure.status) : "polite"} aria-atomic="true">{updateNotice}</p>
       {query ? <FindResults query={query} ctx={current} jump={jump} /> : <>
       {view === "home" && <HomeView state={state} switches={switches} scanning={scanning} navigate={selectView} ctx={current} jump={jump} recent={recent} onDisconnect={disconnect} onAccessibility={() => void perform(() => api.checkAccessibility(true))} onReleaseSwitchKeys={(released) => void perform(() => api.setSwitchKeysReleased(released))} />}
-      {view === "switches" && <div className="view"><PageHead title="Switches" blurb="The switches you use to control this computer." /><SectionStrip page="switches" ctx={current} jump={jump} /><SwitchesSection mobileConnected={state.bluetooth === "connected"} platform={state.capabilities.platform} controller={switches} suspended={pairingOpen} /><AlsoSee page="switches" ctx={current} jump={jump} /></div>}
+      {view === "switches" && <div className="view"><PageHead title="Switches" blurb="The switches you use to control this computer." /><SectionStrip page="switches" ctx={current} jump={jump} /><SwitchesSection mobileConnected={state.bluetooth === "connected"} platform={state.capabilities.platform} controller={switches} suspended={pairingOpen || setupOpen} /><AlsoSee page="switches" ctx={current} jump={jump} /></div>}
       {view === "scanning" && <div className="view"><PageHead title="Scanning" blurb="How the highlight moves and looks, and the pointer it drives." /><SectionStrip page="scanning" ctx={current} jump={jump} /><ScanningSection controller={scanning} panels={customPanels.panels} builtins={customPanels.builtins} settings={settings ?? undefined} onSettingsChange={changeSettings} requestedArea={requestedArea} onAreaOpened={() => setRequestedArea(null)} /><AlsoSee page="scanning" ctx={current} jump={jump} /></div>}
       {view === "panels" && <PanelsView controller={customPanels} theme={resolveScanPreferences(scanning.config).panelTheme} panelColors={resolveScanPreferences(scanning.config).panelColors} onDirtyChange={(dirty) => { panelEditorDirty.current = dirty; }} strip={<SectionStrip page="panels" ctx={current} jump={jump} />} alsoSee={<AlsoSee page="panels" ctx={current} jump={jump} />} />}
       {view === "settings" && <SettingsView section={settingsSection} onSectionChange={(next) => afterDiscard(() => showSettingsSection(next))} arriving={arrival?.page === "settings"} state={state} updater={liveUpdater ?? state.updater} settings={settings} onChange={changeSettings} chooseTelemetry={(enabled) => void perform(() => api.setTelemetryConsent(enabled))} updateAction={(action) => void runUpdate(action)} cancelUpdate={() => void cancelUpdate()} busy={busy} focusUpdates={focusUpdates} onUpdatesFocused={() => setFocusUpdates(false)} onUpdatesShown={setUpdatesShown} ctx={current} jump={jump} mobile={mobileControls} />}

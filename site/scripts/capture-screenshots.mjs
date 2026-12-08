@@ -40,7 +40,7 @@ const bridge = (platform) => {
   const switches = {
     settings: { schemaVersion: 1, holdIntervalMs: 1000, bindings: [] },
     capture: { active: false, key: null, error: null }, supported: true, error: null,
-    escapeHoldMs: 4000, unavailableKeys: [],
+    escapeHoldMs: 4000, resumeHoldMs: 3000, unavailableKeys: [],
   };
   const scanConfig = {
     controlMode: "point", startWith: "home", mouseRepeatStopEdge: "release", wordPrediction: true,

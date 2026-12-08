@@ -28,8 +28,11 @@ export function columnProblems(columns: PanelCell[][], panels: CustomPanel[], se
 export const maxTilesPerRow = 8;
 export const maxSpan = 4;
 
-const modifierKeys = ["Ctrl", "Alt", "Shift", "Meta"];
-const repeatingKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Backspace", "Delete", "PageUp", "PageDown"];
+export const modifierKeys = ["Ctrl", "Alt", "Shift", "Meta"];
+const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+/** Keys that type or edit text, besides letters and digits. */
+export const textEditingKeys = ["Space", "Enter", "Tab", "Backspace", "Delete", ...arrowKeys, "Home", "End"];
+const repeatingKeys = [...arrowKeys, "Tab", "Backspace", "Delete", "PageUp", "PageDown"];
 export const repeatProblem = "Only an arrow, Tab, Backspace, Delete, Page Up or Page Down can repeat, and not with Alt or the Windows or Command key.";
 
 /** Whether a key tile with these keys can repeat: one arrow, Tab, Backspace,
@@ -46,16 +49,31 @@ export function keysRepeat(keys: string[]) {
 export function keyAction(keys: string[], repeat: boolean): PanelAction {
   return repeat && keysRepeat(keys) ? { type: "key", keys, repeat: true } : { type: "key", keys };
 }
-const namedKeys = new Set(["Space", "Enter", "Escape", "Tab", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", ...modifierKeys, ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)]);
+const namedKeys = new Set([...textEditingKeys, "Escape", "PageUp", "PageDown", ...modifierKeys, ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)]);
+/** Whether the backend knows a key by this name, other than a letter or digit. */
+export function isNamedKey(key: string) {
+  return namedKeys.has(key);
+}
+// The letter or top-row digit a physical key code names ("KeyA" is "A",
+// "Digit1" is "1"), or null for any other key.
+export function letterOrDigitFromCode(code: string): string | null {
+  const bare = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(code);
+  return bare ? (bare[1] ?? bare[2]) : null;
+}
 const friendlyKeys: Record<string, string> = { ArrowUp: "Up Arrow", ArrowDown: "Down Arrow", ArrowLeft: "Left Arrow", ArrowRight: "Right Arrow", Meta: "Command / Windows" };
 
+/** Whether a key name is a letter or digit, as the backend names them ("A", "7"). */
+export function isLetterOrDigitKey(key: string) {
+  return /^[A-Z0-9]$/.test(key);
+}
 /** The key name the backend knows for a DOM key, or null for one it cannot press. */
 export function canonicalKey(key: string): string | null {
   const aliases: Record<string, string> = { " ": "Space", Esc: "Escape", Control: "Ctrl", OS: "Meta" };
   const canonical = aliases[key] ?? key;
   if (namedKeys.has(canonical)) return canonical;
-  if (canonical.length === 1 && /^[a-z0-9]$/i.test(canonical)) return canonical.toUpperCase();
-  return null;
+  // ASCII only, before uppercasing: the Turkish dotless ı and the long ſ
+  // uppercase to I and S, which are not the keys pressed.
+  return /^[a-z0-9]$/i.test(canonical) ? canonical.toUpperCase() : null;
 }
 
 export function friendlyKey(key: string) {
@@ -66,8 +84,7 @@ export function friendlyKey(key: string) {
  *  its own is not a chord yet (the key is still to come), so it is null. The
  *  physical key code stands in when Shift turned a digit into a symbol. */
 export function chordFromEvent(event: { key: string; code?: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): string[] | null {
-  const fromCode = event.code?.match(/^(?:Key([A-Z])|Digit([0-9]))$/);
-  const pressed = canonicalKey(event.key) ?? (fromCode ? (fromCode[1] ?? fromCode[2]) : null);
+  const pressed = canonicalKey(event.key) ?? (event.code ? letterOrDigitFromCode(event.code) : null);
   if (!pressed || modifierKeys.includes(pressed)) return null;
   const modifiers = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", event.metaKey && "Meta"].filter((key): key is string => Boolean(key));
   return [...new Set([...modifiers, pressed])].slice(0, maxChordKeys);
