@@ -268,19 +268,19 @@ for (const platform of ["windows", "macos"]) {
     await click(page, "A switch on this computer", ".setup-connection strong");
     await shot(page, "setup-connect", ".setup-dialog");
     await click(page, "Next");
-    await shot(page, "setup-add-switch-empty", ".setup-dialog");
-    await fake(page, (s) => { window.__fake.switches.settings.bindings = [s]; window.__fake.pushSwitches(); }, headSwitch);
-    await shot(page, "setup-add-switch-saved", ".setup-dialog");
-    await click(page, "Next");
     // Reduced motion is emulated, so the demo starts paused on the first item.
     await shot(page, "setup-pace", ".setup-dialog");
-    await click(page, "Next");
-    await click(page, "Start practice");
-    await shot(page, "setup-try", ".setup-dialog");
     await click(page, "Next");
     await click(page, "Start with system");
     await click(page, "Don’t share");
     await shot(page, "setup-last-choices", ".setup-dialog");
+    await click(page, "Next");
+    await shot(page, "setup-add-switch-empty", ".setup-dialog");
+    await fake(page, (s) => { window.__fake.switches.settings.bindings = [s]; window.__fake.pushSwitches(); }, headSwitch);
+    await shot(page, "setup-add-switch-saved", ".setup-dialog");
+    await click(page, "Next");
+    await click(page, "Start practice");
+    await shot(page, "setup-try", ".setup-dialog");
     await click(page, "Finish");
     await shot(page, "setup-ready", ".setup-dialog");
   }

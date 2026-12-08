@@ -59,6 +59,9 @@ export function usePractice({ onClosed }: { onClosed?: () => void } = {}) {
   return { open, view, error, pending, begin, close };
 }
 
+/** A practice session and the controls for it. */
+export type Practice = ReturnType<typeof usePractice>;
+
 export function practiceInstructions(automatic: boolean | undefined) {
   return automatic
     ? "Use Select to start. The highlight moves by itself at your menu scan rate; use Select again to choose a block."

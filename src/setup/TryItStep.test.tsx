@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TryItStep } from "./TryItStep";
+import { usePractice } from "../scanning/SwitchPractice";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const blocks = (selected: number) => [1, 2, 3, 4, 5, 6].map(n => ({ id: String(n - 1), label: `Block ${n}`, selected: n === selected }));
@@ -12,8 +13,14 @@ beforeEach(() => {
   invoke.mockReset(); invoke.mockImplementation(async (command: string) => command === "end_switch_practice" ? undefined : current);
 });
 afterEach(() => { cleanup(); delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; });
-const step = (props: Partial<Parameters<typeof TryItStep>[0]> = {}) =>
-  render(<TryItStep hasSwitch phone={false} automatic escapeSeconds={4} suspended={false} {...props} />);
+type StepProps = Omit<Parameters<typeof TryItStep>[0], "practice">;
+/** The step with practice owned outside it, as the setup guide owns it; `shown` false is the guide on another step. */
+function Guide({ shown = true, ...props }: StepProps & { shown?: boolean }) {
+  const practice = usePractice();
+  return shown ? <TryItStep practice={practice} {...props} /> : null;
+}
+const defaults: StepProps = { hasSwitch: true, phone: false, automatic: true, escapeSeconds: 4, suspended: false };
+const step = (props: Partial<StepProps> = {}) => render(<Guide {...defaults} {...props} />);
 
 describe("setup Try it step", () => {
   it("explains automatic or manual scanning before practice starts", () => {
@@ -78,7 +85,7 @@ describe("setup Try it step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start practice" }));
     await screen.findByRole("list", { name: "Practice blocks" });
     invoke.mockClear();
-    rerender(<TryItStep hasSwitch phone={false} automatic escapeSeconds={4} suspended />);
+    rerender(<Guide {...defaults} suspended />);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("end_switch_practice"));
     expect(screen.getByRole("button", { name: "Start practice" })).toBeDisabled();
   });
@@ -88,6 +95,15 @@ describe("setup Try it step", () => {
     step({ automatic: false });
     fireEvent.click(screen.getByRole("button", { name: "Start practice" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Manual scanning starts once switches cover Select, Next and Previous.");
+  });
+
+  it("ends practice when the person leaves the step, while the guide stays open", async () => {
+    const { rerender } = step();
+    fireEvent.click(screen.getByRole("button", { name: "Start practice" }));
+    await screen.findByRole("list", { name: "Practice blocks" });
+    invoke.mockClear();
+    rerender(<Guide {...defaults} shown={false} />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("end_switch_practice"));
   });
 
   it("asks for a switch first when none is saved", () => {

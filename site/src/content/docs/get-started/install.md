@@ -45,7 +45,7 @@ See [licences, activation and offline access](/licence/) for the full details.
 
 ## The setup guide
 
-The first time Switchify PC opens, a guide walks you through:
+The first time Switchify PC opens, a guide walks you through the steps below. If you choose to connect a phone, the steps after How will you connect? are Connect your phone, Try it, then Last choices.
 
 1. **Input access.** On a Mac, Switchify PC needs Accessibility permission to control the pointer and keyboard. Choose *Open Accessibility Settings*, turn on Switchify PC under Privacy & Security, then come back to the app. It checks again by itself when its window regains focus. This step appears only on a Mac that still needs permission. After permission is granted, the guide continues to the next step. If Switchify PC is already turned on but access is still needed, choose **Still not working?** for the steps: select the Switchify PC row, click Remove, come back to Switchify PC, open Accessibility Settings again and turn on the new Switchify PC entry.
 
@@ -55,34 +55,34 @@ The first time Switchify PC opens, a guide walks you through:
 
    ![The How will you connect step, with A switch on this computer chosen and Switchify on my Android phone or tablet beside it.](../../../assets/screenshots/setup-connect.png)
 
-3. **Add your switch** or **Connect your phone**, depending on your choice.
-   - **Add your switch.** Choose **Add switch**, press your switch once so Switchify PC learns the key it sends, then name it. [Add a switch](/get-started/add-a-switch/) shows each part of this. This step shows only your switches. Timing, hold timing and switches forwarded from a phone are in **Switches** after setup. **Next** turns on once a switch is saved. To set switches up later, choose **Set up switches later**.
-
-     ![The Add your switch step with one saved switch, called Head switch, on the Space key, set to Select.](../../../assets/screenshots/setup-add-switch-saved.png)
-
-   - **Connect your phone.** Shows whether this computer is ready to pair, a QR code to get Switchify from Google Play, and the pairing steps. When a pairing request appears, check that the codes match before you approve it. **Next** turns on once a device is paired. To pair later, choose **Pair later**; pairing is always in **Settings**, under **Mobile**. See [Pair your device](/android/pairing/).
-
-     ![The Connect your phone step, showing Ready to connect, the QR code for Switchify on Google Play and the three pairing steps.](../../../assets/screenshots/setup-connect-phone.png)
-
-4. **Scanning pace.** Choose how fast scanning moves: **Very slow** (2.5 seconds on each item), **Slow** (1.5 seconds), **Medium** (1 second, the usual pace) or **Fast** (0.7 seconds). A demo below the choices moves a highlight at the chosen pace; **Pause demo** stops it. Each pace also sets **Line speed** for Point scanning to the same level, though the step does not show it. Change either at any time in **Scanning**, where other timing settings, such as extra time on the first item, also apply. If the Home menu, Point scanning, the keyboard or the mouse panel has its own scan rate in Scanning, the step says so: a pace here does not change it. If your computer prefers reduced motion, the demo starts paused; choose **Play demo** to watch it. This step is left out if you chose to connect a phone, because Switchify on Android has its own pace.
+3. **Scanning pace.** Choose how fast scanning moves: **Very slow** (2.5 seconds on each item), **Slow** (1.5 seconds), **Medium** (1 second, the usual pace) or **Fast** (0.7 seconds). A demo below the choices moves a highlight at the chosen pace; **Pause demo** stops it. Each pace also sets **Line speed** for Point scanning to the same level, though the step does not show it. Change either at any time in **Scanning**, where other timing settings, such as extra time on the first item, also apply. If the Home menu, Point scanning, the keyboard or the mouse panel has its own scan rate in Scanning, the step says so: a pace here does not change it. If your computer prefers reduced motion, the demo starts paused; choose **Play demo** to watch it. This step is left out if you chose to connect a phone, because Switchify on Android has its own pace.
 
    ![The Scanning pace step with Medium chosen, and a demo row of six numbered items with the first highlighted.](../../../assets/screenshots/setup-pace.png)
 
-5. **Try it.** Choose **Start practice**, press **Select**, and choose **Block 3** with your switch. The practice blocks scan the way the Home menu will: with automatic scanning the highlight moves by itself at your pace, and with manual scanning you move it with **Next** and **Previous**, which then need switches of their own. Like the menu, the highlight stops after its passes; press **Select** to start it again. Block 3 is marked **Goal**. Nothing in practice clicks or types. To stop, choose **Stop practice**, press **Escape**, or hold any switch; practice also ends after two minutes, when a pairing request appears, when Switchify PC is no longer the active window, or when you leave the step. The guide tells you when you have chosen Block 3, or which block you chose instead so you can try again. If you chose to connect a phone, this step says how to start PC control from the phone instead, and that scanning on this computer pauses while the phone is connected.
-
-   ![The Try it step during practice, with six blocks, Block 2 highlighted, Block 3 marked Goal, and a Stop practice button.](../../../assets/screenshots/setup-try.png)
-
-6. **Last choices.** Two choices on one step, and **Finish** turns on once you have made both:
+4. **Last choices.** Two choices on one step. Make both, then choose **Next**. If you chose to connect a phone, this is the last step, and **Finish** saves your choices:
    - **Start with system** or **Start manually**. With Start with system, Switchify PC starts quietly when you sign in, in the system tray on Windows or the menu bar on a Mac.
    - **Share diagnostics** or **Don’t share**. Nothing is shared unless you choose to. The step says what reports are and what they never include: your typing, commands, pairing secrets, device names or full paths. See [Account, updates and privacy](/account-and-privacy/).
 
    ![The Last choices step, with Start with system chosen and Don’t share chosen.](../../../assets/screenshots/setup-last-choices.png)
 
-7. **You’re ready.** After **Finish** saves your choices, the guide says what to do next, such as pressing Select to open Home. When at least one switch is saved on this computer, whichever way you chose to connect, it also says how to stop scanning: press **Escape**, or hold any switch for the time shown. It also offers shortcuts to **Scanning**, **Panels** and **Help**. Choose **Start using Switchify PC**, or press **Escape**, to close the guide, or choose a shortcut to close it and open that page. Your choices are already saved.
+5. **Add your switch** or **Connect your phone**, depending on your choice. Add your switch comes after the quicker choices, just before Try it. Connect your phone comes straight after you choose a phone.
+   - **Add your switch.** Choose **Add switch**, press your switch once so Switchify PC learns the key it sends, then name it. [Add a switch](/get-started/add-a-switch/) shows each part of this. This step shows only your switches. Timing, hold timing and switches forwarded from a phone are in **Switches** after setup. If you choose **Next** before a switch is saved, the guide says what is missing. To finish setup without a switch, choose **Set up switches later**. Home then shows **Finish setting up** until you add one in **Switches**.
+
+     ![The Add your switch step with one saved switch, called Head switch, on the Space key, set to Select.](../../../assets/screenshots/setup-add-switch-saved.png)
+
+   - **Connect your phone.** Shows whether this computer is ready to pair, a QR code to get Switchify from Google Play, and the pairing steps. When a pairing request appears, check that the codes match before you approve it. If you choose **Next** before a device is paired, the guide says what is missing. To pair later, choose **Pair later**, which moves on to the next step; pairing is always in **Settings**, under **Mobile**. See [Pair your device](/android/pairing/).
+
+     ![The Connect your phone step, showing Ready to connect, the QR code for Switchify on Google Play and the three pairing steps.](../../../assets/screenshots/setup-connect-phone.png)
+
+6. **Try it.** Choose **Start practice**, press **Select**, and choose **Block 3** with your switch. The practice blocks scan the way the Home menu will: with automatic scanning the highlight moves by itself at your pace, and with manual scanning you move it with **Next** and **Previous**, which then need switches of their own. Like the menu, the highlight stops after its passes; press **Select** to start it again. Block 3 is marked **Goal**. Nothing in practice clicks or types. To stop, choose **Stop practice**, press **Escape**, or hold any switch; practice also ends after two minutes, when a pairing request appears, when Switchify PC is no longer the active window, or when you leave the step. The guide tells you when you have chosen Block 3, or which block you chose instead so you can try again. Choose **Finish** to save your choices. If you chose to connect a phone, this step says how to start PC control from the phone instead, and that scanning on this computer pauses while the phone is connected; **Next** then goes on to Last choices.
+
+   ![The Try it step during practice, with six blocks, Block 2 highlighted, Block 3 marked Goal, and a Stop practice button.](../../../assets/screenshots/setup-try.png)
+
+7. **You’re ready.** Once **Finish** or **Set up switches later** saves your choices, the guide says what to do next, such as pressing Select to open Home. When at least one switch is saved on this computer, whichever way you chose to connect, it also says how to stop scanning: press **Escape**, or hold any switch for the time shown. It also offers shortcuts to **Scanning**, **Panels** and **Help**. Choose **Start using Switchify PC**, or press **Escape**, to close the guide, or choose a shortcut to close it and open that page. Your choices are already saved. If you reopen the guide later and choose **Set up switches later** without changing your last choices, they are not saved again.
 
    ![The You’re ready screen, saying Press and release Select to open Home and how to stop scanning, with Open Scanning, Open Panels and Open Help shortcuts and a Start using Switchify PC button.](../../../assets/screenshots/setup-ready.png)
 
-You can skip the guide with **Skip setup for now** and reopen it later from Help.
+On any step, you can leave the guide with **Skip setup for now** and reopen it later from Help. It is unavailable only while a switch is being added, edited or saved.
 
 ## When setup is done
 
