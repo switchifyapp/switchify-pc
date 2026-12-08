@@ -84,7 +84,7 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
   const released = state.switchKeysReleased;
   return <div className="view home-view">
     <PageHead title="Switchify PC" blurb="Control your computer with switches." />
-    <section className="connection-band status-hero" data-tone={tone} aria-labelledby="home-status-title">
+    <section className="connection-band status-hero" aria-labelledby="home-status-title">
       <StatusIcon ok={ready ? true : tone === "attention" ? false : undefined}><PageIcon page="switches" size={26} /></StatusIcon>
       <div><h2 id="home-status-title">{title}</h2><p role="status">{message}</p></div>
       {/* Its own action first; listening paused keeps its way back even when another state wins the hero. */}

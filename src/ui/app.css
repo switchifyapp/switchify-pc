@@ -42,7 +42,11 @@
   --segment-selected: #e6dbcd;
 
   --app-background: #f6f1ea;
-  --paper-depth: linear-gradient(180deg, #f9f3ec 0%, #f0e1d4 100%);
+  /* The workspace paper, top and bottom. The sticky toolbar wears the top
+     shade so it reads as the head of the same sheet while the page scrolls. */
+  --paper-top: #f9f3ec;
+  --paper-bottom: #f0e1d4;
+  --paper-depth: linear-gradient(180deg, var(--paper-top) 0%, var(--paper-bottom) 100%);
   --surface: #fffcf7;
   --surface-muted: #f3ece3;
   --surface-hover: #ebe2d6;
@@ -100,7 +104,9 @@
     --segment-selected: #3d3631;
 
     --app-background: #1a1816;
-    --paper-depth: linear-gradient(180deg, #1b1917 0%, #241b19 100%);
+    --paper-top: #1b1917;
+    --paper-bottom: #241b19;
+    --paper-depth: linear-gradient(180deg, var(--paper-top) 0%, var(--paper-bottom) 100%);
     --surface: #221f1c;
     --surface-muted: #2b2724;
     --surface-hover: #35302b;
@@ -295,12 +301,12 @@ button.tile:disabled { cursor: default; opacity: .55; }
 .tile-find input::-webkit-search-cancel-button { display: none; }
 .btn.find-clear { min-width: 64px; min-height: 64px; padding: 0; }
 /* The masthead: a red rule across the top of the workspace. */
-.workspace-toolbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 88px; padding: 12px 32px; background: var(--app-background); border-top: 3px solid var(--brand-ink); border-bottom: 1px solid var(--border); }
+.workspace-toolbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 88px; padding: 12px 32px; background: var(--paper-top); border-top: 3px solid var(--brand-ink); border-bottom: 1px solid var(--border); }
 .workspace-toolbar .find-area { width: min(100%, 440px); }
 .find-typing { margin-top: 6px; font-size: 14px; }
 .find-typing .switch-typing { gap: 2px; }
 /* Small letter-spaced capitals label a place, as distinct from a heading. */
-.workspace-location, .group > :is(h2, h3) { color: var(--muted); font-size: 14px; font-weight: 800; line-height: 1.4; letter-spacing: 0.14em; text-transform: uppercase; }
+.workspace-location, .group > :is(h2, h3), .home-health > h2 { color: var(--muted); font-size: 14px; font-weight: 800; line-height: 1.4; letter-spacing: 0.14em; text-transform: uppercase; }
 .find-shortcut { flex: none; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 4px 8px; font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; color: var(--muted); }
 .app-shell :is([data-section], [data-setting]) { scroll-margin-top: 108px; }
 
@@ -327,9 +333,13 @@ main { min-width: 0; flex: 1; background: var(--paper-depth); }
 .page-header h1 { font-size: 60px; line-height: 1.05; font-weight: 800; letter-spacing: -0.04em; }
 @container page (max-width: 900px) { .page-header h1 { font-size: 46px; } }
 @container page (max-width: 560px) { .page-header h1 { font-size: 36px; letter-spacing: -0.03em; } }
-.page-header { padding-bottom: 4px; }
-/* The larger title and lead leave the action less room; it keeps its label on one line. */
-.page-header > .btn { flex-shrink: 0; }
+/* The title block and the action share a row while both fit. When the page
+   narrows or the text is enlarged, the action wraps under the title instead
+   of squeezing its label or running off the page. */
+.page-header { flex-wrap: wrap; padding-bottom: 4px; }
+.page-header > :first-child { flex: 1 1 22rem; min-width: 0; }
+.page-header > :not(:first-child) { flex: 0 1 auto; max-width: 100%; }
+.page-header h1 { overflow-wrap: anywhere; }
 .page-header p, .section-header p { max-width: 64ch; margin-top: 4px; color: var(--muted); }
 .page-header p { margin-top: 10px; font-size: 19px; }
 .section-header { flex-wrap: wrap; margin-bottom: 12px; }
@@ -399,13 +409,18 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 /* Status icons: green with a tick when done, amber with a mark when
    something needs doing, neutral when a row only names its subject. The
    corner badge is a second, shape-based cue beside the colour. */
-.status-icon { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; color: var(--muted); }
+.status-icon { position: relative; display: grid; flex: none; place-items: end; width: 40px; height: 40px; padding: 0 13px 13px 0; color: var(--muted); }
 .status-icon[data-ok="true"] { color: var(--status-ok); }
 .status-icon[data-ok="false"] { color: var(--status-attention); }
-.status-icon:is([data-ok="true"], [data-ok="false"])::after { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 18px; height: 18px; border: 2px solid var(--surface); border-radius: 50%; color: var(--surface); font: 800 11px/1 system-ui, sans-serif; }
+/* The icon is bare on the paper, so the badge needs no cut-out ring: the
+   glyph sits up and left, with or without a badge so rows line up, and the
+   badge takes the corner diagonally below it, touching but never covering
+   its strokes. */
+.status-icon:is([data-ok="true"], [data-ok="false"])::after { position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: var(--surface); font: 800 11px/1 system-ui, sans-serif; }
 .status-icon[data-ok="true"]::after { background: var(--status-ok); content: "✓"; }
 .status-icon[data-ok="false"]::after { background: var(--status-attention); content: "!"; }
-.status-hero .status-icon::after { width: 22px; height: 22px; font-size: 13px; }
+.status-hero .status-icon { padding: 0 16px 16px 0; }
+.status-hero .status-icon::after { width: 20px; height: 20px; font-size: 13px; }
 
 /* Grouped rows become a grid of tiles: an icon, its text, then any actions
    along the bottom. */

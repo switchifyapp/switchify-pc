@@ -32,7 +32,8 @@ const CHIP_RADIUS: f64 = 8.0;
 const MARGIN: f64 = 16.0;
 const FONT_SIZE: f64 = 13.0;
 const PANEL_COLOR: [u8; 3] = [0x1f, 0x1f, 0x23];
-const CHIP_COLOR: [u8; 3] = [0xd3, 0x2f, 0x2f];
+// The app's `--brand` red (src/ui/app.css), matching the macOS webview overlay.
+const CHIP_COLOR: [u8; 3] = [0xc6, 0x28, 0x28];
 
 static CLASS: LayeredClass = LayeredClass::new(
     w!("SwitchifyModifierOverlayNative"),
@@ -170,7 +171,9 @@ struct NativeHost {
     window: HWND,
 }
 
-/// The bold Segoe UI label font at `size` pixels, owned by the caller.
+/// The bold Segoe UI label font at `size` pixels, owned by the caller. The
+/// app font is bundled only inside the webview, so this native overlay keeps
+/// the system face.
 fn bold_font(size: f64) -> Result<GdiObject, String> {
     let font_height = -(size.round() as i32).max(1);
     // SAFETY: CreateFontW takes only values and a static `w!` face name; the

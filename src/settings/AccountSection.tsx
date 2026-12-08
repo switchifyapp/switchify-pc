@@ -25,10 +25,10 @@ function screenOf(account: AccountView | null): Screen {
   return account.pendingEmail ? "pending" : "signedOut";
 }
 
-// The status band and grouped rows used on Home, so the page reads like the
+// A status band and grouped rows, as on the Mobile connection, so the page reads like the
 // rest of the app.
-function Band({ tone, ok, icon, title, children, action }: { tone: "ready" | "attention" | "neutral"; ok?: boolean; icon: ReactNode; title: ReactNode; children: ReactNode; action?: ReactNode }) {
-  return <section className="connection-band status-hero account-band" data-tone={tone} aria-labelledby="account-title">
+function Band({ ok, icon, title, children, action }: { ok?: boolean; icon: ReactNode; title: ReactNode; children: ReactNode; action?: ReactNode }) {
+  return <section className="connection-band account-band" aria-labelledby="account-title">
     <StatusIcon ok={ok}>{icon}</StatusIcon>
     <div><h2 id="account-title">{title}</h2>{children}</div>
     {action}
@@ -176,18 +176,18 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   const errorProps = { "aria-invalid": Boolean(error), "aria-describedby": error ? "account-error" : undefined };
 
   if (!account.available) {
-    return <Band tone="neutral" icon={<CircleUserRound size={26} />} title="Accounts are unavailable in this build"><p>This build was made without account support.</p></Band>;
+    return <Band icon={<CircleUserRound size={26} />} title="Accounts are unavailable in this build"><p>This build was made without account support.</p></Band>;
   }
 
   if (account.keychainUnavailable) {
-    return <Band tone="attention" ok={false} icon={<LockKeyhole size={26} />} title="Can't read your saved sign-in">
+    return <Band ok={false} icon={<LockKeyhole size={26} />} title="Can't read your saved sign-in">
       <p ref={keychainRef} tabIndex={-1} role="status">Your saved sign-in can't be read because this computer's keychain is locked or unavailable. Unlock it, then open this page again.</p>
     </Band>;
   }
 
   if (account.signedIn) {
     return <div className="account-page">
-      <Band tone="ready" ok icon={<CircleUserRound size={26} />} title={<span className="account-email">{account.email}</span>}
+      <Band ok icon={<CircleUserRound size={26} />} title={<span className="account-email">{account.email}</span>}
         action={<Button ref={signOutRef} className="secondary" aria-disabled={busy} onClick={() => void run(api.signOut, afterSignOut, "signOut")}>Sign out</Button>}>
         <p role="status">Signed in.</p>
         {errorAt("signOut")}
@@ -215,7 +215,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
 
   if (account.pendingEmail) {
     return <div className="account-page">
-      <Band tone="neutral" icon={<MailCheck size={26} />} title="Check your email">
+      <Band icon={<MailCheck size={26} />} title="Check your email">
         <p role="status">We sent a code to <strong>{account.pendingEmail}</strong>. It can take a minute to arrive.</p>
       </Band>
       <div className="status-list">
@@ -236,7 +236,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   }
 
   return <div className="account-page">
-    <Band tone="neutral" icon={<CircleUserRound size={26} />} title="Sign in to sync your settings">
+    <Band icon={<CircleUserRound size={26} />} title="Sign in to sync your settings">
       <p>We email you a code to sign in; there is no password.</p>
     </Band>
     <div className="status-list">
