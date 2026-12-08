@@ -112,7 +112,7 @@ export function UpdatesSection({ state, settings, change, update, run, cancel, s
     <SettingGroup id="settings-updates" section="updates" setting="updates" sectionRef={sectionRef} focusable title="Updates" description={`Switchify PC ${state.version}`}><UpdateControls update={update} run={run} cancel={cancel} /></SettingGroup>
     {updatesConfigured(update.status) && <SettingGroup section="updates" setting="update-channel" title="Update channel" description="Which releases this computer is offered.">
       <OptionGroup<UpdateChannel> legend="Channel" disabled={false} options={updateChannelOptions} value={effectiveUpdateChannel(settings.updateChannel, state.version)} onChange={(next) => change("updateChannel", next)}
-        note={{ about: "update channels", summary: "Stable offers finished releases only. Pre-release also offers release candidates, which have the newest changes and may have problems.", detail: "Changing the channel checks for updates straight away, or as soon as a download in progress finishes. Switching to Stable never goes back to an older version: you stay on the release candidate until a newer stable release comes out. The choice stays on this computer and is not synced." }} />
+        note={{ about: "update channels", summary: "Stable offers finished releases; Pre-release adds release candidates.", detail: "Release candidates have the newest changes and may have problems. Changing the channel checks for updates straight away, or as soon as a download in progress finishes. Switching to Stable never goes back to an older version: you stay on the release candidate until a newer stable release comes out. The choice stays on this computer and is not synced." }} />
     </SettingGroup>}
   </>;
 }

@@ -13,6 +13,7 @@ import type { SwitchState } from "./types";
 import { useScanning, defaultPointScanConfig } from "./scanning/useScanning";
 import { SwitchesSection } from "./settings/SwitchesSection";
 import { ScanningSection } from "./settings/ScanningSection";
+import { showNoteDetail } from "./test-utils";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
@@ -282,7 +283,7 @@ it("shows hold timing computed from the interval", async () => {
   expect(within(interval).getByRole("status", { name: "Hold action interval" })).toHaveTextContent("2 s");
   await screen.findByRole("button", { name: "Hold 2 s: Next" });
   expect(screen.getByRole("button", { name: "Hold 4 s: Stop scanning" })).toBeTruthy();
-  await screen.findByText(/Holding any switch for 8 s resets the scan/);
+  await screen.findByText("Holding any switch for 8 s resets the scan.");
 });
 it("preserves failed switch edits until a retry succeeds", async () => {
   render(<Shell />);
@@ -692,6 +693,9 @@ it("separates an empty local configuration from the six remote presets", async (
   await revealMobile();
   await screen.findByRole("heading", { name: "Remote switch 6" });
   expect(screen.getByText(/No local switches configured/)).toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Switch help" }));
+  showNoteDetail("remote assignments");
   expect(screen.getByText(/not detected physical switches/)).toBeInTheDocument();
   expect(screen.getByText(/No mobile device connected/)).toBeInTheDocument();
   expect(screen.getAllByText(/Remote forwarding slot/)).toHaveLength(6);
@@ -750,7 +754,7 @@ it("saves press timing, which starts off", async () => {
   open("Head switch");
   await screen.findByRole("button", { name: "Hold 1.3 s: Next" });
   expect(screen.getByRole("button", { name: "Hold 2.3 s: Stop scanning" })).toBeTruthy();
-  await screen.findByText(/Holding any switch for 4.3 s resets the scan/);
+  await screen.findByText("Holding any switch for 4.3 s resets the scan.");
 });
 
 it("assigns built-in and custom panels to local presses and holds", async () => {

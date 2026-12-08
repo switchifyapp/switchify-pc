@@ -3,7 +3,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, browserState } from "../api";
-import { captureHandler } from "../test-utils";
+import { captureHandler, showNoteDetail } from "../test-utils";
 import type { AppSettings } from "../types";
 import { speedLevel, speedPercent } from "./pointerSpeedScale";
 
@@ -55,6 +55,7 @@ describe("Switchify PC settings", () => {
     const navigation = screen.getByRole("navigation", { name: "Pages" });
     fireEvent.click(within(navigation).getByRole("button", { name: "Scanning" }));
     fireEvent.click(await screen.findByRole("button", { name: "Customise mouse panel" }));
+    showNoteDetail("the Mouse panel");
     expect(screen.getByText(/Home opens editing, window, browser, media, display and scanning commands/)).toBeInTheDocument();
     expect(screen.getByText(/More clicks, on the Speed and more page, use the current pointer/)).toBeInTheDocument();
     expect(screen.getByText(/press and release a switch to stop either action/)).toBeInTheDocument();
@@ -334,11 +335,12 @@ describe("Switchify PC settings", () => {
     expect(within(dwellDelay).getByRole("status", { name: "Wait before clicking" })).toHaveTextContent("1 s");
     fireEvent.click(within(dwellDelay).getByRole("button", { name: "Increase wait before clicking by 0.1 seconds" }));
     expect(within(dwellDelay).getByRole("status", { name: "Wait before clicking" })).toHaveTextContent("1.1 s");
-    // Dwell's whole explanation fits one note, so it gets no disclosure, and
-    // the group is described by it.
-    const dwellNote = screen.getByText(/After mobile pointer movement stops/);
-    expect(screen.queryByRole("button", { name: /about dwell/ })).not.toBeInTheDocument();
+    // The group is described by the note's summary; the detail waits behind its disclosure.
+    const dwellNote = screen.getByText("Left-clicks once after mobile pointer movement stops.");
     expect(dwellDelay).toHaveAttribute("aria-describedby", dwellNote.id);
+    expect(screen.queryByText(/A countdown appears/)).not.toBeInTheDocument();
+    showNoteDetail("clicking when you stop");
+    expect(screen.getByText(/A countdown appears before the click/)).toBeInTheDocument();
   });
 
   it("exposes the cursor overlay controls on the Mobile page", async () => {
@@ -416,7 +418,7 @@ describe("Switchify PC settings", () => {
     expect(screen.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "https://www.theswitchify.app/privacy");
     // Once recorded, the toggle replaces the buttons.
     expect(screen.getByRole("checkbox", { name: "Share anonymous diagnostic data" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Share anonymous diagnostic data" })).toHaveAccessibleDescription("Opted out. No diagnostic reports are stored or sent. Privacy policy");
+    expect(screen.getByRole("checkbox", { name: "Share anonymous diagnostic data" })).toHaveAccessibleDescription("Opted out. No diagnostic reports are stored or sent.");
     expect(screen.queryByRole("button", { name: "Share diagnostics" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Don't share" })).not.toBeInTheDocument();
 
@@ -911,7 +913,7 @@ describe("Switchify PC settings", () => {
     openSection("Input");
     fireEvent.click(screen.getByRole("button", { name: "More options" }));
     const pointerNames = screen.getAllByRole("button", { name: /More about/ }).map((button) => button.textContent);
-    expect(pointerNames).toEqual(["More about key repeat"]);
+    expect(pointerNames).toEqual(["More about clicking when you stop", "More about repeating scanned keys", "More about the repeat delay", "More about key repeat"]);
     fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
     const cursorNames = screen.getAllByRole("button", { name: /More about/ }).map((button) => button.textContent);
     expect(cursorNames).toEqual(["More about overlay visibility"]);

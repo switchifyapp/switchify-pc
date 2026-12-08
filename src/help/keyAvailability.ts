@@ -19,7 +19,8 @@ export function keysNotLearned(platform?: DemoPlatform) {
   return null;
 }
 
-export const interfaceModeAdvice = "Set your switch interface to a keyboard or gamepad mode. Mouse-click modes cannot be learned as switches.";
+const interfaceModeAdvice = "Set your switch interface to a keyboard or gamepad mode.";
+const mouseModeAdvice = "Mouse-click modes cannot be learned as switches.";
 
 // How a saved key reads on a badge: keyboard keys by name, controller
 // buttons as "Gamepad 1" to "Gamepad 8".
@@ -33,4 +34,9 @@ export function highKeyRange(platform?: DemoPlatform) {
 }
 export function reservedKeyAdvice(platform?: DemoPlatform) {
   return `Assigned keys stay reserved while Switchify runs. If your interface can be programmed, choose ${highKeyRange(platform)} or a gamepad button so switch presses never clash with typing.`;
+}
+// What to do when a switch is not recognised, as a settings note: set the
+// interface mode first, then the detail on mouse modes and which keys to choose.
+export function switchInterfaceAdvice(platform?: DemoPlatform) {
+  return { about: "switch interfaces", summary: interfaceModeAdvice, detail: `${mouseModeAdvice} ${reservedKeyAdvice(platform)}` };
 }

@@ -48,7 +48,7 @@ export function PointerSection({ settings, update, children, title = "Movement",
       </fieldset>
       <div className="block-movement" data-setting="move-in-blocks">
         <Toggle label="Move in blocks" checked={settings.mouseMovement === "blocks"} onChange={(value) => update("mouseMovement", value ? "blocks" : "smooth")}
-          note="The mouse panel's arrows jump the pointer a block at a time instead of gliding. You can also switch this with the Blocks tile on the panel's Speed and more page, or with a switch set to Move in blocks on / off." />
+          note={{ about: "moving in blocks", summary: "The mouse panel's arrows jump the pointer instead of gliding.", detail: "It moves a block at a time. You can also switch this with the Blocks tile on the panel's Speed and more page, or with a switch set to Move in blocks on / off." }} />
         <OptionGroup<AppSettings["mouseBlockSize"]> legend="Block size" columns="three" disabled={false} options={sizeOptions} value={settings.mouseBlockSize} onChange={(next) => update("mouseBlockSize", next)} />
         <OptionGroup<BlockSpeedChoice> legend="Block speed" columns="three" disabled={!settings.mouseRepeatEnabled} options={blockSpeedOptions} value={blockInterval ? "time" : "scan"}
           onChange={(next) => update("mouseBlockIntervalMs", next === "scan" ? 0 : blockInterval || BLOCK_INTERVAL_DEFAULT_MS)}
@@ -60,11 +60,11 @@ export function PointerSection({ settings, update, children, title = "Movement",
         {children}
         <MoreOptions label="Repeat timing"><div className="repeat-options">
           <TimeStepper label="Movement interval" range={mouseRepeatIntervalRange} disabled={!settings.mouseRepeatEnabled} value={settings.moveRepeatIntervalMs} onChange={(next) => update("moveRepeatIntervalMs", next)}
-            note={{ summary: "How often the pointer moves while it keeps going, from 0.1 to 2 seconds." }} />
+            note={{ about: "the movement interval", summary: "How often the pointer moves while it keeps going." }} />
           <TimeStepper label="Movement acceleration" range={mouseRepeatAccelerationRange} zeroLabel="Off" disabled={!settings.mouseRepeatEnabled} value={settings.mouseRepeatAccelerationDurationMs} onChange={(next) => update("mouseRepeatAccelerationDurationMs", next)}
-            note={{ summary: "How long the pointer takes to build up to full speed, up to 3 seconds. Off moves at full speed straight away." }} />
+            note={{ about: "movement acceleration", summary: "How long the pointer takes to build up to full speed.", detail: "Off moves at full speed straight away." }} />
           <TimeStepper label="Scroll interval" range={mouseRepeatIntervalRange} disabled={!settings.mouseRepeatEnabled} value={settings.scrollRepeatIntervalMs} onChange={(next) => update("scrollRepeatIntervalMs", next)}
-            note={{ summary: "How often the page scrolls while scrolling keeps going, from 0.1 to 2 seconds." }} />
+            note={{ about: "the scroll interval", summary: "How often the page scrolls while scrolling keeps going." }} />
         </div></MoreOptions>
       </div>
   </SettingGroup>;

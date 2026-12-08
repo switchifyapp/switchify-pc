@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, browserState } from "../api";
+import { showNoteDetail } from "../test-utils";
 import type { AppSettings, CommandLineToolView } from "../types";
 import { assistantSetupGuideUrl, assistantSetupMessage, OtherAppsSection } from "./OtherAppsSection";
 
@@ -57,7 +58,9 @@ describe("OtherAppsSection", () => {
     const update = start({ included: true, installed: "no", folder: "C:\Program Files\Switchify PC", reachable: true });
     const toggle = screen.getByRole("checkbox", { name: "Let other apps edit my panels" });
     expect(toggle).not.toBeChecked();
-    expect(screen.getByText(/can see your panels and the text on them/)).toBeInTheDocument();
+    expect(toggle).toHaveAccessibleDescription("Other apps on this computer can see and change your panels.");
+    showNoteDetail("other apps editing panels");
+    expect(screen.getByText(/reading the text on your panels/)).toBeInTheDocument();
     expect(screen.getByText(/stays on this computer/)).toBeInTheDocument();
     fireEvent.click(toggle);
     expect(update).toHaveBeenCalledWith("otherAppsEditPanels", true);
@@ -85,13 +88,16 @@ describe("OtherAppsSection", () => {
 
   it("leaves a PATH entry the user added for the user to take away", async () => {
     start({ included: true, installed: "outside", folder: "C:\Program Files\Switchify PC", reachable: true });
-    await screen.findByText(/already on your PATH, so terminals can run switchify. Switchify PC didn't add it/);
+    await screen.findByText("The Switchify PC folder is already on your PATH.");
+    showNoteDetail("the command-line tool");
+    expect(screen.getByText(/Switchify PC didn't add it, so it leaves it there/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /PATH/ })).not.toBeInTheDocument();
   });
 
   it("uses a link in ~/.local/bin on a Mac and says how to reach it", async () => {
     start({ included: true, installed: "byApp", folder: "/Users/me/.local/bin", reachable: true }, "macos");
     await screen.findByRole("button", { name: "Remove the link" });
+    showNoteDetail("the command-line tool");
     expect(screen.getByText(/add ~\/.local\/bin to your PATH/)).toBeInTheDocument();
   });
 

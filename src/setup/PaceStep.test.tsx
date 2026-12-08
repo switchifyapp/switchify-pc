@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PaceStep } from "./PaceStep";
+import { showNoteDetail } from "../test-utils";
 import { defaultPointScanConfig, type ScanningController } from "../scanning/useScanning";
 import type { PointScanConfig } from "../types";
 import { defaultScanPreferences } from "../scanning/preferences";
@@ -20,7 +21,9 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); delete (w
 describe("setup pace step", () => {
   it("says which scanners keep their own rate", () => {
     render(<PaceStep scanning={controller({ scanPreferences: { ...defaultScanPreferences, menu: { intervalMs: 1800 }, keyboard: { intervalMs: 1200 } } })} />);
-    expect(screen.getByText("The Home menu and the keyboard keep their own scan rate, which a pace here does not change. Change them in Scanning.")).toBeInTheDocument();
+    expect(screen.getByText("Some parts keep their own scan rate, which paces do not change.")).toBeInTheDocument();
+    showNoteDetail("own scan rates");
+    expect(screen.getByText("The Home menu and the keyboard keep their own scan rate. Change them in Scanning.")).toBeInTheDocument();
   });
 
   it("shows a failed save with a way to retry", () => {
@@ -44,7 +47,7 @@ describe("setup pace step", () => {
 
   it("names the line speed when only it differs from a pace", () => {
     render(<PaceStep scanning={controller({ blockIntervalMs: 1000, speed: 4 })} />);
-    expect(screen.getByText(/1 s on each item, with Line speed Very fast/)).toBeInTheDocument();
+    expect(screen.getByText("Your own pace: 1 s on each item, Line speed Very fast. Choose one to change it.")).toBeInTheDocument();
   });
 
   it("explains why the paces are unavailable when scanning is not supported", () => {

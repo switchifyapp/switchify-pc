@@ -2,13 +2,14 @@ import { Button, Input } from "../ui/controls";
 import type { AppSettings } from "../types";
 import { useId, useState, type ReactNode, type Ref } from "react";
 import type { SettingId } from "../find/index";
-import { formatSeconds, stepTime, type TimeRange } from "./timing";
+import { describeRange, formatSeconds, inSeconds, stepTime, type TimeRange } from "./timing";
 
 // With labelledBy, the row's own heading (and optional description) names
 // the switch, which then sits alone at the end of the row. A labelled toggle
-// can carry a `note`, shown after the row and linked to the switch with
-// aria-describedby, so a screen reader reads it with the switch.
-type ToggleName = { label: string; note?: ReactNode; labelledBy?: never; describedBy?: never } | { label?: never; note?: never; labelledBy: string; describedBy?: string };
+// can carry a `note`, shown after the row as a SettingNote and linked to the
+// switch with aria-describedby, so a screen reader reads its summary with the
+// switch.
+type ToggleName = { label: string; note?: NoteProps; labelledBy?: never; describedBy?: never } | { label?: never; note?: never; labelledBy: string; describedBy?: string };
 export function Toggle({ checked, disabled = false, label, note, labelledBy, describedBy, onChange }: { checked: boolean; disabled?: boolean; onChange: (next: boolean) => void } & ToggleName) {
   const noteId = useId();
   const row = <label className={labelledBy ? "toggle-row toggle-bare" : "toggle-row"} data-disabled={disabled}>
@@ -16,14 +17,14 @@ export function Toggle({ checked, disabled = false, label, note, labelledBy, des
     <Input type="checkbox" checked={checked} disabled={disabled} aria-labelledby={labelledBy} aria-describedby={note ? noteId : describedBy} onChange={(event) => onChange(event.target.checked)} />
     <span className="toggle" aria-hidden="true" />
   </label>;
-  return note ? <>{row}<p className="setting-note" id={noteId}>{note}</p></> : row;
+  return note ? <>{row}<SettingNote id={noteId} {...note} /></> : row;
 }
 
 // `section` names the group for the page strip and Find; `setting` marks it as
 // the home of one indexed setting, so a jump can land on it.
-export function SettingGroup({ title, description, children, id, sectionRef, focusable = false, section, setting }: { title: string; description: string; children: ReactNode; id?: string; sectionRef?: Ref<HTMLElement>; focusable?: boolean; section?: string; setting?: SettingId }) {
+export function SettingGroup({ title, description, children, id, sectionRef, focusable = false, section, setting }: { title: string; description?: string; children: ReactNode; id?: string; sectionRef?: Ref<HTMLElement>; focusable?: boolean; section?: string; setting?: SettingId }) {
   const headingId = id ? `${id}-heading` : undefined;
-  return <section className="setting-group" id={id} ref={sectionRef} tabIndex={focusable ? -1 : undefined} aria-labelledby={headingId} data-section={section} data-setting={setting}><header><h2 id={headingId}>{title}</h2><p>{description}</p></header><div className="setting-controls">{children}</div></section>;
+  return <section className="setting-group" id={id} ref={sectionRef} tabIndex={focusable ? -1 : undefined} aria-labelledby={headingId} data-section={section} data-setting={setting}><header><h2 id={headingId}>{title}</h2>{description && <p>{description}</p>}</header><div className="setting-controls">{children}</div></section>;
 }
 
 // `note` renders beside the fieldset rather than inside it, by construction: a
@@ -98,16 +99,20 @@ export function Disclosure({ label, expanded, onToggle, controls, children }: { 
 }
 
 // A one-line summary, optionally with further detail behind a disclosure. The
-// detail must only add to the summary, never restate it, so nothing is read
-// twice when it is open. `about` names the setting in the button label:
-// several notes can share a panel, and an unqualified "More about this" would
-// leave a screen-reader or switch-access user with identically named controls
-// in their list.
-export type NoteProps = { summary: string; about?: string; detail?: ReactNode };
+// summary is short, static text (`npm run lint` holds every summary in the app
+// to `noteSummaryWordLimit` in scripts/check-code-standards.mjs), so a note
+// stays one line by default; anything longer goes in `detail`, and live values
+// go in a status line. The detail must only add to the summary, never restate
+// it, so nothing is read twice when it is open. `about` names the setting in
+// the button label: several notes can share a panel, and an unqualified "More
+// about this" would leave a screen-reader or switch-access user with
+// identically named controls in their list.
+export type NoteProps = { summary: string; about?: never; detail?: never } | { summary: string; about: string; detail: ReactNode };
 
 // A time set a step at a time with − and +, for settings that take any value
 // in a range. `zeroLabel` names a time of 0, such as "Off". `keepOffStep`
-// moves a saved time between steps by a whole step without rounding it.
+// moves a saved time between steps by a whole step without rounding it. The
+// note always has detail, since the stepper adds the range it takes there.
 export function TimeStepper({ label, value, range, onChange, disabled = false, zeroLabel, keepOffStep = false, note, setting }: {
   label: string;
   value: number;
@@ -116,11 +121,12 @@ export function TimeStepper({ label, value, range, onChange, disabled = false, z
   disabled?: boolean;
   zeroLabel?: string;
   keepOffStep?: boolean;
-  note?: NoteProps;
+  note?: { summary: string; about: string; detail?: ReactNode };
   setting?: SettingId;
 }) {
   const noteId = useId();
-  const step = Number((range.step / 1000).toFixed(3));
+  const step = inSeconds(range.step);
+  const rangeText = describeRange(range, zeroLabel);
   // A fieldset, like OptionGroup: the legend names the group, and disabling
   // it disables both buttons.
   const stepper = <fieldset className="exact-speed time-stepper" disabled={disabled} data-setting={setting} aria-describedby={note ? noteId : undefined}>
@@ -131,11 +137,18 @@ export function TimeStepper({ label, value, range, onChange, disabled = false, z
       <Button type="button" aria-label={`Increase ${label.toLowerCase()} by ${step} seconds`} disabled={value >= range.max} onClick={() => onChange(stepTime(value, 1, range, keepOffStep))}>+</Button>
     </div>
   </fieldset>;
-  return note ? <div className="option-with-note">{stepper}<SettingNote id={noteId} {...note} /></div> : stepper;
+  return note ? <div className="option-with-note">{stepper}<SettingNote id={noteId} about={note.about} summary={note.summary} detail={note.detail ? <>{note.detail} {rangeText}</> : rangeText} /></div> : stepper;
 }
 
 export function SettingNote({ id, summary, about, detail }: NoteProps & { id?: string }) {
+  // When the same place shows a different note (another `about`), it starts
+  // closed again, including when an earlier note comes back.
   const [expanded, setExpanded] = useState(false);
+  const [shownAbout, setShownAbout] = useState(about);
+  if (shownAbout !== about) {
+    setShownAbout(about);
+    setExpanded(false);
+  }
   const generatedId = useId();
   const summaryId = id ?? generatedId;
   const detailId = `${summaryId}-detail`;

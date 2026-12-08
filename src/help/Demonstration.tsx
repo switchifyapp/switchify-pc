@@ -65,7 +65,7 @@ function Player({ kind }: { kind: DemonstrationKind }) {
   }, [playing, reduced, suspended, visible, pageVisible, step, steps.length]);
 
   return <div className="teaching-demo" ref={root} data-reduced={reduced} data-moving={playing && !suspended && visible && pageVisible && !reduced} data-step={step}>
-    <p id={`${id}-example`} className="setting-note">Illustrated example — this does not operate your switches or change settings.</p>
+    <p id={`${id}-example`} className="setting-note">Example only. It does not use your switches or change settings.</p>
     <div className="teaching-art" aria-describedby={`${id}-example`}>
       {kind === "grid" || kind === "line" || kind === "hold" ? <TeachingArtwork kind={kind} step={step} progress={reduced ? 1 : progress} /> : <PrototypeArtwork kind={kind} step={step} platform={platform} />}
     </div>
