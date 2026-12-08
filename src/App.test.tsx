@@ -489,7 +489,7 @@ describe("Switchify PC shell", () => {
     await screen.findByRole("heading", { name: "Switchify PC" });
     expect(screen.queryByRole("heading", { name: "Input access" }) !== null).toBe(visible);
     fireEvent.click(screen.getByRole("button", { name: "Help" }));
-    expect(screen.queryAllByRole("heading", { name: "Input access" }).length).toBe(visible ? 2 : 0);
+    expect(screen.queryAllByRole("heading", { name: "Input access" }).length).toBe(visible ? 1 : 0);
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     await screen.findByRole("dialog", { name: visible ? "Input access" : "How will you connect?" });
     expect(screen.getByLabelText(`Step 1 of ${visible ? 6 : 5}`)).toBeInTheDocument();
@@ -588,6 +588,8 @@ describe("Switchify PC shell", () => {
     expect(screen.getByLabelText("Step 5 of 5")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Finish" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Finish" })).toHaveAccessibleDescription("Choose how Switchify starts and whether to share diagnostics to enable Finish.");
+    // What diagnostics never include stays in view before anyone chooses.
+    expect(screen.getByText(/Never your typing, commands, pairing secrets, device names or full paths/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Don’t share" }));
     expect(screen.getByRole("button", { name: "Finish" })).toHaveAccessibleDescription("Choose Start with system or Start manually to enable Finish.");
     fireEvent.click(screen.getByRole("button", { name: "Start manually" }));
@@ -598,6 +600,8 @@ describe("Switchify PC shell", () => {
     const ready = await screen.findByRole("dialog", { name: "You’re ready" });
     await waitFor(() => expect(ready).toHaveFocus());
     expect(screen.getByText("Add a switch in Switches when you are ready, then press Select to open Home.")).toBeInTheDocument();
+    // Without a switch there is no scan to stop yet.
+    expect(screen.queryByText(/To stop scanning/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start using Switchify PC" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
@@ -617,8 +621,9 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finish" }));
     await screen.findByRole("dialog", { name: "You’re ready" });
     expect(screen.getByText("Press and release Select to open Home.")).toBeInTheDocument();
-    // The instruction describes the dialog, and the next steps are labelled by their heading.
-    expect(screen.getByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Press and release Select to open Home.");
+    // The next steps are labelled by their heading.
+    // The instruction and how to stop scanning both describe the dialog.
+    expect(screen.getByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Press and release Select to open Home. To stop scanning, press Escape or hold any switch for 4 seconds.");
     expect(screen.getByRole("group", { name: "Next steps" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Make a panel", level: 4 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open Panels" }));
@@ -626,6 +631,27 @@ describe("Switchify PC shell", () => {
     expect(screen.getByRole("heading", { name: "Panels", level: 1 })).toBeInTheDocument();
     // Focus lands on the new page's place in the sidebar, not on the page body.
     await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Panels" })).toHaveFocus());
+  });
+
+  it("says how to stop scanning on the ready screen whenever local switches are saved, even for a phone", async () => {
+    const switches = localSwitches();
+    // A hold time that is not a whole number of seconds shows without floating-point noise.
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue({ ...switches, state: switches.state && { ...switches.state, escapeHoldMs: 6400 } });
+    vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
+    browserState.bluetooth = "advertising";
+    browserState.pairedDevices = [{ deviceId: "phone", deviceName: "Pixel", pairedAt: 1, lastSeenAt: 1 }];
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Switchify on my Android phone or tablet" }));
+    for (const step of ["How will you connect?", "Connect your phone", "Try it"]) {
+      expect(await screen.findByRole("dialog", { name: step })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Start manually" }));
+    fireEvent.click(screen.getByRole("button", { name: "Don’t share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    expect(await screen.findByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Open PC control in Switchify on your phone to start. To stop scanning, press Escape or hold any switch for 6.4 seconds.");
   });
 
   it("closes the ready screen with Escape, keeping setup saved", async () => {
@@ -1770,10 +1796,13 @@ describe("Switchify PC shell", () => {
     browserState.capabilities.platform = "macos";
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
-    // Setup and Fix a problem both carry the guidance, so it is found twice.
-    expect(screen.getAllByText(/Enable “Switchify PC” in Accessibility/)).toHaveLength(2);
-    expect(screen.getAllByText(/select the stale row, click Remove/)).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "Open Accessibility Settings" })).toHaveLength(2);
+    // Help shows the guidance once, with the stale-entry recovery a press away.
+    expect(screen.getAllByText("Turn on “Switchify PC” in Accessibility. Status updates automatically.")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Open Accessibility Settings" })).toHaveLength(1);
+    expect(screen.queryByText(/click Remove/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Still not working?" }));
+    expect(screen.getByRole("button", { name: "Show less about fixing access" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/select the Switchify PC row, click Remove/)).toBeInTheDocument();
     browserState.capabilities.platform = originalPlatform;
   });
 

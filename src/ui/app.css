@@ -372,7 +372,6 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 :is(.status-list, .task-list, .device-list, .setup-statuses) p { margin-top: 2px; color: var(--muted); }
 :is(.status-list, .task-list) > article > .btn.text-button { padding: 12px 20px; border-color: var(--border); background: var(--surface-muted); text-decoration: none; }
 :is(.status-list, .task-list) > article > .btn.text-button:hover { border-color: var(--text); }
-.task-list .permission-recovery { margin-top: 8px; color: var(--text); }
 .setup-launch { flex: none; }
 .profile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 
@@ -850,13 +849,12 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .setup-try .switch-practice-blocks li { flex-direction: column; gap: 2px; }
 .setup-try-goal { color: var(--muted); font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
 .setup-content p.setup-try-done { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; }
-.setup-after { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 20px; }
-.setup-after ul { margin: 8px 0 0; padding-left: 24px; color: var(--muted); line-height: 1.6; }
-.setup-after li + li { margin-top: 6px; }
 .setup-last-choices { display: grid; gap: 28px; }
 .setup-last-choices section + section { border-top: 1px solid var(--border); padding-top: 24px; }
 .setup-last-choices .setup-choices { margin-top: 16px; }
-.setup-content p.setup-ready-lead { display: flex; align-items: center; gap: 12px; margin: 0 0 24px; color: var(--text); font-size: 20px; font-weight: 700; }
+.setup-ready-intro { display: grid; gap: 12px; margin-bottom: 24px; }
+.setup-content .setup-ready-intro p { margin: 0; }
+.setup-content p.setup-ready-lead { display: flex; align-items: center; gap: 12px; color: var(--text); font-size: 20px; font-weight: 700; }
 .setup-ready > h3 { margin-bottom: 12px; }
 /* The next steps sit under their own heading, so they are h4 but look like the task cards elsewhere. */
 .setup-ready .task-list h4 { margin: 0; font-size: 1.17em; font-weight: 700; }

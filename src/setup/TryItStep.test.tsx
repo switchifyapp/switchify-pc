@@ -99,12 +99,13 @@ describe("setup Try it step", () => {
   it("points phone users at PC control instead of practice", () => {
     step({ phone: true });
     expect(screen.getByRole("heading", { name: "Try it from your phone" })).toBeInTheDocument();
+    expect(screen.getByText(/Scanning on this computer pauses while the phone is connected/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start practice" })).not.toBeInTheDocument();
   });
 
-  it("says how to open Home and stop scanning", () => {
+  it("says how to stop practice, leaving later steps to the ready screen", () => {
     step({ escapeSeconds: 3 });
-    expect(screen.getByText(/To stop scanning, press/)).toHaveTextContent("hold any switch for 3 seconds");
-    expect(screen.getByText(/To stop, choose/)).toHaveTextContent("hold any switch for 3 seconds");
+    expect(screen.getByText(/To stop, choose/)).toHaveTextContent("hold any switch for 3 seconds. Practice also stops after two minutes.");
+    expect(screen.queryByRole("heading", { name: "After setup" })).not.toBeInTheDocument();
   });
 });

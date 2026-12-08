@@ -113,8 +113,10 @@ export function Disclosure({ label, expanded, onToggle, controls, children }: { 
 // it, so nothing is read twice when it is open. `about` names the setting in
 // the button label: several notes can share a panel, and an unqualified "More
 // about this" would leave a screen-reader or switch-access user with
-// identically named controls in their list.
-export type NoteProps = { summary: string; about?: never; detail?: never } | { summary: string; about: string; detail: ReactNode };
+// identically named controls in their list. `moreLabel` replaces "More about
+// …" on the closed button where a question reads better, such as "Still not
+// working?"; the open button still says what it hides.
+export type NoteProps = { summary: string; about?: never; detail?: never; moreLabel?: never } | { summary: string; about: string; detail: ReactNode; moreLabel?: string };
 
 // A time set a step at a time with − and +, for settings that take any value
 // in a range. `zeroLabel` names a time of 0, such as "Off". `keepOffStep`
@@ -147,7 +149,7 @@ export function TimeStepper({ label, value, range, onChange, disabled = false, z
   return note ? <div className="option-with-note">{stepper}<SettingNote id={noteId} about={note.about} summary={note.summary} detail={note.detail ? <>{note.detail} {rangeText}</> : rangeText} /></div> : stepper;
 }
 
-export function SettingNote({ id, summary, about, detail }: NoteProps & { id?: string }) {
+export function SettingNote({ id, summary, about, detail, moreLabel }: NoteProps & { id?: string }) {
   // When the same place shows a different note (another `about`), it starts
   // closed again, including when an earlier note comes back.
   const [expanded, setExpanded] = useState(false);
@@ -162,7 +164,7 @@ export function SettingNote({ id, summary, about, detail }: NoteProps & { id?: s
   return <div className="setting-note-block">
     <p className="setting-note" id={summaryId}>{summary}</p>
     {about && detail && <Disclosure
-      label={expanded ? `Show less about ${about}` : `More about ${about}`}
+      label={expanded ? `Show less about ${about}` : moreLabel ?? `More about ${about}`}
       expanded={expanded}
       onToggle={() => setExpanded(!expanded)}
       controls={detailId}
