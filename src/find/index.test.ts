@@ -22,6 +22,14 @@ describe("the settings index", () => {
     expect(ids("point scanning")).toContain("auto-select");
     expect(entryLocation(entry("word-prediction"))).toBe("Settings for each part, Keyboard");
   });
+  it("names the Settings category a setting is inside as the menu names it", () => {
+    expect(entryLocation(entry("profiles"))).toBe("Mobile, Switch Forwarding");
+    expect(entryLocation(entry("startup"))).toBe("General");
+    expect(entryLocation(entry("account"))).toBe("Account and licence, Account");
+    expect(entryLocation(entry("licence"), context())).toBe("Account and licence, Licence");
+    const noAccounts = context({ account: { available: false, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false } });
+    expect(entryLocation(entry("licence"), noAccounts)).toBe("Licence");
+  });
   it("finds the highlight settings without the per-panel settings", () => {
     const found = search("highlight", context());
     expect(found.slice(0, 2).map(entry => entry.id).sort()).toEqual(["colour", "thickness"]);

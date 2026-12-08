@@ -167,3 +167,16 @@ it("restores an explicit opener that blurred before the dialog mounted", async (
   fireEvent.click(screen.getByRole("button", { name: "Cancel capture" }));
   await waitFor(() => expect(learn).toHaveFocus());
 });
+
+it("reports a press on the backdrop only when the dialog asks for it and is on top", () => {
+  const press = vi.fn();
+  const view = render(<Dialog aria-label="Editor" onBackdropPress={press}><button>Inside</button></Dialog>);
+  fireEvent.click(screen.getByRole("button", { name: "Inside" }));
+  expect(press).not.toHaveBeenCalled();
+  const backdrop = document.querySelector<HTMLElement>("[data-dialog-backdrop]")!;
+  fireEvent.click(backdrop);
+  expect(press).toHaveBeenCalledOnce();
+  view.rerender(<Dialog aria-label="Editor" onBackdropPress={press}><ConfirmDialog title="Discard?" description="Lost." action="Discard" onCancel={() => undefined} onConfirm={() => undefined} /></Dialog>);
+  fireEvent.click(backdrop);
+  expect(press).toHaveBeenCalledOnce();
+});

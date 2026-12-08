@@ -329,7 +329,7 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
    alone. */
 .connection-band { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px 20px; border: 1px solid var(--border); border-radius: var(--radius-card); padding: 20px 24px; background: var(--surface); }
 .connection-band p { max-width: 60ch; margin-top: 4px; color: var(--muted); }
-.connection-band h2 { font-size: 28px; line-height: 1.2; font-weight: 800; }
+.connection-band :is(h2, h4) { font-size: 28px; line-height: 1.2; font-weight: 800; }
 .status-hero { min-height: 168px; padding: 28px; border-left: 5px solid var(--border-strong); box-shadow: var(--shadow-card); }
 .status-hero[data-tone="ready"] { border-left-color: var(--status-ok); background: color-mix(in srgb, var(--surface) 90%, var(--status-ok) 10%); }
 .status-hero[data-tone="attention"] { border-left-color: var(--status-attention); background: color-mix(in srgb, var(--surface) 90%, var(--status-attention) 10%); }
@@ -372,7 +372,7 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 .profile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 
 .empty-state { display: grid; justify-items: center; border: 1px dashed var(--border-strong); border-radius: var(--radius-card); padding: 48px 24px; color: var(--muted); text-align: center; background: var(--surface-muted); }
-.empty-state :is(h2, h3) { margin-top: 14px; color: var(--text); }
+.empty-state :is(h2, h3, h4) { margin: 14px 0 0; color: var(--text); }
 .empty-state p { max-width: 56ch; margin-top: 6px; }
 .empty-state > .btn { margin-top: 20px; }
 
@@ -775,7 +775,10 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 /* --- Mobile -------------------------------------------------------------------
    Two equal tiles under the connection band: getting the app, then pairing.
    Side by side when there is room, stacked otherwise. */
-.mobile-note { margin: 0; color: var(--muted); }
+.mobile-settings { display: flex; flex-direction: column; gap: 28px; }
+/* Inside Mobile, the device, empty-state and card headings sit one level deeper but keep their usual size. */
+.mobile-settings :is(.connection-band, .device-list, .mobile-cards) h4 { margin: 0; }
+.mobile-settings :is(.device-list, .empty-state, .mobile-cards) h4 { font-size: 1.1875rem; line-height: 1.3; font-weight: 600; }
 .mobile-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; gap: 10px; }
 .mobile-download, .mobile-pairing { border: 1px solid var(--border); border-radius: var(--radius-card); padding: 18px; background: var(--surface); }
 .mobile-download { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }

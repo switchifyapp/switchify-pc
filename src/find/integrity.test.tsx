@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, browserState } from "../api";
-import { available, index, pageLabels, sections, type FindContext, type Page } from "./index";
+import { available, index, pageLabels, sections, settingsCategories, settingsCategory, type FindContext, type Page } from "./index";
+import { openSettingsCategory } from "../test-utils";
 import { scannerCardNames } from "../scanning/useScanning";
 
 // Every entry in the index must land somewhere real: a page the nav reaches,
@@ -26,12 +27,8 @@ describe("the index matches the rendered app", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: pageLabels[page] })).toHaveAttribute("aria-current", "page"));
   };
 
-  const openSettingsSection = (section: string) => {
-    const back = screen.queryByRole("button", { name: "Back to settings" });
-    if (back) fireEvent.click(back);
-    const label = section === "licence" || section === "account" ? "Account and licence" : sections.settings.find((item) => item.id === section)!.label;
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Settings categories" })).getByRole("button", { name: label }));
-  };
+  // These tests run with accounts available, so the menu shows each category's usual title.
+  const openSettingsSection = (section: string) => openSettingsCategory(settingsCategories.find((category) => category.id === settingsCategory(section))!.title);
 
   it("renders a section and a marked element for every entry on every page", async () => {
     render(<App />);
@@ -45,15 +42,14 @@ describe("the index matches the rendered app", () => {
     for (const page of pages) {
       await open(page);
       if (page === "panels") await screen.findByRole("heading", { name: "Built-in menus and panels" });
-      if (page === "mobile") await screen.findByRole("button", { name: "New profile" });
       for (const section of sections[page]) {
         if (section.when && !section.when(ctx)) continue;
-        if (page === "settings") openSettingsSection(section.id);
+        if (page === "settings") await openSettingsSection(section.id);
         await waitFor(() => expect(document.querySelector(`[data-section="${section.id}"]`), `${page} section ${section.id}`).not.toBeNull());
       }
       for (const e of index) {
         if (e.page !== page || !available(e, ctx)) continue;
-        if (page === "settings") openSettingsSection(e.section);
+        if (page === "settings") await openSettingsSection(e.section);
         if (e.area) {
           fireEvent.click(screen.getByRole("button", { name: `Customise ${scannerCardNames[e.area].toLowerCase()}` }));
           await screen.findByRole("button", { name: "Back to scanning settings" });
@@ -74,7 +70,7 @@ describe("the index matches the rendered app", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
     await open("settings");
-    openSettingsSection("account");
+    await openSettingsSection("account");
     await waitFor(() => expect(document.querySelector(`[data-setting="auto-approve"]`)).not.toBeNull());
     expect(document.querySelector(`[data-setting="sync-switches"]`)).not.toBeNull();
   });

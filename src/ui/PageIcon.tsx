@@ -1,9 +1,12 @@
 import type { ReactNode } from "react";
 import type { Page } from "../find/index";
 
+/** A page, or a device that has no page of its own. */
+type PageIconName = Page | "mobile";
+
 // Shared page family: a 24-unit grid, rounded ends and one stroke weight.
 // Keep the shapes tied to the page rather than to the input method it accepts.
-const drawings: Record<Page, ReactNode> = {
+const drawings: Record<PageIconName, ReactNode> = {
   home: <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z" />,
   switches: <><ellipse cx="10" cy="8" rx="7" ry="3.5" /><path d="M3 8v4c0 2 3.1 3.5 7 3.5s7-1.5 7-3.5V8m0 4h1a3 3 0 0 1 3 3v3h-4" /></>,
   scanning: <path d="M7 3H4a1 1 0 0 0-1 1v3m14-4h3a1 1 0 0 1 1 1v3M3 17v3a1 1 0 0 0 1 1h3m14-4v3a1 1 0 0 1-1 1h-3M9 6v12m4-6h5m-2-2 2 2-2 2" />,
@@ -14,6 +17,6 @@ const drawings: Record<Page, ReactNode> = {
 };
 
 /** Decorative companion to visible text naming a page, device or task. */
-export function PageIcon({ page, size = 24 }: { page: Page; size?: number }) {
+export function PageIcon({ page, size = 24 }: { page: PageIconName; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{drawings[page]}</svg>;
 }

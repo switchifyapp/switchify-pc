@@ -7,7 +7,7 @@ import {
 const overlayColours = ["red", "green", "blue", "yellow", "white"] as const;
 
 export function CursorSection({ settings, update }: { settings: AppSettings; update: SettingsUpdate }) {
-  return <SettingGroup setting="overlay" title="Cursor overlay" description="On-screen cursor overlay shown while a mobile device is controlling this computer.">
+  return <SettingGroup level={3} setting="overlay" title="Cursor overlay" description="On-screen cursor overlay shown while a mobile device is controlling this computer.">
         <Toggle label="Show cursor overlay" checked={settings.cursorOverlayEnabled} onChange={(value) => update("cursorOverlayEnabled", value)} />
         <div className="overlay-options">
           <OptionGroup<AppSettings["cursorOverlayVisibility"]> legend="Overlay visibility" disabled={!settings.cursorOverlayEnabled} options={overlayVisibilityOptions} value={settings.cursorOverlayVisibility} onChange={(next) => update("cursorOverlayVisibility", next)}

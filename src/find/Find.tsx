@@ -7,7 +7,7 @@ import { useSemantic } from "./useSemantic";
 import { Gauge, Maximize2, Palette, Search, X } from "lucide-react";
 import { PageIcon } from "../ui/PageIcon";
 import { Button } from "../ui/controls";
-import { available, commonTasks, entry, index, pageLabels, entryLocation, searchWithMeaning, sections, targetOf, type Entry, type FindContext, type Page, type Target } from "./index";
+import { available, commonTasks, entry, index, pageLabels, entryLocation, searchWithMeaning, sectionsOf, targetOf, type Entry, type FindContext, type Page, type SettingsCategoryId, type Target } from "./index";
 
 export type Jump = (target: Target) => void;
 
@@ -16,7 +16,7 @@ const taskIcons = { "scan-rate": <Gauge size={24} />, colour: <Palette size={24}
 /** A tile that takes you to one setting, showing where it is and what it is set to. */
 export function JumpTile({ e, ctx, jump, task, raised }: { e: Entry; ctx: FindContext; jump: Jump; task?: string; raised?: boolean }) {
   const value = e.value(ctx);
-  const where = `${pageLabels[e.page]}, ${entryLocation(e)}`;
+  const where = `${pageLabels[e.page]}, ${entryLocation(e, ctx)}`;
   const icon = task ? taskIcons[e.id as keyof typeof taskIcons] : undefined;
   return <Button className={raised ? "tile tile-jump tile-raised" : "tile tile-jump"} onClick={() => jump(targetOf(e))} aria-label={`${task ?? e.label}, ${where}${value ? `, ${value}` : ""}`}>
     <span className="task-heading">{icon && <span className="task-icon" aria-hidden="true">{icon}</span>}<span className="tile-title">{task ?? e.label}</span></span>
@@ -26,9 +26,13 @@ export function JumpTile({ e, ctx, jump, task, raised }: { e: Entry; ctx: FindCo
   </Button>;
 }
 
-/** Compact section shortcuts. Accessible names retain the current values. */
-export function SectionStrip({ page, ctx, jump }: { page: Page; ctx: FindContext; jump: Jump }) {
-  const list = sections[page].filter((s) => !s.when || s.when(ctx));
+/** Whether an entry is on this page, or, given a Settings category, in one of that category's sections. */
+const inScope = (page: Page, category: SettingsCategoryId | undefined, e: Entry) =>
+  e.page === page && (category === undefined || sectionsOf(page, category).some((s) => s.id === e.section));
+
+/** Compact section shortcuts for a page, or for one Settings category. Accessible names retain the current values. */
+export function SectionStrip({ page, category, ctx, jump }: { page: Page; category?: SettingsCategoryId; ctx: FindContext; jump: Jump }) {
+  const list = sectionsOf(page, category).filter((s) => !s.when || s.when(ctx));
   if (!list.length) return null;
   return <nav className="strip" aria-label="On this page">
     {list.map((s) => {
@@ -43,13 +47,13 @@ export function SectionStrip({ page, ctx, jump }: { page: Page; ctx: FindContext
   </nav>;
 }
 
-/** Settings on other pages that people often want next from this one. */
-export function AlsoSee({ page, ctx, jump }: { page: Page; ctx: FindContext; jump: Jump }) {
-  const ids = [...new Set(index.filter((e) => e.page === page && available(e, ctx)).flatMap((e) => e.related ?? []))].filter((id) => entry(id).page !== page && available(entry(id), ctx)).slice(0, 4);
+/** Settings elsewhere that people often want next from this page, or from one Settings category. */
+export function AlsoSee({ page, category, ctx, jump }: { page: Page; category?: SettingsCategoryId; ctx: FindContext; jump: Jump }) {
+  const ids = [...new Set(index.filter((e) => inScope(page, category, e) && available(e, ctx)).flatMap((e) => e.related ?? []))].filter((id) => !inScope(page, category, entry(id)) && available(entry(id), ctx)).slice(0, 4);
   if (!ids.length) return null;
   return <section className="group" aria-labelledby="also-see-heading" data-section="also">
     <h2 id="also-see-heading">Also see</h2>
-    <p className="group-note">Related settings on other pages.</p>
+    <p className="group-note">Related settings elsewhere in the app.</p>
     <div className="grid">{ids.map((id) => <JumpTile key={id} e={entry(id)} ctx={ctx} jump={jump} raised />)}</div>
   </section>;
 }

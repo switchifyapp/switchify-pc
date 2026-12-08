@@ -1,4 +1,5 @@
-import { fireEvent, screen } from "@testing-library/react";
+
+import { fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { api } from "./api";
 
@@ -22,4 +23,10 @@ export function captureHandler<K extends Subscription>(name: K) {
 /** Opens a SettingNote's detail, found by what the note is about. */
 export function showNoteDetail(about: string, container: Pick<typeof screen, "getByRole"> = screen) {
   fireEvent.click(container.getByRole("button", { name: `More about ${about}` }));
+}
+
+/** Opens one Settings category by its menu label, the way a person would: Settings in the sidebar, then the category. */
+export async function openSettingsCategory(label: string) {
+  fireEvent.click(within(await screen.findByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Settings" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Settings categories" })).getByRole("button", { name: label }));
 }

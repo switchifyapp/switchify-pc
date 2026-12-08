@@ -13,9 +13,9 @@ import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from ".
 import { formatSeconds as seconds } from "../settings/timing";
 import { needsInputAccess } from "../inputAccess";
 
-/** The pages of the app. Mouse pointer settings live on Scanning and the account on Settings. */
-export type Page = "home" | "switches" | "scanning" | "panels" | "mobile" | "settings" | "support";
-export const pageLabels: Record<Page, string> = { home: "Home", switches: "Switches", scanning: "Scanning", panels: "Panels", mobile: "Mobile", settings: "Settings", support: "Help" };
+/** The pages of the app. Mouse pointer settings live on Scanning, and the account and mobile connection on Settings. */
+export type Page = "home" | "switches" | "scanning" | "panels" | "settings" | "support";
+export const pageLabels: Record<Page, string> = { home: "Home", switches: "Switches", scanning: "Scanning", panels: "Panels", settings: "Settings", support: "Help" };
 
 /** Somewhere to go: a page, a section on it, and optionally one setting and the scanning area it is inside. */
 export type Target = { page: Page; section: string; setting?: string; area?: ScanArea };
@@ -56,7 +56,8 @@ export type Entry = {
   status?: true;
 };
 
-export type Section = { id: string; label: string; when?: (ctx: FindContext) => boolean };
+/** A part of a page. On Settings, `category` names the category a section sits inside when it is not a category itself. */
+export type Section = { id: string; label: string; category?: SettingsCategoryId; when?: (ctx: FindContext) => boolean };
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const bluetoothWords: Record<AppState["bluetooth"], string> = {
@@ -64,6 +65,35 @@ const bluetoothWords: Record<AppState["bluetooth"], string> = {
   unauthorized: "Bluetooth access needed", conflict: "Another Switchify PC is running", unsupported: "Bluetooth unsupported", error: "Bluetooth could not start",
 };
 const keyboardLayouts: Record<PointScanConfig["keyboardLayout"], string> = { qwerty: "QWERTY", simpleQwerty: "Simple QWERTY", commonLetters: "Common letters first" };
+
+/** Whether this build has accounts. Until the account status arrives, it is assumed to, so nothing account-related flickers away. */
+export const accountsAvailable = (account: AccountView | null | undefined) => account?.available !== false;
+
+/** A category in the Settings menu. `withoutAccounts` is how it reads in builds without accounts. */
+type SettingsCategory = { id: string; title: string; description: string; withoutAccounts?: { title: string; description: string } };
+
+export const mobileCategory = { id: "mobile", title: "Mobile", description: "Optional. Control this computer from Switchify on a phone or tablet." } as const satisfies SettingsCategory;
+export const accountCategory = {
+  id: "account", title: "Account and licence", description: "Sign in, sync settings and manage this computer's licence.",
+  withoutAccounts: { title: "Licence", description: "Manage this computer's licence." },
+} as const satisfies SettingsCategory;
+
+/** The Settings categories, in menu order. In builds without accounts, the account category holds only the licence and is named for it. */
+export const settingsCategories = [
+  { id: "general", title: "General", description: "Starting Switchify with your computer, and text size." },
+  { id: "input", title: "Input", description: "Dwell clicking and repeating held keys." },
+  { id: "privacy", title: "Privacy", description: "Choose whether to share anonymous diagnostics." },
+  { id: "other-apps", title: "Other apps", description: "Let an AI agent or another app build and change your panels." },
+  { id: "updates", title: "Updates", description: "Check, download and install app updates, and choose stable or pre-release." },
+  mobileCategory,
+  accountCategory,
+  { id: "about", title: "About", description: "App version, source code and credits." },
+] as const satisfies readonly SettingsCategory[];
+export type SettingsCategoryId = (typeof settingsCategories)[number]["id"];
+
+/** A category's title and description as the menu shows them on this build. */
+export const shownCategory = (category: SettingsCategory, ctx?: Pick<FindContext, "account">): { title: string; description: string } =>
+  !accountsAvailable(ctx?.account) && category.withoutAccounts ? category.withoutAccounts : category;
 
 export const sections: Record<Page, Section[]> = {
   home: [],
@@ -73,16 +103,29 @@ export const sections: Record<Page, Section[]> = {
     { id: "appearance", label: "Appearance" }, { id: "pointer", label: "Mouse pointer" },
   ],
   panels: [{ id: "yours", label: "Your panels" }, { id: "builtin", label: "Built-in menus", when: (c) => c.builtins.length > 0 }],
-  mobile: [
-    { id: "connection", label: "Connection" }, { id: "pairing", label: "Pairing" }, { id: "devices", label: "Paired devices" }, { id: "profiles", label: "Switch Forwarding" },
-    { id: "cursor", label: "Cursor overlay", when: (c) => c.state.capabilities.cursorOverlay },
-  ],
   settings: [
-    { id: "general", label: "General" }, { id: "input", label: "Input" }, { id: "privacy", label: "Privacy" }, { id: "other-apps", label: "Other apps" }, { id: "updates", label: "Updates" },
-    { id: "licence", label: "Licence" }, { id: "about", label: "About" }, { id: "account", label: "Account", when: (c) => c.account?.available !== false },
+    // Each category is a section, except Account and licence, whose two parts are its sections.
+    ...settingsCategories.filter((category) => category.id !== accountCategory.id).map(({ id, title }) => ({ id, label: title })),
+    { id: "connection", label: "Connection", category: mobileCategory.id }, { id: "pairing", label: "Pairing", category: mobileCategory.id }, { id: "devices", label: "Paired devices", category: mobileCategory.id },
+    { id: "profiles", label: "Switch Forwarding", category: mobileCategory.id }, { id: "cursor", label: "Cursor overlay", category: mobileCategory.id, when: (c) => c.state.capabilities.cursorOverlay },
+    { id: "licence", label: "Licence", category: accountCategory.id }, { id: "account", label: "Account", category: accountCategory.id, when: (c) => accountsAvailable(c.account) },
   ],
   support: [{ id: "setup", label: "Setup" }, { id: "fix", label: "Fix a problem" }],
 };
+
+/** A section's label on its page. */
+export const sectionLabel = (page: Page, id: string) => sections[page].find((s) => s.id === id)?.label ?? "";
+
+/** The Settings category that shows a section: the category it sits inside, or the section itself when it is a category. */
+export const settingsCategory = (section: string | null): SettingsCategoryId | null => {
+  if (section === null) return null;
+  const id = sections.settings.find((s) => s.id === section)?.category ?? section;
+  return settingsCategories.find((category) => category.id === id)?.id ?? null;
+};
+
+/** The sections of a page, or, given a Settings category, the sections inside it. */
+export const sectionsOf = (page: Page, category?: SettingsCategoryId): readonly Section[] =>
+  category === undefined ? sections[page] : sections[page].filter((s) => s.category === category);
 
 const catalogue = [
   // Switches
@@ -161,17 +204,17 @@ const catalogue = [
   { id: "builtin-menus", label: "Built-in menus and panels", words: ["home menu", "editing", "browser", "rearrange", "reset", "order of tiles", "menu tiles", "more actions", "keyboard rows"], page: "panels", section: "builtin", when: (c) => c.builtins.length > 0,
     value: (c) => { const n = c.builtins.filter((b) => b.override).length; return n ? `${n} rearranged` : "None rearranged"; }, related: ["your-panels", "select-starts"] },
   // Mobile
-  { id: "connection", label: "Mobile connection", words: ["phone", "tablet", "bluetooth", "android", "remote", "connect", "disconnect", "pc control", "samsung", "pixel"], page: "mobile", section: "connection", status: true,
+  { id: "connection", label: "Mobile connection", words: ["phone", "tablet", "bluetooth", "android", "remote", "connect", "disconnect", "pc control", "samsung", "pixel"], page: "settings", section: "connection", status: true,
     value: (c) => c.state.bluetooth === "connected" ? `Connected to ${c.state.connectedDeviceName ?? "a mobile device"}` : bluetoothWords[c.state.bluetooth], related: ["pairing", "devices", "overlay"] },
-  { id: "pairing", label: "Connect your mobile", words: ["pair", "code", "approve", "steps", "set up phone", "google play", "install", "qr"], page: "mobile", section: "pairing", status: true,
+  { id: "pairing", label: "Connect your mobile", words: ["pair", "code", "approve", "steps", "set up phone", "google play", "install", "qr"], page: "settings", section: "pairing", status: true,
     value: () => "Three steps, and the app on Google Play", related: ["connection", "devices", "auto-approve"] },
-  { id: "devices", label: "Paired devices", words: ["trusted", "forget", "remove phone", "my phone", "last connected"], page: "mobile", section: "devices", status: true,
+  { id: "devices", label: "Paired devices", words: ["trusted", "forget", "remove phone", "my phone", "last connected"], page: "settings", section: "devices", status: true,
     value: (c) => `${c.state.pairedDevices.length} paired`, related: ["pairing", "auto-approve"] },
-  { id: "profiles", label: "Switch Forwarding profiles", words: ["forwarding", "profile", "remote switches", "map", "phone switches", "forward"], page: "mobile", section: "profiles",
+  { id: "profiles", label: "Switch Forwarding profiles", words: ["forwarding", "profile", "remote switches", "map", "phone switches", "forward"], page: "settings", section: "profiles",
     value: (c) => c.profiles ? `${c.profiles.length} ${c.profiles.length === 1 ? "profile" : "profiles"}` : null, related: ["switch-list", "connection"] },
-  { id: "overlay", label: "Cursor overlay", words: ["ring", "pointer ring", "show cursor", "mobile cursor", "crosshairs", "crosshair", "cursor size", "cursor appearance"], page: "mobile", section: "cursor", when: (c) => c.state.capabilities.cursorOverlay,
+  { id: "overlay", label: "Cursor overlay", words: ["ring", "pointer ring", "show cursor", "mobile cursor", "crosshairs", "crosshair", "cursor size", "cursor appearance"], page: "settings", section: "cursor", when: (c) => c.state.capabilities.cursorOverlay,
     value: (c) => c.settings ? (c.settings.cursorOverlayEnabled ? `On, ${c.settings.cursorOverlaySize}${c.settings.cursorCrosshairs ? ", with crosshairs" : ""}` : "Off") : null, related: ["overlay-colour", "connection"] },
-  { id: "overlay-colour", label: "Cursor overlay colour", words: ["ring colour", "cursor color", "red", "green", "blue", "yellow", "white"], page: "mobile", section: "cursor", when: (c) => c.state.capabilities.cursorOverlay,
+  { id: "overlay-colour", label: "Cursor overlay colour", words: ["ring colour", "cursor color", "red", "green", "blue", "yellow", "white"], page: "settings", section: "cursor", when: (c) => c.state.capabilities.cursorOverlay,
     value: (c) => c.settings ? cap(c.settings.cursorOverlayColor) : null, related: ["overlay", "colour"] },
   // Settings
   { id: "startup", label: "Start with system", words: ["open at login", "launch", "startup", "boot", "sign in", "autostart", "background"], page: "settings", section: "general",
@@ -221,9 +264,19 @@ export const index: readonly Entry[] = catalogue;
 export const entry = (id: string): Entry => index.find((e) => e.id === id)!;
 export const targetOf = (e: Entry): Target => ({ page: e.page, section: e.section, setting: e.id, area: e.area });
 export const available = (e: Entry, ctx: FindContext) => !e.when || e.when(ctx);
-const sectionLabel = (page: Page, id: string) => sections[page].find((s) => s.id === id)?.label ?? "";
-/** Where an entry lives on its page: its section, and for a setting inside a scanner's card, that card. */
-export const entryLocation = (e: Pick<Entry, "page" | "section" | "area">) => [sectionLabel(e.page, e.section), e.area && scannerCardNames[e.area]].filter(Boolean).join(", ");
+/**
+ * Where an entry lives on its page: the Settings category it sits inside, named
+ * as the menu names it on this build, its section, and for a setting inside a
+ * scanner's card, that card. Without a context, the category reads as it does
+ * with accounts.
+ */
+export const entryLocation = (e: Pick<Entry, "page" | "section" | "area">, ctx?: Pick<FindContext, "account">) => {
+  const section = sectionLabel(e.page, e.section);
+  const categoryId = e.page === "settings" ? sections.settings.find((s) => s.id === e.section)?.category : undefined;
+  const category = categoryId && settingsCategories.find((c) => c.id === categoryId);
+  const parent = category ? shownCategory(category, ctx).title : null;
+  return [parent !== section && parent, section, e.area && scannerCardNames[e.area]].filter(Boolean).join(", ");
+};
 
 /** Entries matching a query, best first: a label that starts with the word, then one of the words people use for it, then a label containing it, then anything else that mentions it. */
 /* --- Matching ------------------------------------------------------------
@@ -300,7 +353,7 @@ export function search(query: string, ctx: FindContext): Entry[] {
   const score = (e: Entry) => {
     const { labelTokens, wordTokens, rawTokens, phrases } = indexedOf(e);
     const label = e.label.toLowerCase();
-    const haystack = [label, ...phrases, pageLabels[e.page].toLowerCase(), entryLocation(e).toLowerCase(), (e.value(ctx) ?? "").toLowerCase()];
+    const haystack = [label, ...phrases, pageLabels[e.page].toLowerCase(), entryLocation(e, ctx).toLowerCase(), (e.value(ctx) ?? "").toLowerCase()];
     const haystackTokens = tokens(haystack.join(" "));
     let total = 0;
     for (const [typed, t] of pairs) {

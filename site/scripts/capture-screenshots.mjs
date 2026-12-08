@@ -352,8 +352,8 @@ for (const platform of ["windows", "macos"]) {
   await page.type('input[aria-label="Find a setting"]', "speed");
   await shot(page, "find");
   await click(page, "Clear search");
+  await click(page, "Settings");
   await click(page, "Mobile");
-  await shot(page, "mobile");
   await fake(page, () => {
     window.__fake.app.pendingPairings = [{ requestId: "r1", deviceId: "d1", deviceName: "Pixel 8", verificationCode: "482913", expiresAt: Date.now() + 120000 }];
     window.__fake.pushApp();

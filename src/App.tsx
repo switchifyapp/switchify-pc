@@ -1,22 +1,21 @@
 import { Dialog, ConfirmDialog } from "./ui/Dialog";
-import { FeedbackMessage, SectionHeader, ActionRow, FormField } from "./ui/patterns";
-import { IconButton, Button, Input, Select, StatusIcon } from "./ui/controls";
+import { FeedbackMessage, SectionHeader } from "./ui/patterns";
+import { Button, StatusIcon } from "./ui/controls";
 import { PageIcon } from "./ui/PageIcon";
 import { needsInputAccess } from "./inputAccess";
-import { bluetoothDescriptions, bluetoothLabels, MobileInstallCards } from "./mobile";
+import { bluetoothLabels } from "./mobile";
 import { AccessibilityCopy, SetupGuide } from "./setup/SetupGuide";
 import { Demonstration, DemonstrationProvider } from "./help/Demonstration";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Accessibility, Bluetooth, CircleUserRound, Download,
-  Copy, KeyRound, Plus, Power, RefreshCw, Save,
-  Trash2, Wrench, X,
+  KeyRound, Power, RefreshCw, Wrench,
 } from "lucide-react";
 import { api, type NavigationTarget, type ProfileExitAction } from "./api";
 import type { AccountView, AppSettings, AppState, PendingPairing, ScanArea, SwitchProfile, UpdateState } from "./types";
 import { applyLocalSettings, changedSettingKeys } from "./settings/diff";
 import { SettingsView } from "./settings/SettingsView";
-import { CursorSection } from "./settings/CursorSection";
+import type { MobileControls } from "./settings/MobileSection";
 import { updateDescription, updateInFlight, updateLiveness, updateProgress, updateStanding, useUpdateProgress, type UpdateAction } from "./settings/UpdatesSection";
 import { PanelsView } from "./panels/PanelsView";
 import { usePanels } from "./panels/usePanels";
@@ -29,7 +28,7 @@ import { switchInterfaceAdvice } from "./help/keyAvailability";
 import { SwitchesSection } from "./settings/SwitchesSection";
 import { ScanningSection } from "./settings/ScanningSection";
 import { AlsoSee, CommonTasks, FindResults, FindTile, PageHead, RecentlyChanged, SectionStrip, useArrival, useRecent, type Jump } from "./find/Find";
-import { pageLabels, type FindContext, type Page, type Target } from "./find/index";
+import { accountCategory, mobileCategory, pageLabels, settingsCategory, type FindContext, type Page, type Target } from "./find/index";
 
 type View = Page;
 
@@ -42,7 +41,7 @@ function NavTile({ utility, active, icon, label, note, onClick }: { utility?: st
 }
 
 /** The pages, in sidebar order. */
-const pages: Page[] = ["home", "switches", "scanning", "panels", "mobile", "settings", "support"];
+const pages: Page[] = ["home", "switches", "scanning", "panels", "settings", "support"];
 
 const brandIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDisconnect, onAccessibility, onReleaseSwitchKeys }: { state: AppState; switches: SwitchController; scanning: ScanningController; navigate: (view: View) => void; ctx: FindContext; jump: Jump; recent: string[]; onDisconnect: () => void; onAccessibility: () => void; onReleaseSwitchKeys: (released: boolean) => void }) {
@@ -69,222 +68,11 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
       {needsInputAccess(state) && <article><StatusIcon ok={false}><Accessibility size={19} /></StatusIcon><div><h3>Input access</h3><AccessibilityCopy state={state} /></div><Button className="text-button" onClick={onAccessibility}>Open Accessibility Settings</Button></article>}
       <article><StatusIcon ok={released ? undefined : hasSelect}><PageIcon page="switches" size={19} /></StatusIcon><div><h3>Saved switches</h3><p>{saved.length} saved. {released ? "Listening paused" : hasSelect ? "Select assigned" : "Select action needed"}</p></div>{saved.length > 0 && <Button className="text-button" onClick={() => onReleaseSwitchKeys(!released)}>{released ? "Resume listening" : "Pause listening"}</Button>}</article>
       <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{selectOpensHome(scanning.config) ? "Select opens Home" : `Select ${lastModeStart(scanning.config, { panels: ctx.panels, builtins: ctx.builtins })}`}. {areaOptions(scanning.config, startArea(scanning.config)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
-      <article><StatusIcon ok={mobileConnected || undefined}><PageIcon page="mobile" size={19} /></StatusIcon><div><h3>Mobile connection (optional)</h3><p>{mobileConnected ? state.connectedDeviceName ?? bluetoothLabels.connected : bluetoothLabels[state.bluetooth]}</p></div>{mobileConnected ? <Button className="secondary" onClick={onDisconnect}>Disconnect</Button> : <Button className="text-button" onClick={() => navigate("mobile")}>Connect mobile</Button>}</article>
+      {/* Remote control can pause local switches, so the way to end it stays on Home while a device is connected. */}
+      {mobileConnected && <article><StatusIcon ok><PageIcon page="mobile" size={19} /></StatusIcon><div><h3>Mobile device</h3><p>{state.connectedDeviceName ?? bluetoothLabels.connected}</p></div><Button className="secondary" onClick={onDisconnect}>Disconnect</Button></article>}
     </section>
     </section>
     <RecentlyChanged ctx={ctx} jump={jump} recent={recent} />
-  </div>;
-}
-
-function MobileConnection({ state, onDisconnect }: { state: AppState; onDisconnect: () => void }) {
-  const bluetoothOk = state.bluetooth === "advertising" || state.bluetooth === "connected";
-  // Amber only when the person can do something about it here.
-  const bluetoothFixable = state.bluetooth === "poweredOff" || state.bluetooth === "unauthorized" || state.bluetooth === "conflict";
-  return <section className="subview" data-section="connection" aria-label="Connection">
-    <section className="connection-band" data-tone={state.bluetooth === "connected" ? "ready" : bluetoothFixable ? "attention" : "neutral"} data-setting="connection">
-      <StatusIcon ok={bluetoothOk || (bluetoothFixable ? false : undefined)}><Bluetooth size={20} /></StatusIcon><div><h2>{bluetoothLabels[state.bluetooth]}</h2><p>{state.bluetooth === "connected" ? state.connectedDeviceName ?? bluetoothDescriptions.connected : bluetoothDescriptions[state.bluetooth]}</p></div>
-      {state.bluetooth === "connected" && <Button className="secondary" onClick={onDisconnect}>Disconnect</Button>}
-    </section>
-    <p className="mobile-note">Optional. Connecting a mobile device pauses local scanning.</p>
-    <MobileInstallCards />
-  </section>;
-}
-
-function DevicesView({ state, forget }: { state: AppState; forget: (id: string) => void }) {
-  return <div className="subview" data-section="devices" data-setting="devices"><SectionHeader title="Paired devices" description="Mobile devices trusted by this computer" />
-    {state.pairedDevices.length === 0 ? <div className="empty-state"><PageIcon page="mobile" size={28} /><h3>No paired devices</h3><p>Open Switchify on your mobile device to pair while this computer is advertising.</p></div> :
-      <div className="device-list">{state.pairedDevices.map((device) => <article key={device.deviceId}><StatusIcon><PageIcon page="mobile" size={19} /></StatusIcon><div><h3>{device.deviceName}</h3><p>{device.lastSeenAt !== null ? `Last connected ${new Date(device.lastSeenAt).toLocaleString()}` : "Not connected yet"}</p></div><IconButton className="danger-icon" label={`Forget ${device.deviceName}`} onClick={() => forget(device.deviceId)}><Trash2 size={18} /></IconButton></article>)}</div>}
-  </div>;
-}
-
-const newProfile = (): SwitchProfile => ({
-  id: crypto.randomUUID(), version: 1, name: "New profile", provider: "mapped", builtIn: false,
-  bindings: Array.from({ length: 8 }, (_, index) => ({ switchId: index + 1, type: "none" })),
-});
-
-const modifierKeys = ["Ctrl", "Alt", "Shift", "Meta"];
-const namedKeys = new Set(["Space", "Enter", "Escape", "Tab", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", ...modifierKeys, ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)]);
-const friendlyKeys: Record<string, string> = { ArrowUp: "Up Arrow", ArrowDown: "Down Arrow", ArrowLeft: "Left Arrow", ArrowRight: "Right Arrow", Meta: "Command / Windows" };
-
-function canonicalKey(key: string) {
-  const aliases: Record<string, string> = { " ": "Space", Esc: "Escape", Control: "Ctrl", OS: "Meta" };
-  const canonical = aliases[key] ?? key;
-  return canonical.length === 1 ? canonical.toUpperCase() : canonical;
-}
-
-function friendlyKey(key: string) {
-  return friendlyKeys[key] ?? key;
-}
-
-function bindingLabel(binding: SwitchProfile["bindings"][number]) {
-  return binding.type === "shortcut"
-    ? (binding.keys ?? []).map(friendlyKey).join(" + ")
-    : friendlyKey(binding.value ?? "");
-}
-
-function isValidKey(key: string) {
-  return namedKeys.has(key) || /^[A-Z0-9]$/.test(key);
-}
-
-function bindingSignature(binding: SwitchProfile["bindings"][number]) {
-  if (binding.type === "shortcut") return JSON.stringify([binding.type, [...(binding.keys ?? [])].sort()]);
-  if (binding.type === "mouseClick") return JSON.stringify([binding.type, binding.value, binding.clickCount ?? 1]);
-  return JSON.stringify([binding.type, binding.value ?? null]);
-}
-
-function validateProfileDraft(draft: SwitchProfile, profiles: SwitchProfile[]) {
-  const errors: Record<string, string> = {};
-  const name = draft.name.trim();
-  if (!name) errors.name = "Enter a profile name.";
-  else if (draft.name.length > 50) errors.name = "Use 50 characters or fewer.";
-  else if (profiles.some((candidate) => candidate.id !== draft.id && candidate.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) errors.name = "Profile names must be unique.";
-
-  const signatures = new Map<string, number>();
-  for (const binding of draft.bindings) {
-    const key = `binding-${binding.switchId}`;
-    if (binding.type === "key" && !isValidKey(binding.value ?? "")) errors[key] = "Record a valid key.";
-    if (binding.type === "shortcut") {
-      const keys = binding.keys ?? [];
-      if (keys.length === 0) errors[key] = "Record a shortcut.";
-      else if (keys.length > 4 || keys.some((item) => !isValidKey(item)) || new Set(keys).size !== keys.length) errors[key] = "Record a valid shortcut of up to four different keys.";
-      else if (keys.every((item) => modifierKeys.includes(item))) errors[key] = "Include a non-modifier key.";
-    }
-    if (binding.type === "none" || errors[key]) continue;
-    const signature = bindingSignature(binding);
-    const firstSwitch = signatures.get(signature);
-    if (firstSwitch) {
-      errors[key] = `This duplicates Switch ${firstSwitch}.`;
-      errors[`binding-${firstSwitch}`] = `This duplicates Switch ${binding.switchId}.`;
-    } else signatures.set(signature, binding.switchId);
-  }
-  return errors;
-}
-
-function duplicateProfile(source: SwitchProfile, profiles: SwitchProfile[]): SwitchProfile {
-  const baseName = `${source.name} copy`;
-  let name = baseName;
-  for (let suffix = 2; profiles.some((profile) => profile.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()); suffix += 1) name = `${baseName} ${suffix}`;
-  return {
-    ...structuredClone(source),
-    id: crypto.randomUUID(),
-    version: 1,
-    name,
-    provider: "mapped",
-    builtIn: false,
-  };
-}
-
-type ProfileEditorProps = {
-  profile: SwitchProfile;
-  profiles: SwitchProfile[];
-  onClose: () => void;
-  onSave: (profile: SwitchProfile) => Promise<void>;
-  onDelete: (() => Promise<void>) | null;
-  onDuplicate: () => void;
-  onDirtyChange: (dirty: boolean) => void;
-  nativeExitRequest: ProfileExitAction | null;
-  onConfirmNativeExit: () => void;
-  onCancelNativeExit: () => void;
-  busy: boolean;
-};
-
-function ProfileEditor({ profile, profiles, onClose, onSave, onDelete, onDuplicate, onDirtyChange, nativeExitRequest, onConfirmNativeExit, onCancelNativeExit, busy }: ProfileEditorProps) {
-  const [draft, setDraft] = useState(profile);
-  const [confirmation, setConfirmation] = useState<"discard" | "delete" | "duplicate" | "native" | null>(null);
-  const [operationError, setOperationError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLElement>(null);
-
-  const dirty = JSON.stringify(draft) !== JSON.stringify(profile);
-  const errors = validateProfileDraft(draft, profiles);
-  const firstError = Object.keys(errors)[0];
-
-  useEffect(() => {
-    onDirtyChange(dirty);
-    return () => onDirtyChange(false);
-  }, [dirty, onDirtyChange]);
-
-
-  useEffect(() => {
-    if (nativeExitRequest) setConfirmation("native");
-  }, [nativeExitRequest]);
-
-  const setBinding = (index: number, type: SwitchProfile["bindings"][number]["type"], value?: string, keys?: string[]) => {
-    const defaults: Partial<Record<typeof type, string>> = { key: "Space", mouseButton: "left", mouseClick: "left", scroll: "down", media: "playPause" };
-    const nextValue = value ?? defaults[type];
-    const bindings = draft.bindings.map((binding, bindingIndex) => bindingIndex === index ? { switchId: index + 1, type, ...(nextValue ? { value: nextValue } : {}), ...(keys ? { keys } : {}), ...(type === "mouseClick" ? { clickCount: 1 } : {}) } : binding);
-    setDraft({ ...draft, bindings });
-  };
-  const requestClose = () => dirty ? setConfirmation("discard") : onClose();
-  const runSave = async () => {
-    if (firstError) {
-      dialogRef.current?.querySelector<HTMLElement>(`[data-error-key="${firstError}"]`)?.focus();
-      return;
-    }
-    setOperationError(null);
-    try { await onSave({ ...draft, name: draft.name.trim() }); }
-    catch (reason) { setOperationError(String(reason)); dialogRef.current?.focus(); }
-  };
-  const runDelete = async () => {
-    if (!onDelete) return;
-    setOperationError(null);
-    try { await onDelete(); }
-    catch (reason) { setConfirmation(null); setOperationError(String(reason)); dialogRef.current?.focus(); }
-  };
-  const recordKey = (index: number, binding: SwitchProfile["bindings"][number], event: React.KeyboardEvent<HTMLInputElement>) => {
-    event.preventDefault();
-    const pressed = canonicalKey(event.key);
-    const modifiers = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", event.metaKey && "Meta"].filter((key): key is string => Boolean(key));
-    const keys = [...new Set([...modifiers, pressed])];
-    setBinding(index, binding.type, binding.type === "key" ? pressed : undefined, binding.type === "shortcut" ? keys : undefined);
-  };
-  const confirmationTitle = confirmation === "delete" ? `Delete ${profile.name}?` : "Discard unsaved changes?";
-  const confirmationCopy = confirmation === "delete" ? "This profile will no longer be available to switch sessions."
-    : confirmation === "duplicate" ? "The duplicate will use the last saved version of this profile."
-      : confirmation === "native" && nativeExitRequest === "quit" ? "Switchify PC will quit and your profile changes will be lost."
-        : confirmation === "native" ? "The window will close and your profile changes will be lost."
-          : "Your profile changes have not been saved.";
-  const confirmationAction = confirmation === "delete" ? "Delete profile" : confirmation === "duplicate" ? "Discard and duplicate" : confirmation === "native" && nativeExitRequest === "quit" ? "Discard and quit" : confirmation === "native" ? "Discard and close" : "Discard changes";
-  const cancelConfirmation = () => {
-    if (confirmation === "native") onCancelNativeExit();
-    setConfirmation(null);
-  };
-  const confirmAction = () => {
-    if (confirmation === "delete") void runDelete();
-    else if (confirmation === "duplicate") onDuplicate();
-    else if (confirmation === "native") onConfirmNativeExit();
-    else onClose();
-  };
-
-  if (confirmation) return <ConfirmDialog title={confirmationTitle} description={confirmationCopy} action={confirmationAction} destructive={confirmation !== "duplicate"} busy={busy} onCancel={cancelConfirmation} onConfirm={confirmAction} />;
-
-  return <Dialog dialogRef={dialogRef} className="profile-dialog" aria-labelledby="profile-title" onEscape={requestClose}>
-    <header><div><h2 id="profile-title">{profile.builtIn ? profile.name : "Edit switch profile"}</h2><p>Map each physical switch to a desktop action.</p></div><IconButton label="Close" onClick={requestClose}><X size={18} /></IconButton></header>
-    {operationError && <FeedbackMessage>{operationError}</FeedbackMessage>}
-    <FormField label="Profile name" error={errors.name}>{(field) => <Input {...field} data-error-key="name" value={draft.name} maxLength={50} disabled={profile.builtIn} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />}</FormField>
-    <div className="binding-list">{draft.bindings.map((binding, index) => <div className="binding-row" key={binding.switchId} data-invalid={Boolean(errors[`binding-${binding.switchId}`])}>
-      <strong>Switch {binding.switchId}</strong>
-      <Select data-error-key={`binding-${binding.switchId}`} aria-label={`Switch ${binding.switchId} action`} aria-invalid={Boolean(errors[`binding-${binding.switchId}`])} aria-describedby={errors[`binding-${binding.switchId}`] ? `binding-${binding.switchId}-error` : undefined} value={binding.type} disabled={profile.builtIn} onChange={(event) => setBinding(index, event.target.value as typeof binding.type)}>
-        <option value="none">No action</option><option value="key">Key</option><option value="shortcut">Shortcut</option><option value="mouseButton">Hold mouse button</option><option value="mouseClick">Mouse click</option><option value="scroll">Scroll</option><option value="media">Media</option>
-      </Select>
-      {(binding.type === "key" || binding.type === "shortcut") && <Input className="key-recorder" aria-label={`Switch ${binding.switchId} key`} placeholder="Select, then press key" value={bindingLabel(binding)} readOnly disabled={profile.builtIn} onKeyDown={(event) => recordKey(index, binding, event)} />}
-      {(binding.type === "mouseButton" || binding.type === "mouseClick") && <Select aria-label={`Switch ${binding.switchId} mouse button`} value={binding.value ?? "left"} disabled={profile.builtIn} onChange={(event) => setBinding(index, binding.type, event.target.value)}><option value="left">Left</option><option value="right">Right</option><option value="middle">Middle</option></Select>}
-      {binding.type === "scroll" && <Select aria-label={`Switch ${binding.switchId} scroll direction`} value={binding.value ?? "down"} disabled={profile.builtIn} onChange={(event) => setBinding(index, binding.type, event.target.value)}><option value="up">Up</option><option value="down">Down</option><option value="left">Left</option><option value="right">Right</option></Select>}
-      {binding.type === "media" && <Select aria-label={`Switch ${binding.switchId} media action`} value={binding.value ?? "playPause"} disabled={profile.builtIn} onChange={(event) => setBinding(index, binding.type, event.target.value)}><option value="playPause">Play / pause</option><option value="nextTrack">Next track</option><option value="previousTrack">Previous track</option><option value="volumeUp">Volume up</option><option value="volumeDown">Volume down</option><option value="mute">Mute</option></Select>}
-      {errors[`binding-${binding.switchId}`] && <span className="field-error binding-error" id={`binding-${binding.switchId}-error`}>{errors[`binding-${binding.switchId}`]}</span>}
-    </div>)}</div>
-    <footer>{onDelete && <Button className="secondary danger" disabled={busy} onClick={() => setConfirmation("delete")}><Trash2 size={16} />Delete</Button>}<Button className="secondary" disabled={busy} onClick={() => dirty ? setConfirmation("duplicate") : onDuplicate()}><Copy size={16} />Duplicate</Button><span /><Button className="secondary" onClick={requestClose}>Cancel</Button>{!profile.builtIn && <Button className="primary" disabled={busy || Boolean(firstError)} onClick={() => void runSave()}><Save size={16} />Save profile</Button>}</footer>
-  </Dialog>;
-}
-
-function ProfilesView({ profiles, platform, saveProfile, deleteProfile, onDirtyChange, nativeExitRequest, onConfirmNativeExit, onCancelNativeExit, busy }: { profiles: SwitchProfile[]; platform: AppState["capabilities"]["platform"]; saveProfile: (profile: SwitchProfile) => Promise<void>; deleteProfile: (id: string) => Promise<void>; onDirtyChange: (dirty: boolean) => void; nativeExitRequest: ProfileExitAction | null; onConfirmNativeExit: () => void; onCancelNativeExit: () => void; busy: boolean }) {
-  const [editing, setEditing] = useState<SwitchProfile | null>(null);
-  const openerRef = useRef<HTMLButtonElement | null>(null);
-  const closeEditor = () => { setEditing(null); requestAnimationFrame(() => (openerRef.current?.isConnected ? openerRef.current : document.querySelector<HTMLButtonElement>(".section-header button"))?.focus()); };
-  const openEditor = (profile: SwitchProfile, opener: HTMLButtonElement) => { openerRef.current = opener; setEditing(profile); };
-  return <div className="subview" data-section="profiles" data-setting="profiles"><SectionHeader title="Switch Forwarding" description="Profiles available to physical switch sessions" action={<Button className="primary" onClick={(event) => openEditor(newProfile(), event.currentTarget)}><Plus size={16} />New profile</Button>} />
-    <div className="profile-list">{profiles.map((profile) => <ActionRow className="profile-row" key={profile.id} onClick={(event) => openEditor(profile, event.currentTarget)} title={profile.name} description={profile.provider === "grid3" ? "Grid 3" : `${profile.bindings.filter((binding) => binding.type !== "none").length} mapped switches`} icon={<StatusIcon><PageIcon page="switches" size={19} /></StatusIcon>} trailing={<span>{profile.builtIn ? "Built in" : "Custom"}</span>} />)}</div>
-    {platform === "macos" && <p className="capability-note">Grid 3 profiles are available on Windows only.</p>}
-    {editing && <ProfileEditor key={editing.id} profile={editing} profiles={profiles} busy={busy} onDirtyChange={onDirtyChange} nativeExitRequest={nativeExitRequest} onConfirmNativeExit={() => { closeEditor(); onConfirmNativeExit(); }} onCancelNativeExit={onCancelNativeExit} onClose={closeEditor} onDuplicate={() => setEditing(duplicateProfile(editing, profiles))} onSave={async (profile) => { await saveProfile(profile); closeEditor(); }} onDelete={editing.builtIn || !profiles.some((profile) => profile.id === editing.id) ? null : async () => { await deleteProfile(editing.id); closeEditor(); }} />}
   </div>;
 }
 
@@ -309,7 +97,7 @@ function SupportView({ state, switches, busy, perform, openSetup, openUpdates, c
     <section className="subview" data-section="setup" aria-labelledby="support-setup-heading"><SectionHeader data-setting="setup-guide" headingId="support-setup-heading" title="Setup" description="Set up your switches and optional mobile connection." action={<Button className="primary setup-launch" onClick={openSetup}><Wrench size={16} />Open setup guide</Button>} /><div className="task-list" aria-label="Setup status">
       {needsInputAccess(state) && <article data-setting="input-access"><StatusIcon ok={false}><Accessibility size={19} /></StatusIcon><div><h3>Input access</h3><AccessibilityCopy state={state} detailed /><Demonstration kind="access" /></div><Button className="secondary" disabled={busy} onClick={() => perform(() => api.checkAccessibility(true))}>Open Accessibility Settings</Button></article>}
       <article><StatusIcon><PageIcon page="switches" size={19} /></StatusIcon><div><h3>Local switches</h3><p>{switches.state?.settings.bindings.length ?? 0} configured. Open Switches to assign Select, then open Scanning to adjust movement.</p></div><Button className="secondary" onClick={() => jump({ page: "switches", section: "switches" })}>Open Switches</Button></article>
-      <article><StatusIcon><Bluetooth size={19} /></StatusIcon><div><h3>Optional mobile connection</h3><p>{bluetoothLabels[state.bluetooth]}. Open Mobile for pairing and forwarding profiles.</p></div><Button className="secondary" onClick={() => jump({ page: "mobile", section: "pairing" })}>Open Mobile</Button></article>
+      <article><StatusIcon><Bluetooth size={19} /></StatusIcon><div><h3>Optional mobile connection</h3><p>{bluetoothLabels[state.bluetooth]}. Open Mobile settings for pairing and forwarding profiles.</p></div><Button className="secondary" onClick={() => jump({ page: "settings", section: "pairing" })}>Open Mobile settings</Button></article>
     </div></section>
     <section className="subview" data-section="fix" aria-labelledby="support-fix-heading"><SectionHeader headingId="support-fix-heading" title="Fix a problem" description="Checks and tools for when something is not working." /><div className="task-list" aria-label="Troubleshooting actions">
       <article data-setting="bluetooth"><StatusIcon><Bluetooth size={19} /></StatusIcon><div><h3>Bluetooth connection</h3><p>{bluetoothLabels[state.bluetooth]}</p></div><Button className="secondary" disabled={busy} onClick={() => perform(api.disconnectAll)}><Power size={16} />Disconnect</Button></article>
@@ -386,6 +174,12 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [focusUpdates, setFocusUpdates] = useState(false);
   const [settingsSection, setSettingsSection] = useState<string | null>(null);
+  // Like viewRef, the section as of the last navigation, so two jumps in a row
+  // compare against where the first one went rather than the last render.
+  const settingsSectionRef = useRef<string | null>(null);
+  const showSettingsSection = (section: string | null) => { settingsSectionRef.current = section; setSettingsSection(section); };
+  // Profiles load only while the Mobile category of Settings is open, the one place they are shown or edited.
+  const mobileOpen = view === "settings" && settingsCategory(settingsSection) === mobileCategory.id;
   const [account, setAccount] = useState<AccountView | null>(null);
   const [query, setQuery] = useState("");
   const [discard, setDiscard] = useState<{ kind: "profile" | "panel"; proceed: () => void; opener: HTMLElement | null } | null>(null);
@@ -395,8 +189,8 @@ export function App() {
   const findRef = useRef<HTMLInputElement>(null);
   const ctx = useMemo<FindContext | null>(() => state ? {
     state, settings, config: scanning.state ? scanning.config : null, scan: scanning.state, bindings: switches.state?.settings.bindings ?? null, holdIntervalMs: switches.state?.settings.holdIntervalMs ?? null, acceptMs: switches.state?.settings.acceptMs ?? null, ignoreRepeatMs: switches.state?.settings.ignoreRepeatMs ?? null,
-    panels: customPanels.panels, builtins: customPanels.builtins, profiles: view === "mobile" ? profiles : null, account,
-  } : null, [state, settings, scanning.config, scanning.state, switches.state, customPanels.panels, customPanels.builtins, profiles, account, view]);
+    panels: customPanels.panels, builtins: customPanels.builtins, profiles: mobileOpen ? profiles : null, account,
+  } : null, [state, settings, scanning.config, scanning.state, switches.state, customPanels.panels, customPanels.builtins, profiles, account, mobileOpen]);
   const recent = useRecent(ctx);
   // --- Update failures away from the Updates section --------------------------
   // Failed and cancelled are the updater states with something to act on that
@@ -455,6 +249,8 @@ export function App() {
   const settingsEventRevision = useRef(0);
   const locallyChangedSettings = useRef(new Set<keyof AppSettings>());
   const profileEditorDirty = useRef(false);
+  // Stable, so the profile editor's dirty effect runs only when its own state changes.
+  const onProfileDirtyChange = useCallback((dirty: boolean) => { profileEditorDirty.current = dirty; }, []);
   const panelEditorDirty = useRef(false);
   const autoSetupHandled = useRef(false);
 
@@ -609,7 +405,7 @@ export function App() {
     let disposed = false;
     void api.onNavigateRequested((target: NavigationTarget) => {
       if (disposed) return;
-      if (target === "profiles") jumpRef.current({ page: "mobile", section: "profiles" });
+      if (target === "profiles") jumpRef.current({ page: "settings", section: "profiles" });
       else selectView(target);
     }).then((stop) => {
       if (disposed) stop();
@@ -643,16 +439,16 @@ export function App() {
     return () => window.removeEventListener("beforeunload", preventUnsavedUnload);
   }, []);
 
-  useEffect(() => { if (view === "mobile") void api.listProfiles().then(setProfiles).catch((reason) => setError(String(reason))); }, [view]);
+  useEffect(() => { if (mobileOpen) void api.listProfiles().then(setProfiles).catch((reason) => setError(String(reason))); }, [mobileOpen]);
   // Settings sync can change profiles from another computer; refresh the list
   // unless an edit is in progress, which a refresh would discard.
   useEffect(() => {
-    if (view !== "mobile") return;
+    if (!mobileOpen) return;
     const stop = api.onProfilesChanged(() => {
       if (!profileEditorDirty.current) void api.listProfiles().then(setProfiles).catch((reason) => setError(String(reason)));
     });
     return () => { void stop.then((unlisten) => unlisten()); };
-  }, [view]);
+  }, [mobileOpen]);
   // The requested destination runs only after the user accepts discarding.
   const afterDiscard = (proceed: () => void) => {
     const kind = profileEditorDirty.current ? "profile" : panelEditorDirty.current ? "panel" : null;
@@ -660,8 +456,9 @@ export function App() {
     else proceed();
   };
   const selectView = (next: View) => {
-    const open = () => { setQuery(""); if (next === "settings") setSettingsSection(null); viewRef.current = next; setView(next); };
-    if (next === viewRef.current) { open(); return; }
+    const open = () => { setQuery(""); if (next === "settings") showSettingsSection(null); viewRef.current = next; setView(next); };
+    // Settings always reopens on its categories, which closes Mobile and any profile being edited there.
+    if (next === viewRef.current && next !== "settings") { open(); return; }
     afterDiscard(open);
   };
   const changeQuery = (next: string) => {
@@ -673,10 +470,12 @@ export function App() {
     const arrive = () => {
       setQuery(""); viewRef.current = target.page; setView(target.page);
       setRequestedArea(target.area ?? (target.page === "scanning" ? "shared" : null));
-      if (target.page === "settings") setSettingsSection(target.section);
+      if (target.page === "settings") showSettingsSection(target.section);
       setArrival(target);
     };
-    if (target.page === viewRef.current) arrive();
+    // Within Settings, only a move to another category closes what is open.
+    const stays = target.page === viewRef.current && (target.page !== "settings" || settingsCategory(target.section) === settingsCategory(settingsSectionRef.current));
+    if (stays) arrive();
     else afterDiscard(arrive);
   };
   useArrival(rootRef, arrival, () => setArrival(null));
@@ -698,12 +497,12 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const openSettingsSection = (section: string, then?: () => void) => afterDiscard(() => {
-    setQuery(""); viewRef.current = "settings"; setView("settings"); setSettingsSection(section); then?.();
+    setQuery(""); viewRef.current = "settings"; setView("settings"); showSettingsSection(section); then?.();
   });
   // Account and licence live on Settings; the sidebar opens them directly.
   // Shown only once accounts are confirmed, so the sidebar never shifts in builds without them.
   const showAccount = account?.available === true;
-  const accountOpen = view === "settings" && !query && (settingsSection === "account" || settingsSection === "licence");
+  const accountOpen = view === "settings" && !query && settingsCategory(settingsSection) === accountCategory.id;
   const openAccount = () => openSettingsSection("account");
   const openUpdates = () => openSettingsSection("updates", () => setFocusUpdates(true));
 
@@ -730,6 +529,15 @@ export function App() {
     setProfileExitRequest(null);
     profileEditorDirty.current = false;
     void api.completeProfileExit().catch((reason) => setError(String(reason)));
+  };
+
+  const disconnect = () => void perform(api.disconnectAll);
+  const mobileControls: MobileControls = {
+    profiles, saveProfile, deleteProfile,
+    onProfileDirtyChange,
+    nativeExitRequest: profileExitRequest, onConfirmNativeExit: confirmProfileExit, onCancelNativeExit: cancelProfileExit,
+    disconnect,
+    forget: (deviceId) => void perform(() => api.forgetDevice(deviceId)),
   };
 
   if (!state || !settings) return <div className="loading"><RefreshCw className="spin" size={24} /><span>Starting Switchify PC...</span></div>;
@@ -759,17 +567,11 @@ export function App() {
       <UpdateBanner update={liveUpdater ?? state.updater} openUpdates={openUpdates} />
       <p id="settings-updates-notice" className="sr-only" aria-live={updateFailure ? updateLiveness(updateFailure.status) : "polite"} aria-atomic="true">{updateNotice}</p>
       {query ? <FindResults query={query} ctx={current} jump={jump} /> : <>
-      {view === "home" && <HomeView state={state} switches={switches} scanning={scanning} navigate={selectView} ctx={current} jump={jump} recent={recent} onDisconnect={() => void perform(api.disconnectAll)} onAccessibility={() => void perform(() => api.checkAccessibility(true))} onReleaseSwitchKeys={(released) => void perform(() => api.setSwitchKeysReleased(released))} />}
+      {view === "home" && <HomeView state={state} switches={switches} scanning={scanning} navigate={selectView} ctx={current} jump={jump} recent={recent} onDisconnect={disconnect} onAccessibility={() => void perform(() => api.checkAccessibility(true))} onReleaseSwitchKeys={(released) => void perform(() => api.setSwitchKeysReleased(released))} />}
       {view === "switches" && <div className="view"><PageHead title="Switches" blurb="The switches you use to control this computer." /><SectionStrip page="switches" ctx={current} jump={jump} /><SwitchesSection mobileConnected={state.bluetooth === "connected"} platform={state.capabilities.platform} controller={switches} suspended={pairingOpen} /><AlsoSee page="switches" ctx={current} jump={jump} /></div>}
       {view === "scanning" && <div className="view"><PageHead title="Scanning" blurb="How the highlight moves and looks, and the pointer it drives." /><SectionStrip page="scanning" ctx={current} jump={jump} /><ScanningSection controller={scanning} panels={customPanels.panels} builtins={customPanels.builtins} settings={settings ?? undefined} onSettingsChange={changeSettings} requestedArea={requestedArea} onAreaOpened={() => setRequestedArea(null)} /><AlsoSee page="scanning" ctx={current} jump={jump} /></div>}
       {view === "panels" && <PanelsView controller={customPanels} theme={resolveScanPreferences(scanning.config).panelTheme} panelColors={resolveScanPreferences(scanning.config).panelColors} onDirtyChange={(dirty) => { panelEditorDirty.current = dirty; }} strip={<SectionStrip page="panels" ctx={current} jump={jump} />} alsoSee={<AlsoSee page="panels" ctx={current} jump={jump} />} />}
-      {view === "mobile" && <div className="view"><PageHead title="Mobile" blurb="Control this computer from Switchify on a phone or tablet." /><SectionStrip page="mobile" ctx={current} jump={jump} />
-        <MobileConnection state={state} onDisconnect={() => void perform(api.disconnectAll)} />
-        <DevicesView state={state} forget={(id) => void perform(() => api.forgetDevice(id))} />
-        <ProfilesView profiles={profiles} platform={state.capabilities.platform} busy={busy} saveProfile={saveProfile} deleteProfile={deleteProfile} onDirtyChange={(dirty) => { profileEditorDirty.current = dirty; }} nativeExitRequest={profileExitRequest} onConfirmNativeExit={confirmProfileExit} onCancelNativeExit={cancelProfileExit} />
-        {state.capabilities.cursorOverlay && <div className="subview" data-section="cursor"><CursorSection settings={settings} update={(key, value) => changeSettings({ ...settings, [key]: value })} /></div>}
-        <AlsoSee page="mobile" ctx={current} jump={jump} /></div>}
-      {view === "settings" && <SettingsView section={settingsSection} onSectionChange={setSettingsSection} arriving={arrival?.page === "settings"} state={state} updater={liveUpdater ?? state.updater} settings={settings} onChange={changeSettings} chooseTelemetry={(enabled) => void perform(() => api.setTelemetryConsent(enabled))} updateAction={(action) => void runUpdate(action)} cancelUpdate={() => void cancelUpdate()} busy={busy} focusUpdates={focusUpdates} onUpdatesFocused={() => setFocusUpdates(false)} onUpdatesShown={setUpdatesShown} ctx={current} />}
+      {view === "settings" && <SettingsView section={settingsSection} onSectionChange={(next) => afterDiscard(() => showSettingsSection(next))} arriving={arrival?.page === "settings"} state={state} updater={liveUpdater ?? state.updater} settings={settings} onChange={changeSettings} chooseTelemetry={(enabled) => void perform(() => api.setTelemetryConsent(enabled))} updateAction={(action) => void runUpdate(action)} cancelUpdate={() => void cancelUpdate()} busy={busy} focusUpdates={focusUpdates} onUpdatesFocused={() => setFocusUpdates(false)} onUpdatesShown={setUpdatesShown} ctx={current} jump={jump} mobile={mobileControls} />}
       {view === "support" && <SupportView state={state} switches={switches} busy={busy} perform={(operation) => void perform(operation)} openSetup={openSetup} openUpdates={openUpdates} ctx={current} jump={jump} />}
       </>}
     </main></DemonstrationProvider>
