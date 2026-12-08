@@ -1,4 +1,5 @@
-import { FeedbackMessage } from "../ui/patterns";
+import { FeedbackMessage, WebLink } from "../ui/patterns";
+import { externalUrls } from "../externalUrls";
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
 import { Check, KeyRound } from "lucide-react";
@@ -117,7 +118,7 @@ export function LicenceSection({ state }: { state: AppState }) {
         </> : <Button className="text-button" disabled={busy} onClick={() => setConfirm(true)}>Remove licence from this computer</Button>}</div>}
       </>}
       {error && <FeedbackMessage>{error}</FeedbackMessage>}
-      <p className="licence-supporting">For a lost key or help entering one, contact <a href="mailto:info@theswitchify.app">info@theswitchify.app</a>.</p>
+      <p className="licence-supporting">For a lost key or help entering one, contact <WebLink href={externalUrls.supportEmail}>info@theswitchify.app</WebLink>.</p>
     </div>
   </SettingGroup>;
 }

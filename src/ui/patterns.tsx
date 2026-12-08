@@ -40,12 +40,12 @@ export function FormField({ label, hint, error, children, className = "" }: { la
 }
 
 /**
- * A link to a web page, opened in the system browser. The webview opens no
- * links itself, so a plain link does nothing. The error sits inline so the
+ * A link to a web page or mail address, opened with the system's own app. The
+ * webview opens no links itself, so a plain link does nothing. The error sits inline so the
  * link can stay inside a sentence.
  */
 export function WebLink({ href, className, children }: { href: ExternalUrl; className?: string; children: ReactNode }) {
   const page = useOpenUrl(href);
   return <><a href={href} className={className} target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); if (!page.busy) void page.open(); }}>{children}</a>
-    {page.failed && <span role="alert" className="field-error"> Could not open the page in your browser. Try again when your browser is available.</span>}</>;
+    {page.failed && <span role="alert" className="field-error"> Could not open the link. Try again in a moment.</span>}</>;
 }

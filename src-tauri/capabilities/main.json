@@ -15,7 +15,8 @@
         { "url": "https://www.theswitchify.app/privacy" },
         { "url": "https://github.com/switchifyapp/switchify-pc" },
         { "url": "https://github.com/switchifyapp/switchify-pc/blob/main/LICENSE" },
-        { "url": "https://play.google.com/store/apps/details?id=com.enaboapps.switchify" }
+        { "url": "https://play.google.com/store/apps/details[?]id=com.enaboapps.switchify" },
+        { "url": "mailto:info@theswitchify.app" }
       ]
     },
     "core:webview:allow-set-webview-zoom",

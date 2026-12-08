@@ -759,7 +759,10 @@ it("saves the accessible Mouse stop choice and retains failed edits for retry", 
   expect(press).toHaveAttribute("aria-pressed", "true");
   mocks.invoke.mockRejectedValueOnce("Disk is full.");
   fireEvent.click(release);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Disk is full.");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Disk is full.");
+  // The failure shows once, beside the control that changed.
+  expect(alert.closest('[data-section="pointer"]')).not.toBeNull();
   expect(release).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("Scanning settings have unsaved changes.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
@@ -910,4 +913,15 @@ it("opens the scanning guide in the browser instead of explaining scanning on th
   fireEvent.click(screen.getByRole("link", { name: "How scanning works" }));
   expect(open).toHaveBeenCalledWith(externalUrls.scanningGuide);
   open.mockRestore();
+});
+
+it("shows a failed shared save once, in the status at the top", async () => {
+  render(<MouseSettings />);
+  await screen.findByText(initial.message);
+  mocks.invoke.mockRejectedValueOnce("Disk is full.");
+  fireEvent.click(screen.getByRole("button", { name: "Last mode used" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Disk is full.");
+  expect(alert.closest(".scanner-status")).not.toBeNull();
+  expect(screen.getAllByRole("button", { name: "Retry save" })).toHaveLength(1);
 });

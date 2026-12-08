@@ -1,5 +1,5 @@
 /**
- * Every web page the app opens in the system browser. The Tauri opener allows
+ * Every web page or mail address the app opens with the system's own app. The Tauri opener allows
  * exactly these (`opener:allow-open-url` in `src-tauri/capabilities/main.json`),
  * and `externalUrls.test.ts` keeps the two lists the same, so a link added
  * here without the capability fails a test instead of failing in the app.
@@ -14,6 +14,7 @@ export const externalUrls = {
   sourceCode: "https://github.com/switchifyapp/switchify-pc",
   licenceText: "https://github.com/switchifyapp/switchify-pc/blob/main/LICENSE",
   mobileDownload: "https://play.google.com/store/apps/details?id=com.enaboapps.switchify",
+  supportEmail: "mailto:info@theswitchify.app",
 } as const;
 
 export type ExternalUrl = (typeof externalUrls)[keyof typeof externalUrls];

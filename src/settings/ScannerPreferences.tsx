@@ -109,7 +109,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   return <div ref={container} className="scanner-preferences">
     {area !== 'shared' && <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
-      <h2 ref={heading} tabIndex={-1}>{scannerCardNames[area]}</h2><p>Changes here apply only to this part.</p>
+      <h2 ref={heading} tabIndex={-1}>{scannerCardNames[area]}</h2><p>Settings marked Custom apply only to this part.</p>
     </header>}
     {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting">
       <OptionGroup<NonNullable<PointScanConfig['startWith']>>
@@ -135,6 +135,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
         </Button>;
       })}</div>
     </section>}
+    {area === 'mouse' && <SettingNote summary="Pointer speed and repeat are under Mouse pointer, in scanning settings." />}
     {area === 'mouse' && <SettingGroup setting="radar" title="Radar" description="Pick an area, then a direction, then a distance.">
       <OptionGroup<number>
         legend="Radar speed"

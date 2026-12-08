@@ -1,7 +1,9 @@
-import { render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { api } from "../api";
+import { externalUrls } from "../externalUrls";
 import { IconButton, Input } from "./controls";
-import { FeedbackMessage, FormField, Heading, SectionHeader } from "./patterns";
+import { FeedbackMessage, FormField, Heading, SectionHeader, WebLink } from "./patterns";
 
 it("associates a field with its help and validation message", () => {
   render(<FormField label="Name" hint="Use a short name." error="A name is required.">{(props) => <Input {...props} />}</FormField>);
@@ -28,4 +30,19 @@ it("heads a section at level 2 unless it sits inside another headed section", ()
   expect(screen.getByRole("heading", { name: "Outer", level: 2 })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Inner", level: 3 })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Deepest", level: 4 })).toBeInTheDocument();
+});
+
+it("opens a web link with the system's app, says when that fails, and lets it be tried again", async () => {
+  const open = vi.spyOn(api, "openUrl").mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce();
+  render(<p>Read <WebLink href={externalUrls.onlineGuide}>the guide</WebLink> first.</p>);
+  const link = screen.getByRole("link", { name: "the guide" });
+  expect(link).toHaveAttribute("href", externalUrls.onlineGuide);
+  // The webview would otherwise try, and fail, to open the page itself.
+  expect(fireEvent.click(link)).toBe(false);
+  expect(open).toHaveBeenCalledWith(externalUrls.onlineGuide);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not open the link.");
+  fireEvent.click(link);
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  expect(open).toHaveBeenCalledTimes(2);
+  open.mockRestore();
 });
