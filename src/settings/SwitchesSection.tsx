@@ -11,6 +11,7 @@ import { SwitchPractice } from "../scanning/SwitchPractice";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import { useRemoteSwitches } from "../scanning/useRemoteSwitches";
+import { resumeSwitchesLabel, usePauseSwitchesForTyping, type TypingPause } from "../scanning/usePauseSwitchesForTyping";
 import {
   actionLabel,
   actions,
@@ -27,6 +28,14 @@ import { formatSeconds, holdIntervalRange, switchAcceptRange, switchIgnoreRepeat
 
 const newId = "new";
 
+// A new switch starts with a name, so naming it is optional: "Switch 2" for
+// the second, or the next number no switch is called.
+export function suggestedName(bindings: readonly Binding[]) {
+  const taken = new Set(bindings.map((binding) => binding.name.trim()));
+  let number = bindings.length + 1;
+  while (taken.has(`Switch ${number}`)) number++;
+  return `Switch ${number}`;
+}
 
 // The emergency exit must outlast the longest hold list, so it grows with the
 // interval. Mirrors the backend rule so the shown number matches behaviour.
@@ -164,6 +173,45 @@ function SwitchRow({
   );
 }
 
+const keepSwitchesLabel = "Use my switches to type";
+// The status line, and while pausing applies the way out, stay mounted: the
+// line so a screen reader announces each change, and the button because
+// moving to it takes focus from the name, which ends the pause.
+function TypingPauseControl({ typing, onPause }: { typing: TypingPause; onPause: () => void }) {
+  const { status } = typing;
+  let message: string;
+  let control: ReactNode = null;
+  switch (status.kind) {
+    case "unneeded":
+      message = "";
+      break;
+    case "on":
+      message = status.paused ? "Switches paused while you name this switch." : "";
+      control = <>
+        <p className="setting-note">Switches pause while you type a name here. To type with your switches instead, choose {keepSwitchesLabel}, or hold a switch for {formatSeconds(typing.resumeHoldMs)}.</p>
+        <Button type="button" className="secondary" onClick={typing.keepSwitches}>{keepSwitchesLabel}</Button>
+      </>;
+      break;
+    case "off":
+    case "refused":
+      message = status.kind === "refused"
+        ? `Your switches are still on. ${status.reason}`
+        : status.why === "gamepad"
+          ? "Your switches stay on here, because your gamepad switches would stop too. Keys your switches use will not type."
+          : "Your switches are on, so their keys will not type here.";
+      control = <Button type="button" className="secondary" onClick={onPause}>Pause switches to type</Button>;
+      break;
+    default: {
+      const unhandled: never = status;
+      return unhandled;
+    }
+  }
+  return <div className="switch-typing">
+    <p role="status">{message}</p>
+    {control}
+  </div>;
+}
+
 function SwitchEditor({
   id,
   panels,
@@ -181,14 +229,10 @@ function SwitchEditor({
   onRemove,
   nameRef,
   remote,
-  keyboardEntry,
-  entryPending,
-  onKeyboardEntry,
+  typing,
 }: {
   panels: CustomPanel[];
-  keyboardEntry: boolean;
-  entryPending: boolean;
-  onKeyboardEntry: (active: boolean) => void;
+  typing: TypingPause;
   id?: string;
   binding: Binding;
   isNew: boolean;
@@ -286,7 +330,6 @@ function SwitchEditor({
                   className="secondary"
                   aria-label={`${binding.key ? "Change key" : "Learn key"} for ${name}`}
                   aria-describedby={keyError || unavailable ? keyErrorId : undefined}
-                  disabled={keyboardEntry || entryPending}
                   onClick={onLearn}
                 >
                   {binding.key ? "Change key" : "Learn key"}
@@ -309,16 +352,7 @@ function SwitchEditor({
               "This key is unavailable on this computer. Learn another key."}
           </FeedbackMessage>
         )}
-        <div className="switch-typing">
-          <SettingNote about="typing the name" summary="Type with keyboard pauses switch control while you type."
-            detail="Use it to type the name with the computer keyboard. If you rely on switches, keep switch control on and type the name with the scanning keyboard instead." />
-          {/* A full-size button: it pauses switch control, so it must be easy to reach. */}
-          <Button type="button" className="secondary" disabled={entryPending}
-            aria-pressed={keyboardEntry} onClick={() => onKeyboardEntry(!keyboardEntry)}>
-            {keyboardEntry ? "Resume switch control" : "Type with keyboard"}
-          </Button>
-        </div>
-        {keyboardEntry && <p role="status">Keyboard typing is on. Assigned keys type normally; switch scanning is paused.</p>}
+        <TypingPauseControl typing={typing} onPause={() => { typing.pause(); nameRef.current?.focus(); }} />
       </section>
       <section className="switch-editor-section" aria-labelledby={actionsId}>
         <h3 id={actionsId}>What it does</h3>
@@ -463,12 +497,6 @@ function SwitchConfirmation({ title, action, busy, error, cancel, confirm }: { t
 export function SwitchesSection({ controller, onDraftChange, suspended = false, mobileConnected, platform, compact = false }: { controller: SwitchController; onDraftChange?: (draft: boolean) => void; suspended?: boolean; mobileConnected?: boolean; platform?: DemoPlatform; compact?: boolean }) {
   const panels = usePanels();
   const { settings, state, pending, unsaved } = controller;
-  // A refused capture sets both the general error and the capture error; the
-  // key field already shows the latter, so the band only carries save errors.
-  const error =
-    controller.error && controller.error !== state?.capture.error
-      ? controller.error
-      : null;
   const [draft, setDraft] = useState<Binding | null>(null);
   // A draft with a slot is a remote switch; it never learns a key.
   const [confirmation, setConfirmation] = useState<{ kind: "local" | "remote" | "draft"; id: string; index?: number; name: string } | null>(null);
@@ -524,43 +552,19 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     setExpanded(remoteId(to));
   };
   const [expanded, setExpanded] = useState<string | null>(null);
-  const entryOwner = useRef(false);
-  const setEntry = useRef(controller.setKeyboardEntry);
-  setEntry.current = controller.setKeyboardEntry;
-  const [entryPending, setEntryPending] = useState(false);
-  const releaseEntry = () => {
-    if (!entryOwner.current) return;
-    entryOwner.current = false;
-    void setEntry.current(false);
-  };
-  useEffect(() => () => {
-    if (entryOwner.current) {
-      entryOwner.current = false;
-      void setEntry.current(false);
-    }
-  }, []);
-  useEffect(() => {
-    if (expanded === null || suspended) releaseEntry();
-  }, [expanded, suspended]);
-  const toggleEntry = async (active: boolean) => {
-    // Mark ownership before awaiting: navigation must queue a release even if
-    // the entry command is still in flight.
-    entryOwner.current = active;
-    setEntryPending(true);
-    const changed = await controller.setKeyboardEntry(active);
-    setEntryPending(false);
-    if (active && changed && entryOwner.current) nameRef.current?.focus();
-  };
-  const entryProps = {
-    keyboardEntry: !!state?.keyboardEntry,
-    entryPending,
-    onKeyboardEntry: (active: boolean) => { void toggleEntry(active); },
-  };
   const [target, setTarget] = useState<string | null>(null);
   // A key error belongs to the row that was learning when it happened, not to
   // whichever row is open later; the backend keeps its last capture error
   // until the next capture begins, so it is consumed once here.
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  // A refused capture sets both the general error and the capture error; the
+  // key field already shows the latter, even after a later view (such as a
+  // pause for typing) clears the capture error, so the band only carries
+  // save errors.
+  const error =
+    controller.error && controller.error !== state?.capture.error && controller.error !== rowError?.message
+      ? controller.error
+      : null;
   const nameRef = useRef<HTMLInputElement>(null);
   const focusName = useRef(false);
   // Collapsing unmounts the button that was clicked, which would drop focus to
@@ -627,12 +631,30 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     setTarget(null);
   }, [capturing, target, state]);
   const disabled = !state?.supported || !!state.error || capturing;
+  // Switches pause while a name field has focus, so a switch with a key
+  // that types does not run its action instead. Opening an editor to change
+  // what a switch does leaves them on.
+  // Remote switches are edited whatever the local switches' state.
+  const editingRemote = expanded?.startsWith("remote-") || (expanded === newId && draftSlot !== null);
+  const typing = usePauseSwitchesForTyping({
+    controller,
+    field: expanded,
+    fieldRef: nameRef,
+    // Not while the editor is disabled or a key is learned, nor until a
+    // learned key has been applied.
+    // A new remote switch has no key to learn, so it is ready at once.
+    ready: (editingRemote || !disabled) && target === null && !suspended && (expanded !== newId || editingRemote || !!draft?.key),
+    active: !suspended,
+    platform,
+  });
   // A learned key arrives while the editor is disabled; focus the name once the
-  // fieldset is enabled again so a new switch can be named straight away.
+  // fieldset is enabled again so a new switch can be named straight away. Its
+  // suggested name is selected, so typing replaces it.
   useEffect(() => {
     if (!disabled && focusName.current) {
       focusName.current = false;
       nameRef.current?.focus();
+      nameRef.current?.select();
     }
   }, [disabled]);
   const edit = (binding: Binding) =>
@@ -644,14 +666,15 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     });
   const learn = (id: string) => {
     captureOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    releaseEntry();
+    // Queued ahead of learning, which waits for it: learning needs switch control.
+    typing.release();
     setRowError(null);
     setTarget(id);
     void controller.capture();
   };
   const startAdd = () => {
     setDraftSlot(null);
-    initialDraft.current = { id: newId, name: "", key: "", pressAction: "select", holdActions: [] };
+    initialDraft.current = { id: newId, name: suggestedName(settings.bindings), key: "", pressAction: "select", holdActions: [] };
     setDraft(initialDraft.current);
     setExpanded(newId);
     learn(newId);
@@ -690,7 +713,6 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     const removed = confirmation.kind === "local" ? await controller.remove(confirmation.id) : await remote.remove(confirmation.index!);
     setConfirmBusy(false);
     if (removed) {
-      releaseEntry();
       if (expanded === confirmation.id) setExpanded(null);
       setConfirmation(null);
       focusAfter.current = newId;
@@ -748,9 +770,9 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
   return (
     <>
       {panels.error && <FeedbackMessage>Panel choices could not be loaded: {panels.error}</FeedbackMessage>}
-      {state?.keyboardEntry && !expanded && <div role="status" className="setting-note">
-        Keyboard typing is on. Switch scanning is paused.
-        <Button type="button" className="secondary" disabled={entryPending} onClick={() => { void toggleEntry(false); }}>Resume switch control</Button>
+      {typing.leftOver && <div role="status" className="setting-note">
+        Switches are paused for typing.
+        <Button type="button" className="secondary" onClick={typing.resumeLeftOver}>{resumeSwitchesLabel}</Button>
       </div>}
       {confirmation && !suspended && <SwitchConfirmation title={confirmation.kind === "draft" ? "Discard this new switch?" : `Remove ${confirmation.name}?`} action={confirmation.kind === "draft" ? "Discard switch" : "Remove switch"} busy={confirmBusy} error={confirmError} cancel={cancelConfirmation} confirm={() => void confirmRemoval()} />}
       {capturing && target && !suspended && (
@@ -847,7 +869,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                 >
                     <SwitchEditor
                   panels={panels.panels ?? []}
-                      {...entryProps}
+                      typing={typing}
                       id={`${listId}-${binding.id}`}
                       binding={binding}
                       isNew={false}
@@ -894,7 +916,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                 >
                     <SwitchEditor
                       panels={panels.panels ?? []}
-                      {...entryProps}
+                      typing={typing}
                       id={`${listId}-${binding.id}`}
                       binding={binding}
                       isNew={false}
@@ -933,7 +955,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                 </div>
                 <SwitchEditor
                       panels={panels.panels ?? []}
-                  {...entryProps}
+                  typing={typing}
                   binding={draft}
                   isNew
                   disabled={draftSlot === null && disabled}
@@ -967,7 +989,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
 
           </div>
         )}
-        {!compact && <SwitchPractice disabled={!!state?.keyboardEntry || entryPending || capturing || !!pending || unsaved || !!remote.pending || remote.unsaved || !!draft || suspended} />}
+        {!compact && <SwitchPractice disabled={!!state?.keyboardEntry || typing.changing || capturing || !!pending || unsaved || !!remote.pending || remote.unsaved || !!draft || suspended} />}
       </SettingGroup>
       {compact && <SettingNote {...interfaceNote} />}
       {!compact && <MoreOptions label="More options">

@@ -273,6 +273,8 @@ export type SwitchState = {
   capture: { active: boolean; key: string | null; error: string | null };
   supported: boolean;
   keyboardEntry?: boolean;
+  /** How long a switch is held, while switches are paused for typing, to use them again. */
+  resumeHoldMs: number;
   error: string | null;
   escapeHoldMs: number;
   unavailableKeys: string[];

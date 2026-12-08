@@ -407,11 +407,15 @@ fn complete_profile_exit(
         .take()
         .ok_or_else(|| "No window action is pending.".to_string())?
     {
-        ProfileExitAction::Hide => app
-            .get_webview_window("main")
-            .ok_or_else(|| "The main window is unavailable.".to_string())?
-            .hide()
-            .map_err(|error| error.to_string()),
+        ProfileExitAction::Hide => {
+            // Hiding does not report a focus change on every platform, so
+            // release learning and typing here rather than rely on one.
+            app.state::<switch_runtime::Controller>().focus_lost();
+            app.get_webview_window("main")
+                .ok_or_else(|| "The main window is unavailable.".to_string())?
+                .hide()
+                .map_err(|error| error.to_string())
+        }
         ProfileExitAction::Quit => {
             finish_app_exit(&app);
             Ok(())
@@ -2270,8 +2274,7 @@ fn begin_switch_capture(
     }
     point_scan_prepare(&app)?;
     point_scan_runtime::interrupt(&app);
-    app.state::<switch_runtime::Controller>()
-        .begin_capture(&app)
+    app.state::<switch_runtime::Controller>().begin_capture()
 }
 #[tauri::command]
 fn cancel_switch_capture(
@@ -2280,7 +2283,7 @@ fn cancel_switch_capture(
 ) -> Result<switch_runtime::View, String> {
     require_main(&window)?;
     let controller = app.state::<switch_runtime::Controller>();
-    controller.cancel_capture(&app);
+    controller.cancel_capture();
     Ok(controller.view())
 }
 
@@ -2296,20 +2299,18 @@ fn set_switch_keyboard_entry(
         if switch_practice::active(&app) {
             return Err("Finish practice before typing with the keyboard.".into());
         }
-        if !main_window_focused(&window)? {
-            return Err("Focus Switchify PC before typing with the keyboard.".into());
-        }
         if remote_scan::active(&app) {
             return Err("Stop forwarding on Remote before typing with the keyboard.".into());
         }
+        switches.begin_keyboard_entry(|| main_window_focused(&window))?;
+    } else {
+        switches.set_keyboard_entry(false)?;
     }
-    switches.set_keyboard_entry(active)?;
     if active {
         point_scan_runtime::interrupt(&app);
     }
-    let view = switches.view();
-    let _ = app.emit("switches-changed", &view);
-    Ok(view)
+    // The controller has published any change.
+    Ok(switches.view())
 }
 
 #[tauri::command]
@@ -2366,9 +2367,7 @@ async fn set_keyboard_layout(
 /// Pure environment check, safe to call every tick while scanning is off.
 fn point_scan_ready(app: &AppHandle) -> Result<(), String> {
     if app.state::<switch_runtime::Controller>().keyboard_entry() {
-        return Err(
-            "Typing with the keyboard. Resume switch control in Switches when finished.".into(),
-        );
+        return Err(switch_runtime::KEYBOARD_ENTRY_MESSAGE.into());
     }
     if switch_practice::active(app) {
         return Err("Finish switch practice before scanning or editing switches.".into());
@@ -2559,7 +2558,7 @@ pub fn run() {
                 window
                     .app_handle()
                     .state::<switch_runtime::Controller>()
-                    .cancel_capture(window.app_handle());
+                    .focus_lost();
             }
             #[cfg(target_os = "macos")]
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {

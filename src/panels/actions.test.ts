@@ -16,6 +16,8 @@ describe("panel action helpers", () => {
     expect(canonicalKey("a")).toBe("A");
     expect(canonicalKey("Control")).toBe("Ctrl");
     expect(canonicalKey("é")).toBeNull();
+    expect(canonicalKey("ı")).toBeNull();
+    expect(canonicalKey("ſ")).toBeNull();
     expect(canonicalKey("=")).toBeNull();
     expect(chordFromEvent({ key: "s", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false })).toEqual(["Ctrl", "S"]);
     expect(chordFromEvent({ key: "Control", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false })).toBeNull();

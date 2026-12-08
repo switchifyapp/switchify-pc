@@ -22,6 +22,8 @@ pub struct View {
     pub capture: CaptureState,
     pub supported: bool,
     pub keyboard_entry: bool,
+    /// How long a switch is held, while keyboard entry is on, to end it.
+    pub resume_hold_ms: u64,
     pub error: Option<String>,
     pub escape_hold_ms: u64,
     pub unavailable_keys: Vec<String>,
@@ -39,6 +41,8 @@ pub struct Controller {
     /// Set between the computer's suspend and resume signals. Scanning stays
     /// off while it is set, so the switch keys stay released through sleep.
     suspended: AtomicBool,
+    /// Sends a changed view to the window. Every change is published here.
+    emit: Box<dyn Fn(&View) + Send + Sync>,
 }
 fn path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     app.path()
@@ -105,6 +109,12 @@ impl Controller {
             }),
             broker: Mutex::new(Capture::new()),
             suspended: AtomicBool::new(false),
+            emit: {
+                let app = app.clone();
+                Box::new(move |view| {
+                    let _ = app.emit("switches-changed", view);
+                })
+            },
         }
     }
     pub fn view(&self) -> View {
@@ -113,6 +123,7 @@ impl Controller {
             settings: d.settings.clone(),
             capture: d.capture.clone(),
             keyboard_entry: d.keyboard_entry,
+            resume_hold_ms: RESUME_HOLD_MS,
             supported: cfg!(any(target_os = "windows", target_os = "macos")),
             error: d.error.clone(),
             escape_hold_ms: d.settings.escape_ms(),
@@ -136,16 +147,71 @@ impl Controller {
         if active && d.capture.active {
             return Err("Finish learning the switch before typing with the keyboard.".into());
         }
+        let changed = d.keyboard_entry != active;
         d.keyboard_entry = active;
         drop(d);
         if active {
             self.stop();
         }
+        // The one place keyboard entry changes, so every change reaches the
+        // window, including one undone straight away.
+        if changed {
+            self.publish();
+        }
         Ok(())
+    }
+    /// Starts keyboard entry while the main window has focus. Focus is
+    /// checked again once it is on: a focus loss that lands between the
+    /// first check and the change could otherwise leave it on while the
+    /// person is in another app. A loss after the second check reaches
+    /// `focus_lost`, which ends it.
+    /// A focus query that fails is reported as it is, not as lost focus.
+    pub fn begin_keyboard_entry(
+        &self,
+        focused: impl Fn() -> Result<bool, String>,
+    ) -> Result<(), String> {
+        if !focused()? {
+            return Err(UNFOCUSED_ENTRY_MESSAGE.into());
+        }
+        self.set_keyboard_entry(true)?;
+        match focused() {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                self.end_keyboard_entry();
+                Err(UNFOCUSED_ENTRY_MESSAGE.into())
+            }
+            Err(error) => {
+                self.end_keyboard_entry();
+                Err(error)
+            }
+        }
+    }
+    /// Ends keyboard entry. Returns whether it was on.
+    fn end_keyboard_entry(&self) -> bool {
+        let was = self.keyboard_entry();
+        // Ending never fails: only starting is refused while learning.
+        let _ = self.set_keyboard_entry(false);
+        was
+    }
+    /// The main window lost focus or was hidden. Learning ends, and so does
+    /// keyboard entry: it only starts while Switchify PC has focus, so the
+    /// switch keys come back before the person types anywhere else. The
+    /// switch editor pauses them again when the window regains focus.
+    pub fn focus_lost(&self) {
+        self.release_for_focus_loss();
+    }
+    /// Returns whether anything ended. Keyboard entry publishes its own end.
+    fn release_for_focus_loss(&self) -> bool {
+        let learning = self.end_learning();
+        if learning {
+            self.publish();
+        }
+        let typing = self.end_keyboard_entry();
+        learning || typing
     }
     fn require_switch_control(&self) -> Result<(), String> {
         if self.keyboard_entry() {
-            Err("Typing with the keyboard. Resume switch control in Switches when finished.".into())
+            Err(KEYBOARD_ENTRY_MESSAGE.into())
         } else {
             Ok(())
         }
@@ -186,7 +252,7 @@ impl Controller {
         }
         persist(app, &settings)?;
         self.data.lock().unwrap_or_else(|p| p.into_inner()).settings = settings;
-        self.publish(app);
+        self.publish();
         Ok(self.view())
     }
     /// The computer is going to sleep: release the switch keys. Scanning
@@ -268,9 +334,9 @@ impl Controller {
             .map_err(|e| e.to_string())?;
         broker.enable().map_err(|e| e.to_string())
     }
-    pub fn begin_capture(&self, app: &AppHandle) -> Result<View, String> {
+    pub fn begin_capture(&self) -> Result<View, String> {
         self.begin_learning()?;
-        self.publish(app);
+        self.publish();
         Ok(self.view())
     }
     /// Starts learning without waiting for the capture worker. Learning
@@ -298,9 +364,9 @@ impl Controller {
         d.capture_generation = generation;
         Ok(())
     }
-    pub fn cancel_capture(&self, app: &AppHandle) {
+    pub fn cancel_capture(&self) {
         if self.end_learning() {
-            self.publish(app);
+            self.publish();
         }
     }
     fn end_learning(&self) -> bool {
@@ -357,16 +423,19 @@ impl Controller {
             .unwrap_or_else(|p| p.into_inner())
             .stop_for_recovery();
     }
+    /// Ends capture for application exit. Keyboard entry ends with it, so a
+    /// pause for typing never outlives the run.
     pub fn shutdown(&self) {
+        self.end_keyboard_entry();
         self.broker
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .shutdown();
     }
-    pub fn poll(&self, app: &AppHandle) -> (Vec<Event>, u64, u64) {
+    pub fn poll(&self) -> (Vec<Event>, u64, u64) {
         let (events, now, generation, changed) = self.poll_events();
         if changed {
-            self.publish(app);
+            self.publish();
         }
         (events, now, generation)
     }
@@ -425,10 +494,19 @@ impl Controller {
         drop(d);
         (events, now, generation, changed)
     }
-    fn publish(&self, app: &AppHandle) {
-        let _ = app.emit("switches-changed", self.view());
+    fn publish(&self) {
+        (self.emit)(&self.view());
     }
 }
+const UNFOCUSED_ENTRY_MESSAGE: &str = "Focus Switchify PC before typing with the keyboard.";
+/// How long a switch is held, while keyboard entry is on, to end it. The
+/// switch editor watches for the hold, since the switch keys reach it as
+/// ordinary keys then.
+const RESUME_HOLD_MS: u64 = 3000;
+/// Why scanning is off while keyboard entry is on. The switch editor ends it
+/// when the person finishes typing.
+pub(crate) const KEYBOARD_ENTRY_MESSAGE: &str =
+    "Switches are paused while you type. They resume when you finish.";
 pub fn stop_message(reason: StopReason) -> &'static str {
     match reason {
         StopReason::Disabled => "Switch capture stopped.",
@@ -468,19 +546,47 @@ pub fn install(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn sleep_holds_scanning_off_until_the_resume_signal() {
-        let controller = Controller {
+    fn with_broker(settings: Settings, broker: Capture) -> Controller {
+        with_emit(settings, broker, Box::new(|_| {}))
+    }
+    fn with_emit(
+        settings: Settings,
+        broker: Capture,
+        emit: Box<dyn Fn(&View) + Send + Sync>,
+    ) -> Controller {
+        Controller {
             data: Mutex::new(Data {
-                settings: Settings::default(),
+                settings,
                 capture: CaptureState::default(),
                 capture_generation: 0,
                 keyboard_entry: false,
                 error: None,
             }),
-            broker: Mutex::new(Capture::new()),
+            broker: Mutex::new(broker),
             suspended: AtomicBool::new(false),
-        };
+            emit,
+        }
+    }
+    /// A controller that records the keyboard entry of each view it
+    /// publishes, with a broker that stays off.
+    fn recording() -> (Controller, std::sync::Arc<Mutex<Vec<bool>>>) {
+        let published = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let record = published.clone();
+        let controller = with_emit(
+            Settings::default(),
+            Capture::new(),
+            Box::new(move |view| record.lock().unwrap().push(view.keyboard_entry)),
+        );
+        (controller, published)
+    }
+    /// A controller whose broker stays off, so it never installs a native
+    /// adapter or touches this computer's keyboard.
+    fn idle() -> Controller {
+        with_broker(Settings::default(), Capture::new())
+    }
+    #[test]
+    fn sleep_holds_scanning_off_until_the_resume_signal() {
+        let controller = idle();
         assert!(!controller.suspended());
         controller.suspend();
         assert!(controller.suspended());
@@ -515,17 +621,7 @@ mod tests {
                 }],
                 ..Default::default()
             };
-            let controller = Controller {
-                data: Mutex::new(Data {
-                    settings,
-                    capture: CaptureState::default(),
-                    capture_generation: 0,
-                    keyboard_entry: false,
-                    error: None,
-                }),
-                broker: Mutex::new(Capture::with_test_launcher(log.clone())),
-                suspended: AtomicBool::new(false),
-            };
+            let controller = with_broker(settings, Capture::with_test_launcher(log.clone()));
             (controller, log)
         }
         fn gated(log: &Log) -> std::sync::mpsc::Sender<()> {
@@ -840,33 +936,214 @@ mod tests {
             controller.end_learning();
             assert!(!controller.capture_busy());
         }
+
+        /// Focus moves to another app while a switch is learning: learning
+        /// and its starting worker both end, in one change.
+        #[test]
+        fn losing_focus_ends_learning_and_its_pending_worker() {
+            let (controller, log) = controller();
+            let _hold = gated(&log);
+            controller.begin_learning().unwrap();
+            wait_until("launch", || log.launched.load(SeqCst) == 1);
+            assert!(controller.release_for_focus_loss());
+            assert_eq!(log.killed.load(SeqCst), 1);
+            assert!(!controller.view().capture.active);
+            assert!(!controller.starting());
+            assert!(!controller.release_for_focus_loss());
+        }
+
+        /// Pausing for typing ends a scanning start at once and holds
+        /// capture off. Once typing ends, by focus loss or by the editor,
+        /// scanning starts its switches again.
+        #[test]
+        fn switches_start_again_after_each_way_typing_ends() {
+            for by_focus_loss in [false, true] {
+                let (controller, log) = controller();
+                let _hold = gated(&log);
+                controller.enable(true).unwrap();
+                wait_until("launch", || log.launched.load(SeqCst) == 1);
+                controller.set_keyboard_entry(true).unwrap();
+                assert_eq!(log.killed.load(SeqCst), 1);
+                for _ in 0..5 {
+                    assert_eq!(controller.enable(true).unwrap_err(), KEYBOARD_ENTRY_MESSAGE);
+                }
+                assert_eq!(log.launched.load(SeqCst), 1);
+                if by_focus_loss {
+                    assert!(controller.release_for_focus_loss());
+                } else {
+                    controller.set_keyboard_entry(false).unwrap();
+                }
+                assert!(!controller.keyboard_entry());
+                let generation = until_active(|| controller.enable(true));
+                assert!(controller.active_generation(generation));
+                assert_eq!(log.launched.load(SeqCst), 2);
+            }
+        }
+
+        #[test]
+        fn exit_ends_typing_and_capture_together() {
+            let (controller, log) = controller();
+            let _hold = gated(&log);
+            controller.enable(true).unwrap();
+            wait_until("launch", || log.launched.load(SeqCst) == 1);
+            controller.set_keyboard_entry(true).unwrap();
+            controller.shutdown();
+            assert!(!controller.keyboard_entry());
+            assert!(!controller.starting());
+            assert!(!controller.active_generation(1));
+            assert_eq!(log.launched.load(SeqCst), 1);
+        }
     }
     #[test]
     fn keyboard_entry_excludes_capture_without_changing_bindings() {
-        // An off broker never installs a native adapter in this test.
-        let controller = Controller {
-            data: Mutex::new(Data {
-                settings: Settings::default(),
-                capture: CaptureState::default(),
-                capture_generation: 0,
-                keyboard_entry: false,
-                error: None,
-            }),
-            broker: Mutex::new(Capture::new()),
-            suspended: AtomicBool::new(false),
-        };
+        let controller = idle();
         controller.set_keyboard_entry(true).unwrap();
         assert!(controller.view().keyboard_entry);
-        assert!(controller
-            .enable(true)
-            .unwrap_err()
-            .contains("Resume switch control"));
-        assert!(controller.enable_escape().is_err());
+        assert_eq!(controller.enable(true).unwrap_err(), KEYBOARD_ENTRY_MESSAGE);
+        assert_eq!(
+            controller.enable_escape().unwrap_err(),
+            KEYBOARD_ENTRY_MESSAGE
+        );
+        assert_eq!(
+            controller.begin_learning().unwrap_err(),
+            KEYBOARD_ENTRY_MESSAGE
+        );
+        assert!(!controller.view().capture.active);
+        assert!(controller.settings().bindings.is_empty());
         controller.set_keyboard_entry(false).unwrap();
         assert!(controller.require_switch_control().is_ok());
         controller.data.lock().unwrap().capture.active = true;
         assert!(controller.set_keyboard_entry(true).is_err());
         assert!(!controller.keyboard_entry());
+    }
+    #[test]
+    fn keyboard_entry_starts_only_with_focus_before_and_after() {
+        use std::cell::RefCell;
+        let controller = idle();
+        // Focus answers in turn: before the change, then after it.
+        let begin = |answers: &[bool]| {
+            let answers = RefCell::new(answers.iter().copied());
+            controller.begin_keyboard_entry(|| Ok(answers.borrow_mut().next().unwrap_or(false)))
+        };
+        assert_eq!(begin(&[false]).unwrap_err(), UNFOCUSED_ENTRY_MESSAGE);
+        assert!(!controller.keyboard_entry());
+        // Focus lost between the check and the change: it does not stay on.
+        assert_eq!(begin(&[true, false]).unwrap_err(), UNFOCUSED_ENTRY_MESSAGE);
+        assert!(!controller.keyboard_entry());
+        assert!(begin(&[true, true]).is_ok());
+        assert!(controller.keyboard_entry());
+    }
+    /// The focus loss itself runs between the check and the change: the
+    /// second check still sees it, and keyboard entry ends either way.
+    #[test]
+    fn a_focus_loss_during_the_start_leaves_keyboard_entry_off() {
+        use std::cell::Cell;
+        let controller = idle();
+        let calls = Cell::new(0);
+        let result = controller.begin_keyboard_entry(|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                // The window loses focus while the request is under way.
+                controller.release_for_focus_loss();
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        });
+        assert!(result.is_err());
+        assert!(!controller.keyboard_entry());
+        assert!(!controller.release_for_focus_loss());
+    }
+    #[test]
+    fn a_failed_focus_query_is_reported_and_leaves_keyboard_entry_off() {
+        use std::cell::Cell;
+        let controller = idle();
+        let failure = || Err::<bool, String>("The main window is unavailable.".into());
+        assert_eq!(
+            controller.begin_keyboard_entry(failure).unwrap_err(),
+            "The main window is unavailable."
+        );
+        assert!(!controller.keyboard_entry());
+        // Failing after it is on: it does not stay on.
+        let calls = Cell::new(0);
+        let result = controller.begin_keyboard_entry(|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                Ok(true)
+            } else {
+                failure()
+            }
+        });
+        assert_eq!(result.unwrap_err(), "The main window is unavailable.");
+        assert!(!controller.keyboard_entry());
+    }
+    /// Every change to keyboard entry reaches the window, including one
+    /// undone straight away because focus was lost during the start, and
+    /// nothing is published when nothing changed.
+    #[test]
+    fn every_keyboard_entry_change_is_published() {
+        use std::cell::Cell;
+        let (controller, published) = recording();
+        let calls = Cell::new(0);
+        let lost_during_start = controller.begin_keyboard_entry(|| {
+            calls.set(calls.get() + 1);
+            Ok(calls.get() == 1)
+        });
+        assert!(lost_during_start.is_err());
+        assert_eq!(*published.lock().unwrap(), vec![true, false]);
+        // Focus loss with nothing on publishes nothing more.
+        controller.focus_lost();
+        assert_eq!(published.lock().unwrap().len(), 2);
+        controller.begin_keyboard_entry(|| Ok(true)).unwrap();
+        controller.set_keyboard_entry(true).unwrap();
+        controller.focus_lost();
+        controller.set_keyboard_entry(false).unwrap();
+        controller.set_keyboard_entry(true).unwrap();
+        controller.shutdown();
+        assert_eq!(
+            *published.lock().unwrap(),
+            vec![true, false, true, false, true, false]
+        );
+    }
+    #[test]
+    fn the_view_gives_the_hold_that_ends_keyboard_entry() {
+        assert_eq!(idle().view().resume_hold_ms, RESUME_HOLD_MS);
+    }
+    #[test]
+    fn keyboard_entry_changes_are_idempotent() {
+        let controller = idle();
+        for _ in 0..3 {
+            controller.set_keyboard_entry(true).unwrap();
+            assert!(controller.keyboard_entry());
+        }
+        for _ in 0..3 {
+            controller.set_keyboard_entry(false).unwrap();
+            assert!(!controller.keyboard_entry());
+        }
+    }
+    /// Losing focus hands the switch keys back. It reports a change only
+    /// when there was something to end, so an idle blur publishes nothing.
+    #[test]
+    fn losing_focus_ends_keyboard_entry_once() {
+        let controller = idle();
+        assert!(!controller.release_for_focus_loss());
+        controller.set_keyboard_entry(true).unwrap();
+        assert!(controller.release_for_focus_loss());
+        assert!(!controller.keyboard_entry());
+        assert!(!controller.view().keyboard_entry);
+        assert!(controller.require_switch_control().is_ok());
+        assert!(!controller.release_for_focus_loss());
+        // Focus returns: the editor may pause typing again.
+        controller.set_keyboard_entry(true).unwrap();
+        assert!(controller.keyboard_entry());
+    }
+    #[test]
+    fn exit_ends_keyboard_entry() {
+        let controller = idle();
+        controller.set_keyboard_entry(true).unwrap();
+        controller.shutdown();
+        assert!(!controller.keyboard_entry());
+        assert!(controller.require_switch_control().is_ok());
     }
     struct Files(std::path::PathBuf);
     impl Files {

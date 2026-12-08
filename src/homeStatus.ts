@@ -1,8 +1,11 @@
 import type { AppState, PointScanState } from "./types";
 import { lastModeStart, selectOpensHome, type StartPanelSources } from "./scanning/useScanning";
+import { resumeSwitchesLabel } from "./scanning/usePauseSwitchesForTyping";
 
 export type HomeTone = "ready" | "attention" | "neutral";
-export type HomeStatus = { title: string; tone: HomeTone; message: string };
+/** The action the hero offers for its state, when it has one of its own. */
+export type HomeAction = "resumeListening" | "resumeSwitches";
+export type HomeStatus = { title: string; tone: HomeTone; message: string; action?: HomeAction };
 
 export type HomeStatusInput = {
   accessibility: AppState["accessibility"];
@@ -14,6 +17,8 @@ export type HomeStatusInput = {
   scanning: PointScanState | null;
   /** The switch keys were handed back to other applications from the tray or Home. */
   switchKeysReleased?: boolean;
+  /** Switches are paused for typing in Switchify PC, by no field that is open: a pause left behind. */
+  switchesPausedForTyping?: boolean;
   /** The user's panels and the built-in menus, so the start panel is named, or Home when Home opens in its place. */
   startSources?: StartPanelSources;
 };
@@ -21,7 +26,7 @@ export type HomeStatusInput = {
 // One ordered list of cases, so the title, tone and message always describe
 // the same state. Amber ("attention") is only for something a person can fix
 // here; states outside their control, or still loading, stay neutral.
-export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect, error, scanning, switchKeysReleased = false, startSources }: HomeStatusInput): HomeStatus {
+export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect, error, scanning, switchKeysReleased = false, switchesPausedForTyping = false, startSources }: HomeStatusInput): HomeStatus {
   if (error) return { title: "Switch control needs attention", tone: "attention", message: error };
   if (accessibility === "required") return { title: "Finish setting up", tone: "attention", message: "Allow input access to control this computer." };
   if (accessibility === "unavailable") return { title: "Input access unavailable", tone: "neutral", message: "Input access is unavailable on this system." };
@@ -29,7 +34,8 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (!scanning.supported) return { title: "Switch control unavailable", tone: "neutral", message: scanning.message };
   if (scanning.remote) return { title: "Remote in control", tone: "neutral", message: "Remote controls scanning. Use the switches in Remote; PC Escape stops the session." };
   if (bluetooth === "connected") return { title: "Paused for mobile", tone: "neutral", message: "Local scanning is paused while a mobile device is connected." };
-  if (switchKeysReleased) return { title: "Listening paused", tone: "neutral", message: "Your switch keys work as normal keys in other apps. Choose Resume listening to scan again." };
+  if (switchKeysReleased) return { title: "Listening paused", tone: "neutral", message: "Your switch keys work as normal keys in other apps. Choose Resume listening to scan again.", action: "resumeListening" };
+  if (switchesPausedForTyping) return { title: "Paused for typing", tone: "neutral", message: `Your switches are paused for typing in Switchify PC. Choose ${resumeSwitchesLabel} to use them again.`, action: "resumeSwitches" };
   if (!switchesLoaded) return { title: "Switch control", tone: "neutral", message: "Loading switch control..." };
   if (!hasSelect) return { title: "Finish setting up", tone: "attention", message: "Add a switch with the Select action to begin scanning." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };

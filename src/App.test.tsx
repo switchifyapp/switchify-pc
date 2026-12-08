@@ -48,7 +48,7 @@ describe("Switchify PC shell", () => {
 
   function localSwitches(): switchHooks.SwitchController {
     const settings: SwitchSettings = { schemaVersion: 1, holdIntervalMs: 1000, bindings: [{ id: "space", name: "Space switch", key: "Space", pressAction: "select", holdActions: [] }] };
-    return { settings, state: { settings, capture: { active: false, key: null, error: null }, supported: true, error: null, escapeHoldMs: 4000, unavailableKeys: [] }, pending: 0, error: null, capturing: false, unsaved: false, update: vi.fn(), remove: vi.fn(), capture: vi.fn(), cancelCapture: vi.fn().mockResolvedValue(undefined), setKeyboardEntry: vi.fn().mockResolvedValue(true), retry: vi.fn() };
+    return { settings, state: { settings, capture: { active: false, key: null, error: null }, supported: true, error: null, escapeHoldMs: 4000, resumeHoldMs: 3000, unavailableKeys: [] }, pending: 0, error: null, capturing: false, unsaved: false, update: vi.fn(), remove: vi.fn(), capture: vi.fn(), cancelCapture: vi.fn().mockResolvedValue(undefined), setKeyboardEntry: vi.fn().mockResolvedValue({ ok: true }), retry: vi.fn() };
   }
 
   it("offers contextual demonstrations without changing app settings", async () => {
@@ -108,6 +108,38 @@ describe("Switchify PC shell", () => {
     expect(release).toHaveBeenLastCalledWith(false);
     await screen.findByRole("heading", { name: "Ready" });
     expect(screen.getByRole("button", { name: "Edit switches" })).toBeInTheDocument();
+  });
+
+  it("offers a way out of a pause for typing left behind, from Home", async () => {
+    browserState.accessibility = "granted";
+    browserState.bluetooth = "unsupported";
+    const switches = localSwitches();
+    switches.state = { ...switches.state!, keyboardEntry: true };
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
+    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
+    render(<App />);
+    await screen.findByRole("heading", { name: "Paused for typing" });
+    expect(screen.getByText("Your switches are paused for typing in Switchify PC. Choose Resume switches to use them again.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit switches" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Resume switches" }));
+    expect(switches.setKeyboardEntry).toHaveBeenCalledWith(false);
+  });
+
+  it("offers only the action of the state Home shows", async () => {
+    browserState.accessibility = "granted";
+    browserState.bluetooth = "unsupported";
+    browserState.switchKeysReleased = true;
+    const switches = localSwitches();
+    switches.state = { ...switches.state!, keyboardEntry: true };
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
+    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
+    render(<App />);
+    // Listening paused comes first, and its own action with it.
+    await screen.findByRole("heading", { name: "Listening paused" });
+    expect(screen.queryByRole("button", { name: "Resume switches" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Resume listening" }).length).toBeGreaterThan(0);
   });
 
   it("offers switch setup when no Select action is assigned", async () => {
