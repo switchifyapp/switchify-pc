@@ -60,11 +60,11 @@ export function PointerSection({ settings, update, children, title = "Movement",
         {children}
         <MoreOptions label="Repeat timing"><div className="repeat-options">
           <TimeStepper label="Movement interval" range={mouseRepeatIntervalRange} disabled={!settings.mouseRepeatEnabled} value={settings.moveRepeatIntervalMs} onChange={(next) => update("moveRepeatIntervalMs", next)}
-            note={{ about: "the movement interval", summary: "How often the pointer moves while it keeps going.", detail: "Set from 0.1 to 2 seconds." }} />
+            note={{ about: "the movement interval", summary: "How often the pointer moves while it keeps going." }} />
           <TimeStepper label="Movement acceleration" range={mouseRepeatAccelerationRange} zeroLabel="Off" disabled={!settings.mouseRepeatEnabled} value={settings.mouseRepeatAccelerationDurationMs} onChange={(next) => update("mouseRepeatAccelerationDurationMs", next)}
-            note={{ about: "movement acceleration", summary: "How long the pointer takes to build up to full speed.", detail: "Set up to 3 seconds. Off moves at full speed straight away." }} />
+            note={{ about: "movement acceleration", summary: "How long the pointer takes to build up to full speed.", detail: "Off moves at full speed straight away." }} />
           <TimeStepper label="Scroll interval" range={mouseRepeatIntervalRange} disabled={!settings.mouseRepeatEnabled} value={settings.scrollRepeatIntervalMs} onChange={(next) => update("scrollRepeatIntervalMs", next)}
-            note={{ about: "the scroll interval", summary: "How often the page scrolls while scrolling keeps going.", detail: "Set from 0.1 to 2 seconds." }} />
+            note={{ about: "the scroll interval", summary: "How often the page scrolls while scrolling keeps going." }} />
         </div></MoreOptions>
       </div>
   </SettingGroup>;

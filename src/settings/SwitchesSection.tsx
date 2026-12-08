@@ -984,7 +984,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           disabled={disabled}
           value={settings.acceptMs ?? 0}
           onChange={(acceptMs) => controller.update({ ...settings, acceptMs })}
-          note={{ about: "holding before a press counts", summary: "A press released sooner than this does nothing.", detail: "Set from Off to 2 seconds. Hold action timing starts once the press counts, so each hold action takes this much longer, and the hold that resets the scan can too. Each switch and the reset hold below show the resulting times." }}
+          note={{ about: "holding before a press counts", summary: "A press released sooner than this does nothing.", detail: "Hold action timing starts once the press counts, so each hold action takes this much longer, and the hold that resets the scan can too. Each switch and the reset hold below show the resulting times." }}
         />
         <TimeStepper
           setting="ignore-repeat"
@@ -994,7 +994,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           disabled={disabled}
           value={settings.ignoreRepeatMs ?? 0}
           onChange={(ignoreRepeatMs) => controller.update({ ...settings, ignoreRepeatMs })}
-          note={{ about: "ignoring presses", summary: "After a press that counts, further presses within this time do nothing.", detail: "Set from Off to 3 seconds. Timing starts when the switch is released." }}
+          note={{ about: "ignoring presses", summary: "After a press that counts, further presses within this time do nothing.", detail: "Timing starts when the switch is released." }}
         />
         <SettingNote about="press timing" summary="These apply to switches connected to this computer."
           detail="They do not apply to switches forwarded from Switchify Remote. Escape and holding a switch to reset the scan still work." />
@@ -1014,17 +1014,17 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
             onChange={(holdIntervalMs) =>
               controller.update({ ...settings, holdIntervalMs })
             }
+            note={{ about: "hold timing", summary: "Each hold action appears one interval after the last.", detail: "The first appears after one interval, and the last action stays offered." }}
           />
-          <SettingNote about="hold timing" summary="Each hold action appears one interval after the last."
-            detail="The first appears after one interval, and the last action stays offered. Set from 0.25 to 5 seconds." />
           {/* A live time, so it stays in view rather than in the note's detail. */}
           <p className="setting-note">Holding any switch for {formatSeconds(escapeMs)} resets the scan.</p>
         </div>
       </SettingGroup>
       <MoreOptions label="Switch help">        <div className="switch-source-summary">
-          <SettingNote summary={!state ? "Loading local switch configuration..." : settings.bindings.length === 0
+          {/* Live status, not a help note. */}
+          <p className="setting-note">{!state ? "Loading local switch configuration..." : settings.bindings.length === 0
             ? "No local switches configured. Use Add switch to learn a switch."
-            : `${settings.bindings.length} local ${settings.bindings.length === 1 ? "switch configured" : "switches configured"}.`} />
+            : `${settings.bindings.length} local ${settings.bindings.length === 1 ? "switch configured" : "switches configured"}.`}</p>
           <SettingNote about="remote assignments" summary="Remote assignments are numbered forwarding slots in Switchify Remote."
             detail="They are not detected physical switches. The supplied presets can be changed or removed." />
           <p className="setting-note" role="status">{mobileConnected === true

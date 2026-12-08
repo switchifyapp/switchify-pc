@@ -27,9 +27,19 @@ export const autoSelectDelayRange = ranges.autoSelectDelay;
 // Pointer speed, a percentage of the base step rather than a time.
 export const pointerScalePercentRange = ranges.pointerScalePercent;
 
+/** A time as a number of seconds, without floating-point noise: 350 ms is 0.35. */
+export function inSeconds(ms: number) {
+  return Number((ms / 1000).toFixed(3));
+}
+
 /** A time in seconds, without floating-point noise: 350 ms is "0.35 s". */
 export function formatSeconds(ms: number) {
-  return `${Number((ms / 1000).toFixed(3))} s`;
+  return `${inSeconds(ms)} s`;
+}
+
+/** The times a stepper takes, in words: "Set from Off to 3 seconds." `zeroLabel` names a time of 0. */
+export function describeRange(range: TimeRange, zeroLabel?: string) {
+  return `Set from ${range.min === 0 && zeroLabel ? zeroLabel : inSeconds(range.min)} to ${inSeconds(range.max)} seconds.`;
 }
 
 /**

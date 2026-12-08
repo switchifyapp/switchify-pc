@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findNoteViolations, findViolations, noteSummaryWordLimit, typeScriptFiles } from "./check-code-standards.mjs";
+import { findNoteViolations, findViolations, noteSummaryWordLimit, parseSource, typeScriptFiles } from "./check-code-standards.mjs";
 
 const byteOrderMark = String.fromCharCode(0xfeff);
 const lines = (source, fileName = "example.ts") => findViolations(source, fileName).map(({ line }) => line);
@@ -95,11 +95,11 @@ describe("code standards check", () => {
 });
 
 const long = "one two three four five six seven eight nine ten eleven twelve thirteen";
-const noteViolations = (files) => findNoteViolations(Object.entries(files).map(([path, lines]) => ({ path, text: lines.join("\n") })))
+const noteViolations = (files) => findNoteViolations(Object.entries(files).map(([path, lines]) => parseSource(lines.join("\n"), path)))
   .map(({ path, line, message }) => `${path}:${line} ${message.split(";")[0]}`);
 
 describe("settings note summary check", () => {
-  it(`keeps every branch of a summary to ${noteSummaryWordLimit} words, through constants and imports`, () => {
+  it(`keeps every branch of a summary to ${noteSummaryWordLimit} words and never empty, through constants and imports`, () => {
     assert.deepEqual(noteViolations({
       "src/text.ts": [`export const advice = "${long}";`, `export const names = { slow: "one two three four five six seven eight nine ten" } as const;`],
       "src/screen.tsx": [
@@ -108,48 +108,79 @@ describe("settings note summary check", () => {
         `<Toggle note={{ summary: on ? short : "${long}" }} />;`,
         `<SettingNote summary={advice} />;`,
         `<OptionGroup note={{ about: "rate", summary: \`Every \${items.length} seconds.\`, detail: "${long} ${long}" }} />;`,
-        `const row = { summary: "${long}", title: "Not a note" };`,
+        `const row = { summary: "${long}", title: "Not a note", ...state };`,
         `<SettingNote summary={\`Uses \${names.slow} for now.\`} />;`,
-        `<SettingNote summary={null} />;`,
+        `<SettingNote summary={on ? short : null} />;`,
+        `<SettingNote summary={on ? short : ""} />;`,
+        `<SettingNote summary={(on ? short : null) ?? "Fallback."} />;`,
       ],
     }), [
       "src/screen.tsx:3 A note summary can be 13 words",
       "src/screen.tsx:4 A note summary can be 13 words",
       "src/screen.tsx:7 A note summary can be 13 words",
       "src/screen.tsx:8 Cannot measure this note summary: it can be empty.",
+      "src/screen.tsx:9 Cannot measure this note summary: it can be empty.",
     ]);
   });
 
-  it("resolves names by scope and refuses parameters, lets, shadowed names and calls", () => {
+  it("resolves names by scope and refuses parameters, lets, loop and catch variables, classes and calls", () => {
     assert.deepEqual(noteViolations({
       "src/screen.tsx": [
         `const label = "Short.";`,
         `function View({ label: shadow }, count) {`,
         `  let changing = "Short.";`,
         `  const local = "Short too.";`,
+        `  for (const item of items) <SettingNote summary={item} />;`,
+        `  try {} catch (problem) { <SettingNote summary={problem} />; }`,
+        `  class Copy {}`,
+        `  switch (count) { case 1: { const inCase = "Short."; } case 2: const shared = "Short."; break; default: <SettingNote summary={shared} />; }`,
         `  return <>`,
         `    <SettingNote summary={local} />`,
         `    <SettingNote summary={changing} />`,
         `    <SettingNote summary={count} />`,
         `    <SettingNote summary={format(count)} />`,
+        `    <SettingNote summary={Copy} />`,
         `  </>;`,
         `}`,
         `function Other(label) { return <SettingNote summary={label} />; }`,
         `function Top() { return <SettingNote summary={label} />; }`,
       ],
     }), [
-      "src/screen.tsx:7 Cannot measure this note summary: `changing` is a let or destructured binding.",
-      "src/screen.tsx:8 Cannot measure this note summary: `count` is a parameter.",
-      "src/screen.tsx:9 Cannot measure this note summary: it uses a CallExpression that cannot be measured",
-      "src/screen.tsx:12 Cannot measure this note summary: `label` is a parameter.",
+      "src/screen.tsx:5 Cannot measure this note summary: `item` is a loop variable.",
+      "src/screen.tsx:6 Cannot measure this note summary: `problem` is a catch parameter.",
+      "src/screen.tsx:11 Cannot measure this note summary: `changing` is a let or destructured binding.",
+      "src/screen.tsx:12 Cannot measure this note summary: `count` is a parameter of View.",
+      "src/screen.tsx:13 Cannot measure this note summary: it uses a CallExpression that cannot be measured",
+      "src/screen.tsx:14 Cannot measure this note summary: `Copy` is a class.",
+      "src/screen.tsx:17 Cannot measure this note summary: `label` is a parameter of Other.",
     ]);
   });
 
-  it("follows notes passed as variables, spreads and returned objects, and refuses what it cannot follow", () => {
+  it("follows imports to a file with its extension or a folder's index, and refuses default imports", () => {
+    assert.deepEqual(noteViolations({
+      "src/notes/index.ts": [`export const fromIndex = "${long}";`],
+      "src/text.ts": [`export const withExtension = "${long}";`, `export default "Short.";`],
+      "src/screen.tsx": [
+        `import { fromIndex } from "./notes";`,
+        `import { withExtension } from "./text.ts";`,
+        `import text from "./text";`,
+        `<SettingNote summary={fromIndex} />;`,
+        `<SettingNote summary={withExtension} />;`,
+        `<SettingNote summary={text} />;`,
+      ],
+    }), [
+      "src/screen.tsx:4 A note summary can be 13 words",
+      "src/screen.tsx:5 A note summary can be 13 words",
+      "src/screen.tsx:6 Cannot measure this note summary: `text` is a default import, which the check cannot follow",
+    ]);
+  });
+
+  it("follows notes through variables, spreads and returned objects, and only trusts known pass-through props", () => {
     assert.deepEqual(noteViolations({
       "src/screen.tsx": [
         `const noteFor = (on) => on ? { summary: "Short." } : { about: "x", summary: "${long}", detail: "More." };`,
-        `function View({ note }, on) {`,
+        `export function Toggle({ note }) { return <SettingNote {...note} />; }`,
+        `function Row({ note }, on) {`,
         `  const chosen = noteFor(on);`,
         `  return <>`,
         `    <SettingNote {...chosen} />`,
@@ -162,8 +193,9 @@ describe("settings note summary check", () => {
       ],
     }), [
       "src/screen.tsx:1 A note summary can be 13 words",
-      "src/screen.tsx:7 Cannot check this note: a note comes from a MemberExpression that cannot be followed",
-      "src/screen.tsx:8 A note object has a spread",
+      "src/screen.tsx:7 Cannot check this note: `note` is a parameter of Row.",
+      "src/screen.tsx:8 Cannot check this note: a note comes from a MemberExpression that cannot be followed",
+      "src/screen.tsx:9 A note object has a spread",
     ]);
   });
 });

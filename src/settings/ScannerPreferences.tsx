@@ -101,7 +101,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     const custom = area !== 'shared' && settings[area]?.[key] != null;
     return <div className="scanner-preference" key={key} tabIndex={-1} role="group" aria-label={`${label} setting`} data-setting={settingIds[key]}>
       {area !== 'shared' && <div className="scanner-inheritance"><span className={custom ? 'custom' : ''}>{custom ? 'Custom' : 'Default'}</span>
-        {custom && <Button type="button" className="text-button" disabled={disabled} aria-label={`Use default for ${label.toLowerCase()}`} onClick={event => { const field = event.currentTarget.closest<HTMLElement>('.scanner-preference'); change(key, undefined); requestAnimationFrame(() => (field?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled)') ?? field)?.focus()); }}>Use default</Button>}
+        {custom && <Button type="button" className="text-button" disabled={disabled} aria-label={`Use default for ${label.toLowerCase()}`} onClick={event => { const field = event.currentTarget.closest<HTMLElement>('.scanner-preference'); change(key, undefined); requestAnimationFrame(() => (field?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled):not(.disclosure)') ?? field)?.focus()); }}>Use default</Button>}
       </div>}
       {children(disabled)}
     </div>;
@@ -253,12 +253,12 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     {field('intervalMs', 'Auto scan rate', locked => <TimeStepper
       label="Auto scan rate" range={scanRateRange} keepOffStep disabled={locked || !effective.automatic} value={effective.intervalMs}
       onChange={intervalMs => change('intervalMs', intervalMs)}
-      note={{ summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
+      note={{ about: 'the auto scan rate', summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
     />)}
     {area === 'shared' && <TimeStepper
       setting="first-item" label="Extra time on the first item" range={firstItemRange} zeroLabel="Off" disabled={disabled} value={resolved.firstItemMs}
       onChange={firstItemMs => update('scanPreferences', { ...settings, firstItemMs })}
-      note={{ about: 'extra time on the first item', summary: 'The first item stays highlighted longer, giving you time to react.', detail: 'This happens when scanning starts, starts again after a selection, or moves into or back out of a row or group. Set from Off to 3 seconds. Menus, the keyboard and the mouse panel use it in automatic scanning.' }}
+      note={{ about: 'extra time on the first item', summary: 'The first item stays highlighted longer, giving you time to react.', detail: 'This happens when scanning starts, starts again after a selection, or moves into or back out of a row or group. Menus, the keyboard and the mouse panel use it in automatic scanning.' }}
     />}
     {area === 'shared' && <OptionGroup<number>
       setting="group-rate" legend="Inside a row or group" columns="three" disabled={disabled} value={resolved.groupRatePercent}

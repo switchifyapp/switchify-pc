@@ -2,7 +2,7 @@ import { Button, Input } from "../ui/controls";
 import type { AppSettings } from "../types";
 import { useId, useState, type ReactNode, type Ref } from "react";
 import type { SettingId } from "../find/index";
-import { formatSeconds, stepTime, type TimeRange } from "./timing";
+import { describeRange, formatSeconds, inSeconds, stepTime, type TimeRange } from "./timing";
 
 // With labelledBy, the row's own heading (and optional description) names
 // the switch, which then sits alone at the end of the row. A labelled toggle
@@ -111,7 +111,8 @@ export type NoteProps = { summary: string; about?: never; detail?: never } | { s
 
 // A time set a step at a time with − and +, for settings that take any value
 // in a range. `zeroLabel` names a time of 0, such as "Off". `keepOffStep`
-// moves a saved time between steps by a whole step without rounding it.
+// moves a saved time between steps by a whole step without rounding it. The
+// note always has detail, since the stepper adds the range it takes there.
 export function TimeStepper({ label, value, range, onChange, disabled = false, zeroLabel, keepOffStep = false, note, setting }: {
   label: string;
   value: number;
@@ -120,11 +121,12 @@ export function TimeStepper({ label, value, range, onChange, disabled = false, z
   disabled?: boolean;
   zeroLabel?: string;
   keepOffStep?: boolean;
-  note?: NoteProps;
+  note?: { summary: string; about: string; detail?: ReactNode };
   setting?: SettingId;
 }) {
   const noteId = useId();
-  const step = Number((range.step / 1000).toFixed(3));
+  const step = inSeconds(range.step);
+  const rangeText = describeRange(range, zeroLabel);
   // A fieldset, like OptionGroup: the legend names the group, and disabling
   // it disables both buttons.
   const stepper = <fieldset className="exact-speed time-stepper" disabled={disabled} data-setting={setting} aria-describedby={note ? noteId : undefined}>
@@ -135,7 +137,7 @@ export function TimeStepper({ label, value, range, onChange, disabled = false, z
       <Button type="button" aria-label={`Increase ${label.toLowerCase()} by ${step} seconds`} disabled={value >= range.max} onClick={() => onChange(stepTime(value, 1, range, keepOffStep))}>+</Button>
     </div>
   </fieldset>;
-  return note ? <div className="option-with-note">{stepper}<SettingNote id={noteId} {...note} /></div> : stepper;
+  return note ? <div className="option-with-note">{stepper}<SettingNote id={noteId} about={note.about} summary={note.summary} detail={note.detail ? <>{note.detail} {rangeText}</> : rangeText} /></div> : stepper;
 }
 
 export function SettingNote({ id, summary, about, detail }: NoteProps & { id?: string }) {

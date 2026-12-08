@@ -48,9 +48,12 @@ describe("settings controls", () => {
 
   it("names a time stepper's group, buttons and value from its label", () => {
     const onChange = vi.fn();
-    render(<TimeStepper label="Auto scan rate" range={{ min: 100, max: 10000, step: 100 }} value={1500} onChange={onChange} note={{ summary: "Seconds per highlight." }} />);
+    render(<TimeStepper label="Auto scan rate" range={{ min: 100, max: 10000, step: 100 }} value={1500} onChange={onChange} note={{ about: "the auto scan rate", summary: "Seconds per highlight." }} />);
     const group = screen.getByRole("group", { name: "Auto scan rate" });
     expect(group).toHaveAccessibleDescription("Seconds per highlight.");
+    // The stepper states the range it takes, from its own range, in the note's detail.
+    fireEvent.click(screen.getByRole("button", { name: "More about the auto scan rate" }));
+    expect(screen.getByText("Set from 0.1 to 10 seconds.")).toBeInTheDocument();
     expect(screen.getByLabelText("Auto scan rate", { selector: "output" })).toHaveTextContent("1.5 s");
     fireEvent.click(screen.getByRole("button", { name: "Decrease auto scan rate by 0.1 seconds" }));
     expect(onChange).toHaveBeenLastCalledWith(1400);
