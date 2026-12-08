@@ -33,8 +33,10 @@ export function SettingGroup({ title, description, children, id, sectionRef, foc
 // disclosure inside a disabled fieldset would inherit `disabled` and become
 // unreachable. The fieldset keeps its programmatic link to the note through
 // aria-describedby, and the wrapper keeps the note visually attached to its
-// own group instead of floating a grid gap away from it.
-export function OptionGroup<T extends string | number>({ legend, options, value, onChange, disabled, columns, note, setting }: {
+// own group instead of floating a grid gap away from it. `status` is live
+// state about the setting, such as the mode last used, shown under the group
+// and read with it.
+export function OptionGroup<T extends string | number>({ legend, options, value, onChange, disabled, columns, note, status, setting }: {
   legend: string;
   options: ReadonlyArray<{ value: T; label: ReactNode }>;
   value: T;
@@ -42,13 +44,16 @@ export function OptionGroup<T extends string | number>({ legend, options, value,
   disabled: boolean;
   columns?: "three" | "four" | "five";
   note?: NoteProps;
+  status?: ReactNode;
   setting?: SettingId;
 }) {
   const noteId = useId();
-  const group = <fieldset disabled={disabled} aria-describedby={note ? noteId : undefined} data-setting={setting}><legend>{legend}</legend><div className={columns ? `segmented compact ${columns}` : "segmented compact"}>
+  const statusId = useId();
+  const describedBy = [note && noteId, status && statusId].filter(Boolean).join(" ") || undefined;
+  const group = <fieldset disabled={disabled} aria-describedby={describedBy} data-setting={setting}><legend>{legend}</legend><div className={columns ? `segmented compact ${columns}` : "segmented compact"}>
     {options.map((option) => <Button type="button" key={option.value} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</Button>)}
   </div></fieldset>;
-  return note ? <div className="option-with-note">{group}<SettingNote id={noteId} {...note} /></div> : group;
+  return note || status ? <div className="option-with-note">{group}{note && <SettingNote id={noteId} {...note} />}{status && <p id={statusId} className="setting-note">{status}</p>}</div> : group;
 }
 
 export const overlayVisibilityOptions = [

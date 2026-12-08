@@ -13,9 +13,9 @@ import {
 } from "./scanning/useScanning";
 import type { CustomPanel, PointScanState } from "./types";
 import { defaultScanPreferences } from "./scanning/preferences";
-import { PointerSettings } from "./settings/ScanningSection";
 import { api, browserState } from "./api";
-import { ScanningSection, scanningGuideUrl } from "./settings/ScanningSection";
+import { ScanningSection } from "./settings/ScanningSection";
+import { externalUrls } from "./externalUrls";
 import { showNoteDetail } from "./test-utils";
 function more() {
   const button = screen.getByRole("button", { name: "More options" });
@@ -84,7 +84,7 @@ it("saves settings without an enabled flag and keeps them editable while scannin
     }),
   );
   expect(screen.getByLabelText("Grid size")).toHaveValue("4");
-  expect(screen.getByRole("link", { name: "How scanning works" })).toHaveAttribute("href", scanningGuideUrl);
+  expect(screen.getByRole("link", { name: "How scanning works" })).toHaveAttribute("href", externalUrls.scanningGuide);
 });
 
 it("reports the scan phase while enabled", async () => {
@@ -230,14 +230,14 @@ it("saves what Select starts and explains Home without asking to focus an app", 
   const group = screen.getByRole("group", { name: "Select starts" });
   expect(group).toBeVisible();
   expect(screen.getByRole("button", { name: "Home menu" })).toHaveAttribute("aria-pressed", "true");
-  expect(group).toHaveAccessibleDescription("Home offers Point, Mouse, Keyboard and command menus.");
+  expect(group).toHaveAccessibleDescription("Home offers Point, Mouse, Keyboard and command menus. Last mode used: Point scanning");
   fireEvent.click(screen.getByRole("button", { name: "Last mode used" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: { ...defaultPointScanConfig, startWith: "lastMode" },
   }));
   expect(screen.getByRole("button", { name: "Last mode used" })).toHaveAttribute("aria-pressed", "true");
-  expect(group).toHaveAccessibleDescription("Select goes straight back to the last mode.");
-  expect(screen.getByText("Last: Point scanning")).toBeVisible();
+  expect(group).toHaveAccessibleDescription("Select goes straight back to the last mode. Last mode used: Point scanning");
+  expect(screen.getByText(/Point scanning$/, { selector: ".scanner-chip" })).toBeVisible();
 });
 
 it("saves the panel Panel scanning starts on, from the built-in panels, menus and the user's panels", async () => {
@@ -415,7 +415,9 @@ it("customises individual settings, restores defaults and returns focus without 
   fireEvent.click(screen.getByRole("checkbox", { name: "Word prediction" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Word prediction" }));
   mocks.invoke.mockClear();
-  expect(screen.getByText("Auto-spaces after punctuation.")).toBeInTheDocument();
+  expect(screen.getByText("Adds a space after full stops, commas, question and exclamation marks.")).toBeInTheDocument();
+  showNoteDetail("automatic spaces");
+  expect(screen.getByText(/Only on the Letters and Symbols pages/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Reverse" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: expect.objectContaining({ scanPreferences: expect.objectContaining({ keyboard: { direction: "reverse" }, menu: {} }) })
@@ -592,7 +594,7 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise menus" }));
   expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toBeChecked();
-  expect(screen.getByText(/The keyboard, mouse panel and menus share one position/)).toBeInTheDocument();
+  expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
 });
 
 it("shows what each scanner does after a selection and saves a choice for one", async () => {
@@ -726,7 +728,7 @@ it("names the saved Panel scanning mode and returns focus to the Mouse panel car
   mocks.invoke.mockImplementation((command) => command === "get_point_scan" ? Promise.resolve({ ...initial, config: { ...defaultPointScanConfig, controlMode: "mouse" } }) : Promise.resolve(initial));
   render(<PointScan />);
   await screen.findByText(initial.message);
-  expect(screen.getByText("Last: Panel scanning")).toBeVisible();
+  expect(screen.getByRole("group", { name: "Select starts" })).toHaveAccessibleDescription("Home offers Point, Mouse, Keyboard and command menus. Last mode used: Panel scanning");
   expect(screen.getByText("Mouse panel", { selector: "strong" })).toBeInTheDocument();
   const mouse = screen.getByRole("button", { name: "Customise mouse panel" });
   mouse.focus();
@@ -738,7 +740,7 @@ it("names the saved Panel scanning mode and returns focus to the Mouse panel car
 
 function MouseSettings() {
   const scanning = useScanning();
-  return <PointerSettings settings={browserState.settings} onSettingsChange={() => {}} scanning={scanning} />;
+  return <ScanningSection controller={scanning} settings={browserState.settings} onSettingsChange={() => {}} />;
 }
 
 it("saves the accessible Mouse stop choice and retains failed edits for retry", async () => {
@@ -759,8 +761,9 @@ it("saves the accessible Mouse stop choice and retains failed edits for retry", 
   fireEvent.click(release);
   expect(await screen.findByRole("alert")).toHaveTextContent("Disk is full.");
   expect(release).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Scanning settings have unsaved changes.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
-  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  await screen.findByText("Saved automatically.");
   expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: { ...defaultPointScanConfig, mouseRepeatStopEdge: "release" },
   });
@@ -905,6 +908,6 @@ it("opens the scanning guide in the browser instead of explaining scanning on th
   render(<PointScan />);
   await screen.findByText(initial.message);
   fireEvent.click(screen.getByRole("link", { name: "How scanning works" }));
-  expect(open).toHaveBeenCalledWith(scanningGuideUrl);
+  expect(open).toHaveBeenCalledWith(externalUrls.scanningGuide);
   open.mockRestore();
 });

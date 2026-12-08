@@ -8,7 +8,14 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://buy.stripe.com/9B63cx8cV8R8c3gfDf87K00" },
-        { "url": "https://pc.theswitchify.app/using/other-apps/" }
+        { "url": "https://pc.theswitchify.app" },
+        { "url": "https://pc.theswitchify.app/using/other-apps/" },
+        { "url": "https://pc.theswitchify.app/using/scanning-settings/#how-scanning-works" },
+        { "url": "https://pc.theswitchify.app/licence/" },
+        { "url": "https://www.theswitchify.app/privacy" },
+        { "url": "https://github.com/switchifyapp/switchify-pc" },
+        { "url": "https://github.com/switchifyapp/switchify-pc/blob/main/LICENSE" },
+        { "url": "https://play.google.com/store/apps/details?id=com.enaboapps.switchify" }
       ]
     },
     "core:webview:allow-set-webview-zoom",

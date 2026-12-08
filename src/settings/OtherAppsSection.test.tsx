@@ -37,7 +37,7 @@ describe("OtherAppsSection", () => {
     expect(open).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("link", { name: "Read the assistant setup guide" }));
     expect(open).toHaveBeenCalledWith(assistantSetupGuideUrl);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open the guide");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open the page");
     fireEvent.click(screen.getByRole("link", { name: "Read the assistant setup guide" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(open).toHaveBeenCalledTimes(2);

@@ -1,6 +1,7 @@
 import { Button } from "../ui/controls";
 import { Demonstration } from "../help/Demonstration";
-import { GuideLink } from "../ui/patterns";
+import { WebLink } from "../ui/patterns";
+import { externalUrls } from "../externalUrls";
 import { type ScanningController, validSwitches, mouseRepeatStopInstruction } from "../scanning/useScanning";
 import { ScannerPreferences } from "./ScannerPreferences";
 import { PointerSection } from "./PointerSection";
@@ -31,9 +32,6 @@ const phases = {
   y: "Choose the vertical position",
 };
 
-/** The online guide to scanning, for the explanation this page leaves out. */
-export const scanningGuideUrl = "https://pc.theswitchify.app/using/scanning-settings/";
-
 /** The pointer the scanning drives: speed and repeat, with the stop-repeat edge the scanner owns. */
 export function PointerSettings({ settings, onSettingsChange, scanning }: { settings: AppSettings; onSettingsChange: (next: AppSettings) => void; scanning: ScanningController }) {
   const update: SettingsUpdate = (key, value) => onSettingsChange({ ...settings, [key]: value });
@@ -42,8 +40,6 @@ export function PointerSettings({ settings, onSettingsChange, scanning }: { sett
       options={[{ value: "press" as const, label: "On switch press" }, { value: "release" as const, label: "On switch release" }]}
       onChange={value => scanning.update("mouseRepeatStopEdge", value)}
       note={{ about: "stopping repeats", summary: "Applies to mouse movement, scrolling and repeating keys.", detail: "Including keys forwarded by Remote. On switch release keeps repeating while you hold the switch. Stopping does not run the switch's own action." }} />
-    {scanning.error && <p role="alert">{scanning.error}</p>}
-    {scanning.error && scanning.unsaved && <Button type="button" className="secondary" disabled={!!scanning.pending || !validSwitches(scanning.config)} onClick={scanning.retry}>Retry save</Button>}
   </PointerSection>;
 }
 
@@ -59,7 +55,7 @@ export function ScanningSection({ controller, panels = null, builtins = [], sett
     </div>
     <ScannerPreferences controller={controller} panels={panels} builtins={builtins} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
       pointer={settings && onSettingsChange ? <PointerSettings settings={settings} onSettingsChange={onSettingsChange} scanning={controller} /> : null} />
-    <GuideLink href={scanningGuideUrl}>How scanning works</GuideLink>
+    <p className="setting-note"><WebLink href={externalUrls.scanningGuide}>How scanning works</WebLink></p>
     <Demonstration kind="grid" /><Demonstration kind="line" /><Demonstration kind="hold" />
   </div>;
 }

@@ -121,8 +121,8 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
         note={opensHome
           ? { summary: 'Home offers Point, Mouse, Keyboard and command menus.' }
           : { summary: 'Select goes straight back to the last mode.' }}
+        status={<span className="scanner-chip"><span aria-hidden="true">Last:</span><span className="sr-only">{selectStartsLabels.lastMode}:</span>{" "}{lastModeName(config)}</span>}
       />
-      <p className="setting-note"><span className="scanner-chip">Last: {lastModeName(config)}</span></p>
       <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} builtins={builtins} disabled={disabled} onChange={value => update('startPanel', value)} />
     </SettingGroup>}
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
@@ -234,9 +234,10 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
         <SettingNote about="keyboard layouts" summary="The keyboard footer cycles through all three layouts."
           detail="The choice is saved. Simple QWERTY keeps the letter order with fewer keys on its Letters page. Common letters first puts frequent English letters and Space early in row scanning." />
       </SettingGroup>
-      <SettingNote summary="Auto-spaces after punctuation." />
+      <SettingNote about="automatic spaces" summary="Adds a space after full stops, commas, question and exclamation marks."
+        detail="Only on the Letters and Symbols pages. Other symbols type exactly as shown." />
     </>}
-    {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup setting="panel-position" title="Panel position" description="The keyboard, mouse panel and menus share one position.">
+    {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup setting="panel-position" title="Panel position" description="Set with the Position tile on the keyboard or mouse panel.">
       <Toggle label="Move away from the pointer" checked={config.panelAvoidsPointer} disabled={disabled} onChange={value => update('panelAvoidsPointer', value)}
         note={{ about: 'moving away from the pointer', summary: 'Moves a panel or menu away while the pointer is over it.', detail: 'It moves to the other side of the screen, and returns when the pointer moves away.' }} />
     </SettingGroup>}

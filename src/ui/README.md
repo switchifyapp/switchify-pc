@@ -3,7 +3,7 @@
 Use these components when adding or changing a screen. Keep feature state and backend calls in the feature.
 
 - `controls.tsx` provides `Button`, `IconButton`, `Input`, `Select`, `Textarea`, and `MoreOptions`. Every icon-only button needs a `label`; its artwork is decorative.
-- `patterns.tsx` provides `PageHeader`, `SectionHeader`, `ActionRow`, `FormField`, `FeedbackMessage`, and `GuideLink`. Use `ActionRow` when the whole row performs one action. Keep rows with several separate actions as ordinary articles. Use `GuideLink` for links to the online guide: the webview does not open links itself.
+- `patterns.tsx` provides `PageHeader`, `SectionHeader`, `ActionRow`, `FormField`, `FeedbackMessage`, and `WebLink`. Use `ActionRow` when the whole row performs one action. Keep rows with several separate actions as ordinary articles. Use `WebLink` for every link to a web page: the webview opens no links itself, so a plain `<a>` does nothing. Its address must be in `src/externalUrls.ts`, which a test keeps in step with the opener capability.
 - `FormField` passes an ID, description IDs, and validation state to its control. Spread those props onto the input, select, or textarea so the label, help, and error stay connected.
 - Use inline feedback for a field error, a notice for an operation error, and a banner for an app-wide error. Errors announce as alerts; ordinary status uses `tone="status"`.
 - `Dialog` owns its portal, background blocking, focus containment, Tab cycling, and focus restoration. Supply an accessible name and an `onEscape` action when the dialog can be dismissed. Pairing needs an explicit Accept or Reject choice, so it has no Escape dismissal.

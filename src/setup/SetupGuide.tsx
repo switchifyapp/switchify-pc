@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Accessibility, Bluetooth, CircleCheck } from "lucide-react";
 import { Dialog } from "../ui/Dialog";
-import { FeedbackMessage } from "../ui/patterns";
+import { FeedbackMessage, WebLink } from "../ui/patterns";
+import { externalUrls } from "../externalUrls";
 import { Button, StatusIcon } from "../ui/controls";
 import { PageIcon } from "../ui/PageIcon";
 import { needsInputAccess } from "../inputAccess";
@@ -163,7 +164,7 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
       {step === "try" && <TryItStep hasSwitch={hasSwitch} phone={connection === "phone"} automatic={areaOptions(scanning.config, "menu").automatic} escapeSeconds={switches.state ? switches.state.escapeHoldMs / 1000 : 4} suspended={suspended} />}
       {step === "choices" && <div className="setup-last-choices">
         <section aria-labelledby={`${guidanceId}-startup`}><h3 id={`${guidanceId}-startup`}>When should Switchify PC start?</h3><p>It can start quietly when you sign in, ready for your switches.</p><div className="setup-choices" role="group" aria-label="Start with system choice"><Button className="secondary" aria-pressed={startupChoice === true} onClick={() => setStartupChoice(true)}>Start with system</Button><Button className="secondary" aria-pressed={startupChoice === false} onClick={() => setStartupChoice(false)}>Start manually</Button></div><Demonstration kind="startup" /></section>
-        <section aria-labelledby={`${guidanceId}-diagnostics`}><h3 id={`${guidanceId}-diagnostics`}>Share anonymous diagnostics?</h3><p>Optional anonymous app health, internal error reports and sanitized errors, sent to Sentry, help improve Switchify. Typed text, commands, pairing secrets, device names, and full paths are never included.</p><div className="setup-choices" role="group" aria-label="Anonymous diagnostics choice"><Button className="secondary" disabled={!state.telemetry.available} aria-pressed={diagnosticsChoice === true} onClick={() => setDiagnosticsChoice(true)}>Share diagnostics</Button><Button className="secondary" aria-pressed={diagnosticsChoice === false} onClick={() => setDiagnosticsChoice(false)}>Don’t share</Button></div><a className="setup-privacy" href="https://www.theswitchify.app/privacy" target="_blank" rel="noreferrer">Privacy policy</a></section>
+        <section aria-labelledby={`${guidanceId}-diagnostics`}><h3 id={`${guidanceId}-diagnostics`}>Share anonymous diagnostics?</h3><p>Optional anonymous app health, internal error reports and sanitized errors, sent to Sentry, help improve Switchify. Typed text, commands, pairing secrets, device names, and full paths are never included.</p><div className="setup-choices" role="group" aria-label="Anonymous diagnostics choice"><Button className="secondary" disabled={!state.telemetry.available} aria-pressed={diagnosticsChoice === true} onClick={() => setDiagnosticsChoice(true)}>Share diagnostics</Button><Button className="secondary" aria-pressed={diagnosticsChoice === false} onClick={() => setDiagnosticsChoice(false)}>Don’t share</Button></div><WebLink className="setup-privacy" href={externalUrls.privacyPolicy}>Privacy policy</WebLink></section>
       </div>}
     </div>
     <p id={guidanceId} className="setup-navigation-guidance" role="status">{guidance}</p>

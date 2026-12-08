@@ -138,7 +138,7 @@ fn main_window_has_application_commands_and_core_defaults() {
 }
 
 #[test]
-fn browser_access_is_limited_to_checkout_and_assistant_setup() {
+fn browser_access_is_limited_to_the_pages_the_app_links_to() {
     let main = capability(include_str!("../capabilities/main.json"));
     let opener: Vec<_> = main["permissions"]
         .as_array()
@@ -158,7 +158,14 @@ fn browser_access_is_limited_to_checkout_and_assistant_setup() {
             "identifier": "opener:allow-open-url",
             "allow": [
                 { "url": "https://buy.stripe.com/9B63cx8cV8R8c3gfDf87K00" },
-                { "url": "https://pc.theswitchify.app/using/other-apps/" }
+                { "url": "https://pc.theswitchify.app" },
+                { "url": "https://pc.theswitchify.app/using/other-apps/" },
+                { "url": "https://pc.theswitchify.app/using/scanning-settings/#how-scanning-works" },
+                { "url": "https://pc.theswitchify.app/licence/" },
+                { "url": "https://www.theswitchify.app/privacy" },
+                { "url": "https://github.com/switchifyapp/switchify-pc" },
+                { "url": "https://github.com/switchifyapp/switchify-pc/blob/main/LICENSE" },
+                { "url": "https://play.google.com/store/apps/details?id=com.enaboapps.switchify" }
             ]
         })]
     );
