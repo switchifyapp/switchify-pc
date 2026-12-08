@@ -1350,6 +1350,34 @@ it("gives switches back after a while with no typing, for an interface that cann
   }
 });
 
+it("never lets a key it cannot identify cancel the safety net", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    await renderLoaded(<Shell platform="windows" />);
+    const name = await editName();
+    await paused();
+    await screen.findByText(pausedNote);
+    // A key whose saved name cannot be worked out, and what it typed.
+    fireEvent.keyDown(name, { key: "§", code: "Backquote" });
+    fireEvent.input(name, { target: { value: "§" } });
+    fireEvent.keyUp(name, { key: "§", code: "Backquote" });
+    act(() => { vi.advanceTimersByTime(idleResumeMs); });
+    await resumed();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([["ф", "Russian"], ["α", "Greek"], ["&", "AZERTY top row"]] as const)("resumes from a held switch that types %s (%s) on Windows", async (key, _layout) => {
+  const saved = key === "&" ? "1" : "A";
+  withSwitches(["Space", saved]);
+  await renderLoaded(<Shell platform="windows" />);
+  await editName("Switch on Space");
+  await paused();
+  hold(document.body, { key, code: key === "&" ? "Digit1" : "KeyA" });
+  await resumed();
+});
+
 it("keeps switches paused for someone typing with a keyboard", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   try {

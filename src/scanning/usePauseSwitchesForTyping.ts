@@ -300,8 +300,8 @@ type Hold = { key: string; timer: ReturnType<typeof setTimeout>; armed: boolean;
  *
  * Idle: an `automatic` pause that sees no typing with other keys within
  * `idleResumeMs` gives switches back too, for an interface that cannot hold
- * a key down. Typing any other key, or a paste, shows a keyboard typist and
- * cancels it.
+ * a key down. Typing a key known not to be a switch, or a paste, shows a
+ * keyboard typist and cancels it; a key that cannot be identified does not.
  *
  * Either way, what switch keys typed is put back: the field as it was when
  * the pause began if nothing but switch keys changed it since (so taps that
@@ -366,11 +366,14 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
         return;
       }
       const key = switchKeyFromEvent(event, latest.current.platform);
-      if (key === null || !latest.current.keys.has(key)) {
+      // A key that cannot be told apart from a switch never counts as typing
+      // with other keys: it could be the only switch someone has.
+      switchKeyDown = key === null || latest.current.keys.has(key);
+      if (key === null) return;
+      if (!latest.current.keys.has(key)) {
         typedOtherwise();
         return;
       }
-      switchKeyDown = true;
       if (hold?.key === key) {
         // Still held: a repeat, or a fresh press from an interface that
         // sends them while a switch is held. Once armed, they would keep

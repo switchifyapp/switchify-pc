@@ -38,14 +38,23 @@ describe("switchKeyFromEvent", () => {
     expect(switchKeyFromEvent({ key: "z", code: "KeyY" }, "windows")).toBe("Z");
   });
   it("never names a key that types punctuation on Windows by where it sits", () => {
-    // AZERTY: a comma where QWERTY has M, and symbols on the top row.
+    // AZERTY: a comma where QWERTY has M. Dvorak: an apostrophe where QWERTY has Q.
     expect(switchKeyFromEvent({ key: ",", code: "KeyM" }, "windows")).toBeNull();
-    expect(switchKeyFromEvent({ key: "&", code: "Digit1" }, "windows")).toBeNull();
-    // Dvorak: an apostrophe where QWERTY has Q.
     expect(switchKeyFromEvent({ key: "'", code: "KeyQ" }, "windows")).toBeNull();
-    // A shifted digit, and a letter outside ASCII.
-    expect(switchKeyFromEvent({ key: "!", code: "Digit1" }, "windows")).toBeNull();
-    expect(switchKeyFromEvent({ key: "é", code: "Digit2" }, "windows")).toBeNull();
+    // A letter typed on a punctuation key.
+    expect(switchKeyFromEvent({ key: "ü", code: "BracketLeft" }, "windows")).toBeNull();
+  });
+  it("names top-row keys by position on Windows, as their virtual keys follow it", () => {
+    // AZERTY types symbols and accented letters there; a shifted digit too.
+    expect(switchKeyFromEvent({ key: "&", code: "Digit1" }, "windows")).toBe("1");
+    expect(switchKeyFromEvent({ key: "é", code: "Digit2" }, "windows")).toBe("2");
+    expect(switchKeyFromEvent({ key: "!", code: "Digit1" }, "windows")).toBe("1");
+  });
+  it("names letters by position on Windows layouts that type other alphabets", () => {
+    // Russian and Greek: the A key types ф and α, and its virtual key is A.
+    expect(switchKeyFromEvent({ key: "ф", code: "KeyA" }, "windows")).toBe("A");
+    expect(switchKeyFromEvent({ key: "α", code: "KeyA" }, "windows")).toBe("A");
+    expect(switchKeyFromEvent({ key: "Ф", code: "KeyA" }, "windows")).toBe("A");
   });
   it("names letters and digits by position on macOS, as its capture saves them", () => {
     expect(switchKeyFromEvent({ key: "a", code: "KeyQ" }, "macos")).toBe("Q");

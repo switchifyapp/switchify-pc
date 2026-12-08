@@ -38,16 +38,22 @@ export function switchKeyTypes(key: string) {
   return isLetterOrDigitKey(key) || textEditingKeys.includes(key);
 }
 // The saved switch key a keydown is, or null for one no switch can be.
-// Windows saves letters and digits by the keyboard layout's virtual key,
-// which the typed character gives (on AZERTY the key beside Tab is "A"), so a
-// key that types punctuation is none of them, wherever it sits. macOS saves
-// them by position, which `code` gives. Space, Enter and the other named
-// keys read the same everywhere.
+// macOS saves letters and digits by position, which `code` gives. Windows
+// saves them by the layout's virtual key: digits follow their position on
+// every layout (AZERTY's "&" key is 1); a letter is the Latin letter typed
+// (on AZERTY the key beside Tab is "A"), or on a layout that types other
+// letters, such as Cyrillic or Greek, the key's position; a key that types
+// punctuation is none of them, wherever it sits. Space, Enter and the other
+// named keys read the same everywhere.
 export function switchKeyFromEvent(event: { key: string; code: string }, platform?: DemoPlatform): string | null {
   const named = canonicalKey(event.key) ?? (/^(?:F\d+|Insert)$/.test(event.key) ? event.key : null);
   if (event.code.startsWith("Numpad")) return keypadKey(event.code, named, platform);
-  if (platform !== "macos") return named;
   const byPosition = letterOrDigitFromCode(event.code);
+  if (platform !== "macos") {
+    if (event.code.startsWith("Digit")) return byPosition;
+    if (named !== null) return named;
+    return /^\p{L}$/u.test(event.key) ? byPosition : null;
+  }
   if (byPosition || isLetterOrDigitKey(named ?? "")) return byPosition ?? event.code;
   return named ?? event.code;
 }
