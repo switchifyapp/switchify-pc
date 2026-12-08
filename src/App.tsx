@@ -1,7 +1,7 @@
 import { Dialog, ConfirmDialog } from "./ui/Dialog";
 import { FeedbackMessage, SectionHeader, WebLink } from "./ui/patterns";
 import { externalUrls } from "./externalUrls";
-import { Button, IconButton, StatusIcon } from "./ui/controls";
+import { Button, StatusIcon } from "./ui/controls";
 import { PageIcon } from "./ui/PageIcon";
 import { needsInputAccess } from "./inputAccess";
 import { bluetoothLabels } from "./mobile";
@@ -37,20 +37,39 @@ type View = Page;
 /** Marks the sidebar entry for the page on screen, for sight and for screen readers. */
 const currentPage = (active: boolean) => ({ "data-active": active, "aria-current": active ? "page" as const : undefined });
 
-/** A sidebar page tile with its name beside the icon. */
-function NavTile({ utility, active, icon, label, onClick }: { utility?: string; active: boolean; icon: ReactNode; label: string; onClick: () => void }) {
-  return <Button className="tile tile-nav" data-utility={utility} {...currentPage(active)} onClick={onClick}>
-    <span className="tile-icon" aria-hidden="true">{icon}</span>
-    <span>{label}</span>
+/**
+ * A sidebar destination. A page tile shows its name beside the icon; a segment
+ * of the bottom control shows it under the icon, with a tooltip. A segment's
+ * `detail` has no visible line, so it follows the visible name in the
+ * accessible name and the tooltip.
+ */
+type NavTileProps = { active: boolean; icon: ReactNode; label: string; onClick: () => void } & (
+  | { variant: "page"; utility?: string }
+  | { variant: "segment"; detail?: string }
+);
+
+function navTileShape(props: NavTileProps) {
+  switch (props.variant) {
+    case "page": return { className: "tile tile-nav", "data-utility": props.utility };
+    case "segment": {
+      const named = props.detail ? `${props.label}, ${props.detail}` : undefined;
+      return { className: "nav-segment", "aria-label": named, title: named ?? props.label };
+    }
+    default: {
+      const unhandled: never = props;
+      return unhandled;
+    }
+  }
+}
+
+function NavTile(props: NavTileProps) {
+  return <Button {...navTileShape(props)} {...currentPage(props.active)} onClick={props.onClick}>
+    <span className="tile-icon" aria-hidden="true">{props.icon}</span>
+    <span>{props.label}</span>
   </Button>;
 }
 
-/** A secondary destination in the sidebar's bottom row: icon only, named by its label and tooltip. */
-function NavIcon({ active, icon, label, onClick }: { active: boolean; icon: ReactNode; label: string; onClick: () => void }) {
-  return <IconButton className="nav-icon" {...currentPage(active)} label={label} onClick={onClick}>{icon}</IconButton>;
-}
-
-/** The main pages, in sidebar order. Help sits in the bottom icon row with Account. */
+/** The main pages, in sidebar order. Help sits in the bottom segmented control with Account. */
 const pages: Exclude<Page, "support">[] = ["home", "switches", "scanning", "panels", "settings"];
 
 const brandIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
@@ -570,11 +589,10 @@ export function App() {
     <header className="app-bar" inert={modal}>
       <div className="brand"><img className="brand-mark" src={brandIconUrl} alt="" aria-hidden="true" /><div><strong>Switchify</strong><small>PC</small></div></div>
       <nav aria-label="Pages">
-        {pages.map(id => <NavTile key={id} utility={id === "settings" ? id : undefined} active={view === id && !query && !(id === "settings" && accountOpen)} icon={<PageIcon page={id} />} label={pageLabels[id]} onClick={() => selectView(id)} />)}
+        {pages.map(id => <NavTile key={id} variant="page" utility={id === "settings" ? id : undefined} active={view === id && !query && !(id === "settings" && accountOpen)} icon={<PageIcon page={id} />} label={pageLabels[id]} onClick={() => selectView(id)} />)}
         <div className="nav-utility-row">
-          {/* The email has no visible line here, so it travels in the name and tooltip. */}
-          {showAccount && <NavIcon active={accountOpen} icon={<CircleUserRound size={28} />} label={account?.signedIn && account.email ? `Account, ${account.email}` : "Account"} onClick={openAccount} />}
-          <NavIcon active={view === "support" && !query} icon={<PageIcon page="support" size={28} />} label={pageLabels.support} onClick={() => selectView("support")} />
+          {showAccount && <NavTile variant="segment" active={accountOpen} icon={<CircleUserRound size={28} />} label="Account" detail={account?.signedIn && account.email ? account.email : undefined} onClick={openAccount} />}
+          <NavTile variant="segment" active={view === "support" && !query} icon={<PageIcon page="support" size={28} />} label={pageLabels.support} onClick={() => selectView("support")} />
         </div>
       </nav>
     </header>

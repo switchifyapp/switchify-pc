@@ -1483,7 +1483,10 @@ describe("Switchify PC shell", () => {
       await screen.findByRole("heading", { name: "Switchify PC" });
       const navigation = screen.getByRole("navigation", { name: "Pages" });
       expect(within(navigation).getAllByRole("button")).toHaveLength(6);
+      // Accounts are unavailable here, so Help is the bottom control on its own, with its name showing.
       expectNavigationEndsWith(["Home", "Switches", "Scanning", "Panels", "Settings", "Help"]);
+      expect(within(navigation).queryByRole("button", { name: /^Account/ })).not.toBeInTheDocument();
+      expect(within(navigation).getByRole("button", { name: "Help" })).toHaveTextContent(/^Help$/);
       expect(within(navigation).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
       expect(screen.queryByRole("button", { name: "Mouse" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /^Menu,/ })).not.toBeInTheDocument();
@@ -1689,15 +1692,18 @@ describe("Switchify PC shell", () => {
       expect(screen.getByRole("button", { name: "Back to settings" })).toBeInTheDocument();
     });
 
-    it("puts Account and Help in the bottom row, in that order, and opens the signed-in account", async () => {
+    it("puts labelled Account and Help in the bottom control, in that order, and opens the signed-in account", async () => {
       mockAccount(signedIn);
       render(<App />);
       const navigation = await screen.findByRole("navigation", { name: "Pages" });
       const account = await within(navigation).findByRole("button", { name: "Account, me@example.com" });
       expectNavigationEndsWith(["Settings", "Account, me@example.com", "Help"]);
-      // The email has no visible line in the icon row, so the tooltip carries it.
+      // Both show their names; the email has no visible line, so it follows the label in the name and tooltip.
+      expect(account).toHaveTextContent(/^Account$/);
       expect(account).toHaveAttribute("title", "Account, me@example.com");
       const help = within(navigation).getByRole("button", { name: "Help" });
+      expect(help).toHaveTextContent(/^Help$/);
+      expect(help).toHaveAttribute("title", "Help");
       fireEvent.click(account);
       expect(await screen.findByRole("heading", { name: "me@example.com" })).toBeInTheDocument();
       expect(account).toHaveAttribute("aria-current", "page");
@@ -1715,7 +1721,10 @@ describe("Switchify PC shell", () => {
       mockAccount(signedOut);
       render(<App />);
       const navigation = await screen.findByRole("navigation", { name: "Pages" });
-      expect(await within(navigation).findByRole("button", { name: "Account" })).toHaveAttribute("title", "Account");
+      const account = await within(navigation).findByRole("button", { name: "Account" });
+      expect(account).toHaveTextContent(/^Account$/);
+      expect(account).toHaveAttribute("title", "Account");
+      expectNavigationEndsWith(["Settings", "Account", "Help"]);
     });
 
     it("offers sign-in when signed out and follows account changes", async () => {
