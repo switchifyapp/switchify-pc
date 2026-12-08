@@ -1916,6 +1916,9 @@ describe("Switchify PC shell", () => {
 
     const confirmation = screen.getByRole("alertdialog", { name: "Delete Scanning controls?" });
     expect(within(confirmation).getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    // A busy page can run a frame before React commits the removal; run frames
+    // at once so focus never depends on that order.
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(performance.now()); return 0; });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Delete profile" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "New profile" })).toHaveFocus());
   });

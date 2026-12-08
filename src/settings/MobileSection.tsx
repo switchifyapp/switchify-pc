@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bluetooth, Copy, Plus, Save, Trash2, X } from "lucide-react";
 import { Dialog, ConfirmDialog } from "../ui/Dialog";
 import { FeedbackMessage, SectionHeader, ActionRow, FormField } from "../ui/patterns";
@@ -218,9 +218,19 @@ function ProfileEditor({ profile, profiles, onClose, onSave, onDelete, onDuplica
 function ProfilesView({ profiles, platform, saveProfile, deleteProfile, onDirtyChange, nativeExitRequest, onConfirmNativeExit, onCancelNativeExit, busy }: { profiles: SwitchProfile[]; platform: AppState["capabilities"]["platform"]; saveProfile: (profile: SwitchProfile) => Promise<void>; deleteProfile: (id: string) => Promise<void>; onDirtyChange: (dirty: boolean) => void; nativeExitRequest: ProfileExitAction | null; onConfirmNativeExit: () => void; onCancelNativeExit: () => void; busy: boolean }) {
   const [editing, setEditing] = useState<SwitchProfile | null>(null);
   const openerRef = useRef<HTMLButtonElement | null>(null);
-  const closeEditor = () => { setEditing(null); requestAnimationFrame(() => (openerRef.current?.isConnected ? openerRef.current : document.querySelector<HTMLButtonElement>(".section-header button"))?.focus()); };
+  const newProfileRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  // Focus returns once the editor's removal is committed: a deleted profile's
+  // row is gone by then, and the closing dialogs have finished restoring their
+  // own focus. A frame callback could run before React commits and lose focus.
+  useLayoutEffect(() => {
+    if (editing || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    (openerRef.current?.isConnected ? openerRef.current : newProfileRef.current)?.focus();
+  }, [editing]);
+  const closeEditor = () => { restoreFocus.current = true; setEditing(null); };
   const openEditor = (profile: SwitchProfile, opener: HTMLButtonElement) => { openerRef.current = opener; setEditing(profile); };
-  return <div className="subview" data-section="profiles" data-setting="profiles"><SectionHeader level={3} title="Switch Forwarding" description="Profiles available to physical switch sessions" action={<Button className="primary" onClick={(event) => openEditor(newProfile(), event.currentTarget)}><Plus size={16} />New profile</Button>} />
+  return <div className="subview" data-section="profiles" data-setting="profiles"><SectionHeader level={3} title="Switch Forwarding" description="Profiles available to physical switch sessions" action={<Button ref={newProfileRef} className="primary" onClick={(event) => openEditor(newProfile(), event.currentTarget)}><Plus size={16} />New profile</Button>} />
     <div className="profile-list">{profiles.map((profile) => <ActionRow className="profile-row" key={profile.id} onClick={(event) => openEditor(profile, event.currentTarget)} title={profile.name} description={profile.provider === "grid3" ? "Grid 3" : `${profile.bindings.filter((binding) => binding.type !== "none").length} mapped switches`} icon={<StatusIcon><PageIcon page="switches" size={19} /></StatusIcon>} trailing={<span>{profile.builtIn ? "Built in" : "Custom"}</span>} />)}</div>
     {platform === "macos" && <SettingNote summary="Grid 3 profiles are available on Windows only." />}
     {editing && <ProfileEditor key={editing.id} profile={editing} profiles={profiles} busy={busy} onDirtyChange={onDirtyChange} nativeExitRequest={nativeExitRequest} onConfirmNativeExit={() => { closeEditor(); onConfirmNativeExit(); }} onCancelNativeExit={onCancelNativeExit} onClose={closeEditor} onDuplicate={() => setEditing(duplicateProfile(editing, profiles))} onSave={async (profile) => { await saveProfile(profile); closeEditor(); }} onDelete={editing.builtIn || !profiles.some((profile) => profile.id === editing.id) ? null : async () => { await deleteProfile(editing.id); closeEditor(); }} />}
