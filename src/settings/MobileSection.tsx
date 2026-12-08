@@ -110,6 +110,10 @@ function duplicateProfile(source: SwitchProfile, profiles: SwitchProfile[]): Swi
 type ProfileEditorProps = {
   profile: SwitchProfile;
   profiles: SwitchProfile[];
+  /** The control that opened the editor, where focus returns on close. */
+  returnFocus: HTMLElement;
+  /** Where focus returns when the opener has gone, and after a delete removes it. */
+  fallbackFocus: HTMLElement | null;
   onClose: () => void;
   onSave: (profile: SwitchProfile) => Promise<void>;
   onDelete: (() => Promise<void>) | null;
@@ -121,7 +125,7 @@ type ProfileEditorProps = {
   busy: boolean;
 };
 
-function ProfileEditor({ profile, profiles, onClose, onSave, onDelete, onDuplicate, onDirtyChange, nativeExitRequest, onConfirmNativeExit, onCancelNativeExit, busy }: ProfileEditorProps) {
+function ProfileEditor({ profile, profiles, returnFocus, fallbackFocus, onClose, onSave, onDelete, onDuplicate, onDirtyChange, nativeExitRequest, onConfirmNativeExit, onCancelNativeExit, busy }: ProfileEditorProps) {
   const [draft, setDraft] = useState(profile);
   const [confirmation, setConfirmation] = useState<"discard" | "delete" | "duplicate" | "native" | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
@@ -191,11 +195,12 @@ function ProfileEditor({ profile, profiles, onClose, onSave, onDelete, onDuplica
     else onClose();
   };
 
-  if (confirmation) return <ConfirmDialog title={confirmationTitle} description={confirmationCopy} action={confirmationAction} destructive={confirmation !== "duplicate"} busy={busy} onCancel={cancelConfirmation} onConfirm={confirmAction} />;
+  // A delete removes the opener's row, so focus goes to the fallback instead.
+  if (confirmation) return <ConfirmDialog title={confirmationTitle} description={confirmationCopy} action={confirmationAction} destructive={confirmation !== "duplicate"} busy={busy} returnFocus={confirmation === "delete" ? fallbackFocus : returnFocus} fallbackFocus={fallbackFocus} onCancel={cancelConfirmation} onConfirm={confirmAction} />;
 
   // The page behind is out of reach while editing. A press on it asks before
   // discarding, so leaving is never silently ignored.
-  return <Dialog dialogRef={dialogRef} className="profile-dialog" aria-labelledby="profile-title" onEscape={requestClose} onBackdropPress={requestClose}>
+  return <Dialog dialogRef={dialogRef} className="profile-dialog" aria-labelledby="profile-title" returnFocus={returnFocus} fallbackFocus={fallbackFocus} onEscape={requestClose} onBackdropPress={requestClose}>
     <header><div><h2 id="profile-title">{profile.builtIn ? profile.name : "Edit switch profile"}</h2><p>Map each physical switch to a desktop action.</p></div><IconButton label="Close" onClick={requestClose}><X size={18} /></IconButton></header>
     {operationError && <FeedbackMessage>{operationError}</FeedbackMessage>}
     <FormField label="Profile name" error={errors.name}>{(field) => <Input {...field} data-error-key="name" value={draft.name} maxLength={50} disabled={profile.builtIn} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />}</FormField>
@@ -215,15 +220,20 @@ function ProfileEditor({ profile, profiles, onClose, onSave, onDelete, onDuplica
   </Dialog>;
 }
 
+/** The profile being edited and the control that opened its editor. */
+type OpenProfileEditor = { profile: SwitchProfile; opener: HTMLButtonElement };
+
 function ProfilesView({ profiles, platform, saveProfile, deleteProfile, onDirtyChange, nativeExitRequest, onConfirmNativeExit, onCancelNativeExit, busy }: { profiles: SwitchProfile[]; platform: AppState["capabilities"]["platform"]; saveProfile: (profile: SwitchProfile) => Promise<void>; deleteProfile: (id: string) => Promise<void>; onDirtyChange: (dirty: boolean) => void; nativeExitRequest: ProfileExitAction | null; onConfirmNativeExit: () => void; onCancelNativeExit: () => void; busy: boolean }) {
-  const [editing, setEditing] = useState<SwitchProfile | null>(null);
-  const openerRef = useRef<HTMLButtonElement | null>(null);
-  const closeEditor = () => { setEditing(null); requestAnimationFrame(() => (openerRef.current?.isConnected ? openerRef.current : document.querySelector<HTMLButtonElement>(".section-header button"))?.focus()); };
-  const openEditor = (profile: SwitchProfile, opener: HTMLButtonElement) => { openerRef.current = opener; setEditing(profile); };
-  return <div className="subview" data-section="profiles" data-setting="profiles"><SectionHeader level={3} title="Switch Forwarding" description="Profiles available to physical switch sessions" action={<Button className="primary" onClick={(event) => openEditor(newProfile(), event.currentTarget)}><Plus size={16} />New profile</Button>} />
+  const [editing, setEditing] = useState<OpenProfileEditor | null>(null);
+  const [newProfileButton, setNewProfileButton] = useState<HTMLButtonElement | null>(null);
+  // The editor's dialogs return focus as they close. Closing only the editor
+  // that asked means a save finishing after Escape cannot close the next one.
+  const closeEditor = (closing: OpenProfileEditor) => setEditing((current) => current === closing ? null : current);
+  const openEditor = (profile: SwitchProfile, opener: HTMLButtonElement) => setEditing({ profile, opener });
+  return <div className="subview" data-section="profiles" data-setting="profiles"><SectionHeader level={3} title="Switch Forwarding" description="Profiles available to physical switch sessions" action={<Button ref={setNewProfileButton} className="primary" onClick={(event) => openEditor(newProfile(), event.currentTarget)}><Plus size={16} />New profile</Button>} />
     <div className="profile-list">{profiles.map((profile) => <ActionRow className="profile-row" key={profile.id} onClick={(event) => openEditor(profile, event.currentTarget)} title={profile.name} description={profile.provider === "grid3" ? "Grid 3" : `${profile.bindings.filter((binding) => binding.type !== "none").length} mapped switches`} icon={<StatusIcon><PageIcon page="switches" size={19} /></StatusIcon>} trailing={<span>{profile.builtIn ? "Built in" : "Custom"}</span>} />)}</div>
     {platform === "macos" && <SettingNote summary="Grid 3 profiles are available on Windows only." />}
-    {editing && <ProfileEditor key={editing.id} profile={editing} profiles={profiles} busy={busy} onDirtyChange={onDirtyChange} nativeExitRequest={nativeExitRequest} onConfirmNativeExit={() => { closeEditor(); onConfirmNativeExit(); }} onCancelNativeExit={onCancelNativeExit} onClose={closeEditor} onDuplicate={() => setEditing(duplicateProfile(editing, profiles))} onSave={async (profile) => { await saveProfile(profile); closeEditor(); }} onDelete={editing.builtIn || !profiles.some((profile) => profile.id === editing.id) ? null : async () => { await deleteProfile(editing.id); closeEditor(); }} />}
+    {editing && <ProfileEditor key={editing.profile.id} profile={editing.profile} profiles={profiles} returnFocus={editing.opener} fallbackFocus={newProfileButton} busy={busy} onDirtyChange={onDirtyChange} nativeExitRequest={nativeExitRequest} onConfirmNativeExit={() => { closeEditor(editing); onConfirmNativeExit(); }} onCancelNativeExit={onCancelNativeExit} onClose={() => closeEditor(editing)} onDuplicate={() => setEditing({ ...editing, profile: duplicateProfile(editing.profile, profiles) })} onSave={async (profile) => { await saveProfile(profile); closeEditor(editing); }} onDelete={editing.profile.builtIn || !profiles.some((profile) => profile.id === editing.profile.id) ? null : async () => { await deleteProfile(editing.profile.id); closeEditor(editing); }} />}
   </div>;
 }
 

@@ -384,19 +384,42 @@ pub(crate) mod tests {
         pub requests: Mutex<Vec<(u64, Mode, usize)>>,
     }
 
+    /// A fake worker process. Like the real worker's job, a cancel ends it
+    /// in the thread that cancels. `Cancel` sets its flag before running
+    /// its hooks, so once the flag is set only the hook may end the process:
+    /// otherwise the start thread could see the flag and end it first, and
+    /// the cancel would not be counted as a kill when it returns. It holds
+    /// no `Cancel`, because its cancel hook holds it.
+    struct Process {
+        log: Arc<Log>,
+        alive: AtomicBool,
+    }
+    impl Process {
+        fn kill(&self) {
+            if self.alive.swap(false, SeqCst) {
+                self.log.killed.fetch_add(1, SeqCst);
+                self.log.ended.fetch_add(1, SeqCst);
+            }
+        }
+        /// Ends the process on its own, unless `cancel` ends it instead.
+        /// Checked as one step with the cancel, so no cancel can land
+        /// between the check and the exit.
+        fn exit(&self, cancel: &Cancel) {
+            cancel.unless_cancelled(|| {
+                if self.alive.swap(false, SeqCst) {
+                    self.log.ended.fetch_add(1, SeqCst);
+                }
+            });
+        }
+    }
+
     pub(in crate::switch_input) struct Fake {
         log: Arc<Log>,
         held: Vec<String>,
         shutdown_error: Option<&'static str>,
         unfinished_polls: usize,
-        ended: AtomicBool,
-    }
-    impl Fake {
-        fn end(&self) {
-            if !self.ended.swap(true, SeqCst) {
-                self.log.ended.fetch_add(1, SeqCst);
-            }
-        }
+        process: Arc<Process>,
+        cancel: Cancel,
     }
     impl Worker for Fake {
         fn check_health(&self) {}
@@ -422,7 +445,7 @@ pub(crate) mod tests {
     }
     impl Drop for Fake {
         fn drop(&mut self) {
-            self.end();
+            self.process.exit(&self.cancel);
         }
     }
 
@@ -430,7 +453,6 @@ pub(crate) mod tests {
     /// cancelled and activates the session only through `wire::ready`.
     pub(in crate::switch_input) fn launcher(log: Arc<Log>) -> Launcher {
         Arc::new(move |driver: Driver, request: Request, cancel: &Cancel| {
-            log.launched.fetch_add(1, SeqCst);
             log.requests.lock().unwrap().push((
                 request.generation,
                 request.mode,
@@ -444,23 +466,23 @@ pub(crate) mod tests {
                     scripts.remove(0)
                 }
             };
-            let process = Arc::new(AtomicBool::new(true));
+            let process = Arc::new(Process {
+                log: log.clone(),
+                alive: AtomicBool::new(true),
+            });
             {
-                let (log, process) = (log.clone(), process.clone());
-                cancel.on_cancel(move || {
-                    if process.swap(false, SeqCst) {
-                        log.killed.fetch_add(1, SeqCst);
-                        log.ended.fetch_add(1, SeqCst);
-                    }
-                });
+                let process = process.clone();
+                cancel.on_cancel(move || process.kill());
             }
+            // Counted once the cancel hook is in place, as the real worker's
+            // job is created before its process: a cancel after a test sees
+            // the launch ends the process before the cancel returns.
+            log.launched.fetch_add(1, SeqCst);
             hold(&script.gate, cancel);
             let fail = |error: String| {
                 let mut core = driver.core.lock().unwrap_or_else(|p| p.into_inner());
                 wire::start_failed(&mut core, cancel.is_cancelled());
-                if process.swap(false, SeqCst) {
-                    log.ended.fetch_add(1, SeqCst);
-                }
+                process.exit(cancel);
                 anyhow::anyhow!(error)
             };
             if let Some(error) = script.fail {
@@ -494,15 +516,15 @@ pub(crate) mod tests {
                 return Err(fail(error.to_string()));
             }
             hold(&script.after_ready, cancel);
-            // From here the job, not the cancel hook, owns the process. A
-            // cancel that landed since ready already ended it.
-            let killed = !process.swap(false, SeqCst);
+            // The cancel hook still ends the process until the broker takes
+            // the worker, as the real job does.
             Ok(Box::new(Fake {
                 log: log.clone(),
                 held: script.held,
                 shutdown_error: script.shutdown_error,
                 unfinished_polls: script.unfinished_polls,
-                ended: AtomicBool::new(killed),
+                process,
+                cancel: cancel.clone(),
             }) as Box<dyn Worker>)
         })
     }
@@ -751,7 +773,12 @@ pub(crate) mod tests {
     fn a_ready_worker_whose_session_already_ended_is_not_claimed() {
         let (_log, mut workers, driver) = setup();
         workers.begin(&driver, Mode::Active).unwrap();
-        wait_until("ready", || mode(&driver) == Mode::Active);
+        // The worker makes its session active a moment before its start
+        // thread hands it over, so wait for the handover itself.
+        wait_until("handed over", || {
+            workers.settle(&driver);
+            workers.started.is_some()
+        });
         // Escape ends the session before scanning comes back for it.
         driver.core.lock().unwrap().stop(StopReason::Escape);
         assert_eq!(

@@ -1916,8 +1916,38 @@ describe("Switchify PC shell", () => {
 
     const confirmation = screen.getByRole("alertdialog", { name: "Delete Scanning controls?" });
     expect(within(confirmation).getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    // Frames run only when the test says, so their order against React's
+    // render is fixed: on a busy page a frame can come after the delete
+    // resolves but before React commits the removal.
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+    const runFrames = () => { for (const frame of frames.splice(0)) frame(performance.now()); };
     fireEvent.click(within(confirmation).getByRole("button", { name: "Delete profile" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "New profile" })).toHaveFocus());
+    // Microtasks only: the delete settles, and React's render task cannot run yet.
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(screen.getByRole("alertdialog", { name: "Delete Scanning controls?" })).toBeInTheDocument();
+    runFrames();
+    await waitFor(() => {
+      runFrames();
+      expect(screen.getByRole("button", { name: "New profile" })).toHaveFocus();
+    });
+    expect(screen.queryByRole("button", { name: /Scanning controls/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the next editor open when an earlier save finishes after Escape", async () => {
+    let finishSave: (profiles: SwitchProfile[]) => void = () => {};
+    vi.spyOn(api, "saveProfile").mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
+    render(<App />);
+    await openSettingsCategory("Mobile");
+    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Edit switch profile" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit switch profile" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "New profile" }));
+    expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
+    await act(async () => finishSave([]));
+    expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
   });
 
   it("keeps the editor open and focused when saving fails", async () => {

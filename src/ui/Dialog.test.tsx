@@ -168,6 +168,23 @@ it("restores an explicit opener that blurred before the dialog mounted", async (
   await waitFor(() => expect(learn).toHaveFocus());
 });
 
+it("returns focus to the fallback when the opener has gone", async () => {
+  function Example() {
+    const [items, setItems] = useState(["Item"]);
+    const [opener, setOpener] = useState<HTMLElement | null>(null);
+    const [fallback, setFallback] = useState<HTMLButtonElement | null>(null);
+    return <><button ref={setFallback}>Add</button>{items.map((item) => <button key={item} onClick={(event) => setOpener(event.currentTarget)}>{item}</button>)}
+      {opener && <Dialog aria-label="Edit" returnFocus={opener} fallbackFocus={fallback}><button onClick={() => { setItems([]); setOpener(null); }}>Remove</button></Dialog>}</>;
+  }
+  render(<Example />);
+  fireEvent.click(screen.getByRole("button", { name: "Item" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(screen.queryByRole("button", { name: "Item" })).not.toBeInTheDocument();
+  // The opener goes in the same commit, after the dialog has closed, so the
+  // retry after the commit finds it gone.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add" })).toHaveFocus());
+});
+
 it("reports a press on the backdrop only when the dialog asks for it and is on top", () => {
   const press = vi.fn();
   const view = render(<Dialog aria-label="Editor" onBackdropPress={press}><button>Inside</button></Dialog>);
