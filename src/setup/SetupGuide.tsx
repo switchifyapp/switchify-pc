@@ -119,7 +119,7 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
     <div className="setup-progress" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }}>{steps.map(id => <span key={id} data-active />)}</div>
     <div className="setup-content setup-ready">
       <p className="setup-ready-lead" id={`${guidanceId}-ready`}><CircleCheck size={28} aria-hidden="true" />{connection === "phone"
-        ? paired ? "Open PC control in Switchify on your phone to start." : "Pair your phone from Mobile when you are ready, then open PC control in Switchify."
+        ? paired ? "Open PC control in Switchify on your phone to start." : "Pair your phone in Settings under Mobile when you are ready, then open PC control in Switchify."
         : hasSwitch ? "Press and release Select to open Home." : "Add a switch in Switches when you are ready, then press Select to open Home."}</p>
       <h3 id={`${guidanceId}-next`}>Next steps</h3>
       <div className="task-list" role="group" aria-labelledby={`${guidanceId}-next`}>
@@ -155,9 +155,9 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
       {step === "phone" && <div className="setup-phone">
         <div className="setup-phone-status" role="status"><StatusIcon ok={paired || undefined}><Bluetooth size={19} /></StatusIcon><div>
           <h3>{paired ? `Paired with ${state.pairedDevices[0].deviceName}` : bluetoothLabels[state.bluetooth]}</h3>
-          <p>{paired ? "You can pair more devices later from Mobile." : bluetoothDescriptions[state.bluetooth]}</p>
+          <p>{paired ? "You can pair more devices later in Settings under Mobile." : bluetoothDescriptions[state.bluetooth]}</p>
         </div></div>
-        <MobileInstallCards attributes={false} nested />
+        <MobileInstallCards attributes={false} level={3} />
       </div>}
       {step === "pace" && <PaceStep scanning={scanning} suspended={suspended} />}
       {step === "try" && <TryItStep hasSwitch={hasSwitch} phone={connection === "phone"} automatic={areaOptions(scanning.config, "menu").automatic} escapeSeconds={switches.state ? switches.state.escapeHoldMs / 1000 : 4} suspended={suspended} />}

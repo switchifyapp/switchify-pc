@@ -3,7 +3,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, browserState } from "../api";
-import { captureHandler, showNoteDetail } from "../test-utils";
+import { captureHandler, openSettingsCategory, showNoteDetail } from "../test-utils";
 import type { AppSettings } from "../types";
 import { speedLevel, speedPercent } from "./pointerSpeedScale";
 
@@ -343,11 +343,10 @@ describe("Switchify PC settings", () => {
     expect(screen.getByText(/A countdown appears before the click/)).toBeInTheDocument();
   });
 
-  it("exposes the cursor overlay controls on the Mobile page", async () => {
+  it("exposes the cursor overlay controls in Mobile settings", async () => {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mobile" }));
-    openSection("Cursor overlay");
-    expect(screen.getByRole("heading", { name: "Cursor overlay", level: 2 })).toBeInTheDocument();
+    await openSettingsCategory("Mobile");
+    expect(screen.getByRole("heading", { name: "Cursor overlay", level: 3 })).toBeInTheDocument();
 
     expect(screen.getByRole("checkbox", { name: "Show cursor overlay" })).toBeChecked();
     expect(screen.getByRole("button", { name: "While controlling" })).toHaveAttribute("aria-pressed", "true");
@@ -598,7 +597,7 @@ describe("Switchify PC settings", () => {
 
     const menu = screen.getByRole("navigation", { name: "Settings categories" });
     expect(within(menu).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
-      .toEqual(["General", "Input", "Privacy", "Other apps", "Updates", "Licence", "About"]);
+      .toEqual(["General", "Input", "Privacy", "Other apps", "Updates", "Mobile", "Licence", "About"]);
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Updates" })).not.toBeInTheDocument();
     openSection("General");
@@ -658,12 +657,13 @@ describe("Switchify PC settings", () => {
   it("omits the cursor overlay section when the platform cannot show a cursor overlay", async () => {
     browserState.capabilities = { ...structuredClone(defaultCapabilities), cursorOverlay: false };
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mobile" }));
+    await openSettingsCategory("Mobile");
 
+    expect(await screen.findByRole("button", { name: "New profile" })).toBeInTheDocument();
     const strip = screen.getByRole("navigation", { name: "On this page" });
+    expect(within(strip).getByRole("button", { name: /^Switch Forwarding/ })).toBeInTheDocument();
     expect(within(strip).queryByRole("button", { name: /^Cursor overlay/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: "Show cursor overlay" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.queryByRole("heading", { name: "Cursor overlay" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Show cursor overlay" })).not.toBeInTheDocument();
   });
 
@@ -894,7 +894,7 @@ describe("Switchify PC settings", () => {
   it("keeps the overlay explanation reachable while the overlay is off", async () => {
     browserState.settings = { ...structuredClone(defaultBrowserSettings), cursorOverlayEnabled: false };
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mobile" }));
+    await openSettingsCategory("Mobile");
 
     // The disclosure must sit outside the disabled fieldset. Asserted on the
     // disabled property rather than by clicking, because jsdom dispatches clicks
@@ -914,7 +914,7 @@ describe("Switchify PC settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "More options" }));
     const pointerNames = screen.getAllByRole("button", { name: /More about/ }).map((button) => button.textContent);
     expect(pointerNames).toEqual(["More about clicking when you stop", "More about repeating scanned keys", "More about the repeat delay", "More about key repeat"]);
-    fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
+    await openSettingsCategory("Mobile");
     const cursorNames = screen.getAllByRole("button", { name: /More about/ }).map((button) => button.textContent);
     expect(cursorNames).toEqual(["More about overlay visibility"]);
   });

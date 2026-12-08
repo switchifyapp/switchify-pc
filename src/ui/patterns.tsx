@@ -10,8 +10,19 @@ export function PageHeader({ title, description, action, before }: { title: stri
   return <header className="page-header"><div>{before}<h1>{title}</h1><p>{description}</p></div>{action}</header>;
 }
 
-export function SectionHeader({ title, description, action, headingId, ...props }: ComponentProps<"header"> & { title: string; description?: ReactNode; action?: ReactNode; headingId?: string }) {
-  return <header {...props} className={`section-header ${props.className ?? ""}`.trim()}><div><h2 id={headingId}>{title}</h2>{description && <p>{description}</p>}</div>{action}</header>;
+/** The heading levels below a page title. */
+export type HeadingLevel = 2 | 3 | 4;
+const headingTags = { 2: "h2", 3: "h3", 4: "h4" } as const;
+
+/** A heading at a chosen level, for parts that sit at different depths in different places. */
+export function Heading({ level, ...props }: ComponentProps<"h2"> & { level: HeadingLevel }) {
+  const Tag = headingTags[level];
+  return <Tag {...props} />;
+}
+
+/** A section's heading, description and optional action. Use a deeper level for a section inside another headed section. */
+export function SectionHeader({ title, description, action, headingId, level = 2, ...props }: ComponentProps<"header"> & { title: string; description?: ReactNode; action?: ReactNode; headingId?: string; level?: HeadingLevel }) {
+  return <header {...props} className={`section-header ${props.className ?? ""}`.trim()}><div><Heading level={level} id={headingId}>{title}</Heading>{description && <p>{description}</p>}</div>{action}</header>;
 }
 
 /** A whole-row action. Rows with several separate actions stay ordinary articles. */

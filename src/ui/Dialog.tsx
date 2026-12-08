@@ -45,6 +45,8 @@ type DialogProps = Omit<ComponentProps<"section">, "ref" | "aria-label" | "aria-
   /** Record in the opening event when the opener will be disabled or inert. */
   returnFocus?: HTMLElement | null;
   onEscape?: () => void;
+  /** A press on the dimmed page around the dialog, such as on the sidebar behind it. Without it, the press does nothing. */
+  onBackdropPress?: () => void;
   active?: boolean;
   suspended?: boolean;
   backdropClassName?: string;
@@ -53,7 +55,7 @@ type DialogProps = Omit<ComponentProps<"section">, "ref" | "aria-label" | "aria-
 };
 
 /** One modal owner, including dialogs opened over setup or another editor. */
-export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, active = true, suspended = false, backdropClassName = "", captureKeyboard = false, className = "", role = "dialog", onKeyDown, children, ...props }: DialogProps) {
+export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, onBackdropPress, active = true, suspended = false, backdropClassName = "", captureKeyboard = false, className = "", role = "dialog", onKeyDown, children, ...props }: DialogProps) {
   const ownRef = useRef<HTMLElement>(null);
   const context = useContext(ParentDialog);
   const parent = context?.id ?? null;
@@ -121,7 +123,11 @@ export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, active 
     if (dialogs.at(-1)?.dialog === ref.current && (!ref.current?.contains(document.activeElement) || document.activeElement?.matches(":disabled"))) ref.current?.focus();
   });
 
-  return createPortal(<div ref={backdrop} data-dialog-backdrop className={`modal-backdrop ${backdropClassName}`.trim()} hidden={paused} inert={paused}>
+  // Only a press on the backdrop itself counts, and only while this dialog is on top.
+  const pressBackdrop = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && active && !paused && dialogs.at(-1)?.dialog === ref.current) onBackdropPress?.();
+  };
+  return createPortal(<div ref={backdrop} data-dialog-backdrop className={`modal-backdrop ${backdropClassName}`.trim()} hidden={paused} inert={paused} onClick={pressBackdrop}>
     <section {...props} ref={ref} className={`dialog ${className}`.trim()} role={active ? role : undefined} aria-modal={active ? true : undefined} tabIndex={-1} onKeyDown={(event) => {
       onKeyDown?.(event);
       if (!active || paused || dialogs.at(-1)?.dialog !== ref.current) return;

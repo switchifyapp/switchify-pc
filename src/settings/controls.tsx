@@ -1,4 +1,5 @@
 import { Button, Input } from "../ui/controls";
+import { Heading, type HeadingLevel } from "../ui/patterns";
 import type { AppSettings } from "../types";
 import { useId, useState, type ReactNode, type Ref } from "react";
 import type { SettingId } from "../find/index";
@@ -21,10 +22,11 @@ export function Toggle({ checked, disabled = false, label, note, labelledBy, des
 }
 
 // `section` names the group for the page strip and Find; `setting` marks it as
-// the home of one indexed setting, so a jump can land on it.
-export function SettingGroup({ title, description, children, id, sectionRef, focusable = false, section, setting }: { title: string; description?: string; children: ReactNode; id?: string; sectionRef?: Ref<HTMLElement>; focusable?: boolean; section?: string; setting?: SettingId }) {
+// the home of one indexed setting, so a jump can land on it. `level` is 3 inside
+// a category that has its own heading.
+export function SettingGroup({ title, description, children, id, sectionRef, focusable = false, section, setting, level = 2 }: { title: string; description?: string; children: ReactNode; id?: string; sectionRef?: Ref<HTMLElement>; focusable?: boolean; section?: string; setting?: SettingId; level?: HeadingLevel }) {
   const headingId = id ? `${id}-heading` : undefined;
-  return <section className="setting-group" id={id} ref={sectionRef} tabIndex={focusable ? -1 : undefined} aria-labelledby={headingId} data-section={section} data-setting={setting}><header><h2 id={headingId}>{title}</h2>{description && <p>{description}</p>}</header><div className="setting-controls">{children}</div></section>;
+  return <section className="setting-group" id={id} ref={sectionRef} tabIndex={focusable ? -1 : undefined} aria-labelledby={headingId} data-section={section} data-setting={setting}><header><Heading level={level} id={headingId}>{title}</Heading>{description && <p>{description}</p>}</header><div className="setting-controls">{children}</div></section>;
 }
 
 // `note` renders beside the fieldset rather than inside it, by construction: a

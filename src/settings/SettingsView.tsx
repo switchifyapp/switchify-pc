@@ -8,26 +8,17 @@ import { UpdatesSection, type UpdateAction } from "./UpdatesSection";
 import { LicenceSection } from "./LicenceSection";
 import { AboutSection } from "./AboutSection";
 import { AccountSection } from "./AccountSection";
-import { PageHead } from "../find/Find";
+import { MobileSection, type MobileControls } from "./MobileSection";
+import { PageHead, type Jump } from "../find/Find";
 import { Button } from "../ui/controls";
-import type { FindContext } from "../find/index";
+import { accountsAvailable, mobileCategory, settingsCategories, settingsCategory, shownCategory, type FindContext } from "../find/index";
 
-const categories = [
-  { id: "general", title: "General", description: "Starting Switchify with your computer, and text size." },
-  { id: "input", title: "Input", description: "Dwell clicking and repeating held keys." },
-  { id: "privacy", title: "Privacy", description: "Choose whether to share anonymous diagnostics." },
-  { id: "other-apps", title: "Other apps", description: "Let an AI agent or another app build and change your panels." },
-  { id: "updates", title: "Updates", description: "Check, download and install app updates, and choose stable or pre-release." },
-  { id: "account", title: "Account and licence", description: "Sign in, sync settings and manage this computer's licence." },
-  { id: "about", title: "About", description: "App version, source code and credits." },
-];
-
-export function SettingsView({ section, onSectionChange, arriving, state, updater, settings, onChange, chooseTelemetry, updateAction, cancelUpdate, busy, focusUpdates, onUpdatesFocused, onUpdatesShown, ctx }: { section: string | null; onSectionChange: (section: string | null) => void; arriving: boolean; state: AppState; updater: UpdateState; settings: AppSettings; onChange: (next: AppSettings) => void; chooseTelemetry: (enabled: boolean) => void; updateAction: (action: UpdateAction) => void; cancelUpdate: () => void; busy: boolean; focusUpdates: boolean; onUpdatesFocused: () => void; onUpdatesShown: (shown: boolean) => void; ctx: FindContext }) {
+export function SettingsView({ section, onSectionChange, arriving, state, updater, settings, onChange, chooseTelemetry, updateAction, cancelUpdate, busy, focusUpdates, onUpdatesFocused, onUpdatesShown, ctx, jump, mobile }: { section: string | null; onSectionChange: (section: string | null) => void; arriving: boolean; state: AppState; updater: UpdateState; settings: AppSettings; onChange: (next: AppSettings) => void; chooseTelemetry: (enabled: boolean) => void; updateAction: (action: UpdateAction) => void; cancelUpdate: () => void; busy: boolean; focusUpdates: boolean; onUpdatesFocused: () => void; onUpdatesShown: (shown: boolean) => void; ctx: FindContext; jump: Jump; mobile: MobileControls }) {
   const updatesRef = useRef<HTMLElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const previous = useRef<string | null | undefined>(undefined);
-  const category = section === "licence" ? "account" : section;
-  const showAccount = ctx.account?.available !== false;
+  const category = settingsCategory(section);
+  const showAccount = accountsAvailable(ctx.account);
   const updatesVisible = category === "updates";
 
   useEffect(() => {
@@ -55,13 +46,13 @@ export function SettingsView({ section, onSectionChange, arriving, state, update
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => onChange({ ...settings, [key]: value });
 
   return <div ref={root} className="view settings-view">
-    <PageHead title="Settings" blurb="How Switchify PC behaves on this computer, and your account." />
+    <PageHead title="Settings" blurb="How Switchify PC behaves on this computer, your account, and an optional phone or tablet." />
     {!category ? <>
       <nav className="grid settings-categories" aria-label="Settings categories">
-        {categories.map((item) => <Button key={item.id} className="tile tile-jump" data-category={item.id} aria-label={item.id === "account" && !showAccount ? "Licence" : item.title} onClick={() => onSectionChange(item.id)}>
-          <span className="tile-title">{item.id === "account" && !showAccount ? "Licence" : item.title}</span>
-          <span className="tile-note">{item.id === "account" && !showAccount ? "Manage this computer's licence." : item.description}</span>
-        </Button>)}
+        {settingsCategories.map((item) => { const shown = shownCategory(item, ctx); return <Button key={item.id} className="tile tile-jump" data-category={item.id} aria-label={shown.title} onClick={() => onSectionChange(item.id)}>
+          <span className="tile-title">{shown.title}</span>
+          <span className="tile-note">{shown.description}</span>
+        </Button>; })}
       </nav>
     </> : <>
     <div><Button className="secondary" onClick={() => onSectionChange(null)}>Back to settings</Button></div>
@@ -70,6 +61,7 @@ export function SettingsView({ section, onSectionChange, arriving, state, update
     {category === "other-apps" && <OtherAppsSection settings={settings} update={update} platform={state.capabilities.platform} />}
     {category === "privacy" && <PrivacySection state={state} settings={settings} update={update} chooseTelemetry={chooseTelemetry} busy={busy} />}
     {category === "updates" && <UpdatesSection state={state} settings={settings} change={update} update={updater} run={updateAction} cancel={cancelUpdate} sectionRef={updatesRef} />}
+    {category === mobileCategory.id && <MobileSection state={state} settings={settings} update={update} busy={busy} controls={mobile} ctx={ctx} jump={jump} />}
     {category === "about" && <AboutSection state={state} />}
     {category === "account" && <>
     {showAccount && <section className="setting-group" data-section="account" data-setting="account" aria-labelledby="settings-account-heading">

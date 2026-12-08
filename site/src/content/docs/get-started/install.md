@@ -60,7 +60,7 @@ The first time Switchify PC opens, a guide walks you through:
 
      ![The Add your switch step with one saved switch, called Head switch, on the Space key, set to Select.](../../../assets/screenshots/setup-add-switch-saved.png)
 
-   - **Connect your phone.** Shows whether this computer is ready to pair, a QR code to get Switchify from Google Play, and the pairing steps. When a pairing request appears, check that the codes match before you approve it. **Next** turns on once a device is paired. To pair later, choose **Pair later**; pairing is always on the **Mobile** page. See [Pair your device](/android/pairing/).
+   - **Connect your phone.** Shows whether this computer is ready to pair, a QR code to get Switchify from Google Play, and the pairing steps. When a pairing request appears, check that the codes match before you approve it. **Next** turns on once a device is paired. To pair later, choose **Pair later**; pairing is always in **Settings**, under **Mobile**. See [Pair your device](/android/pairing/).
 
      ![The Connect your phone step, showing Ready to connect, the QR code for Switchify on Google Play and the three pairing steps.](../../../assets/screenshots/setup-connect-phone.png)
 
@@ -88,7 +88,7 @@ You can skip the guide with **Skip setup for now** and reopen it later from Help
 
 Home shows **Ready** when Switchify PC is waiting for your switches. Press and release your Select switch to open the Home menu.
 
-The sidebar on the left opens Home, Switches, Scanning, Panels, Mobile, Settings, Account and Help. The current page has a red background and a short marker beside it. The sidebar and search bar stay available while you scroll. In a very narrow window, the page buttons move above the workspace. Scanning choices keep your chosen scanner colour and thickness.
+The sidebar on the left opens Home, Switches, Scanning, Panels, Settings, Account and Help. Connecting a phone or tablet is optional, so it is in **Settings**, under **Mobile**. The current page has a red background and a short marker beside it. The sidebar and search bar stay available while you scroll. In a very narrow window, the page buttons move above the workspace. Scanning choices keep your chosen scanner colour and thickness.
 
 ![The Switchify PC Home page with its sidebar, Find a setting at the top, a Ready status panel and shortcuts for common tasks.](../../../assets/screenshots/home.png)
 
@@ -97,10 +97,10 @@ The sidebar on the left opens Home, Switches, Scanning, Panels, Mobile, Settings
 - **Find a setting** is the box beside the page tiles. Type a word such as *speed*, *colour*, *phone*, *switch* or *licence* and matching settings appear, each with the page and section it lives in and what it is set to now. Spelling does not have to be exact, and everyday words work: *phones*, *colr* or *quicker* still find the setting. Choose one to go straight to it; it is outlined for a moment so you can see where you landed. Pressing **/** puts the cursor in the box.
 Find also understands what you mean: *my scan is too quick* finds Auto scan rate, and this runs on your computer with nothing sent anywhere.
 
-- **On this page** is the row of tiles at the top of each page, one per section, showing what each section is set to. Choose one to scroll to that section.
+- **On this page** is the row of tiles at the top of each page and of **Mobile** in Settings, one per section, showing what each section is set to. Choose one to scroll to that section.
 - **Common tasks** on Home opens the settings people most often look for, such as making scanning slower or faster, changing the highlight colour, adding a switch or making panels bigger.
 - **Recently changed** on Home lists the last settings you changed, so you can find them again. It starts empty each time the app opens.
-- **Also see** at the end of each page lists related settings on other pages.
+- **Also see** at the end of each page, and of **Mobile** in Settings, lists related settings elsewhere in the app.
 
 ![Find a setting showing the settings that match the word speed, each with where it lives and its current value.](../../../assets/screenshots/find.png)
 
