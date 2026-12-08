@@ -22,7 +22,7 @@ function MobileConnection({ state, onDisconnect }: { state: AppState; onDisconne
   // The status and the install and pairing cards are parts of Connection, so their headings sit below it.
   return <section className="subview" data-section="connection" data-setting="connection" aria-labelledby="mobile-connection-heading">
     <SectionHeader level={3} headingId="mobile-connection-heading" title={sectionLabel("settings", "connection")} />
-    <section className="connection-band" data-tone={state.bluetooth === "connected" ? "ready" : bluetoothFixable ? "attention" : "neutral"}>
+    <section className="connection-band">
       <StatusIcon ok={bluetoothOk || (bluetoothFixable ? false : undefined)}><Bluetooth size={20} /></StatusIcon><div><h4>{bluetoothLabels[state.bluetooth]}</h4><p>{state.bluetooth === "connected" ? state.connectedDeviceName ?? bluetoothDescriptions.connected : bluetoothDescriptions[state.bluetooth]}</p></div>
       {state.bluetooth === "connected" && <Button className="secondary" onClick={onDisconnect}>Disconnect</Button>}
     </section>

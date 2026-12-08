@@ -40,12 +40,12 @@ html.modifier-overlay-document #root {
   justify-content: center;
   min-width: 60px;
   height: 38px;
-  border: 1px solid #d32f2f;
+  border: 1px solid var(--brand);
   border-radius: 8px;
   padding: 0 14px;
   color: #fff;
-  background: #d32f2f;
-  font: 700 13px/1 Inter, "Segoe UI", system-ui, sans-serif;
+  background: var(--brand);
+  font: 700 13px/1 var(--font-ui);
   white-space: nowrap;
 }
 

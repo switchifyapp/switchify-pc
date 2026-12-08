@@ -109,6 +109,7 @@ Switchify PC includes work from other projects. Each part keeps its own licence.
 
   In the bundled `textslinger/runtime` folder, `notices/NOTICE.md` lists every part, and the licences for Python, KenLM, GPT-Neo and Intel's parts, and the Apache License for Python packages that ship none, are in `notices`. The licences for TextSlinger, numpy and the other Python packages, including their bundled libraries, are in each package's `.dist-info` folder.
 - **Finding a setting**: the [Model2Vec potion-base-2M model](https://huggingface.co/minishlab/potion-base-2M) by Minish Lab, MIT licence, with vocabulary from [BAAI bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5), MIT licence. Its LICENSE and NOTICE ship beside the bundled find model in the app assets.
+- **Typeface**: [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) by the Atkinson Hyperlegible Next Project Authors for the Braille Institute, [SIL Open Font License 1.1](https://openfontlicense.org). The font files are part of the app, so it needs no internet connection to show them, and the licence ships beside them in the app assets.
 - **Bluetooth on a Mac**: [corebluetooth-rs](https://github.com/doom-fish/corebluetooth-rs), MIT or Apache License 2.0.
 - **Software libraries**: Switchify PC is built with [Tauri](https://tauri.app), [React](https://react.dev) and many open source Rust and JavaScript libraries. Each keeps its own licence.
 

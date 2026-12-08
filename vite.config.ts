@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -8,15 +10,34 @@ const host = process.env.TAURI_DEV_HOST;
 // package.json here instead of being hand-edited on every release.
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 
+const requireFromHere = createRequire(import.meta.url);
+const inRepository = (path: string) => () => fileURLToPath(new URL(path, import.meta.url));
+
+// Licence files shipped beside the bundled parts they cover. A required notice
+// fails the build when it cannot be found; an optional one is skipped.
+const bundledNotices: readonly { source: () => string; fileName: string; required: boolean }[] = [
+  // Absent, with the model, on a checkout that has not fetched it.
+  { source: inRepository("./src/find/model/LICENSE"), fileName: "assets/find-model.LICENSE", required: false },
+  { source: inRepository("./src/find/model/NOTICE"), fileName: "assets/find-model.NOTICE", required: false },
+  // The SIL Open Font License must travel with the bundled font files.
+  { source: () => requireFromHere.resolve("@fontsource-variable/atkinson-hyperlegible-next/LICENSE"), fileName: "assets/atkinson-hyperlegible-next.LICENSE", required: true },
+];
+
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [react(), tailwindcss(), {
-    name: "find-model-notices",
+    name: "bundled-notices",
     generateBundle() {
-      // Shipped beside the model; absent (with the model) on a checkout that has not fetched it.
-      for (const name of ["LICENSE", "NOTICE"]) {
-        const file = new URL("./src/find/model/" + name, import.meta.url);
-        if (existsSync(file)) this.emitFile({ type: "asset", fileName: "assets/find-model." + name, source: readFileSync(file) });
+      for (const { source, fileName, required } of bundledNotices) {
+        let file: string;
+        try {
+          file = source();
+        } catch (error) {
+          if (!required) continue;
+          this.error(`Cannot find the licence for ${fileName}: ${String(error)}`);
+        }
+        if (existsSync(file)) this.emitFile({ type: "asset", fileName, source: readFileSync(file) });
+        else if (required) this.error(`Cannot find the licence for ${fileName} at ${file}`);
       }
     },
   }],
