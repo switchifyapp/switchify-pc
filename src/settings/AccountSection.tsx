@@ -6,6 +6,8 @@ import { api } from "../api";
 import { Button, Input, StatusIcon } from "../ui/controls";
 import type { AccountView, AppSettings, SyncView } from "../types";
 import { Toggle } from "./controls";
+import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
+import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
 // The page names only the kinds of thing that sync. The full list, and what
 // stays on this computer, is on the docs site's Account page.
@@ -105,6 +107,11 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   const keychainRef = useRef<HTMLParagraphElement>(null);
   const screen = screenOf(account);
   const previousScreen = useRef<Screen>(screen);
+  // Switches pause while the email or code has focus. Both screens of
+  // signing in are one field, so moving from the email to the code keeps
+  // the pause, and a choice to keep switches on lasts for the whole sign-in.
+  const formRef = useRef<HTMLFormElement>(null);
+  const typing = useTypingPauseField({ field: screen === "pending" || screen === "signedOut" ? "sign-in" : null, fieldRef: formRef });
   useEffect(() => {
     const previous = previousScreen.current;
     previousScreen.current = screen;
@@ -212,7 +219,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
         <p role="status">We sent a code to <strong>{account.pendingEmail}</strong>. It can take a minute to arrive.</p>
       </Band>
       <div className="status-list">
-        <form className="account-form" onSubmit={verifyCode} aria-busy={busy}>
+        <form ref={formRef} className="account-form" onSubmit={verifyCode} aria-busy={busy}>
           <label className="field"><span>Code from the email</span>
             <Input ref={codeRef} value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={12} readOnly={busy}
               {...errorProps} onChange={(event) => setCode(event.target.value)} />
@@ -222,6 +229,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
             <Button className="primary" type="submit" aria-disabled={busy || !code.trim()}>Sign in</Button>
             <Button className="secondary" aria-disabled={busy} onClick={() => void run(api.cancelSignIn, () => "email")}>Use a different email</Button>
           </div>
+          <TypingPauseControl typing={typing} />
         </form>
       </div>
     </div>;
@@ -232,7 +240,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
       <p>We email you a code to sign in; there is no password.</p>
     </Band>
     <div className="status-list">
-      <form className="account-form" onSubmit={requestCode} aria-busy={busy}>
+      <form ref={formRef} className="account-form" onSubmit={requestCode} aria-busy={busy}>
         <label className="field"><span>Email</span>
           <Input ref={emailRef} type="email" value={email} autoComplete="email" maxLength={254} readOnly={busy}
             {...errorProps} onChange={(event) => setEmail(event.target.value)} />
@@ -241,6 +249,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
         <div className="privacy-choice">
           <Button className="primary" type="submit" aria-disabled={busy || !email.trim()}>Email me a code</Button>
         </div>
+        <TypingPauseControl typing={typing} />
       </form>
     </div>
     <div className="status-list sync-card"><SyncedChips syncSwitches={settings?.syncSwitches ?? true} /></div>

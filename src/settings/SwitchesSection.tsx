@@ -12,6 +12,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Trash2 } from "lucide-react";
 import { useRemoteSwitches } from "../scanning/useRemoteSwitches";
 import { resumeSwitchesLabel, usePauseSwitchesForTyping, type TypingPause } from "../scanning/usePauseSwitchesForTyping";
+import { TypingPauseControl } from "../scanning/TypingPauseControl";
 import {
   actionLabel,
   actions,
@@ -173,50 +174,6 @@ function SwitchRow({
   );
 }
 
-const keepSwitchesLabel = "Use my switches to type";
-// The status line, and while pausing applies the way out, stay mounted: the
-// line so a screen reader announces each change, and the button because
-// moving to it takes focus from the name, which ends the pause.
-function TypingPauseControl({ typing, onPause }: { typing: TypingPause; onPause: () => void }) {
-  const { status } = typing;
-  let message: string;
-  let control: ReactNode = null;
-  switch (status.kind) {
-    case "unneeded":
-      // With no switches yet there is nothing to explain.
-      message = status.switchesSaved ? "None of your switches types, so they stay on while you name it." : "";
-      break;
-    case "on":
-      message = status.releaseToResume
-        ? "Release the switch to use your switches."
-        : status.paused
-          ? "Switches paused while you name this switch."
-          : status.windowInactive ? "Switches pause once Switchify PC is the active window." : "";
-      control = <>
-        <p className="setting-note">Switches pause while you type a name here. To type with your switches instead, choose {keepSwitchesLabel}, or hold a switch for {formatSeconds(typing.resumeHoldMs)} and release it.</p>
-        <Button type="button" className="secondary" onClick={typing.keepSwitches}>{keepSwitchesLabel}</Button>
-      </>;
-      break;
-    case "off":
-    case "refused":
-      message = status.kind === "refused"
-        ? `Your switches are still on. ${status.reason}`
-        : status.why === "gamepad"
-          ? "Your switches stay on here, because your gamepad switches would stop too. Keys your switches use will not type."
-          : "Your switches are on, so their keys will not type here.";
-      control = <Button type="button" className="secondary" onClick={onPause}>Pause switches to type</Button>;
-      break;
-    default: {
-      const unhandled: never = status;
-      return unhandled;
-    }
-  }
-  return <div className="switch-typing">
-    <p role="status">{message}</p>
-    {control}
-  </div>;
-}
-
 function SwitchEditor({
   id,
   panels,
@@ -357,7 +314,8 @@ function SwitchEditor({
               "This key is unavailable on this computer. Learn another key."}
           </FeedbackMessage>
         )}
-        <TypingPauseControl typing={typing} onPause={() => { typing.pause(); nameRef.current?.focus(); }} />
+        <TypingPauseControl typing={typing} beforeTyping
+          pausedMessage="Switches paused while you name this switch." pausingNote="Switches pause while you type a name here." unneededMessage="None of your switches types, so they stay on while you name it." />
       </section>
       <section className="switch-editor-section" aria-labelledby={actionsId}>
         <h3 id={actionsId}>What it does</h3>

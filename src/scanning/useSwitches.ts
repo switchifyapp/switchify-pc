@@ -37,6 +37,8 @@ export function actionLabel(action: SwitchAction, panels?: { id: string; name: s
 }
 /** Whether pausing or resuming switches for typing took effect, and if not, why. */
 export type KeyboardEntryResult = { ok: true } | { ok: false; error: string };
+/** Why a pause for typing cannot start without the app's switch control. */
+export const switchControlUnavailable: KeyboardEntryResult = { ok: false, error: "Switch control is unavailable here." };
 export const defaultSwitchSettings: SwitchSettings = {
   schemaVersion: 1,
   holdIntervalMs: 1000,
@@ -207,7 +209,7 @@ export function useSwitches() {
   // once a pause for typing has ended. It is not a save, so it does not show
   // as saving or hold up removing a switch.
   const setKeyboardEntry = (active: boolean): Promise<KeyboardEntryResult> => {
-    if (!hasBackend()) return Promise.resolve({ ok: false, error: "Switch control is unavailable here." });
+    if (!hasBackend()) return Promise.resolve(switchControlUnavailable);
     const operation = queue.current.then(async (): Promise<KeyboardEntryResult> => {
       const stamp = runtime.current;
       const result = await api.setSwitchKeyboardEntry(active);

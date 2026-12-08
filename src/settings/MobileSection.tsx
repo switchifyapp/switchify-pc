@@ -12,6 +12,8 @@ import { SettingNote, type SettingsUpdate } from "./controls";
 import { canonicalKey, friendlyKey, isLetterOrDigitKey, isNamedKey, modifierKeys } from "../panels/actions";
 import { AlsoSee, SectionStrip, type Jump } from "../find/Find";
 import { mobileCategory, sectionLabel, type FindContext } from "../find/index";
+import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
+import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
 function MobileConnection({ state, onDisconnect }: { state: AppState; onDisconnect: () => void }) {
   const bluetoothOk = state.bluetooth === "advertising" || state.bluetooth === "connected";
@@ -124,6 +126,9 @@ function ProfileEditor({ profile, profiles, onClose, onSave, onDelete, onDuplica
   const [confirmation, setConfirmation] = useState<"discard" | "delete" | "duplicate" | "native" | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLElement>(null);
+  // Switches pause while the name or a key recorder has focus. A recorder
+  // needs it most: a key a switch uses never reaches it while switches listen.
+  const typing = useTypingPauseField({ field: profile.builtIn ? null : profile.id, fieldRef: dialogRef });
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(profile);
   const errors = validateProfileDraft(draft, profiles);
@@ -205,6 +210,7 @@ function ProfileEditor({ profile, profiles, onClose, onSave, onDelete, onDuplica
       {binding.type === "media" && <Select aria-label={`Switch ${binding.switchId} media action`} value={binding.value ?? "playPause"} disabled={profile.builtIn} onChange={(event) => setBinding(index, binding.type, event.target.value)}><option value="playPause">Play / pause</option><option value="nextTrack">Next track</option><option value="previousTrack">Previous track</option><option value="volumeUp">Volume up</option><option value="volumeDown">Volume down</option><option value="mute">Mute</option></Select>}
       {errors[`binding-${binding.switchId}`] && <span className="field-error binding-error" id={`binding-${binding.switchId}-error`}>{errors[`binding-${binding.switchId}`]}</span>}
     </div>)}</div>
+    <TypingPauseControl typing={typing} />
     <footer>{onDelete && <Button className="secondary danger" disabled={busy} onClick={() => setConfirmation("delete")}><Trash2 size={16} />Delete</Button>}<Button className="secondary" disabled={busy} onClick={() => dirty ? setConfirmation("duplicate") : onDuplicate()}><Copy size={16} />Duplicate</Button><span /><Button className="secondary" onClick={requestClose}>Cancel</Button>{!profile.builtIn && <Button className="primary" disabled={busy || Boolean(firstError)} onClick={() => void runSave()}><Save size={16} />Save profile</Button>}</footer>
   </Dialog>;
 }

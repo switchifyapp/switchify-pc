@@ -44,6 +44,21 @@ Your switches are not paused if none of them uses a key that types, for example 
 
 If switches are ever left paused this way, Home shows **Paused for typing** with a **Resume switches** button, ahead of anything else it would show, and so does the Switches page. Learning a key or adding a switch ends such a pause first. This is separate from **Pause listening** below: if you paused listening, it stays paused after you close the editor.
 
+## Typing in other fields
+
+Your switches pause in the same way while you type in other text boxes in Switchify PC:
+
+- a panel's name and description, and a tile's label, keys, text to type and action search, on the [Panels](/using/panels/) page;
+- a Switch Forwarding profile's name and keys, in **Settings** > **Mobile**;
+- your email and sign-in code, under Account;
+- the **Auto select delay**, on the Scanning page.
+
+The ways back are the same as for a switch's name: leave the box, choose **Use my switches to type**, hold a switch for 3 seconds and let go, or wait 20 seconds pressing only your switches. Choosing **Use my switches to type** keeps your switches on for every box on that form until you close it. The message and buttons appear once you have been in one of the boxes on that form.
+
+The boxes that record keys, such as **Keys** on a panel tile, pause your switches only when you reach them with the keyboard, for example with Tab. Pausing lets them record a key that one of your switches also uses, such as Space. If you choose one with a mouse or by scanning, your switches stay on, so your next switch press is not recorded by mistake. Holding a switch in one for 3 seconds records that key before your switches come back, so record the key you want again afterwards.
+
+**Find a setting** is different, because you may reach it often by scanning. Choosing the box, with a mouse or with scanning, leaves your switches on. Your switches pause only when you open it from the keyboard: with Ctrl+K on Windows, Command+K on a Mac, `/`, or Tab. A line under the box says so. It has no buttons: leave the box, or hold a switch for 3 seconds and let go, to use your switches again. They also come back by themselves after 20 seconds if you press nothing but your switches. If one of your switches is a gamepad button, the search never pauses them, and the line under the box says why. If your switches are not paused for another reason, such as switch practice, the line says that too.
+
 Each key belongs to one switch, but several switches can run the same action.
 
 ## Choose what a press does

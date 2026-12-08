@@ -24,7 +24,7 @@ import { useSwitches, type SwitchController } from "./scanning/useSwitches";
 import { lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
 import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
 import { homeStatus } from "./homeStatus";
-import { resumeSwitchesLabel, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
+import { resumeSwitchesLabel, TypingPauseProvider, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 import { BuyLicence } from "./licensing/BuyLicence";
 import { switchInterfaceAdvice } from "./help/keyAvailability";
 import { SwitchesSection } from "./settings/SwitchesSection";
@@ -170,6 +170,15 @@ export function App() {
   const switches=useSwitches();
   const scanning=useScanning();
   const [state, setState] = useState<AppState | null>(null);
+  // What text fields need to pause switches while someone types, kept the
+  // same between renders unless it changes. The controller is a new object
+  // each render, so its parts are taken, and its setter through a ref.
+  const setKeyboardEntry = useRef(switches.setKeyboardEntry);
+  setKeyboardEntry.current = switches.setKeyboardEntry;
+  const typingPause = useMemo(() => ({
+    controller: { settings: switches.settings, state: switches.state, setKeyboardEntry: (active: boolean) => setKeyboardEntry.current(active) },
+    platform: state?.capabilities.platform,
+  }), [switches.settings, switches.state, state?.capabilities.platform]);
   // The one download-progress listener, owned here so the Updates section shows
   // the latest sample even when it mounts mid-download.
   const liveUpdater = useUpdateProgress(state?.updater);
@@ -556,7 +565,8 @@ export function App() {
   if (!state || !settings) return <div className="loading"><RefreshCw className="spin" size={24} /><span>Starting Switchify PC...</span></div>;
   const modal = setupOpen || state.pendingPairings.length > 0 || discard !== null;
   const current = ctx!;
-  return <DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
+  // Text fields anywhere below pause switches while someone types in them.
+  return <TypingPauseProvider value={typingPause}><DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
     <header className="app-bar" inert={modal}>
       <div className="brand"><img className="brand-mark" src={brandIconUrl} alt="" aria-hidden="true" /><div><strong>Switchify</strong><small>PC</small></div></div>
       <nav aria-label="Pages">
@@ -599,5 +609,5 @@ export function App() {
     }} />}
     {setupOpen && <SetupGuide state={state} switches={switches} scanning={scanning} suspended={state.pendingPairings.length > 0} busy={busy} error={error} skip={skipSetup} finish={finishSetup} close={closeSetup} accessibility={() => perform(() => api.checkAccessibility(true))} />}
     {state.pendingPairings.length > 0 && <PairingDialog error={error} requests={state.pendingPairings} connectedDeviceName={state.connectedDeviceName} busy={busy} reject={(requestId) => perform(() => api.rejectPairing(requestId))} approve={(requestId) => perform(() => api.approvePairing(requestId))} />}
-  </div></DemonstrationProvider>;
+  </div></DemonstrationProvider></TypingPauseProvider>;
 }
