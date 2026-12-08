@@ -183,7 +183,8 @@ function TypingPauseControl({ typing, onPause }: { typing: TypingPause; onPause:
   let control: ReactNode = null;
   switch (status.kind) {
     case "unneeded":
-      message = "None of your switches types, so they stay on while you name it.";
+      // With no switches yet there is nothing to explain.
+      message = status.switchesSaved ? "None of your switches types, so they stay on while you name it." : "";
       break;
     case "on":
       message = status.releaseToResume

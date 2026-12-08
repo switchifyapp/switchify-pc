@@ -95,7 +95,8 @@ export function useTypingPauseLeftOver(paused: boolean) {
 
 /**
  * Where a pause for typing stands for the open field.
- * - `unneeded`: nothing is open, or no saved switch uses a key that types.
+ * - `unneeded`: nothing is open, or no saved switch uses a key that types;
+ *   `switchesSaved` says whether there are any switches at all.
  * - `on`: switches pause while the field has focus; `paused` says whether
  *   they are paused now, `releaseToResume` that a switch has been held long
  *   enough for its release to bring them back, and `windowInactive` that
@@ -107,7 +108,7 @@ export function useTypingPauseLeftOver(paused: boolean) {
  * - `refused`: a pause was refused, so switches are still on.
  */
 export type TypingPauseStatus =
-  | { kind: "unneeded" }
+  | { kind: "unneeded"; switchesSaved: boolean }
   | { kind: "on"; paused: boolean; releaseToResume: boolean; windowInactive: boolean }
   | { kind: "off"; why: "kept" | "gamepad" }
   | { kind: "refused"; reason: string };
@@ -534,7 +535,7 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
 
   const pausedHere = paused && (typing || holdsPause);
   const status: TypingPauseStatus = !needed
-    ? { kind: "unneeded" }
+    ? { kind: "unneeded", switchesSaved: bindings.length > 0 }
     : refused !== null
       ? { kind: "refused", reason: refused }
       : pausedHere

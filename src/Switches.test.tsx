@@ -1298,6 +1298,18 @@ it("says why switches stay on when none of them types", async () => {
   expect(screen.getByText("None of your switches types, so they stay on while you name it.")).toBeTruthy();
 });
 
+it("explains nothing about pausing for the first switch", async () => {
+  withSwitches([]);
+  await renderLoaded(<Shell />);
+  fireEvent.click(screen.getByRole("button", { name: "Add switch" }));
+  await screen.findByRole("button", { name: "Cancel capture" });
+  event({ ...current, capture: { active: false, key: "Space", error: null } });
+  await waitFor(() => expect(nameField("New switch name")).toHaveFocus());
+  await settle();
+  expect(screen.queryByText(/None of your switches types/)).toBeNull();
+  expect(entryCalls()).toEqual([]);
+});
+
 it("says switches wait for the window when it is not active", async () => {
   await renderLoaded(<Shell />);
   await editName();
