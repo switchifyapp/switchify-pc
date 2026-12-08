@@ -13,9 +13,9 @@ import {
 } from "./scanning/useScanning";
 import type { CustomPanel, PointScanState } from "./types";
 import { defaultScanPreferences } from "./scanning/preferences";
-import { PointerSettings } from "./settings/ScanningSection";
-import { browserState } from "./api";
+import { api, browserState } from "./api";
 import { ScanningSection } from "./settings/ScanningSection";
+import { externalUrls } from "./externalUrls";
 import { showNoteDetail } from "./test-utils";
 function more() {
   const button = screen.getByRole("button", { name: "More options" });
@@ -84,7 +84,7 @@ it("saves settings without an enabled flag and keeps them editable while scannin
     }),
   );
   expect(screen.getByLabelText("Grid size")).toHaveValue("4");
-  expect(screen.getByText(/Assign switch actions in the Switches page/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "How scanning works" })).toHaveAttribute("href", externalUrls.scanningGuide);
 });
 
 it("reports the scan phase while enabled", async () => {
@@ -230,13 +230,14 @@ it("saves what Select starts and explains Home without asking to focus an app", 
   const group = screen.getByRole("group", { name: "Select starts" });
   expect(group).toBeVisible();
   expect(screen.getByRole("button", { name: "Home menu" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText(/^Point scanning picks a place on the screen. In Panel scanning, panels stay open/)).toBeVisible();
+  expect(group).toHaveAccessibleDescription("Home offers Point, Mouse, Keyboard and command menus. Last mode used: Point scanning");
   fireEvent.click(screen.getByRole("button", { name: "Last mode used" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: { ...defaultPointScanConfig, startWith: "lastMode" },
   }));
   expect(screen.getByRole("button", { name: "Last mode used" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText(/^Last mode used:/)).toHaveTextContent("Last mode used: Point scanning.");
+  expect(group).toHaveAccessibleDescription("Select goes straight back to the last mode. Last mode used: Point scanning");
+  expect(screen.getByText(/Point scanning$/, { selector: ".scanner-chip" })).toBeVisible();
 });
 
 it("saves the panel Panel scanning starts on, from the built-in panels, menus and the user's panels", async () => {
@@ -410,13 +411,13 @@ it("customises individual settings, restores defaults and returns focus without 
   expect(screen.getByRole("heading", { name: "Keyboard" })).toHaveFocus();
   expect(screen.queryByRole("checkbox", { name: "Auto select" })).not.toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "Word prediction" })).toBeEnabled();
-  showNoteDetail("word prediction");
-  expect(screen.getByText(/Your typing never leaves this computer/)).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Word prediction" })).toHaveAccessibleDescription("Runs on this computer.");
   fireEvent.click(screen.getByRole("checkbox", { name: "Word prediction" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Word prediction" }));
   mocks.invoke.mockClear();
-  showNoteDetail("symbols and punctuation");
-  expect(screen.getByText(/The scanning keyboard spaces prose punctuation for you/)).toBeInTheDocument();
+  expect(screen.getByText("Adds a space after full stops, commas, question and exclamation marks.")).toBeInTheDocument();
+  showNoteDetail("automatic spaces");
+  expect(screen.getByText(/Only on the Letters and Symbols pages/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Reverse" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
     config: expect.objectContaining({ scanPreferences: expect.objectContaining({ keyboard: { direction: "reverse" }, menu: {} }) })
@@ -473,10 +474,10 @@ it("names the auto scan rate stepper and describes toggles by their notes", asyn
   expect(screen.getByRole("button", { name: "Increase auto scan rate by 0.1 seconds" })).toBeEnabled();
   expect(screen.getByLabelText("Auto scan rate", { selector: "output" })).toHaveTextContent("1 s");
   more();
-  expect(screen.getByRole("checkbox", { name: "Colour the built-in panels" })).toHaveAccessibleDescription(/^Each built-in panel shows its own colour/);
+  expect(screen.getByRole("checkbox", { name: "Sound while scanning" })).toHaveAccessibleDescription("Ticks as the highlight moves.");
   expect(within(screen.getByRole("group", { name: "Scanner colour" })).getByRole("radio", { name: "Blue" })).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
-  expect(screen.getByRole("checkbox", { name: "Word prediction" })).toHaveAccessibleDescription("Suggests up to five words as you type, on this computer.");
+  expect(screen.getByRole("checkbox", { name: "Word prediction" })).toHaveAccessibleDescription("Runs on this computer.");
   expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toHaveAccessibleDescription("Moves a panel or menu away while the pointer is over it.");
 });
 
@@ -529,15 +530,13 @@ it("restores overview scroll and leaves point-specific values intact on override
   document.documentElement.scrollTop = 0;
 });
 
-it("brings the area header into view with help expanded and restores the overview on Back", async () => {
+it("brings the area header into view and restores the overview on Back", async () => {
   const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
   const scrollIntoView = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
   try {
     render(<PointScan />);
     await screen.findByText(initial.message);
-    fireEvent.click(screen.getByText("How scanning works"));
-    expect(screen.getByText("How scanning works").closest("details")).toHaveAttribute("open");
     document.documentElement.scrollTop = 640;
     more();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
@@ -595,7 +594,7 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise menus" }));
   expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toBeChecked();
-  expect(screen.getByText(/Home and the action menus share one position/)).toBeInTheDocument();
+  expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
 });
 
 it("shows what each scanner does after a selection and saves a choice for one", async () => {
@@ -673,7 +672,7 @@ it("keeps a saved wait after typing as the keyboard's usual behaviour", async ()
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
   more();
-  expect(screen.getByText("Waiting is the default here, saved earlier as After typing.")).toBeInTheDocument();
+  expect(screen.getByText("Waits by default, saved earlier as After typing.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Wait for Select" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: "Keep scanning" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.keyboard).toEqual({ nextScan: "automatic" }));
@@ -729,7 +728,7 @@ it("names the saved Panel scanning mode and returns focus to the Mouse panel car
   mocks.invoke.mockImplementation((command) => command === "get_point_scan" ? Promise.resolve({ ...initial, config: { ...defaultPointScanConfig, controlMode: "mouse" } }) : Promise.resolve(initial));
   render(<PointScan />);
   await screen.findByText(initial.message);
-  expect(screen.getByText(/^Last mode used:/)).toHaveTextContent("Last mode used: Panel scanning.");
+  expect(screen.getByRole("group", { name: "Select starts" })).toHaveAccessibleDescription("Home offers Point, Mouse, Keyboard and command menus. Last mode used: Panel scanning");
   expect(screen.getByText("Mouse panel", { selector: "strong" })).toBeInTheDocument();
   const mouse = screen.getByRole("button", { name: "Customise mouse panel" });
   mouse.focus();
@@ -741,7 +740,7 @@ it("names the saved Panel scanning mode and returns focus to the Mouse panel car
 
 function MouseSettings() {
   const scanning = useScanning();
-  return <PointerSettings settings={browserState.settings} onSettingsChange={() => {}} scanning={scanning} />;
+  return <ScanningSection controller={scanning} settings={browserState.settings} onSettingsChange={() => {}} />;
 }
 
 it("saves the accessible Mouse stop choice and retains failed edits for retry", async () => {
@@ -760,7 +759,10 @@ it("saves the accessible Mouse stop choice and retains failed edits for retry", 
   expect(press).toHaveAttribute("aria-pressed", "true");
   mocks.invoke.mockRejectedValueOnce("Disk is full.");
   fireEvent.click(release);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Disk is full.");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Disk is full.");
+  // The failure shows once, beside the control that changed.
+  expect(alert.closest('[data-section="pointer"]')).not.toBeNull();
   expect(release).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("Scanning settings have unsaved changes.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
@@ -885,7 +887,7 @@ it("offers word prediction on its own, with no retired suggestion options", asyn
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
   const prediction = screen.getByRole("checkbox", { name: "Word prediction" });
   expect(prediction).toBeChecked();
-  expect(screen.getByText(/up to five words/)).toBeInTheDocument();
+  expect(prediction).toHaveAccessibleDescription("Runs on this computer.");
   for (const retired of ["Nearby-key suggestions", "Abbreviation suggestions", "Learn from my typing"]) {
     expect(screen.queryByRole("checkbox", { name: retired })).toBeNull();
   }
@@ -896,9 +898,30 @@ it("offers word prediction on its own, with no retired suggestion options", asyn
   }));
 });
 
-it("says Select starts automatic scanning again after the pass limit or a selection that waits", async () => {
+it("says scanning waits for Select after the pass limit", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
-  expect(screen.getByText(/In automatic scanning, use Select to start again after the pass limit, or after a selection that waits for Select\. Usually that is after a click in Point scanning; After a selection changes it\./)).toBeInTheDocument();
+  more();
+  expect(screen.getByRole("group", { name: "Pass limit" })).toHaveAccessibleDescription("After this many automatic passes, scanning waits for Select.");
   expect(screen.queryByText(/After clicking or reaching the pass limit/)).not.toBeInTheDocument();
+});
+
+it("opens the scanning guide in the browser instead of explaining scanning on the page", async () => {
+  const open = vi.spyOn(api, "openUrl").mockResolvedValue();
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("link", { name: "How scanning works" }));
+  expect(open).toHaveBeenCalledWith(externalUrls.scanningGuide);
+  open.mockRestore();
+});
+
+it("shows a failed shared save once, in the status at the top", async () => {
+  render(<MouseSettings />);
+  await screen.findByText(initial.message);
+  mocks.invoke.mockRejectedValueOnce("Disk is full.");
+  fireEvent.click(screen.getByRole("button", { name: "Last mode used" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Disk is full.");
+  expect(alert.closest(".scanner-status")).not.toBeNull();
+  expect(screen.getAllByRole("button", { name: "Retry save" })).toHaveLength(1);
 });

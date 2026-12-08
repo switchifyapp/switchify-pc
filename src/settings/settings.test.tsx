@@ -49,17 +49,14 @@ describe("Switchify PC settings", () => {
     vi.restoreAllMocks();
   });
 
-  it("explains Mouse panel actions and keeps Pointer speed on Scanning, not Input", async () => {
+  it("leaves Mouse panel help to the guide and keeps Pointer speed on Scanning, not Input", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
     const navigation = screen.getByRole("navigation", { name: "Pages" });
     fireEvent.click(within(navigation).getByRole("button", { name: "Scanning" }));
     fireEvent.click(await screen.findByRole("button", { name: "Customise mouse panel" }));
-    showNoteDetail("the Mouse panel");
-    expect(screen.getByText(/Home opens editing, window, browser, media, display and scanning commands/)).toBeInTheDocument();
-    expect(screen.getByText(/More clicks, on the Speed and more page, use the current pointer/)).toBeInTheDocument();
-    expect(screen.getByText(/press and release a switch to stop either action/)).toBeInTheDocument();
-    expect(screen.getByText(/the stop switch keeps the action going until release/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Radar" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More about the Mouse panel" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to scanning settings" }));
     expect(screen.getByRole("group", { name: /Pointer speed/ })).toBeInTheDocument();
     fireEvent.click(within(navigation).getByRole("button", { name: "Settings" }));
@@ -291,7 +288,7 @@ describe("Switchify PC settings", () => {
 
     await openMouse();
     expect(screen.getByRole("heading", { name: "Mouse pointer", level: 2 })).toBeInTheDocument();
-    expect(screen.getByText(/Pointer speed and repeat for the Mouse panel and Remote/)).toBeInTheDocument();
+    expect(screen.getByText(/^Pointer speed and repeat.$/)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Click when I stop" })).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Repeat mouse movement and scrolling" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Repeat timing" }));

@@ -1,5 +1,6 @@
 import { Dialog, ConfirmDialog } from "./ui/Dialog";
-import { FeedbackMessage, SectionHeader } from "./ui/patterns";
+import { FeedbackMessage, SectionHeader, WebLink } from "./ui/patterns";
+import { externalUrls } from "./externalUrls";
 import { Button, IconButton, StatusIcon } from "./ui/controls";
 import { PageIcon } from "./ui/PageIcon";
 import { needsInputAccess } from "./inputAccess";
@@ -100,7 +101,7 @@ function UpdateBanner({ update, openUpdates }: { update: UpdateState; openUpdate
 
 function SupportView({ state, switches, busy, perform, openSetup, openUpdates, ctx, jump }: { state: AppState; switches: SwitchController; busy: boolean; perform: (operation: () => Promise<AppState>) => void; openSetup: () => void; openUpdates: () => void; ctx: FindContext; jump: Jump }) {
   const interfaceAdvice = switchInterfaceAdvice(state.capabilities.platform);
-  return <div className="view"><PageHead title="Help" blurb={<>Set up Switchify PC and fix common problems. The full guide is at <a href="https://pc.theswitchify.app" target="_blank" rel="noreferrer">pc.theswitchify.app</a>.</>} />
+  return <div className="view"><PageHead title="Help" blurb={<>Set up Switchify PC and fix common problems. The full guide is at <WebLink href={externalUrls.onlineGuide}>pc.theswitchify.app</WebLink>.</>} />
     <SectionStrip page="support" ctx={ctx} jump={jump} />
     <section className="subview" data-section="setup" aria-labelledby="support-setup-heading"><SectionHeader data-setting="setup-guide" headingId="support-setup-heading" title="Setup" description="Set up your switches and optional mobile connection." action={<Button className="primary setup-launch" onClick={openSetup}><Wrench size={16} />Open setup guide</Button>} /><div className="task-list" aria-label="Setup status">
       {needsInputAccess(state) && <article data-setting="input-access"><StatusIcon ok={false}><Accessibility size={19} /></StatusIcon><div><h3>Input access</h3><AccessibilityCopy state={state} detailed /><Demonstration kind="access" /></div><Button className="secondary" disabled={busy} onClick={() => perform(() => api.checkAccessibility(true))}>Open Accessibility Settings</Button></article>}

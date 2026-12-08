@@ -2,8 +2,9 @@ import { useOpenUrl } from "../ui/useOpenUrl";
 import { ExternalLink } from "lucide-react";
 import { Button } from "../ui/controls";
 
-// Keep this URL and the exact Tauri opener scope in sync.
-export const licencePurchaseUrl = "https://buy.stripe.com/9B63cx8cV8R8c3gfDf87K00";
+import { externalUrls } from "../externalUrls";
+
+export const licencePurchaseUrl = externalUrls.licencePurchase;
 
 export function BuyLicence() {
   const { busy, failed, open } = useOpenUrl(licencePurchaseUrl);

@@ -137,8 +137,12 @@ fn main_window_has_application_commands_and_core_defaults() {
     }
 }
 
+// The exact list lives in src/externalUrls.ts and src/externalUrls.test.ts
+// checks the capability against it. This test guards the shape: one exact
+// list of https or mailto addresses, with no glob wildcard that would let the
+// opener open more than the app links to.
 #[test]
-fn browser_access_is_limited_to_checkout_and_assistant_setup() {
+fn browser_access_is_limited_to_exact_pages() {
     let main = capability(include_str!("../capabilities/main.json"));
     let opener: Vec<_> = main["permissions"]
         .as_array()
@@ -152,16 +156,25 @@ fn browser_access_is_limited_to_checkout_and_assistant_setup() {
                     .starts_with("opener:")
         })
         .collect();
-    assert_eq!(
-        opener,
-        vec![&serde_json::json!({
-            "identifier": "opener:allow-open-url",
-            "allow": [
-                { "url": "https://buy.stripe.com/9B63cx8cV8R8c3gfDf87K00" },
-                { "url": "https://pc.theswitchify.app/using/other-apps/" }
-            ]
-        })]
-    );
+    assert_eq!(opener.len(), 1, "one opener permission");
+    assert_eq!(opener[0]["identifier"], "opener:allow-open-url");
+    let allow = opener[0]["allow"].as_array().unwrap();
+    assert!(!allow.is_empty());
+    for entry in allow {
+        let fields = entry.as_object().unwrap();
+        assert_eq!(fields.len(), 1, "{entry} has only a url");
+        let url = fields["url"].as_str().unwrap();
+        assert!(
+            url.starts_with("https://") || url.starts_with("mailto:"),
+            "{url} is https or mailto"
+        );
+        // A literal ? is written [?]; anything else would be a wildcard.
+        let literal = url.replace("[?]", "");
+        assert!(
+            !literal.contains(['*', '?', '[', ']']),
+            "{url} has no glob wildcard"
+        );
+    }
 }
 
 #[test]

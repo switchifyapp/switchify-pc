@@ -1,6 +1,8 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { Button } from "./controls";
+import { useOpenUrl } from "./useOpenUrl";
+import type { ExternalUrl } from "../externalUrls";
 
 export function FeedbackMessage({ children, tone = "error", variant = "notice", className = "", ...props }: ComponentProps<"div"> & { tone?: "error" | "status"; variant?: "inline" | "notice" | "banner" }) {
   return <div role={tone === "error" ? "alert" : "status"} {...props} className={`feedback-message feedback-${variant} ${className}`.trim()} data-tone={tone}>{children}</div>;
@@ -35,4 +37,15 @@ export function FormField({ label, hint, error, children, className = "" }: { la
   const id = useId();
   const describedBy = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined;
   return <div className={`field ${className}`.trim()}><label htmlFor={id}>{label}</label>{children({ id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })}{hint && <p id={`${id}-hint`} className="setting-note">{hint}</p>}{error && <FeedbackMessage id={`${id}-error`} variant="inline">{error}</FeedbackMessage>}</div>;
+}
+
+/**
+ * A link to a web page or mail address, opened with the system's own app. The
+ * webview opens no links itself, so a plain link does nothing. The error sits inline so the
+ * link can stay inside a sentence.
+ */
+export function WebLink({ href, className, children }: { href: ExternalUrl; className?: string; children: ReactNode }) {
+  const page = useOpenUrl(href);
+  return <><a href={href} className={className} target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); if (!page.busy) void page.open(); }}>{children}</a>
+    {page.failed && <span role="alert" className="field-error"> Could not open the link. Try again in a moment.</span>}</>;
 }

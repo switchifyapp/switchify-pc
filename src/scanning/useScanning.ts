@@ -17,8 +17,6 @@ export const modeCardNames = { point: "Point scanning", mouse: "Mouse panel" } a
 export const modeNames = { point: modeCardNames.point, mouse: "Panel scanning" } as const satisfies Record<PointScanConfig["controlMode"], string>;
 /** The start panel setting, named the same in the control, Find and help. */
 export const startPanelLabel = `${modeNames.mouse} starts on`;
-/** What Panel scanning does, for help text that explains the modes. */
-export const panelsDescription = `In ${modeNames.mouse}, panels stay open between actions, starting with the one chosen under ${startPanelLabel}.`;
 /** The user's panels, as loaded. */
 type NamedPanels = readonly Pick<CustomPanel, "id" | "name" | "rows">[] | null | undefined;
 /** A tile on the panel leads back to Home, as a start panel needs: Back or Home. Matches `CustomPanel::leads_home`. */
@@ -66,14 +64,10 @@ export function startPanelName(panel: StartPanel | undefined, sources: StartPane
   if (panel === "keyboard") return "the keyboard";
   return startPanelOpens(panel, sources) ? startPanelTitle(panel, sources.panels) : menuName("home");
 }
-/** What Point scanning does, beside `panelsDescription`. */
-export const pointDescription = `${modeCardNames.point} picks a place on the screen.`;
 /** The After a selection setting and its options, named the same in the control, Find and help. */
 export const afterSelectionLabels = { legend: "After a selection", automatic: "Keep scanning", wait: "Wait for Select" } as const;
 /** The Select starts setting and its options, named the same in the control, Find and help. */
 export const selectStartsLabels = { legend: "Select starts", home: "Home menu", lastMode: "Last mode used" } as const;
-/** How scanning continues after an action, as opposed to how Select starts it. */
-export const afterActionDescription = "After a click or other action, scanning stays in the same mode.";
 /** The section holding each scanner's settings card, named the same in Find and on the page. */
 export const scannerCardsLabel = "Settings for each part";
 /** Each scanner's settings card, named the same on the page, in Find and in tests. */
