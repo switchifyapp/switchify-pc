@@ -59,7 +59,9 @@ describe("OtherAppsSection", () => {
     const toggle = screen.getByRole("checkbox", { name: "Let other apps edit my panels" });
     expect(toggle).not.toBeChecked();
     expect(toggle).toHaveAccessibleDescription("Other apps on this computer can see and change your panels.");
-    expect(screen.getByRole("link", { name: "Read the assistant setup guide" })).toBeInTheDocument();
+    showNoteDetail("other apps editing panels");
+    expect(screen.getByText(/delete panels and rearrange the built-in menus/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "See everything other apps can do" })).toHaveAttribute("href", assistantSetupGuideUrl);
     fireEvent.click(toggle);
     expect(update).toHaveBeenCalledWith("otherAppsEditPanels", true);
     await screen.findByRole("button", { name: "Add to PATH" });

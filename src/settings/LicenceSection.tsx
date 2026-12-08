@@ -4,7 +4,7 @@ import { api, hasBackend } from "../api";
 import { Check, KeyRound } from "lucide-react";
 import type { AppState, LicenceView } from "../types";
 import { Button, Textarea } from "../ui/controls";
-import { SettingGroup } from "./controls";
+import { SettingGroup, SettingNote } from "./controls";
 import { BuyLicence } from "../licensing/BuyLicence";
 
 export function LicenceSection({ state }: { state: AppState }) {
@@ -77,7 +77,8 @@ export function LicenceSection({ state }: { state: AppState }) {
         <Button disabled={busy} onClick={() => setConfirmTransfer(false)}>Cancel move</Button>
       </> : <Button disabled={busy} onClick={() => setConfirmTransfer(true)}>Move licence here</Button>}</div>}
       {view?.storageWarning && <p className="licence-notice">Your licence storage is unavailable or its backup needs updating. Unlock your keychain and try Check licence now. Your current offline allowance is unchanged.</p>}
-      {locked && <p className="licence-notice">Press any switch to choose the highlighted button.</p>}
+      {locked && <div className="licence-notice"><SettingNote about="choosing buttons with a switch" summary="A saved local switch chooses the highlighted button."
+        detail="The buttons here are highlighted in turn. Copy your key first, then choose Paste and activate. Using the mouse, the Tab key or the key field pauses this; choose Resume automatic button scanning to use your switch again." /></div>}
       {locked && recoveryPaused && <Button onClick={() => setRecoveryPaused(false)}>Resume automatic button scanning</Button>}
       {view?.configured && <>
         {/* Once a licence is active the page's job is done: no key entry until it is removed. */}

@@ -777,7 +777,7 @@ describe("Switchify PC shell", () => {
     const dialog = within(screen.getByRole("dialog", { name: "Add your switch" }));
     expect(dialog.getByText("Use your interface's keyboard or gamepad mode.")).toBeInTheDocument();
     showNoteDetail("switch interfaces", dialog);
-    expect(dialog.getByText(/Mouse-click modes can't be learned/)).toBeInTheDocument();
+    expect(dialog.getByText("Mouse-click modes can't be learned. Assigned keys stay reserved while Switchify runs. If your interface can be programmed, choose F13 or higher or a gamepad button.")).toBeInTheDocument();
   });
 
   it("drops a phone choice when Bluetooth stops being usable", async () => {

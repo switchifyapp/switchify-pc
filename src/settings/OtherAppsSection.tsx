@@ -10,8 +10,7 @@ export const assistantSetupGuideUrl = "https://pc.theswitchify.app/using/other-a
 
 export const assistantSetupMessage = "Install the Switchify PC skill from https://pc.theswitchify.app/skills/switchify-panels/SKILL.md";
 
-// What the permission allows in full is on the linked guide.
-const allowNote: NoteProps = { summary: "Other apps on this computer can see and change your panels." };
+type GuidePlace = "permission" | "setup";
 
 const toolAbout = "the command-line tool";
 
@@ -35,6 +34,12 @@ function toolNote(tool: CommandLineToolView, platform: PlatformCapabilities["pla
 /** Lets other apps edit panels through the switchify command-line tool, and puts the tool where a terminal finds it. */
 export function OtherAppsSection({ settings, update, platform }: { settings: AppSettings; update: SettingsUpdate; platform: PlatformCapabilities["platform"] }) {
   const guide = useOpenUrl(assistantSetupGuideUrl);
+  // A failure to open the guide shows beside the link that was chosen.
+  const [guidePlace, setGuidePlace] = useState<GuidePlace>("setup");
+  const guideLink = (place: GuidePlace, text: string) => <a href={assistantSetupGuideUrl} target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); setGuidePlace(place); if (!guide.busy) void guide.open(); }}>{text}</a>;
+  const guideFailed = (place: GuidePlace) => guide.failed && guidePlace === place && <FeedbackMessage>Could not open the guide in your browser. Try again when your browser is available.</FeedbackMessage>;
+  const allowNote: NoteProps = { about: "other apps editing panels", summary: "Other apps on this computer can see and change your panels.",
+    detail: <>They can also delete panels and rearrange the built-in menus. Their changes sync to your other computers like your own, and the Panels page shows what another app changed. {guideLink("permission", "See everything other apps can do")}.</> };
   const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "failed">("idle");
   const copySetup = async () => {
     setCopyState("copying");
@@ -58,6 +63,7 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
   return <>
     <SettingGroup section="other-apps" setting="other-apps" title="Other apps" description="Let other apps, such as an AI agent, build and change your panels.">
       <Toggle label="Let other apps edit my panels" checked={settings.otherAppsEditPanels} onChange={(value) => update("otherAppsEditPanels", value)} note={allowNote} />
+      {guideFailed("permission")}
       {settings.otherAppsEditPanels && tool && !tool.reachable && <FeedbackMessage>Other apps can't reach Switchify PC at the moment. Quit Switchify PC and open it again.</FeedbackMessage>}
     </SettingGroup>
     <SettingGroup section="other-apps" title="Command-line tool" description="The switchify command reads and changes panels while Switchify PC is running. To see how, run switchify help in a terminal.">
@@ -76,9 +82,10 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
       <div><Button className="secondary" disabled={copyState === "copying"} onClick={() => void copySetup()}>Copy setup message</Button></div>
       {copyState === "copied" && <FeedbackMessage tone="status">Copied. Paste the message into your assistant.</FeedbackMessage>}
       {copyState === "failed" && <FeedbackMessage>Could not copy the message. Select and copy the text above, or try again.</FeedbackMessage>}
-      <SettingNote summary="Use an assistant that can run commands on this computer." />
-      <p className="setting-note"><a href={assistantSetupGuideUrl} target="_blank" rel="noreferrer" onClick={(event) => { event.preventDefault(); if (!guide.busy) void guide.open(); }}>Read the assistant setup guide</a></p>
-      {guide.failed && <FeedbackMessage>Could not open the guide in your browser. Try again when your browser is available.</FeedbackMessage>}
+      <SettingNote about="choosing an assistant" summary="Use an assistant that can run commands on this computer."
+        detail="A chat-only assistant cannot change your panels. Keep Switchify PC open while it works. Installing the skill does not turn on the permission above." />
+      <p className="setting-note">{guideLink("setup", "Read the assistant setup guide")}</p>
+      {guideFailed("setup")}
     </SettingGroup>
   </>;
 }

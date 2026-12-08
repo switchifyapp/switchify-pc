@@ -1018,7 +1018,8 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           <p className="setting-note">Holding any switch for {formatSeconds(escapeMs)} resets the scan.</p>
         </div>
       </SettingGroup>
-      <MoreOptions label="Switch help">        <div className="switch-source-summary">
+      <MoreOptions label="Switch help">
+        <div className="switch-source-summary">
           {/* Live status, not a help note. */}
           <p className="setting-note">{!state ? "Loading local switch configuration..." : settings.bindings.length === 0
             ? "No local switches configured. Use Add switch to learn a switch."
@@ -1028,9 +1029,14 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
             : mobileConnected === false
               ? "No mobile device connected."
               : "Mobile connection status is unavailable here."}</p>
+          <SettingNote about="remote assignments" summary="Remote assignments are numbered slots, not detected switches."
+            detail="A mobile connection does not confirm that they match your physical switches, or that a switch press works. The supplied presets can be changed or removed." />
         </div>
         <SettingNote {...interfaceNote} />
-<SwitchDemonstrations /></MoreOptions>
+        <SettingNote about="switches" summary="Press and release a switch to run its action."
+          detail="Hold it to step through its hold actions instead. Movement freezes while a switch is held. Escape resets the scan. Remote switches are numbered as on the Forwarding screen in Switchify Remote." />
+        <SwitchDemonstrations />
+      </MoreOptions>
       </MoreOptions>}
     </>
   );

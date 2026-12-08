@@ -32,5 +32,5 @@ export function highKeyRange(platform?: DemoPlatform) {
 // What to do when a switch is not recognised, as a settings note: set the
 // interface mode first, then the detail on mouse modes and which keys to choose.
 export function switchInterfaceAdvice(platform?: DemoPlatform) {
-  return { about: "switch interfaces", summary: "Use your interface's keyboard or gamepad mode.", detail: `Mouse-click modes can't be learned. ${highKeyRange(platform)} or a gamepad button never clashes with typing.` };
+  return { about: "switch interfaces", summary: "Use your interface's keyboard or gamepad mode.", detail: `Mouse-click modes can't be learned. Assigned keys stay reserved while Switchify runs. If your interface can be programmed, choose ${highKeyRange(platform)} or a gamepad button.` };
 }

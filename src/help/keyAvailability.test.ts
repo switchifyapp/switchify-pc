@@ -27,8 +27,9 @@ describe("unavailableKeyReason", () => {
 
 describe("switchInterfaceAdvice", () => {
   it("never recommends keys the platform cannot capture", () => {
-    expect(switchInterfaceAdvice("macos").detail).toMatch(/F13 to F20/);
-    expect(switchInterfaceAdvice("windows").detail).toMatch(/F13 or higher/);
+    const reserved = "Mouse-click modes can't be learned. Assigned keys stay reserved while Switchify runs. If your interface can be programmed, choose";
+    expect(switchInterfaceAdvice("macos")).toEqual({ about: "switch interfaces", summary: "Use your interface's keyboard or gamepad mode.", detail: `${reserved} F13 to F20 or a gamepad button.` });
+    expect(switchInterfaceAdvice("windows").detail).toBe(`${reserved} F13 or higher or a gamepad button.`);
   });
 });
 
