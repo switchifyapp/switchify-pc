@@ -1378,6 +1378,52 @@ it.each([["ф", "Russian"], ["α", "Greek"], ["&", "AZERTY top row"]] as const)(
   await resumed();
 });
 
+// A new switch on K, learned but not saved; Space is the saved switch.
+async function learnNewSwitchOnK() {
+  await renderLoaded(<Shell />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add switch" }));
+  await screen.findByRole("button", { name: "Cancel capture" });
+  event({ ...current, capture: { active: false, key: "K", error: null } });
+  await paused();
+  await screen.findByText(pausedNote);
+  return nameField("New switch name");
+}
+
+it("resumes from a hold on the switch just learned, before it is saved", async () => {
+  const name = await learnNewSwitchOnK();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    // K types over the selected suggestion, then repeats while held.
+    fireEvent.keyDown(name, { key: "k", code: "KeyK" });
+    fireEvent.change(name, { target: { value: "k" } });
+    fireEvent.keyDown(name, { key: "k", code: "KeyK", repeat: true });
+    fireEvent.change(name, { target: { value: "kk" } });
+    act(() => { vi.advanceTimersByTime(holdMs); });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(await screen.findByText("Release the switch to use your switches.")).toBeTruthy();
+  fireEvent.keyUp(name, { key: "k", code: "KeyK" });
+  await resumed();
+  expect(name).toHaveValue("Switch 3");
+  expect(screen.getByText(keptNote)).toBeTruthy();
+});
+
+it("counts taps on the switch just learned as switch presses for the safety net", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    const name = await learnNewSwitchOnK();
+    fireEvent.keyDown(name, { key: "k", code: "KeyK" });
+    fireEvent.change(name, { target: { value: "k" } });
+    fireEvent.keyUp(name, { key: "k", code: "KeyK" });
+    act(() => { vi.advanceTimersByTime(idleResumeMs); });
+    await resumed();
+    expect(name).toHaveValue("Switch 3");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps switches paused for someone typing with a keyboard", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   try {

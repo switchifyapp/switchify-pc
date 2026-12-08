@@ -436,7 +436,7 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
  * This only ever ends a pause it holds (or one left behind, when asked), and
  * never touches Pause listening, so a manual pause stays paused.
  */
-export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, active = true, platform }: {
+export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, active = true, fieldKey = null, platform }: {
   controller: SwitchController;
   /** What is open for typing, such as the switch being edited, or null. Choices last until it changes. */
   field: string | null;
@@ -446,6 +446,8 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
   ready: boolean;
   /** The field is in front, not covered by another view such as the setup guide. Only the active one pauses, watches holds and offers to end a pause left behind. */
   active?: boolean;
+  /** A switch key the field has learned but not saved yet. The person just pressed it as their switch, so holding it resumes like a saved one, and pressing it is not typing with other keys. */
+  fieldKey?: string | null;
   platform?: DemoPlatform;
 }): TypingPause {
   const bindings = controller.settings.bindings;
@@ -517,7 +519,7 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
   }, [owner, want, paused, state.epoch, field, holdsPause]);
 
   const resumeHoldMs = controller.state?.resumeHoldMs ?? 0;
-  const switchKeys = useMemo(() => new Set(bindings.map((binding) => binding.key)), [bindings]);
+  const switchKeys = useMemo(() => new Set([...bindings.map((binding) => binding.key), ...(fieldKey ? [fieldKey] : [])]), [bindings, fieldKey]);
   useSwitchOnlyExits({
     on: active && paused && holdsPause,
     // A pause asked for (with a gamepad switch saved) waits to be ended.

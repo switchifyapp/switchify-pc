@@ -649,6 +649,9 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     // A new remote switch has no key to learn, so it is ready at once.
     ready: (editingRemote || !disabled) && target === null && !suspended && (expanded !== newId || editingRemote || !!draft?.key),
     active: !suspended,
+    // A new switch's learned key is not saved yet, but it is the switch the
+    // person just pressed.
+    fieldKey: expanded === newId && draftSlot === null ? draft?.key || null : null,
     platform,
   });
   // A learned key arrives while the editor is disabled; focus the name once the
