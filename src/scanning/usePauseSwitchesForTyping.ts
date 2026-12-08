@@ -63,7 +63,9 @@ function request(owner: object, active: boolean, send: Send, refused?: (reason: 
   claim.inFlight += 1;
   if (!active) claim.confirmed = false;
   claimsChanged();
-  return send(active).then((result) => {
+  // A send that fails outright is a refusal, and is no longer on its way.
+  const settled = send(active).catch((reason: unknown): KeyboardEntryResult => ({ ok: false, error: String(reason) }));
+  return settled.then((result) => {
     claim.inFlight -= 1;
     const latest = claim.latest === id;
     if (active && !result.ok && latest) {
@@ -95,8 +97,9 @@ export function useTypingPauseLeftOver(paused: boolean) {
  * Where a pause for typing stands for the open field.
  * - `unneeded`: nothing is open, or no saved switch uses a key that types.
  * - `on`: switches pause while the field has focus; `paused` says whether
- *   they are paused now, and `releaseToResume` that a switch has been held
- *   long enough for its release to bring them back.
+ *   they are paused now, `releaseToResume` that a switch has been held long
+ *   enough for its release to bring them back, and `windowInactive` that
+ *   they wait for Switchify PC to be the active window.
  * - `off`: switches stay on: the person chose to keep them (`kept`), the
  *   window lost focus and has not had it back (`kept` too), or a gamepad
  *   switch is saved (`gamepad`): gamepad switches stop with the others and
@@ -105,7 +108,7 @@ export function useTypingPauseLeftOver(paused: boolean) {
  */
 export type TypingPauseStatus =
   | { kind: "unneeded" }
-  | { kind: "on"; paused: boolean; releaseToResume: boolean }
+  | { kind: "on"; paused: boolean; releaseToResume: boolean; windowInactive: boolean }
   | { kind: "off"; why: "kept" | "gamepad" }
   | { kind: "refused"; reason: string };
 
@@ -250,8 +253,8 @@ function useFieldFocus(fieldRef: RefObject<HTMLElement | null>, field: string | 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 type FieldSnapshot = { field: TextField; value: string; start: number | null; end: number | null };
 
-function snapshotFocusedField(): FieldSnapshot | null {
-  const field = document.activeElement;
+// Only ever the field typed in, never whatever else has focus.
+function snapshotOf(field: HTMLElement | null): FieldSnapshot | null {
   if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return null;
   return { field, value: field.value, start: field.selectionStart, end: field.selectionEnd };
 }
@@ -297,7 +300,7 @@ type Hold = { key: string; timer: ReturnType<typeof setTimeout>; armed: boolean;
  * past the hold time gets the same: their switches come back on release,
  * and that key's typing is undone.
  */
-function useHoldToResume(on: boolean, keys: ReadonlySet<string>, holdMs: number, platform: DemoPlatform | undefined, onArmed: (armed: boolean) => void, onResume: () => void) {
+function useHoldToResume(on: boolean, fieldRef: RefObject<HTMLElement | null>, keys: ReadonlySet<string>, holdMs: number, platform: DemoPlatform | undefined, onArmed: (armed: boolean) => void, onResume: () => void) {
   const latest = useRef({ on, keys, holdMs, platform, onArmed, onResume });
   latest.current.on = on;
   latest.current.keys = keys;
@@ -309,8 +312,8 @@ function useHoldToResume(on: boolean, keys: ReadonlySet<string>, holdMs: number,
   // changed it since.
   const pauseStart = useRef<FieldSnapshot | null>(null);
   useEffect(() => {
-    pauseStart.current = on ? snapshotFocusedField() : null;
-  }, [on]);
+    pauseStart.current = on ? snapshotOf(fieldRef.current) : null;
+  }, [on, fieldRef]);
   useEffect(() => {
     let hold: Hold | null = null;
     // A switch key is down, so the next edit is its typing.
@@ -332,7 +335,7 @@ function useHoldToResume(on: boolean, keys: ReadonlySet<string>, holdMs: number,
         return;
       }
       const key = switchKeyFromEvent(event, latest.current.platform);
-      if (!latest.current.keys.has(key)) {
+      if (key === null || !latest.current.keys.has(key)) {
         pauseStart.current = null;
         return;
       }
@@ -349,7 +352,7 @@ function useHoldToResume(on: boolean, keys: ReadonlySet<string>, holdMs: number,
         key,
         armed: false,
         // Taken before the key's own typing lands.
-        undo: pauseStart.current ?? snapshotFocusedField(),
+        undo: pauseStart.current ?? snapshotOf(fieldRef.current),
         timer: setTimeout(() => {
           if (!latest.current.on) return;
           started.armed = true;
@@ -383,7 +386,7 @@ function useHoldToResume(on: boolean, keys: ReadonlySet<string>, holdMs: number,
       window.removeEventListener("blur", cancel);
       document.removeEventListener("visibilitychange", cancel);
     };
-  }, []);
+  }, [fieldRef]);
 }
 
 /**
@@ -484,7 +487,7 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
 
   const resumeHoldMs = controller.state?.resumeHoldMs ?? 0;
   const switchKeys = useMemo(() => new Set(bindings.map((binding) => binding.key)), [bindings]);
-  useHoldToResume(active && paused && holdsPause, switchKeys, resumeHoldMs, platform, (armed) => dispatch({ type: "armed", armed }), keepSwitches);
+  useHoldToResume(active && paused && holdsPause, fieldRef, switchKeys, resumeHoldMs, platform, (armed) => dispatch({ type: "armed", armed }), keepSwitches);
 
   const pausedHere = paused && (typing || holdsPause);
   const status: TypingPauseStatus = !needed
@@ -492,12 +495,12 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
     : refused !== null
       ? { kind: "refused", reason: refused }
       : pausedHere
-        ? { kind: "on", paused: true, releaseToResume: state.armed }
+        ? { kind: "on", paused: true, releaseToResume: state.armed, windowInactive: false }
         : kept || state.awaitingFocus
           ? { kind: "off", why: "kept" }
           : !asked
             ? { kind: "off", why: "gamepad" }
-            : { kind: "on", paused: false, releaseToResume: false };
+            : { kind: "on", paused: false, releaseToResume: false, windowInactive: !focused };
   return {
     status,
     resumeHoldMs,

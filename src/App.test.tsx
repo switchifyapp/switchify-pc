@@ -142,6 +142,26 @@ describe("Switchify PC shell", () => {
     expect(switches.setKeyboardEntry).toHaveBeenCalledWith(false);
   });
 
+  it.each([
+    ["a mobile connection", { bluetooth: "connected" as const }, null, "Paused for mobile"],
+    ["an error", {}, "Could not save switches.", "Switch control needs attention"],
+  ])("keeps Resume listening on Home when listening is paused alongside %s", async (_, appState, switchError, title) => {
+    browserState.accessibility = "granted";
+    browserState.bluetooth = "unsupported";
+    Object.assign(browserState, appState);
+    browserState.switchKeysReleased = true;
+    const switches = localSwitches();
+    switches.error = switchError;
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
+    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
+    const release = vi.spyOn(api, "setSwitchKeysReleased");
+    render(<App />);
+    const hero = await screen.findByRole("region", { name: title });
+    fireEvent.click(within(hero).getByRole("button", { name: "Resume listening" }));
+    expect(release).toHaveBeenLastCalledWith(false);
+  });
+
   it("offers switch setup when no Select action is assigned", async () => {
     browserState.accessibility = "granted";
     const switches = localSwitches();

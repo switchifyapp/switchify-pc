@@ -183,12 +183,14 @@ function TypingPauseControl({ typing, onPause }: { typing: TypingPause; onPause:
   let control: ReactNode = null;
   switch (status.kind) {
     case "unneeded":
-      message = "";
+      message = "None of your switches types, so they stay on while you name it.";
       break;
     case "on":
       message = status.releaseToResume
         ? "Release the switch to use your switches."
-        : status.paused ? "Switches paused while you name this switch." : "";
+        : status.paused
+          ? "Switches paused while you name this switch."
+          : status.windowInactive ? "Switches pause once Switchify PC is the active window." : "";
       control = <>
         <p className="setting-note">Switches pause while you type a name here. To type with your switches instead, choose {keepSwitchesLabel}, or hold a switch for {formatSeconds(typing.resumeHoldMs)} and release it.</p>
         <Button type="button" className="secondary" onClick={typing.keepSwitches}>{keepSwitchesLabel}</Button>

@@ -38,7 +38,7 @@ describe("homeStatus", () => {
     expect(homeStatus({ ...ready, switchesLoaded: false, hasSelect: false }).message).toBe("Loading switch control...");
     expect(homeStatus({ ...ready, switchesPausedForTyping: true })).toMatchObject({ action: "resumeSwitches", message: "Your switches are paused for typing in Switchify PC. Choose Resume switches to use them again." });
     expect(homeStatus({ ...ready, switchesPausedForTyping: true, error: "Could not resume switches." }).message).toBe("Could not resume switches. Your switches are paused for typing in Switchify PC. Choose Resume switches to use them again.");
-    expect(homeStatus({ ...ready, switchKeysReleased: true, scanning: { ...scanning, enabled: false } }).action).toBe("resumeListening");
+    expect(homeStatus({ ...ready, switchKeysReleased: true, scanning: { ...scanning, enabled: false } }).action).toBeUndefined();
     expect(homeStatus({ ...ready, scanning: { ...scanning, supported: false, message: "Unsupported." }, hasSelect: false }).message).toBe("Unsupported.");
   });
 

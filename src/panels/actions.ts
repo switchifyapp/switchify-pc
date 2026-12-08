@@ -29,7 +29,10 @@ export const maxTilesPerRow = 8;
 export const maxSpan = 4;
 
 export const modifierKeys = ["Ctrl", "Alt", "Shift", "Meta"];
-const repeatingKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Backspace", "Delete", "PageUp", "PageDown"];
+const arrowKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+/** Keys that type or edit text, besides letters and digits. */
+export const textEditingKeys = ["Space", "Enter", "Tab", "Backspace", "Delete", ...arrowKeys, "Home", "End"];
+const repeatingKeys = [...arrowKeys, "Tab", "Backspace", "Delete", "PageUp", "PageDown"];
 export const repeatProblem = "Only an arrow, Tab, Backspace, Delete, Page Up or Page Down can repeat, and not with Alt or the Windows or Command key.";
 
 /** Whether a key tile with these keys can repeat: one arrow, Tab, Backspace,
@@ -46,7 +49,7 @@ export function keysRepeat(keys: string[]) {
 export function keyAction(keys: string[], repeat: boolean): PanelAction {
   return repeat && keysRepeat(keys) ? { type: "key", keys, repeat: true } : { type: "key", keys };
 }
-const namedKeys = new Set(["Space", "Enter", "Escape", "Tab", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", ...modifierKeys, ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)]);
+const namedKeys = new Set([...textEditingKeys, "Escape", "PageUp", "PageDown", ...modifierKeys, ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)]);
 /** Whether the backend knows a key by this name, other than a letter or digit. */
 export function isNamedKey(key: string) {
   return namedKeys.has(key);

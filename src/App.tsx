@@ -68,10 +68,11 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
     <section className="connection-band status-hero" data-tone={tone} aria-labelledby="home-status-title">
       <StatusIcon ok={ready ? true : tone === "attention" ? false : undefined}><PageIcon page="switches" size={26} /></StatusIcon>
       <div><h2 id="home-status-title">{title}</h2><p role="status">{message}</p></div>
-      {action === "resumeListening"
-        ? <Button className="primary" onClick={() => onReleaseSwitchKeys(false)}>Resume listening</Button>
-        : action === "resumeSwitches"
+      {/* Its own action first; listening paused keeps its way back even when another state wins the hero. */}
+      {action === "resumeSwitches"
         ? <Button className="primary" onClick={() => { void switches.setKeyboardEntry(false); }}>{resumeSwitchesLabel}</Button>
+        : released
+        ? <Button className="primary" onClick={() => onReleaseSwitchKeys(false)}>Resume listening</Button>
         : <Button className={ready ? "secondary" : "primary"} onClick={() => navigate("switches")}>{hasSelect ? "Edit switches" : "Set up switches"}</Button>}
     </section>
     <CommonTasks ctx={ctx} jump={jump} />

@@ -32,13 +32,20 @@ describe("switchKeyFromEvent", () => {
     expect(switchKeyFromEvent({ key: "a", code: "KeyA" }, "windows")).toBe("A");
     expect(switchKeyFromEvent({ key: "A", code: "KeyA" }, "windows")).toBe("A");
     expect(switchKeyFromEvent({ key: "7", code: "Digit7" }, "windows")).toBe("7");
-    // AZERTY: the key beside Tab types a, and the top row types symbols.
+    // AZERTY: the key beside Tab types a.
     expect(switchKeyFromEvent({ key: "a", code: "KeyQ" }, "windows")).toBe("A");
-    expect(switchKeyFromEvent({ key: "&", code: "Digit1" }, "windows")).toBe("1");
     // QWERTZ: Z and Y swap.
     expect(switchKeyFromEvent({ key: "z", code: "KeyY" }, "windows")).toBe("Z");
-    // A shifted digit falls back to its position.
-    expect(switchKeyFromEvent({ key: "!", code: "Digit1" }, "windows")).toBe("1");
+  });
+  it("never names a key that types punctuation on Windows by where it sits", () => {
+    // AZERTY: a comma where QWERTY has M, and symbols on the top row.
+    expect(switchKeyFromEvent({ key: ",", code: "KeyM" }, "windows")).toBeNull();
+    expect(switchKeyFromEvent({ key: "&", code: "Digit1" }, "windows")).toBeNull();
+    // Dvorak: an apostrophe where QWERTY has Q.
+    expect(switchKeyFromEvent({ key: "'", code: "KeyQ" }, "windows")).toBeNull();
+    // A shifted digit, and a letter outside ASCII.
+    expect(switchKeyFromEvent({ key: "!", code: "Digit1" }, "windows")).toBeNull();
+    expect(switchKeyFromEvent({ key: "é", code: "Digit2" }, "windows")).toBeNull();
   });
   it("names letters and digits by position on macOS, as its capture saves them", () => {
     expect(switchKeyFromEvent({ key: "a", code: "KeyQ" }, "macos")).toBe("Q");
@@ -60,9 +67,9 @@ describe("switchKeyFromEvent", () => {
     expect(switchKeyFromEvent({ key: "Home", code: "Numpad7" }, "windows")).toBe("Home");
     expect(switchKeyFromEvent({ key: "End", code: "Numpad1" }, "macos")).toBe("Numpad1");
   });
-  it("falls back to the code for anything else", () => {
+  it("falls back to the code for anything else on macOS", () => {
     expect(switchKeyFromEvent({ key: "7", code: "Numpad7" }, "macos")).toBe("Numpad7");
-    expect(switchKeyFromEvent({ key: "é", code: "Digit2" }, "windows")).toBe("2");
+    expect(switchKeyFromEvent({ key: ",", code: "Comma" }, "macos")).toBe("Comma");
   });
 });
 

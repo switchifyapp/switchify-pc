@@ -1,5 +1,5 @@
 import type { DemoPlatform } from "./demonstrations";
-import { canonicalKey, isLetterOrDigitKey, letterOrDigitFromCode } from "../panels/actions";
+import { canonicalKey, isLetterOrDigitKey, letterOrDigitFromCode, textEditingKeys } from "../panels/actions";
 
 // Why a saved switch key cannot be used on this computer. Keys that a switch
 // interface can send but this platform cannot capture: Windows reserves F12
@@ -31,24 +31,25 @@ export function switchKeyLabel(key: string) {
 export function isGamepadButton(key: string) {
   return gamepadButton.test(key);
 }
-// Keys that type or edit text, besides letters and digits.
-const editingKeys = new Set(["Space", "Enter", "Tab", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"]);
 // Whether a switch on this key gets in the way of typing in a text field:
 // it types or edits text. Function keys, Escape, Insert, Page Up and Down and
 // gamepad buttons do not.
 export function switchKeyTypes(key: string) {
-  return isLetterOrDigitKey(key) || editingKeys.has(key);
+  return isLetterOrDigitKey(key) || textEditingKeys.includes(key);
 }
-// The saved switch key a keydown is. Windows saves letters and digits by the
-// keyboard layout's virtual key, which the typed character gives (on AZERTY
-// the key beside Tab is "A"); macOS saves them by position, which `code`
-// gives. Space, Enter and the other named keys read the same everywhere.
-export function switchKeyFromEvent(event: { key: string; code: string }, platform?: DemoPlatform) {
-  const named = canonicalKey(event.key);
+// The saved switch key a keydown is, or null for one no switch can be.
+// Windows saves letters and digits by the keyboard layout's virtual key,
+// which the typed character gives (on AZERTY the key beside Tab is "A"), so a
+// key that types punctuation is none of them, wherever it sits. macOS saves
+// them by position, which `code` gives. Space, Enter and the other named
+// keys read the same everywhere.
+export function switchKeyFromEvent(event: { key: string; code: string }, platform?: DemoPlatform): string | null {
+  const named = canonicalKey(event.key) ?? (/^(?:F\d+|Insert)$/.test(event.key) ? event.key : null);
   if (event.code.startsWith("Numpad")) return keypadKey(event.code, named, platform);
+  if (platform !== "macos") return named;
   const byPosition = letterOrDigitFromCode(event.code);
-  if (platform === "macos" && (byPosition || isLetterOrDigitKey(named ?? ""))) return byPosition ?? event.code;
-  return named ?? (/^F\d+$/.test(event.key) ? event.key : null) ?? byPosition ?? event.code;
+  if (byPosition || isLetterOrDigitKey(named ?? "")) return byPosition ?? event.code;
+  return named ?? event.code;
 }
 // Keypad keys are not the top-row keys switches save as digits. Windows
 // reads keypad Enter as Enter, and with Num Lock off reads the other keypad

@@ -1286,6 +1286,25 @@ it("pauses only for the setup guide when Switches is behind it, and offers no re
   expect(screen.queryByText(leftOverNote)).toBeNull();
 });
 
+it("says why switches stay on when none of them types", async () => {
+  withSwitches(["F13", "Gamepad1"]);
+  await renderLoaded(<Shell />);
+  await editName("Switch on F13", "Name for F13");
+  expect(screen.getByText("None of your switches types, so they stay on while you name it.")).toBeTruthy();
+});
+
+it("says switches wait for the window when it is not active", async () => {
+  await renderLoaded(<Shell />);
+  await editName();
+  await paused();
+  fireEvent.blur(window);
+  await resumed();
+  expect(await screen.findByText("Switches pause once Switchify PC is the active window.")).toBeTruthy();
+  fireEvent.focus(window);
+  await paused();
+  expect(await screen.findByText(pausedNote)).toBeTruthy();
+});
+
 it("does not pause when no switch uses a key that types or edits text", async () => {
   withSwitches(["Escape", "F13"]);
   await renderLoaded(<Shell />);
