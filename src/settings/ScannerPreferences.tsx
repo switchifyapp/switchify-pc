@@ -1,7 +1,7 @@
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { afterActionDescription, afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, mouseRepeatStopInstruction, panelsDescription, pointDescription, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
+import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
@@ -53,10 +53,10 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   // Where each shared setting lives, so a jump from Find can land on it.
   const settingIds: Partial<Record<keyof ScanOptions, SettingId>> = area === 'shared' ? { automatic: 'movement', intervalMs: 'scan-rate', nextScan: 'after-selection', direction: 'direction', passLimit: 'pass-limit', pattern: 'item-scanning', color: 'colour', thickness: 'thickness' } : {};
   const descriptions = {
-    point: 'Choose a place on the screen with a moving line or grid, then choose what to do there.',
-    mouse: 'Move the pointer with direction controls and a visible ring, then click, drag or scroll. The keyboard and other commands open from it.',
-    menu: 'Home, its menus of commands, and the actions after you choose a point.',
-    keyboard: 'Choose keys and word suggestions when the scanning keyboard is open.',
+    point: 'Pick a place on screen, then an action.',
+    mouse: 'Move, click, drag and scroll with the pointer.',
+    menu: 'Home, its menus and the action menu.',
+    keyboard: 'Keys and word suggestions.',
   };
   const disabled = !state?.supported;
   const opensHome = selectOpensHome(config);
@@ -70,17 +70,17 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   const startFrom = effective.startFrom === 'standard' && usual ? usual.startFrom : effective.startFrom;
   // A wait saved earlier as the keyboard's After typing choice is the person's own setting, so it stays in view.
   const savedWait = area === 'shared' && savedKeyboardWait(config) ? 'The keyboard waits for Select, as saved earlier.'
-    : area === 'keyboard' && savedKeyboardWait(config) ? 'Waiting is the default here, saved earlier as After typing.' : null;
+    : area === 'keyboard' && savedKeyboardWait(config) ? 'Waits by default, saved earlier as After typing.' : null;
   const afterSelectionNote: NoteProps = area !== 'point' && area !== 'shared' && !effective.automatic
-    ? { summary: 'Used in automatic scanning. Your choice is kept while scanning manually.' }
-    : { about: 'scanning after a selection', summary: savedWait ?? 'Whether scanning starts again by itself or waits for Select.',
-      detail: (savedWait ? 'Scanning starts again by itself or waits for Select. ' : '') + (area === 'point' ? 'This applies after a click. Scanning still stops at the pass limit.'
-        : area === 'shared' ? 'This applies after a selection that does something, such as typing a key or clicking. Usually, scanning waits after a click and starts again after anything else. Waiting applies to scanners that scan automatically.'
-        : 'This applies after a selection that does something, such as typing a key or scrolling.') };
+    ? { summary: 'Only used in automatic scanning.' }
+    : { about: 'scanning after a selection', summary: savedWait ?? 'What scanning does after you choose something.',
+      detail: area === 'point' ? 'Applies after a click. Scanning still stops at the pass limit.'
+        : area === 'shared' ? 'Usually, scanning waits after a click and keeps going after anything else.'
+        : 'Applies after a selection that does something, such as typing a key.' };
   const startAgainNote: NoteProps = area === 'keyboard'
-    ? { about: 'where scanning starts again', summary: 'Where scanning starts after typing a key.', detail: 'After a suggestion, or when changing page, it starts from the beginning.' }
-    : { about: 'where scanning starts again', summary: 'Where scanning starts after a selection that does something.', detail: area === 'shared'
-      ? 'Usually, menus stay where you selected, and the keyboard and mouse panel return to the beginning. Point scanning always starts from the beginning.'
+    ? { about: 'where scanning starts again', summary: 'Where scanning starts after typing a key.', detail: 'After a suggestion or a page change, it starts from the beginning.' }
+    : { about: 'where scanning starts again', summary: 'Where scanning starts after a selection.', detail: area === 'shared'
+      ? 'Usually, menus stay where you selected, and the keyboard and mouse panel start from the beginning.'
       : 'Opening another page or menu starts from its beginning.' };
   const usualOption = area === 'shared' ? [{ value: 'standard' as const, label: 'Usual for each scanner' }] : [];
   const change = <K extends keyof ScanOptions>(key: K, value: ScanOptions[K] | undefined) => {
@@ -109,9 +109,9 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   return <div ref={container} className="scanner-preferences">
     {area !== 'shared' && <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
-      <h2 ref={heading} tabIndex={-1}>{scannerCardNames[area]}</h2><p>{descriptions[area]} Change any value to customise it; other settings follow the shared defaults.</p>
+      <h2 ref={heading} tabIndex={-1}>{scannerCardNames[area]}</h2><p>Changes here apply only to this part.</p>
     </header>}
-    {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting" description={`${pointDescription} ${panelsDescription}`}>
+    {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting">
       <OptionGroup<NonNullable<PointScanConfig['startWith']>>
         legend={selectStartsLabels.legend}
         disabled={disabled}
@@ -119,15 +119,14 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
         onChange={value => update('startWith', value)}
         options={[{ value: 'home', label: selectStartsLabels.home }, { value: 'lastMode', label: selectStartsLabels.lastMode }]}
         note={opensHome
-          ? { about: 'the Home menu', summary: 'Select opens Home, which offers Point, Mouse and Keyboard.', detail: `Home also has Apps and windows, to bring another app forward without focusing it first. ${afterActionDescription} After Close menu or Stop scanning, the next Select opens Home.` }
-          : { about: 'starting in the last mode', summary: 'Select starts the last mode you used straight away.', detail: 'Open Home from the Point action menu or the Mouse panel.' }}
+          ? { summary: 'Home offers Point, Mouse, Keyboard and command menus.' }
+          : { summary: 'Select goes straight back to the last mode.' }}
       />
-      <p className="setting-note">Last mode used: <strong>{lastModeName(config)}</strong>.</p>
-      <SettingNote about="changing mode" summary="To change mode, choose Point or Mouse on Home." detail="You can also give a switch Point or Mouse, under Open a panel." />
+      <p className="setting-note"><span className="scanner-chip">Last: {lastModeName(config)}</span></p>
       <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} builtins={builtins} disabled={disabled} onChange={value => update('startPanel', value)} />
     </SettingGroup>}
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
-      <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each one follows the shared scan settings below unless you change them for it, and has settings of its own.</p></header>
+      <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each follows the shared settings unless you change it.</p></header>
       <div className="scanner-area-cards">{scannerAreas.map(key => {
         return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={() => openArea(key)}>
           <strong>{scannerCardNames[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
@@ -136,9 +135,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
         </Button>;
       })}</div>
     </section>}
-    {area === 'mouse' && <SettingNote about="the Mouse panel" summary="The ring stays visible while Mouse is open."
-      detail={`Select a direction to move or a scroll tile to scroll; with Repeat mouse movement and scrolling on, ${mouseRepeatStopInstruction(config).toLowerCase()} either action. Home opens editing, window, browser, media, display and scanning commands; choose Mouse there to come back. More clicks, on the Speed and more page, use the current pointer and then return to Mouse. End a drag before opening Home or More clicks. Pointer speed and repeat controls are under Mouse pointer, after the shared scanning settings. Close stops scanning.`} />}
-    {area === 'mouse' && <SettingGroup setting="radar" title="Radar" description="Radar picks an area, then a direction, then a distance to move the pointer.">
+    {area === 'mouse' && <SettingGroup setting="radar" title="Radar" description="Pick an area, then a direction, then a distance.">
       <OptionGroup<number>
         legend="Radar speed"
         columns="five"
@@ -206,7 +203,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
 
         
       </SettingGroup>
-      <MoreOptions label="Click options"><SettingGroup setting="auto-select" title="Auto selection" description="Automatically left-click the chosen point after a delay. Press a switch again during the delay to open the action menu. A switch set to Auto select on / off turns this on or off.">
+      <MoreOptions label="Click options"><SettingGroup setting="auto-select" title="Auto selection" description="Clicks the point after a delay. Press a switch for other actions.">
         <Toggle label="Auto select" checked={config.autoSelectEnabled} disabled={disabled} onChange={(value) => update("autoSelectEnabled", value)} />
         {config.autoSelectEnabled && <label className="exact-speed">
           <span>Auto select delay (seconds)</span>
@@ -217,7 +214,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
 
     </>}
     {area === 'keyboard' && <>
-      <SettingGroup setting="keyboard-layout" title="Keyboard layout" description="Choose the Letters page layout. Navigation, Numbers and Symbols stay the same in every layout.">
+      <SettingGroup setting="keyboard-layout" title="Keyboard layout" description="Changes the Letters page only.">
         <OptionGroup<PointScanConfig['keyboardLayout']>
           legend="Keyboard layout"
           disabled={disabled || !!pending}
@@ -237,16 +234,15 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
         <SettingNote about="keyboard layouts" summary="The keyboard footer cycles through all three layouts."
           detail="The choice is saved. Simple QWERTY keeps the letter order with fewer keys on its Letters page. Common letters first puts frequent English letters and Space early in row scanning." />
       </SettingGroup>
-      <SettingNote about="symbols and punctuation" summary="The Symbols page has every symbol on a UK keyboard."
-        detail="Each symbol on the main keys has its own key, and each key types what it shows. The scanning keyboard spaces prose punctuation for you: after a full stop, comma, question mark or exclamation mark on Letters or Symbols it adds a space. Other symbols type exactly as shown, and the full stop on Numbers stays a decimal point. Period, question mark, and exclamation mark capitalize the next letter." />
+      <SettingNote summary="Auto-spaces after punctuation." />
     </>}
-    {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup setting="panel-position" title="Panel position" description="The keyboard, the mouse panel, Home and the action menus share one position. Choose it from Position on the keyboard or mouse panel.">
+    {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup setting="panel-position" title="Panel position" description="The keyboard, mouse panel and menus share one position.">
       <Toggle label="Move away from the pointer" checked={config.panelAvoidsPointer} disabled={disabled} onChange={value => update('panelAvoidsPointer', value)}
         note={{ about: 'moving away from the pointer', summary: 'Moves a panel or menu away while the pointer is over it.', detail: 'It moves to the other side of the screen, and returns when the pointer moves away.' }} />
     </SettingGroup>}
-    {area === 'keyboard' && <SettingGroup setting="word-prediction" title="Suggestions" description="Show word suggestions while typing with the scanning keyboard.">
+    {area === 'keyboard' && <SettingGroup setting="word-prediction" title="Suggestions" description="Word suggestions on the scanning keyboard.">
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
-        note={{ about: 'word prediction', summary: 'Suggests up to five words as you type, on this computer.', detail: 'Suggestions also appear after a space, using the TextSlinger word model. It loads when scanning starts. If suggestions stop working, a Retry predictions key appears on the keyboard; typing still works. Your typing never leaves this computer.' }} />
+        note={{ summary: 'Runs on this computer.' }} />
     </SettingGroup>}
     <SettingGroup section="movement" title="Movement">
     {field('automatic', 'Automatic scanning', locked => <Toggle label="Automatic scanning" checked={effective.automatic} disabled={locked} onChange={value => change('automatic', value)} />)}
@@ -258,7 +254,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     {area === 'shared' && <TimeStepper
       setting="first-item" label="Extra time on the first item" range={firstItemRange} zeroLabel="Off" disabled={disabled} value={resolved.firstItemMs}
       onChange={firstItemMs => update('scanPreferences', { ...settings, firstItemMs })}
-      note={{ about: 'extra time on the first item', summary: 'The first item stays highlighted longer, giving you time to react.', detail: 'This happens when scanning starts, starts again after a selection, or moves into or back out of a row or group. Menus, the keyboard and the mouse panel use it in automatic scanning.' }}
+      note={{ about: 'extra time on the first item', summary: 'Extra time to react.' }}
     />}
     {area === 'shared' && <OptionGroup<number>
       setting="group-rate" legend="Inside a row or group" columns="three" disabled={disabled} value={resolved.groupRatePercent}
@@ -268,7 +264,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     />}
     {area === 'shared' && <div className="scanner-preference" data-setting="scan-sound">
       <Toggle label="Sound while scanning" checked={resolved.scanSound} disabled={disabled} onChange={scanSound => update('scanPreferences', { ...settings, scanSound })}
-        note={{ about: 'scanning sound', summary: 'Plays a short tick each time the highlight moves.', detail: "It ticks when the highlight moves to another item, row, group or grid block, whether it moves by itself or when you press Next or Previous. The radar ticks as it chooses an area. Point scanning's sweeping lines and the radar's turning beam make no sound. The tick plays at your computer's volume." }} />
+        note={{ summary: 'Ticks as the highlight moves.' }} />
     </div>}
     </SettingGroup>
     <MoreOptions>
@@ -282,8 +278,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     {field('direction', 'Initial direction', locked => <OptionGroup<ScanOptions['direction']> legend="Initial direction" disabled={locked} value={effective.direction} options={[{ value: 'forward', label: 'Forward' }, { value: 'reverse', label: 'Reverse' }]} onChange={value => change('direction', value)} />)}
     {field('passLimit', 'Pass limit', locked => <OptionGroup<number> legend="Pass limit" disabled={locked} value={effective.passLimit} options={[1, 2, 3, 5, 0].map(value => ({ value, label: value ? `${value} ${value === 1 ? 'pass' : 'passes'}` : 'Unlimited' }))} onChange={value => change('passLimit', value)}
       note={{ about: 'the pass limit', summary: 'After this many automatic passes, scanning waits for Select.', detail: 'Unlimited keeps scanning until you pause or stop.' }} />)}
-    {area !== 'point' && field('pattern', 'Item scanning', locked => <OptionGroup<ItemScanning> legend="Item scanning" columns="three" disabled={locked} value={itemScanning(effective)} options={(['grouped', 'rowGroups', 'linear'] as const).map(value => ({ value, label: itemScanningLabels[value] }))} onChange={chooseItemScanning}
-      note={{ about: 'item scanning', summary: 'Groups, then items chooses a row before an item.', detail: 'Rows, groups, then items also splits a row of seven or more items, such as a keyboard row, into two to four smaller groups. One item at a time visits each item directly. Point scanning uses its own line and grid modes.' }} />)}
+    {area !== 'point' && field('pattern', 'Item scanning', locked => <OptionGroup<ItemScanning> legend="Item scanning" columns="three" disabled={locked} value={itemScanning(effective)} options={(['grouped', 'rowGroups', 'linear'] as const).map(value => ({ value, label: itemScanningLabels[value] }))} onChange={chooseItemScanning} />)}
 
     </div>
     <SettingGroup section="appearance" title="Appearance" description="Choose a highlight that is easy to see.">
@@ -300,8 +295,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       note={{ about: 'panel theme', summary: 'Colours the keyboard, the mouse panel, Home and the action menus.', detail: 'Match system follows your computer\'s light or dark setting. On light panels the scanner colour is a deeper shade so it stays easy to see.' }}
     />}
     {area === 'shared' && <div className="scanner-preference" data-setting="panel-colours">
-      <Toggle label="Colour the built-in panels" checked={resolved.panelColors} disabled={disabled} onChange={panelColors => update('scanPreferences', { ...settings, panelColors })}
-        note={{ about: 'panel colours', summary: 'Each built-in panel shows its own colour along its top.', detail: "The colour is on the band beside its name: the keyboard blue, the mouse panel and the pages after you choose a point green, and each menu its own. Home's tiles share the colour of the panel they open. Off, the bars are plain, and so are Home's tiles unless you rearranged Home; colours saved with a rearranged menu or your own tiles stay." }} />
+      <Toggle label="Colour the built-in panels" checked={resolved.panelColors} disabled={disabled} onChange={panelColors => update('scanPreferences', { ...settings, panelColors })} />
     </div>}
     {field('color', 'Scanner colour', locked => <ColourSwatches<ScannerColor> legend="Scanner colour" colours={scannerColors} disabled={locked} value={effective.color} onChange={colour => change('color', colour)} />)}
     {field('thickness', 'Highlight thickness', locked => <OptionGroup<ScanOptions['thickness']> legend="Highlight thickness" disabled={locked} value={effective.thickness} options={(['thin', 'standard', 'thick'] as const).map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }))} onChange={value => change('thickness', value)} />)}

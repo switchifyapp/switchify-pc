@@ -720,14 +720,6 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 /* --- Scanning ---------------------------------------------------------------- */
 .scanner-settings { display: grid; gap: 28px; }
 .scanner-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; border: 1px solid var(--border); border-radius: var(--radius-card); padding: 16px 20px; background: var(--surface); }
-.scanner-help { border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); color: var(--muted); }
-.scanner-help summary { justify-content: space-between; gap: 12px; padding: 12px 20px; color: var(--text); list-style: none; }
-.scanner-help summary::-webkit-details-marker { display: none; }
-.scanner-help summary::after { width: 10px; height: 10px; margin-top: -4px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); content: ""; }
-.scanner-help[open] summary::after { margin-top: 4px; transform: rotate(-135deg); }
-.scanner-help p { max-width: 70ch; padding: 0 20px; }
-.scanner-help p + p { margin-top: 10px; }
-.scanner-help p:last-child { padding-bottom: 20px; }
 .scanner-preferences { display: grid; gap: 28px; }
 .scanner-panel-heading h2, .scanner-areas h2 { margin-bottom: 4px; }
 .scanner-panel-heading > p, .scanner-areas header p { color: var(--muted); line-height: 1.5; max-width: 70ch; }
@@ -736,7 +728,7 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .scanner-preferences .scanner-preference { min-width: 0; margin: 0; }
 .scanner-after { display: grid; gap: 20px; }
 .scanner-inheritance { display: flex; align-items: center; justify-content: space-between; min-height: 36px; margin-bottom: 8px; color: var(--muted); font-size: 16px; }
-.scanner-inheritance > span, .scanner-area-badge { border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; background: var(--surface-muted); }
+.scanner-inheritance > span, .scanner-area-badge, .scanner-chip { border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; background: var(--surface-muted); }
 .scanner-inheritance .custom { color: var(--text); font-weight: 600; }
 .scanner-preferences .exact-speed { margin: 0; color: var(--text); }
 .scanner-areas { display: grid; gap: 12px; }

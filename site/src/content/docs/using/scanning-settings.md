@@ -5,6 +5,20 @@ description: Automatic or manual movement, scan rate, first-item and in-group ti
 
 These settings are on the **Scanning** page. They save as you change them and apply straight away. The row of tiles at the top of the page shows what each section is set to; choose one to go to it, or type what you are looking for in **Find a setting**.
 
+## How scanning works
+
+The **How scanning works** link on the Scanning page opens this page.
+
+- **Two modes.** **Point scanning** picks a place on the screen with a moving line, or a grid then a line, and then offers clicks, scrolling and dragging there. In **Panel scanning**, panels such as the [mouse panel](/using/mouse-panel/) or the [keyboard](/using/keyboard/) stay open between actions.
+- **Home.** Select opens [Home](/using/home-menu/) unless you chose **Last mode used**. Home offers Point, Mouse and Keyboard, and menus of commands, such as Apps and windows, that act on the app in front. Home is also a tile in the Point action menu and on the mouse panel.
+- **Changing mode.** Choose **Point** or **Mouse** on Home, or give a switch **Point** or **Mouse**, under **Open a panel**.
+- **After an action**, scanning stays in the same mode. **Close menu**, **Stop scanning**, **Close** on the mouse panel, or Escape ends the session, so the next Select opens whatever **Select starts** is set to.
+- **Switches** run their action when you release them, and holding any switch freezes the highlight. Manual scanning needs Select, Next and Previous; automatic scanning needs only Select. See [Add a switch](/get-started/add-a-switch/).
+- **Repeating** mouse movement, scrolling and keys stop with a switch, on press or on release, as set under [Mouse pointer](#mouse-pointer). Stopping does not run the switch's own action.
+- **A phone** connected to control the computer pauses scanning on the computer until it disconnects. See [Pairing](/android/pairing/).
+
+## Chosen options
+
 Chosen options in Settings have a filled background and a checkmark. A separate outline shows which control has keyboard focus. The scanner colour still controls the highlight on the scanning panels.
 
 ## Starting
@@ -22,7 +36,7 @@ Chosen options in Settings have a filled background and a checkmark. A separate 
 
 A menu or one of your panels opens as if you chose it from Home. After an action on it, the same panel opens again. If an action fails, the panel opens again with a message. A keyboard you open with a tile on it closes back to it. On a page you open from that keyboard, **Back** and actions that would otherwise return to Home lead back to it; actions that keep their page open, such as **Play / pause**, stay there as they do everywhere. In Panel scanning, a switch set to open the same menu or panel opens it as the start panel, as long as it has a **Back** or **Home** tile. **Back** goes to Home, where **Scanning** holds **Pause** and **Open Switchify**. When the keyboard is the start panel, **Close** on the keyboard goes to Home. If you delete the panel you chose, Home opens instead. Home also opens instead when the panel or menu has no **Back** or **Home** tile, so you can always get back to Home. The setting tells you when this happens.
 
-There are two modes. **Point scanning** picks a place on the screen. In **Panel scanning**, panels stay open between actions. Under **Select starts**, the setting shows which mode you used last. To get into Panel scanning, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
+There are two modes. **Point scanning** picks a place on the screen. In **Panel scanning**, panels stay open between actions. A **Last:** label under **Select starts** shows which mode you used last, such as *Last: Panel scanning*. To get into Panel scanning, choose **Mouse** on Home, or give a switch **Mouse**, under **Open a panel**. Choosing Point puts you back in point scanning.
 
 **Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
 
@@ -35,7 +49,7 @@ Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus*
 - **Automatic** scanning moves by itself. Set how long each step takes with **Auto scan rate**: use **−** and **+** to change it a tenth of a second at a time, from 0.1 to 10 seconds. It needs one switch set to Select.
 - **Manual** scanning moves only when you press Next or Previous. It needs Select, Next and Previous.
 - **Initial direction** can be forward or reverse.
-- **Pass limit**: stop after 1, 2, 3, 5 passes, or never. The default is 3.
+- **Pass limit**: stop after 1, 2, 3, 5 passes, or never. The default is 3. After the last pass, scanning waits for Select.
 - **Extra time on the first item**: off, or up to 3 seconds. Use **−** and **+** to change it a tenth of a second at a time. The first item stays highlighted for longer when scanning starts, starts again after a selection, or moves into or back out of a row or group, giving you time to react.
 - **Inside a row or group**: the same rate, 1.5 times as long, or twice as long. Items inside a row or group stay highlighted for this long compared with the scan rate. Rows and groups themselves move at the scan rate.
 

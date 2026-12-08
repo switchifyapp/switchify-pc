@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { useOpenUrl } from "../ui/useOpenUrl";
 import { Button, Textarea } from "../ui/controls";
+import { useOpenUrl } from "../ui/useOpenUrl";
 import { FeedbackMessage, FormField } from "../ui/patterns";
 import type { AppSettings, CommandLineToolChange, CommandLineToolView, PlatformCapabilities } from "../types";
 import { SettingGroup, SettingNote, Toggle, type NoteProps, type SettingsUpdate } from "./controls";
