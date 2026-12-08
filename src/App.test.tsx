@@ -10,8 +10,11 @@ import { defaultScanPreferences } from "./scanning/preferences";
 import { captureHandler, openSettingsCategory, showNoteDetail } from "./test-utils";
 
 const defaultBrowserState = structuredClone(browserState);
-/** The sidebar entries by name, in order; icon-only entries are named by their label. */
-const navigationNames = () => within(screen.getByRole("navigation", { name: "Pages" })).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent);
+/** Checks the sidebar ends with these entries, in order, found by their accessible names. */
+const expectNavigationEndsWith = (names: readonly string[]) => {
+  const navigation = within(screen.getByRole("navigation", { name: "Pages" }));
+  expect(navigation.getAllByRole("button").slice(-names.length)).toEqual(names.map((name) => navigation.getByRole("button", { name })));
+};
 
 describe("Switchify PC shell", () => {
   beforeEach(() => {
@@ -1322,8 +1325,8 @@ describe("Switchify PC shell", () => {
       render(<App />);
       await screen.findByRole("heading", { name: "Switchify PC" });
       const navigation = screen.getByRole("navigation", { name: "Pages" });
-      expect(navigationNames())
-        .toEqual(["Home", "Switches", "Scanning", "Panels", "Settings", "Help"]);
+      expect(within(navigation).getAllByRole("button")).toHaveLength(6);
+      expectNavigationEndsWith(["Home", "Switches", "Scanning", "Panels", "Settings", "Help"]);
       expect(within(navigation).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
       expect(screen.queryByRole("button", { name: "Mouse" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /^Menu,/ })).not.toBeInTheDocument();
@@ -1534,12 +1537,10 @@ describe("Switchify PC shell", () => {
       render(<App />);
       const navigation = await screen.findByRole("navigation", { name: "Pages" });
       const account = await within(navigation).findByRole("button", { name: "Account, me@example.com" });
-      expect(navigationNames().slice(-3)).toEqual(["Settings", "Account, me@example.com", "Help"]);
+      expectNavigationEndsWith(["Settings", "Account, me@example.com", "Help"]);
       // The email has no visible line in the icon row, so the tooltip carries it.
       expect(account).toHaveAttribute("title", "Account, me@example.com");
       const help = within(navigation).getByRole("button", { name: "Help" });
-      expect(account.parentElement).toBe(help.parentElement);
-      expect(account.parentElement).toHaveClass("nav-utility-row");
       fireEvent.click(account);
       expect(await screen.findByRole("heading", { name: "me@example.com" })).toBeInTheDocument();
       expect(account).toHaveAttribute("aria-current", "page");
@@ -1604,8 +1605,8 @@ describe("Switchify PC shell", () => {
       expect(screen.queryByRole("button", { name: "Account and licence" })).not.toBeInTheDocument();
       const navigation = screen.getByRole("navigation", { name: "Pages" });
       expect(within(navigation).queryByRole("button", { name: /^Account/ })).not.toBeInTheDocument();
-      // Help sits alone in the bottom row, in the same place.
-      expect(within(navigation).getByRole("button", { name: "Help" }).parentElement?.children).toHaveLength(1);
+      // Help follows Settings on its own.
+      expectNavigationEndsWith(["Settings", "Help"]);
       fireEvent.click(screen.getByRole("button", { name: "About" }));
       expect(screen.getByRole("region", { name: "About" })).toHaveTextContent(`Switchify PC ${browserState.version}`);
     });

@@ -249,12 +249,12 @@ button.tile:disabled { cursor: default; opacity: .55; }
 .nav-utility-row { display: grid; grid-template-columns: repeat(2, minmax(64px, 1fr)); gap: 6px; flex-shrink: 0; }
 .btn.nav-icon { position: relative; width: 100%; }
 .btn:is(.tile-nav, .nav-icon):hover { background: var(--surface-muted); border-color: transparent; }
-.btn.tile-nav .tile-icon { color: var(--muted); }
+.btn.tile-nav .tile-icon, .btn.nav-icon .button-icon { color: var(--muted); }
 .btn:is(.tile-nav, .nav-icon)[data-active="true"] { color: var(--brand-label); background: var(--brand-container); }
 .btn.tile-nav[data-active="true"]::after { content: ""; position: absolute; top: calc(50% - 12px); left: 0; width: 4px; height: 24px; border-radius: 3px; background: currentColor; }
 /* An icon button has no text to sit beside, so its marker goes underneath. */
 .btn.nav-icon[data-active="true"]::after { content: ""; position: absolute; bottom: 6px; left: calc(50% - 12px); width: 24px; height: 4px; border-radius: 3px; background: currentColor; }
-.btn.tile-nav[data-active="true"] .tile-icon { color: inherit; }
+.btn.tile-nav[data-active="true"] .tile-icon, .btn.nav-icon[data-active="true"] .button-icon { color: inherit; }
 
 .tile-find { min-height: 64px; flex-direction: row; align-items: center; gap: 10px; padding: 0 12px; cursor: text; color: var(--muted); background: var(--app-background); border-radius: var(--radius-control); }
 .tile-find:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
@@ -927,8 +927,9 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
   .segmented .btn:focus-visible, .setup-choices .btn:focus-visible, .btn.hold-tile:focus-visible, .color-options label:has(input:focus-visible) { outline: 3px solid CanvasText; outline-offset: 3px; }
   /* Focus must still read as focus on the current page's own button. */
   .btn:is(.tile-nav, .nav-icon)[data-active="true"]:focus-visible { outline: 3px solid CanvasText; outline-offset: 3px; }
-  /* Without text, a borderless icon button would show no edge to aim at. */
-  .btn.nav-icon { border-color: ButtonText; }
+  /* Without text, a borderless icon button would show no edge to aim at.
+     The .app-bar prefix outranks the transparent hover edge whatever the order. */
+  .app-bar .btn.nav-icon, .app-bar .btn.nav-icon:hover { border-color: ButtonText; }
   .toggle { forced-color-adjust: none; color: CanvasText; }
   .toggle-row input:checked + .toggle { color: HighlightText; background: Highlight; border-color: Highlight; }
   .toggle-row input:not(:checked) + .toggle { color: CanvasText; background: Canvas; border-color: CanvasText; }
