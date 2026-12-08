@@ -1222,7 +1222,7 @@ fn tick<A: Adapter>(app: &AppHandle) {
     }
     let c = app.state::<Controller<A>>();
     let remote = crate::remote_scan::poll(app);
-    let (mut events, local_now, _) = app.state::<switch_runtime::Controller>().poll();
+    let (mut events, local_now, _) = app.state::<switch_runtime::Controller>().poll(app);
     let now_ms = remote.as_ref().map_or(local_now, |r| r.3);
     let was_remote = {
         let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());

@@ -28,11 +28,11 @@ import { formatSeconds, holdIntervalRange, switchAcceptRange, switchIgnoreRepeat
 
 const newId = "new";
 
-// A new switch starts with a name, so naming it is optional: "Switch 2" for
-// the second, or the next number no switch is called.
-export function suggestedName(bindings: readonly Binding[]) {
-  const taken = new Set(bindings.map((binding) => binding.name.trim()));
-  let number = bindings.length + 1;
+// A new switch starts with a name, so naming it is optional: "Switch 3" when
+// two switches are saved, local or remote, or the next number none is called.
+export function suggestedName(names: readonly string[]) {
+  const taken = new Set(names.map((name) => name.trim()));
+  let number = names.length + 1;
   while (taken.has(`Switch ${number}`)) number++;
   return `Switch ${number}`;
 }
@@ -678,16 +678,17 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
   };
   const startAdd = () => {
     setDraftSlot(null);
-    initialDraft.current = { id: newId, name: suggestedName(settings.bindings), key: "", pressAction: "select", holdActions: [] };
+    initialDraft.current = { id: newId, name: suggestedName(switchNames), key: "", pressAction: "select", holdActions: [] };
     setDraft(initialDraft.current);
     setExpanded(newId);
     learn(newId);
   };
+  const switchNames = [...settings.bindings.map((binding) => binding.name), ...remoteRows.map(({ slot }) => slot.name ?? "")];
   const startAddRemote = () => {
     const slot = freeSlots[0];
     if (slot === undefined) return;
     setDraftSlot(slot);
-    initialDraft.current = { id: newId, name: "", key: `Remote ${slot + 1}`, pressAction: "select", holdActions: [] };
+    initialDraft.current = { id: newId, name: suggestedName(switchNames), key: `Remote ${slot + 1}`, pressAction: "select", holdActions: [] };
     setDraft(initialDraft.current);
     setExpanded(newId);
     // The Add buttons unmount while drafting; the name field takes focus.

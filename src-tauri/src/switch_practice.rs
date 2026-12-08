@@ -404,7 +404,7 @@ pub fn tick(app: &AppHandle) -> bool {
     }
     let remote = crate::remote_scan::poll(app);
     let switches = app.state::<switch_runtime::Controller>();
-    let (events, local_now, _) = switches.poll();
+    let (events, local_now, _) = switches.poll(app);
     let c = app.state::<Controller>();
     let mut lock = c.session.lock().unwrap_or_else(|p| p.into_inner());
     let Some(s) = lock.as_mut() else {

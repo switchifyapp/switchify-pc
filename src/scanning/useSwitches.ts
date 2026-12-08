@@ -58,9 +58,14 @@ export function useSwitches() {
   const captureRequest = useRef(0);
   const queue = useRef(Promise.resolve());
   const runtime = useRef(0);
-  /** A failed resume from typing, cleared by the next one that succeeds. */
-  const entryError = useRef<string | null>(null);
+  // The newest view received. Events and command replies are not ordered,
+  // so an older view that arrives late is dropped.
+  const viewRevision = useRef(0);
   const receive = (next: SwitchState) => {
+    if (next.revision !== undefined) {
+      if (next.revision < viewRevision.current) return;
+      viewRevision.current = next.revision;
+    }
     model.current.state = next;
     setState(next);
     if (
@@ -207,21 +212,14 @@ export function useSwitches() {
       const stamp = runtime.current;
       const result = await api.setSwitchKeyboardEntry(active);
       if (stamp === runtime.current) receive(result);
-      const failed = entryError.current;
-      if (failed !== null) {
-        entryError.current = null;
-        setError((current) => (current === failed ? null : current));
-      }
+      setError(null);
       return { ok: true };
     }).catch((reason): KeyboardEntryResult => {
       const message = String(reason);
       // A refused pause leaves the switches working, so the caller explains
       // it. A failed resume leaves them paused, which needs attention here
       // and on Home.
-      if (!active) {
-        entryError.current = message;
-        setError(message);
-      }
+      if (!active) setError(message);
       return { ok: false, error: message };
     });
     queue.current = operation.then(() => {});

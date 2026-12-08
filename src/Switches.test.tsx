@@ -14,7 +14,7 @@ import type { SwitchState } from "./types";
 import type { DemoPlatform } from "./help/demonstrations";
 import { useScanning, defaultPointScanConfig } from "./scanning/useScanning";
 import { SwitchesSection, suggestedName } from "./settings/SwitchesSection";
-import { useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
+import { idleResumeMs, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 import { ScanningSection } from "./settings/ScanningSection";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
@@ -180,9 +180,10 @@ it("starts learning when a switch is added and commits only after a key, with a 
   await screen.findByText("Enter");
   // Named already, and selected so typing replaces the suggestion.
   const name = screen.getByLabelText<HTMLInputElement>("New switch name");
-  expect(name).toHaveValue("Switch 2");
+  // One local and one remote switch are saved.
+  expect(name).toHaveValue("Switch 3");
   await waitFor(() => expect(name).toHaveFocus());
-  expect([name.selectionStart, name.selectionEnd]).toEqual([0, "Switch 2".length]);
+  expect([name.selectionStart, name.selectionEnd]).toEqual([0, "Switch 3".length]);
   expect(screen.getByRole("button", { name: "Save switch" })).toBeEnabled();
   fireEvent.change(name, { target: { value: "  " } });
   expect(screen.getByRole("button", { name: "Save switch" })).toBeDisabled();
@@ -495,19 +496,22 @@ it("adds a remote switch into the next free slot and can move it", async () => {
   await screen.findByRole("heading", { name: "Remote switch 1" });
   fireEvent.click(screen.getByRole("button", { name: "Add remote switch" }));
   expect(screen.queryByRole("dialog")).toBeNull();
-  const slot = screen.getByLabelText("Remote switch number for Remote switch 2");
+  // Suggested a name no switch has: one local and one remote are saved.
+  expect(screen.getByRole("textbox", { name: "New switch name" })).toHaveValue("Switch 3");
+  const slot = screen.getByLabelText("Remote switch number for Switch 3");
   expect(slot).toHaveValue("1");
   fireEvent.change(slot, { target: { value: "3" } });
   fireEvent.click(screen.getByRole("button", { name: "Save switch" }));
   await waitFor(() => expect(remote.slots[3].pressAction).toBe("select"));
+  expect(remote.slots[3].name).toBe("Switch 3");
   expect(remote.slots[1].pressAction).toBeNull();
-  await screen.findByRole("heading", { name: "Remote switch 4" });
-  open("Remote switch 4");
-  fireEvent.change(screen.getByLabelText("Remote switch number for Remote switch 4"), { target: { value: "1" } });
+  await screen.findByRole("heading", { name: "Switch 3" });
+  open("Switch 3");
+  fireEvent.change(screen.getByLabelText("Remote switch number for Switch 3"), { target: { value: "1" } });
   await waitFor(() => expect(remote.slots[1].pressAction).toBe("select"));
   expect(remote.slots[3].pressAction).toBeNull();
-  expect(screen.getByRole("button", { name: "Close Remote switch 2" })).toBeTruthy();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close Remote switch 2" }));
+  expect(screen.getByRole("button", { name: "Close Switch 3" })).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close Switch 3" }));
 });
 it("removes a remote switch and surfaces a failed remote save with retry", async () => {
   render(<Shell />);
@@ -585,11 +589,12 @@ function hold(target: Element, init: { key: string; code: string }, ms = holdMs)
 }
 
 it("suggests the next free switch name", () => {
-  const binding = (name: string) => ({ id: name, name, key: "", pressAction: "select" as const, holdActions: [] });
   expect(suggestedName([])).toBe("Switch 1");
-  expect(suggestedName([binding("Head")])).toBe("Switch 2");
-  expect(suggestedName([binding("Head"), binding("Switch 3")])).toBe("Switch 4");
-  expect(suggestedName([binding(" Switch 2 ")])).toBe("Switch 3");
+  expect(suggestedName(["Head"])).toBe("Switch 2");
+  expect(suggestedName(["Head", "Switch 3"])).toBe("Switch 4");
+  expect(suggestedName([" Switch 2 "])).toBe("Switch 3");
+  // An unnamed remote switch still counts.
+  expect(suggestedName(["Head", ""])).toBe("Switch 3");
 });
 
 it("leaves switches on while an editor is open, and pauses them only while the name has focus", async () => {
@@ -631,7 +636,7 @@ it("pauses a new switch once its key is learned and its name takes focus, and re
   expect(screen.getByText(pausedNote)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save switch" }));
   await waitFor(() => expect(current.settings.bindings).toHaveLength(2));
-  expect(current.settings.bindings[1]).toMatchObject({ name: "Switch 2", key: "Enter" });
+  expect(current.settings.bindings[1]).toMatchObject({ name: "Switch 3", key: "Enter" });
   await resumed();
   expect(entryCalls()).toEqual([true, false]);
   expectListeningUntouched();
@@ -783,7 +788,7 @@ it("undoes switch taps that replaced the suggested name when a switch is then he
   // Paused here too, not only in the backend: switch keys now reach the field.
   await screen.findByText(pausedNote);
   const name = nameField("New switch name");
-  expect(name).toHaveValue("Switch 2");
+  expect(name).toHaveValue("Switch 3");
   // A switch user taps Space, which replaces the selected suggestion, then holds it.
   fireEvent.keyDown(name, { key: " ", code: "Space" });
   fireEvent.change(name, { target: { value: " " } });
@@ -793,7 +798,7 @@ it("undoes switch taps that replaced the suggested name when a switch is then he
   fireEvent.keyUp(name, { key: " ", code: "Space" });
   hold(name, { key: " ", code: "Space" });
   await resumed();
-  expect(name).toHaveValue("Switch 2");
+  expect(name).toHaveValue("Switch 3");
 });
 
 it("keeps a paste or other edit made without keys when a switch is then held", async () => {
@@ -1303,6 +1308,116 @@ it("says switches wait for the window when it is not active", async () => {
   fireEvent.focus(window);
   await paused();
   expect(await screen.findByText(pausedNote)).toBeTruthy();
+});
+
+it("counts fresh presses of a switch with no release between as one hold", async () => {
+  await renderLoaded(<Shell />);
+  const name = await editName();
+  await paused();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    // Some interfaces send a new press, not a repeat, while a switch is held.
+    for (let elapsed = 0; elapsed < holdMs; elapsed += 500) {
+      fireEvent.keyDown(name, { key: " ", code: "Space" });
+      act(() => { vi.advanceTimersByTime(500); });
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(await screen.findByText("Release the switch to use your switches.")).toBeTruthy();
+  fireEvent.keyUp(name, { key: " ", code: "Space" });
+  await resumed();
+  expect(entryCalls()).toEqual([true, false]);
+});
+
+it("gives switches back after a while with no typing, for an interface that cannot hold", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    await renderLoaded(<Shell />);
+    const name = await editName();
+    await paused();
+    await screen.findByText(pausedNote);
+    // Switch taps only: they replace the selected name.
+    fireEvent.keyDown(name, { key: " ", code: "Space" });
+    fireEvent.change(name, { target: { value: " " } });
+    fireEvent.keyUp(name, { key: " ", code: "Space" });
+    act(() => { vi.advanceTimersByTime(idleResumeMs); });
+    await resumed();
+    expect(await screen.findByText(keptNote)).toBeTruthy();
+    expect(name).toHaveValue("Head switch");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps switches paused for someone typing with a keyboard", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    await renderLoaded(<Shell />);
+    const name = await editName();
+    await paused();
+    await screen.findByText(pausedNote);
+    fireEvent.keyDown(name, { key: "q", code: "KeyQ" });
+    act(() => { vi.advanceTimersByTime(idleResumeMs * 2); });
+    await settle();
+    expect(current.keyboardEntry).toBe(true);
+    expect(entryCalls()).toEqual([true]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not end a pause that was asked for after a while", async () => {
+  withSwitches(["Space", "Gamepad1"]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  try {
+    await renderLoaded(<Shell />);
+    await editName("Switch on Space");
+    fireEvent.click(screen.getByRole("button", { name: "Pause switches to type" }));
+    await paused();
+    act(() => { vi.advanceTimersByTime(idleResumeMs * 2); });
+    await settle();
+    expect(entryCalls()).toEqual([true]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("drops a view that arrives after a newer one", async () => {
+  await renderLoaded(<Shell />);
+  await editName();
+  await paused();
+  await screen.findByText(pausedNote);
+  event({ ...current, keyboardEntry: true, revision: 10 });
+  // An older view, sent before the pause, arriving late.
+  event({ ...current, keyboardEntry: false, revision: 4 });
+  await settle();
+  expect(screen.getByText(pausedNote)).toBeTruthy();
+  expect(entryCalls()).toEqual([true]);
+});
+
+it("starts learning in the setup guide only once a resume it sent has landed", async () => {
+  render(<SwitchesWithGuide />);
+  const guide = within(screen.getByRole("region", { name: "Setup guide" }));
+  await waitFor(() => expect(guide.getByRole("button", { name: "Add switch" })).toBeEnabled());
+  fireEvent.click(guide.getByRole("button", { name: "Edit Head switch" }));
+  act(() => { guide.getByRole("textbox", { name: "Name for Space" }).focus(); });
+  await paused();
+  let finish: (() => void) | undefined;
+  nextCall("set_switch_keyboard_entry", () => new Promise((resolve) => {
+    finish = () => { current = { ...current, keyboardEntry: false }; resolve(current); };
+  }));
+  // Moving to Add switch takes focus from the name, which sends the resume.
+  const add = guide.getByRole("button", { name: "Add switch" });
+  act(() => { add.focus(); });
+  await waitFor(() => expect(finish).toBeDefined());
+  fireEvent.click(add);
+  await settle();
+  expect(mocks.invoke).not.toHaveBeenCalledWith("begin_switch_capture");
+  await act(async () => finish!());
+  await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("begin_switch_capture"));
+  const commands = mocks.invoke.mock.calls.map(([command, args]) => command === "set_switch_keyboard_entry" ? `entry ${args.active}` : command);
+  expect(commands.lastIndexOf("entry false")).toBeLessThan(commands.indexOf("begin_switch_capture"));
 });
 
 it("does not pause when no switch uses a key that types or edits text", async () => {

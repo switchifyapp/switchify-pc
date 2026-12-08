@@ -410,7 +410,7 @@ fn complete_profile_exit(
         ProfileExitAction::Hide => {
             // Hiding does not report a focus change on every platform, so
             // release learning and typing here rather than rely on one.
-            app.state::<switch_runtime::Controller>().focus_lost();
+            app.state::<switch_runtime::Controller>().focus_lost(&app);
             app.get_webview_window("main")
                 .ok_or_else(|| "The main window is unavailable.".to_string())?
                 .hide()
@@ -2274,7 +2274,8 @@ fn begin_switch_capture(
     }
     point_scan_prepare(&app)?;
     point_scan_runtime::interrupt(&app);
-    app.state::<switch_runtime::Controller>().begin_capture()
+    app.state::<switch_runtime::Controller>()
+        .begin_capture(&app)
 }
 #[tauri::command]
 fn cancel_switch_capture(
@@ -2283,7 +2284,7 @@ fn cancel_switch_capture(
 ) -> Result<switch_runtime::View, String> {
     require_main(&window)?;
     let controller = app.state::<switch_runtime::Controller>();
-    controller.cancel_capture();
+    controller.cancel_capture(&app);
     Ok(controller.view())
 }
 
@@ -2302,9 +2303,9 @@ fn set_switch_keyboard_entry(
         if remote_scan::active(&app) {
             return Err("Stop forwarding on Remote before typing with the keyboard.".into());
         }
-        switches.begin_keyboard_entry(|| main_window_focused(&window))?;
+        switches.begin_keyboard_entry(&app, || main_window_focused(&window))?;
     } else {
-        switches.set_keyboard_entry(false)?;
+        switches.set_keyboard_entry(&app, false)?;
     }
     if active {
         point_scan_runtime::interrupt(&app);
@@ -2558,7 +2559,7 @@ pub fn run() {
                 window
                     .app_handle()
                     .state::<switch_runtime::Controller>()
-                    .focus_lost();
+                    .focus_lost(window.app_handle());
             }
             #[cfg(target_os = "macos")]
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {

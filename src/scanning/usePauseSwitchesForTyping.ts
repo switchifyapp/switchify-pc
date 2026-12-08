@@ -276,48 +276,79 @@ function isShortcut(event: KeyboardEvent) {
   return event.ctrlKey || event.altKey || event.metaKey || (pressed !== null && shortcutModifiers.includes(pressed));
 }
 
+/** How long an automatic pause waits for typing with other keys before it gives switches back. */
+export const idleResumeMs = 20000;
+
 type Hold = { key: string; timer: ReturnType<typeof setTimeout>; armed: boolean; undo: FieldSnapshot | null };
 
 /**
- * While this field's pause is on, a switch on a keyboard key reaches the
- * window as an ordinary key. Held for `holdMs`, it arms (`onArmed(true)`,
- * so the editor can say to release it), and its release brings switches
- * back (`onResume`). Resuming on the release means the switch is up by the
- * time capture starts again, so capture never sees the release.
+ * The ways out of a pause that need nothing but a switch, while this field
+ * holds the pause (`on`). The listeners are only there while it is on.
  *
- * Presses act as keys do until the hold arms: they type, repeat, or Tab
- * leaves the field, which ends the pause anyway. Once armed, repeats are
- * swallowed, and so is the release. A key pressed with Ctrl, Alt or Command
- * is a shortcut and cancels a hold: macOS sends no release for a key pressed
- * with Command, so Command+V on a V switch would otherwise arm. Blur and the
- * page hiding cancel a hold too.
+ * Hold: while paused, a switch on a keyboard key reaches the window as an
+ * ordinary key. Held for `holdMs`, it arms (`onArmed(true)`, so the editor
+ * can say to release it), and its release brings switches back
+ * (`onResume`). Resuming on the release means the switch is up by the time
+ * capture starts again. Presses act as keys do until the hold arms: they
+ * type, repeat, or Tab leaves the field, which ends the pause anyway. Some
+ * interfaces send fresh presses rather than repeats while a switch is held;
+ * presses of the same key with no release between are one hold. Once armed,
+ * repeats are swallowed, and so is the release. A key pressed with Ctrl, Alt
+ * or Command is a shortcut and cancels a hold: macOS sends no release for a
+ * key pressed with Command, so Command+V on a V switch would otherwise arm.
+ * Blur and the page hiding cancel a hold too.
  *
- * When a hold resumes, what switch keys typed is put back: the field as it
- * was when the pause began if nothing but switch keys changed it since (so
- * taps that replaced a selected suggestion are undone), or as it was when
- * the hold began. Any other edit, such as a paste, counts as typing and is
- * kept. Someone typing with a keyboard who holds a key that is also a switch
- * past the hold time gets the same: their switches come back on release,
- * and that key's typing is undone.
+ * Idle: an `automatic` pause that sees no typing with other keys within
+ * `idleResumeMs` gives switches back too, for an interface that cannot hold
+ * a key down. Typing any other key, or a paste, shows a keyboard typist and
+ * cancels it.
+ *
+ * Either way, what switch keys typed is put back: the field as it was when
+ * the pause began if nothing but switch keys changed it since (so taps that
+ * replaced a selected suggestion are undone), or as it was when the hold
+ * began. Any other edit, such as a paste, counts as typing and is kept.
+ * Someone typing with a keyboard who holds a key that is also a switch past
+ * the hold time gets the same: their switches come back on release, and that
+ * key's typing is undone.
  */
-function useHoldToResume(on: boolean, fieldRef: RefObject<HTMLElement | null>, keys: ReadonlySet<string>, holdMs: number, platform: DemoPlatform | undefined, onArmed: (armed: boolean) => void, onResume: () => void) {
-  const latest = useRef({ on, keys, holdMs, platform, onArmed, onResume });
-  latest.current.on = on;
+function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, onArmed, onResume }: {
+  on: boolean;
+  automatic: boolean;
+  fieldRef: RefObject<HTMLElement | null>;
+  keys: ReadonlySet<string>;
+  holdMs: number;
+  platform: DemoPlatform | undefined;
+  onArmed: (armed: boolean) => void;
+  onResume: () => void;
+}) {
+  const latest = useRef({ keys, holdMs, platform, onArmed, onResume });
   latest.current.keys = keys;
   latest.current.holdMs = holdMs;
   latest.current.platform = platform;
   latest.current.onArmed = onArmed;
   latest.current.onResume = onResume;
-  // What the field held when the pause began, while only switch keys have
-  // changed it since.
-  const pauseStart = useRef<FieldSnapshot | null>(null);
   useEffect(() => {
-    pauseStart.current = on ? snapshotOf(fieldRef.current) : null;
-  }, [on, fieldRef]);
-  useEffect(() => {
+    if (!on) return;
+    // What the field held when the pause began, while only switch keys have
+    // changed it since.
+    let pauseStart = snapshotOf(fieldRef.current);
     let hold: Hold | null = null;
     // A switch key is down, so the next edit is its typing.
     let switchKeyDown = false;
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const resume = (undo: FieldSnapshot | null) => {
+      clearTimeout(idle);
+      latest.current.onResume();
+      switchKeyDown = true;
+      if (undo) restoreField(undo);
+      switchKeyDown = false;
+    };
+    if (automatic) idle = setTimeout(() => resume(pauseStart), idleResumeMs);
+    // Someone typed with something other than a switch key.
+    const typedOtherwise = () => {
+      pauseStart = null;
+      clearTimeout(idle);
+    };
     const cancel = () => {
       if (!hold) return;
       clearTimeout(hold.timer);
@@ -326,35 +357,34 @@ function useHoldToResume(on: boolean, fieldRef: RefObject<HTMLElement | null>, k
     };
     const edited = () => {
       if (switchKeyDown) switchKeyDown = false;
-      else pauseStart.current = null;
+      else typedOtherwise();
     };
     const down = (event: KeyboardEvent) => {
       if (isShortcut(event)) {
         cancel();
-        pauseStart.current = null;
+        typedOtherwise();
         return;
       }
       const key = switchKeyFromEvent(event, latest.current.platform);
       if (key === null || !latest.current.keys.has(key)) {
-        pauseStart.current = null;
+        typedOtherwise();
         return;
       }
       switchKeyDown = true;
       if (hold?.key === key) {
-        // Once armed, the key's repeats would keep typing.
-        if (event.repeat && hold.armed) event.preventDefault();
-        if (event.repeat) return;
-        // A fresh press: the last release never reached this window.
-        cancel();
+        // Still held: a repeat, or a fresh press from an interface that
+        // sends them while a switch is held. Once armed, they would keep
+        // typing.
+        if (hold.armed) event.preventDefault();
+        return;
       }
-      if (hold || event.repeat || !latest.current.on) return;
+      if (hold) return;
       const started: Hold = {
         key,
         armed: false,
         // Taken before the key's own typing lands.
-        undo: pauseStart.current ?? snapshotOf(fieldRef.current),
+        undo: pauseStart ?? snapshotOf(fieldRef.current),
         timer: setTimeout(() => {
-          if (!latest.current.on) return;
           started.armed = true;
           latest.current.onArmed(true);
         }, latest.current.holdMs),
@@ -366,12 +396,9 @@ function useHoldToResume(on: boolean, fieldRef: RefObject<HTMLElement | null>, k
       if (!hold || switchKeyFromEvent(event, latest.current.platform) !== hold.key) return;
       const { armed, undo } = hold;
       cancel();
-      if (!armed || !latest.current.on) return;
+      if (!armed) return;
       event.preventDefault();
-      latest.current.onResume();
-      switchKeyDown = true;
-      if (undo) restoreField(undo);
-      switchKeyDown = false;
+      resume(undo);
     };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
@@ -380,13 +407,14 @@ function useHoldToResume(on: boolean, fieldRef: RefObject<HTMLElement | null>, k
     document.addEventListener("visibilitychange", cancel);
     return () => {
       cancel();
+      clearTimeout(idle);
       window.removeEventListener("keydown", down, true);
       window.removeEventListener("keyup", up, true);
       window.removeEventListener("input", edited, true);
       window.removeEventListener("blur", cancel);
       document.removeEventListener("visibilitychange", cancel);
     };
-  }, [fieldRef]);
+  }, [on, automatic, fieldRef]);
 }
 
 /**
@@ -487,7 +515,17 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
 
   const resumeHoldMs = controller.state?.resumeHoldMs ?? 0;
   const switchKeys = useMemo(() => new Set(bindings.map((binding) => binding.key)), [bindings]);
-  useHoldToResume(active && paused && holdsPause, fieldRef, switchKeys, resumeHoldMs, platform, (armed) => dispatch({ type: "armed", armed }), keepSwitches);
+  useSwitchOnlyExits({
+    on: active && paused && holdsPause,
+    // A pause asked for (with a gamepad switch saved) waits to be ended.
+    automatic: !gamepad,
+    fieldRef,
+    keys: switchKeys,
+    holdMs: resumeHoldMs,
+    platform,
+    onArmed: (armed) => dispatch({ type: "armed", armed }),
+    onResume: keepSwitches,
+  });
 
   const pausedHere = paused && (typing || holdsPause);
   const status: TypingPauseStatus = !needed

@@ -1071,7 +1071,7 @@ pub fn recovery_tick(app: &AppHandle) -> bool {
         }
         return true;
     }
-    let (events, _, generation) = controller.poll();
+    let (events, _, generation) = controller.poll(app);
     for event in events {
         if let crate::switch_input::Event::Switch {
             generation: g,
