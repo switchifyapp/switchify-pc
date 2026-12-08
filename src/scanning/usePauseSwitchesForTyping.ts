@@ -3,6 +3,7 @@ import type { DemoPlatform } from "../help/demonstrations";
 import { isGamepadButton, switchKeyFromEvent, switchKeyTypes } from "../help/keyAvailability";
 import { canonicalKey, modifierKeys } from "../panels/actions";
 import { defaultSwitchSettings, switchControlUnavailable, type KeyboardEntryResult, type SwitchController } from "./useSwitches";
+import { focusCameFromKeyboard, useFocusSource } from "./focusSource";
 
 /** The action that ends a pause for typing left behind. */
 export const resumeSwitchesLabel = "Resume switches";
@@ -23,6 +24,13 @@ type Claim = {
   confirmed: boolean;
   /** The field has gone; its claim ends once its requests land. */
   closing: boolean;
+  /**
+   * Its latest resume was not sent because another field wanted the pause,
+   * and no resume has gone out since. If that field's pause is then refused,
+   * this resume is sent after all, so a pause is never left with no field
+   * holding it.
+   */
+  owed: boolean;
 };
 const claims = new Map<object, Claim>();
 const claimListeners = new Set<() => void>();
@@ -39,24 +47,39 @@ function subscribeToClaims(listener: () => void) {
 function claimOf(owner: object) {
   let claim = claims.get(owner);
   if (!claim) {
-    claim = { wants: false, inFlight: 0, latest: 0, confirmed: false, closing: false };
+    claim = { wants: false, inFlight: 0, latest: 0, confirmed: false, closing: false, owed: false };
     claims.set(owner, claim);
   }
   return claim;
 }
 const holds = (claim: Claim | undefined) => !!claim && (claim.wants || claim.inFlight > 0);
+// A closed field's claim is kept until its requests land and nothing is owed.
+const finished = (claim: Claim) => claim.closing && !holds(claim) && !claim.owed;
 function anyHolds() {
   for (const claim of claims.values()) if (holds(claim)) return true;
   return false;
 }
-function anotherWants(owner: object) {
+function anotherWants(owner: object | null) {
   for (const [other, claim] of claims) if (other !== owner && claim.wants) return true;
   return false;
 }
-// A resume was left to a field that wanted the pause, which has not paused
-// or resumed since. If that field's pause is refused, the resume is sent
-// then, so a pause is never left with no field holding it.
-let resumeOwed = false;
+/** A resume has gone out, so no resume is owed any more. */
+function resumeSent() {
+  for (const [owner, claim] of claims) {
+    claim.owed = false;
+    if (finished(claim)) claims.delete(owner);
+  }
+}
+/** After a refused pause: when no field wants the pause, send a resume that was owed. */
+function payOwedResume(send: Send) {
+  if (anotherWants(null)) return;
+  for (const [owner, claim] of claims) {
+    if (claim.owed) {
+      void request(owner, false, send);
+      return;
+    }
+  }
+}
 type Send = (active: boolean) => Promise<KeyboardEntryResult>;
 /**
  * Asks for a pause or a resume as `owner`. `refused` hears a refusal of its
@@ -71,6 +94,8 @@ type Send = (active: boolean) => Promise<KeyboardEntryResult>;
 function request(owner: object, active: boolean, send: Send, { refused, afterEffects = false }: { refused?: (reason: string) => void; afterEffects?: boolean } = {}) {
   const claim = claimOf(owner);
   const id = ++requests;
+  // Whatever this field asks now replaces a resume it was owed.
+  claim.owed = false;
   claim.wants = active;
   claim.latest = id;
   claim.inFlight += 1;
@@ -80,10 +105,10 @@ function request(owner: object, active: boolean, send: Send, { refused, afterEff
   const resume = () => {
     if (claim.latest !== id) return skipped;
     if (anotherWants(owner)) {
-      resumeOwed = true;
+      claim.owed = true;
       return skipped;
     }
-    resumeOwed = false;
+    resumeSent();
     return send(false);
   };
   const sent = active ? send(true) : afterEffects ? Promise.resolve().then(resume) : resume();
@@ -92,13 +117,12 @@ function request(owner: object, active: boolean, send: Send, { refused, afterEff
   return settled.then((result) => {
     claim.inFlight -= 1;
     const latest = claim.latest === id;
-    if (active && result.ok) resumeOwed = false;
     if (active && !result.ok && latest) {
       claim.wants = false;
       refused?.(result.error);
-      if (resumeOwed && !anotherWants(owner)) void request(owner, false, send);
+      payOwedResume(send);
     }
-    if (claim.closing && !holds(claim)) claims.delete(owner);
+    if (finished(claim)) claims.delete(owner);
     claimsChanged();
   });
 }
@@ -110,7 +134,7 @@ function closeClaim(owner: object, send: Send) {
   if (!claim) return;
   claim.closing = true;
   if (claim.wants) void request(owner, false, send);
-  else if (!holds(claim)) claims.delete(owner);
+  else if (finished(claim)) claims.delete(owner);
   claimsChanged();
 }
 /** Switches are paused for typing with no field holding the pause: one left behind, such as after a failed resume. */
@@ -262,8 +286,8 @@ function useWindowFocus(onFocus: () => void) {
 }
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
-// Inputs that take typing. Key recorders are read-only text inputs, so they
-// count too: pausing is what lets them record a key a switch also uses.
+// Inputs that take typing. Key recorders are read-only text inputs; see
+// `pausesFor`.
 const typedInputTypes = new Set(["text", "search", "email", "number", "tel", "url", "password"]);
 function isTextField(element: EventTarget | null): element is TextField {
   return element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && typedInputTypes.has(element.type));
@@ -271,6 +295,21 @@ function isTextField(element: EventTarget | null): element is TextField {
 /** `element` when it is a text field that is, or sits inside, `area`. */
 function textFieldIn(area: HTMLElement | null, element: EventTarget | null): TextField | null {
   return area !== null && element instanceof Node && area.contains(element) && isTextField(element) ? element : null;
+}
+/**
+ * Whether focus in `field` pauses switches. A key recorder (a read-only
+ * field) only does when it was reached from the keyboard: pausing is what
+ * lets it record a key a switch also uses, but a switch user who reached it
+ * by scanning would otherwise have their next switch press recorded.
+ */
+function pausesFor(field: TextField) {
+  return !field.readOnly || focusCameFromKeyboard();
+}
+/** The first field in `area` that takes typing, or `area` itself when it is one. */
+function firstWritableField(area: HTMLElement | null): TextField | null {
+  if (isTextField(area)) return area;
+  const fields = area ? Array.from(area.querySelectorAll("input, textarea")) : [];
+  return fields.find((field): field is TextField => isTextField(field) && !field.readOnly && !field.disabled) ?? null;
 }
 /** The text field typed in: the one in `area` that has focus, or `area` itself when it is one. */
 function typedField(area: HTMLElement | null): TextField | null {
@@ -293,7 +332,7 @@ function useFieldFocus(fieldRef: RefObject<HTMLElement | null>, field: string | 
     const moved = (event: FocusEvent) => {
       const into = textFieldIn(fieldRef.current, event.type === "focusin" ? event.target : event.relatedTarget);
       if (into) lastFocused.current = into;
-      latest.current.onFocused(into ? latest.current.field : null);
+      latest.current.onFocused(into && pausesFor(into) ? latest.current.field : null);
     };
     document.addEventListener("focusin", moved);
     document.addEventListener("focusout", moved);
@@ -388,6 +427,10 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
     // What the field held when the pause began, while only switch keys have
     // changed it since.
     let pauseStart = snapshotOf(typedField(fieldRef.current));
+    // Someone typed with something other than a switch key, so nothing is
+    // put back. Kept apart from `pauseStart` being null, which is also what
+    // a pause that began in a key recorder starts with.
+    let typedWithOtherKeys = false;
     let hold: Hold | null = null;
     // A switch key is down, so the next edit is its typing.
     let switchKeyDown = false;
@@ -402,6 +445,7 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
     if (automatic) idle = setTimeout(() => resume(pauseStart), idleResumeMs);
     // Someone typed with something other than a switch key.
     const typedOtherwise = () => {
+      typedWithOtherKeys = true;
       pauseStart = null;
       clearTimeout(idle);
     };
@@ -415,7 +459,7 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
     // restore never touches a field left behind.
     const moved = (event: FocusEvent) => {
       const into = textFieldIn(fieldRef.current, event.target);
-      if (into && pauseStart && pauseStart.field !== into) pauseStart = snapshotOf(into);
+      if (into && !typedWithOtherKeys && pauseStart?.field !== into) pauseStart = snapshotOf(into);
     };
     const edited = () => {
       if (switchKeyDown) switchKeyDown = false;
@@ -526,6 +570,7 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready =
   if (field !== state.lastField) dispatch({ type: "field", field });
   if (ready !== state.lastReady) dispatch({ type: "ready", ready });
   const focused = useWindowFocus(() => dispatch({ type: "windowFocus" }));
+  useFocusSource();
   const lastFocused = useFieldFocus(fieldRef, field, (focusedField) => dispatch({ type: "focused", field: focusedField, windowFocused: document.hasFocus() }));
   const typing = field !== null && state.focusedField === field;
   const paused = !!controller.state?.keyboardEntry;
@@ -621,8 +666,10 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready =
     },
     keepSwitches,
     refocus: () => {
+      // The field typed in last, unless it has gone or focusing it would not
+      // pause (a key recorder, when the choice was made with a pointer).
       const last = lastFocused.current;
-      (last && fieldRef.current?.contains(last) ? last : typedField(fieldRef.current))?.focus();
+      (last && last.isConnected && fieldRef.current?.contains(last) && pausesFor(last) ? last : firstWritableField(fieldRef.current))?.focus();
     },
     release,
     resumeLeftOver: () => {

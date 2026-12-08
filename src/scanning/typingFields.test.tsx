@@ -5,7 +5,7 @@ import { api } from "../api";
 import { FindTile } from "../find/Find";
 import { PanelEditor } from "../panels/PanelEditor";
 import { AccountSection } from "../settings/AccountSection";
-import { spaceSwitchSettings, spaceSwitchState } from "../test-utils";
+import { settle, spaceSwitchSettings, spaceSwitchState } from "../test-utils";
 import type { AccountView, CustomPanel, PanelActionEntry } from "../types";
 import { idleResumeMs, TypingPauseProvider, type TypingController } from "./usePauseSwitchesForTyping";
 
@@ -68,7 +68,6 @@ function tabInto(element: HTMLElement) {
 function leaveTo(element: HTMLElement) {
   act(() => element.focus());
 }
-const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const searchBox = () => screen.getByRole("searchbox", { name: "Find a setting" });
 
 describe("pausing switches while typing in other fields", () => {
@@ -155,13 +154,21 @@ describe("pausing switches while typing in other fields", () => {
     await waitFor(() => expect(calls).toEqual([true, false, true]));
   });
 
-  it("pauses while a tile's key recorder has focus, so it can record a key a switch uses", async () => {
+  it("pauses for a tile's key recorder reached from the keyboard, so it can record a key a switch uses, but not one reached by scanning", async () => {
     renderWith(<Editor />);
     fireEvent.click(screen.getByRole("button", { name: /Row 1, tile 1: Back/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Press keys" }));
     const recorder = screen.getByRole("textbox", { name: "Keys" });
     clickInto(recorder);
+    await settle();
+    expect(calls).toEqual([]);
+    leaveTo(screen.getByRole("textbox", { name: "Label" }));
     await waitFor(() => expect(calls).toEqual([true]));
+    // Tab from the label keeps the pause going into the recorder.
+    tabInto(recorder);
+    await settle();
+    expect(calls).toEqual([true]);
+    expect(paused()).toBe(true);
     fireEvent.keyDown(recorder, { key: " ", code: "Space" });
     expect(recorder).toHaveValue("Space");
   });
@@ -217,11 +224,12 @@ describe("pausing switches while typing in other fields", () => {
     tabInto(searchBox());
     await waitFor(() => expect(calls).toEqual([true]));
     // Another app takes focus: switches come back, and the visit goes on.
+    // The search keeps focus within the window, as browsers do.
     hasFocus.mockReturnValue(false);
-    act(() => { searchBox().blur(); fireEvent.blur(window); });
+    act(() => { fireEvent.focusOut(searchBox()); fireEvent.blur(window); });
     await waitFor(() => expect(calls).toEqual([true, false]));
     hasFocus.mockReturnValue(true);
-    act(() => { fireEvent.focus(window); searchBox().focus(); });
+    act(() => { fireEvent.focus(window); fireEvent.focusIn(searchBox()); });
     await waitFor(() => expect(calls).toEqual([true, false, true]));
 
     // A key pressed before the window lost focus does not count when the
@@ -248,7 +256,7 @@ describe("pausing switches while typing in other fields", () => {
     fireEvent.click(screen.getByRole("button", { name: /Row 1, tile 1: Back/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Press keys" }));
     const recorder = screen.getByRole("textbox", { name: "Keys" });
-    clickInto(recorder);
+    tabInto(recorder);
     await waitFor(() => expect(calls).toEqual([true]));
     await waitFor(() => expect(paused()).toBe(true));
     const writes = vi.fn();
@@ -263,6 +271,63 @@ describe("pausing switches while typing in other fields", () => {
     // What it recorded stays: nothing is written back into it.
     expect(writes).not.toHaveBeenCalled();
     expect(recorder).toHaveValue("Space");
+  });
+
+  it("puts back what switches typed in a field moved to after a pause that began in a key recorder", async () => {
+    renderWith(<Editor />);
+    fireEvent.click(screen.getByRole("button", { name: /Row 1, tile 1: Back/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Press keys" }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    tabInto(screen.getByRole("textbox", { name: "Keys" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(calls).toEqual([true]);
+    const label = screen.getByRole<HTMLInputElement>("textbox", { name: "Label" });
+    const before = label.value;
+    leaveTo(label);
+    // A switch key types into the label, then nothing else is pressed.
+    fireEvent.keyDown(label, { key: " ", code: "Space" });
+    fireEvent.input(label, { target: { value: `${before} ` } });
+    expect(label).toHaveValue(`${before} `);
+    fireEvent.keyUp(label, { key: " ", code: "Space" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(idleResumeMs); });
+    expect(calls).toEqual([true, false]);
+    expect(label).toHaveValue(before);
+  });
+
+  it("ends the search's visit when focus moved elsewhere while the window was in the background", async () => {
+    const hasFocus = vi.spyOn(document, "hasFocus");
+    renderWith(<><Search /><input aria-label="Other" /></>);
+    tabInto(searchBox());
+    await waitFor(() => expect(calls).toEqual([true]));
+    hasFocus.mockReturnValue(false);
+    act(() => { fireEvent.focusOut(searchBox()); fireEvent.blur(window); });
+    await waitFor(() => expect(calls).toEqual([true, false]));
+    // Focus lands elsewhere before the window comes back.
+    act(() => screen.getByRole("textbox", { name: "Other" }).focus());
+    hasFocus.mockReturnValue(true);
+    act(() => { fireEvent.focus(window); });
+    // A click into the search later is a new visit, and leaves switches on.
+    clickInto(searchBox());
+    await settle();
+    expect(calls).toEqual([true, false]);
+  });
+
+  it("keeps the pause from the email to the code when signing in", async () => {
+    const signedOut: AccountView = { available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false };
+    vi.spyOn(api, "account").mockResolvedValue(signedOut);
+    vi.spyOn(api, "onAccount").mockResolvedValue(() => undefined);
+    vi.spyOn(api, "requestSignInCode").mockResolvedValue({ ...signedOut, pendingEmail: "me@example.com" });
+    renderWith(<AccountSection />);
+    const email = await screen.findByRole("textbox", { name: "Email" });
+    clickInto(email);
+    await waitFor(() => expect(paused()).toBe(true));
+    fireEvent.change(email, { target: { value: "me@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+    const code = await screen.findByRole("textbox", { name: "Code from the email" });
+    await waitFor(() => expect(code).toHaveFocus());
+    await settle();
+    expect(calls).not.toContain(false);
+    expect(paused()).toBe(true);
   });
 
 });

@@ -107,10 +107,11 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   const keychainRef = useRef<HTMLParagraphElement>(null);
   const screen = screenOf(account);
   const previousScreen = useRef<Screen>(screen);
-  // Switches pause while the email or code has focus. Each screen is its own
-  // field, so a choice to keep switches on lasts for that screen.
+  // Switches pause while the email or code has focus. Both screens of
+  // signing in are one field, so moving from the email to the code keeps
+  // the pause, and a choice to keep switches on lasts for the whole sign-in.
   const formRef = useRef<HTMLFormElement>(null);
-  const typing = useTypingPauseField({ field: screen === "pending" || screen === "signedOut" ? screen : null, fieldRef: formRef });
+  const typing = useTypingPauseField({ field: screen === "pending" || screen === "signedOut" ? "sign-in" : null, fieldRef: formRef });
   useEffect(() => {
     const previous = previousScreen.current;
     previousScreen.current = screen;

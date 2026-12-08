@@ -9,6 +9,7 @@ import { PageIcon } from "../ui/PageIcon";
 import { Button } from "../ui/controls";
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
+import { focusCameFromKeyboard } from "../scanning/focusSource";
 import { available, commonTasks, entry, index, pageLabels, entryLocation, searchWithMeaning, sectionsOf, targetOf, type Entry, type FindContext, type Page, type SettingsCategoryId, type Target } from "./index";
 
 export type Jump = (target: Target) => void;
@@ -82,34 +83,32 @@ export function RecentlyChanged({ ctx, jump, recent }: { ctx: FindContext; jump:
 /**
  * Pausing switches for the search. Switch users reach the search all the
  * time by scanning, and a pause there would stop their switches each time,
- * so switches only pause when the search was opened from the keyboard: with
- * its shortcut, or Tab. A switch on a key that types never reaches this
- * window while switches listen, so a press that did is someone at a
- * keyboard. A click, including one made by scanning, leaves switches on.
- * Each visit to the search is its own field, so choices made in one (such
- * as holding a switch to bring them back) end when focus leaves. Switching
- * to another app and back is not leaving: the window losing focus ends the
- * pause, and it comes back with the window, as for other fields. A key
- * pressed before the window lost focus says nothing about how the search is
- * reached afterwards, so it is forgotten then.
+ * so switches only pause when the search was opened from the keyboard (with
+ * its shortcut, or Tab; see `focusCameFromKeyboard`). Each visit to the
+ * search is its own field, so choices made in one (such as holding a switch
+ * to bring them back) end when focus leaves. Switching to another app and
+ * back is not leaving: the window losing focus ends the pause, and it comes
+ * back with the window, as for other fields. If focus is somewhere else when
+ * the window comes back, the visit has ended.
  */
-function useSearchTypingPause() {
-  const lastInput = useRef<"keyboard" | "pointer">("pointer");
+function useSearchTypingPause(inputRef: RefObject<HTMLInputElement | null>) {
   const visiting = useRef(false);
   const [visit, setVisit] = useState(0);
   const [fromKeyboard, setFromKeyboard] = useState(false);
+  const leave = () => {
+    visiting.current = false;
+    setFromKeyboard(false);
+    setVisit((count) => count + 1);
+  };
+  const latestLeave = useRef(leave);
+  latestLeave.current = leave;
   useEffect(() => {
-    const keyboard = () => { lastInput.current = "keyboard"; };
-    const pointer = () => { lastInput.current = "pointer"; };
-    window.addEventListener("keydown", keyboard, true);
-    window.addEventListener("pointerdown", pointer, true);
-    window.addEventListener("blur", pointer);
-    return () => {
-      window.removeEventListener("keydown", keyboard, true);
-      window.removeEventListener("pointerdown", pointer, true);
-      window.removeEventListener("blur", pointer);
+    const windowFocused = () => {
+      if (visiting.current && document.activeElement !== inputRef.current) latestLeave.current();
     };
-  }, []);
+    window.addEventListener("focus", windowFocused);
+    return () => window.removeEventListener("focus", windowFocused);
+  }, [inputRef]);
   return {
     field: `find-${visit}`,
     fromKeyboard,
@@ -117,20 +116,18 @@ function useSearchTypingPause() {
       // Focus coming back with the window continues the visit.
       if (visiting.current) return;
       visiting.current = true;
-      setFromKeyboard(lastInput.current === "keyboard");
+      setFromKeyboard(focusCameFromKeyboard());
     },
     onBlur: () => {
-      if (!document.hasFocus()) return;
-      visiting.current = false;
-      setFromKeyboard(false);
-      setVisit((count) => count + 1);
+      // The window losing focus is not leaving; see above.
+      if (document.hasFocus()) leave();
     },
   };
 }
 
 /** Search in the workspace toolbar. */
 export function FindTile({ query, onChange, inputRef, shortcut }: { query: string; onChange: (q: string) => void; inputRef: RefObject<HTMLInputElement | null>; shortcut?: string }) {
-  const { field, fromKeyboard, onFocus, onBlur } = useSearchTypingPause();
+  const { field, fromKeyboard, onFocus, onBlur } = useSearchTypingPause(inputRef);
   const typing = useTypingPauseField({ field, fieldRef: inputRef, ready: fromKeyboard });
   // The whole tile is the target: a press anywhere on it focuses the box.
   return <div className="find-area">

@@ -1,5 +1,5 @@
 
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { api } from "./api";
 import type { SwitchSettings, SwitchState } from "./types";
@@ -36,3 +36,5 @@ export async function openSettingsCategory(label: string) {
 export const spaceSwitchSettings: SwitchSettings = { schemaVersion: 1, holdIntervalMs: 1000, bindings: [{ id: "one", name: "Head switch", key: "Space", pressAction: "select", holdActions: [] }] };
 /** Switch control listening with `spaceSwitchSettings`, not paused for typing. */
 export const spaceSwitchState: SwitchState = { settings: spaceSwitchSettings, capture: { active: false, key: null, error: null }, supported: true, keyboardEntry: false, error: null, escapeHoldMs: 4000, resumeHoldMs: 3000, unavailableKeys: [] };
+/** Lets pending promises and timers that are due run, inside `act`. */
+export const settle = (ms = 0) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });

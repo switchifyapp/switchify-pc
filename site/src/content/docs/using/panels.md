@@ -31,7 +31,7 @@ The editor draws the panel as it will scan. Wide pictures scroll sideways while 
 
 A dashed **+** shows each place a new tile can go: at the end of every row with room for another tile, and **Add row** under the last row. Choose one to add a tile there; the new tile is chosen, ready to change on the right. A row holds up to eight tiles and a panel up to twelve rows; once there is no room, the **+** is not shown. Beside each row are its tools: move it up or down, or remove it. Column tools sit below the picture, labelled **Column 1**, **Column 2**, and so on. With a tile chosen, the arrows move it along its row, **Row** moves it to the end of another row or a new one, and **Remove tile** takes it away. Nothing changes on the scanned panel until you choose **Save panel**; if you leave with unsaved changes, Switchify PC asks first.
 
-While you type a name, a label, keys, text or a search here, your switches pause so a switch on Space or a letter key types instead of running its action. See [Typing in other fields](/get-started/add-a-switch/#typing-in-other-fields) for how to keep them on.
+While you type a name, a label, text or a search here, your switches pause so a switch on Space or a letter key types instead of running its action. **Keys** pauses them only when you reach it with the keyboard. See [Typing in other fields](/get-started/add-a-switch/#typing-in-other-fields) for how to keep them on.
 
 If something stops the panel saving, such as a tile with no label or a link to a panel that no longer exists, a note under the buttons says what and where. Choose the note to go to that tile.
 
