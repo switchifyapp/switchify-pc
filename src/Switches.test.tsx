@@ -1,4 +1,4 @@
-import { useLayoutEffect, type ReactElement, type ReactNode } from "react";
+import { StrictMode, useLayoutEffect, type ReactElement, type ReactNode } from "react";
 import {
   act,
   cleanup,
@@ -572,7 +572,7 @@ function backendEndsPauseOutOfFocus() {
   event({ ...current, keyboardEntry: false });
   hasFocus.mockRestore();
 }
-// Holds a key for the resume time, with timers faked only for that.
+// Holds a key for the resume time, then releases it.
 function hold(target: Element, init: { key: string; code: string }, ms = holdMs) {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -581,6 +581,7 @@ function hold(target: Element, init: { key: string; code: string }, ms = holdMs)
   } finally {
     vi.useRealTimers();
   }
+  fireEvent.keyUp(target, init);
 }
 
 it("suggests the next free switch name", () => {
@@ -799,8 +800,9 @@ it("keeps a paste or other edit made without keys when a switch is then held", a
   await renderLoaded(<Shell />);
   const name = await editName();
   await paused();
+  await screen.findByText(pausedNote);
   // A paste from the context menu: an edit with no key behind it.
-  fireEvent.change(name, { target: { value: "Pasted name" } });
+  fireEvent.input(name, { target: { value: "Pasted name" } });
   hold(name, { key: " ", code: "Space" });
   await resumed();
   expect(name).toHaveValue("Pasted name");
@@ -843,11 +845,11 @@ it("lets switch users keep their switches for this editor, and pause again by ch
   expectListeningUntouched();
 });
 
-it("resumes when a switch is held, and undoes what the held key typed", async () => {
+it("resumes when a held switch is released, and undoes what it typed", async () => {
   await renderLoaded(<Shell />);
   const name = await editName();
   await paused();
-  expect(screen.getByText(/or hold a switch for 3 s/)).toBeTruthy();
+  expect(screen.getByText(/or hold a switch for 3 s and release it/)).toBeTruthy();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     // A tap types as normal.
@@ -859,22 +861,24 @@ it("resumes when a switch is held, and undoes what the held key typed", async ()
     fireEvent.keyDown(name, { code: "KeyQ", key: "q" });
     act(() => { vi.advanceTimersByTime(holdMs * 2); });
     fireEvent.keyUp(name, { code: "KeyQ", key: "q" });
-    expect(current.keyboardEntry).toBe(true);
-    expect(entryCalls()).toEqual([true]);
-    // Held: the press types and its repeats are swallowed, then switches come back.
+    // Held: the press types and repeats as a key does until the hold time.
     fireEvent.keyDown(name, { code: "Space", key: " " });
     fireEvent.change(name, { target: { value: "Head switch " } });
-    expect(fireEvent.keyDown(name, { code: "Space", key: " ", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(name, { code: "Space", key: " ", repeat: true })).toBe(true);
     act(() => { vi.advanceTimersByTime(holdMs); });
   } finally {
     vi.useRealTimers();
   }
-  await resumed();
-  expect(name).toHaveValue("Head switch");
-  // Still held after switches come back: repeats and the release are
-  // swallowed, so it cannot type more or press a focused button.
+  // Long enough: the editor says to release, repeats stop, and switches
+  // stay paused until the release.
+  expect(await screen.findByText("Release the switch to use your switches.")).toBeTruthy();
   expect(fireEvent.keyDown(name, { code: "Space", key: " ", repeat: true })).toBe(false);
+  await settle();
+  expect(entryCalls()).toEqual([true]);
+  expect(current.keyboardEntry).toBe(true);
+  // The release resumes, is swallowed, and puts the name back.
   expect(fireEvent.keyUp(name, { code: "Space", key: " " })).toBe(false);
+  await resumed();
   expect(name).toHaveValue("Head switch");
   // Later taps are ordinary again.
   expect(fireEvent.keyDown(name, { code: "Space", key: " " })).toBe(true);
@@ -888,16 +892,10 @@ it("never puts the name back again after a hold has resumed", async () => {
   await renderLoaded(<Shell />);
   const name = await editName();
   await paused();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
-    fireEvent.keyDown(name, { code: "Space", key: " " });
-    act(() => { vi.advanceTimersByTime(holdMs); });
-  } finally {
-    vi.useRealTimers();
-  }
+  hold(name, { code: "Space", key: " " });
   await resumed();
-  // Capture takes the key's release. The scanning keyboard then types, and
-  // focus moves on: nothing typed is wiped.
+  // The scanning keyboard then types, and focus moves on: nothing typed is
+  // wiped.
   fireEvent.change(name, { target: { value: "Head switch two" } });
   fireEvent.blur(window);
   fireEvent.focus(window);
@@ -1109,16 +1107,67 @@ it("keeps its claim while a resume it sent is on its way when Switches closes", 
   expect(entryCalls()).toEqual([true, false]);
 });
 
-it("leaves a pause it does not own to the recovery action", async () => {
+it("ends a pause left behind before learning a key", async () => {
   current.keyboardEntry = true;
   await renderLoaded(<Shell />);
   fireEvent.click(await screen.findByRole("button", { name: "Edit Head switch" }));
-  // Learning a key needs switch control, but this editor did not pause them.
   fireEvent.click(screen.getByRole("button", { name: "Change key for Head switch" }));
+  await learning();
+  const commands = mocks.invoke.mock.calls.map(([command, args]) => command === "set_switch_keyboard_entry" ? `entry ${args.active}` : command);
+  expect(commands.indexOf("entry false")).toBeGreaterThan(-1);
+  expect(commands.indexOf("entry false")).toBeLessThan(commands.indexOf("begin_switch_capture"));
+  expect(current.keyboardEntry).toBe(false);
+});
+
+it("leaves a pause it did not start alone when a switch is held there", async () => {
+  // A gamepad switch is saved, so this editor does not pause by itself.
+  withSwitches(["Space", "Gamepad1"]);
+  current.keyboardEntry = true;
+  await renderLoaded(<Shell />);
+  const name = await editName("Switch on Space");
+  await settle();
+  hold(name, { key: " ", code: "Space" });
   await settle();
   expect(entryCalls()).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "Resume switches" }));
+  expect(name).toHaveValue("Switch on Space");
+  expect(screen.queryByText(keptNote)).toBeNull();
+});
+
+it("never loses the pause it holds when focus goes out, in and out again", async () => {
+  await renderLoaded(<Shell />);
+  await editName();
+  await paused();
+  await screen.findByText(pausedNote);
+  // Out and back in before the resume lands: the resume landing is this
+  // field's own, not the pause ending elsewhere.
+  let finish: (() => void) | undefined;
+  nextCall("set_switch_keyboard_entry", () => new Promise((resolve) => {
+    finish = () => { current = { ...current, keyboardEntry: false }; resolve(current); };
+  }));
+  leaveName();
+  await waitFor(() => expect(finish).toBeDefined());
+  enterName();
+  await act(async () => finish!());
+  await paused();
+  leaveName();
   await resumed();
+  await settle();
+  expect(entryCalls()).toEqual([true, false, true, false]);
+  // Nothing left behind, and nothing held.
+  expect(screen.queryByText(leftOverNote)).toBeNull();
+});
+
+it("pauses and resumes the same in StrictMode", async () => {
+  const view = await renderLoaded(<StrictMode><Shell /></StrictMode>);
+  await editName();
+  await paused();
+  leaveName();
+  await resumed();
+  enterName();
+  await paused();
+  view.unmount();
+  await resumed();
+  expect(entryCalls()).toEqual([true, false, true, false]);
 });
 
 it("lets the person pause again by choice after the backend ended a pause", async () => {

@@ -34,13 +34,15 @@ While you are in a switch's **Name** field, Switchify PC pauses your switches, s
 
 Your switches come back when you leave the name field, save, cancel, close or remove the switch, leave Switches, or move to another app. A question such as **Discard this new switch?** also brings them back, so you can answer it with your switches. If you return to the name field, they pause again. If they do not, choose **Pause switches to type**.
 
-If you type with your switches and the scanning keyboard, choose **Use my switches to type**, or hold one of your switches for 3 seconds. Holding works with a switch that sends a key, pressed on its own: a key held with Ctrl, Alt or Command does not count. What your switches typed is removed: if you pressed nothing but your switches since the pause began, the name goes back to how it was, including the suggested name. Your switches then stay on until you close that switch. To pause them again, choose **Pause switches to type**.
+If you type with your switches and the scanning keyboard, choose **Use my switches to type**, or hold one of your switches for 3 seconds and then release it. When you have held it long enough, the editor says **Release the switch to use your switches**, and your switches come back when you let go. Holding works with a switch that sends a key, pressed on its own: a key held with Ctrl, Alt or Command does not count. What your switches typed is removed: if nothing but your switches changed the name since the pause began, it goes back to how it was, including the suggested name. A paste or anything else you typed is kept. Your switches then stay on until you close that switch. To pause them again, choose **Pause switches to type**.
+
+If you type with a keyboard, a key that is also one of your switches works as normal, including when you hold it down. Holding it for 3 seconds or more and then letting go brings your switches back and undoes what that key did, so hold Backspace or an arrow key for less time than that.
 
 If one of your switches is a gamepad button, your switches are not paused unless you choose **Pause switches to type**, because gamepad switches would stop too and cannot be held to bring them back. A switch that sends a key can still be held to resume.
 
 Your switches are not paused if none of them uses a key that types, for example when they all send F13 or higher, or gamepad buttons. They also stay on during switch practice, while Switchify Remote is forwarding switches, or if Switchify PC is not the active window. The editor says why, and **Pause switches to type** tries again.
 
-If switches are ever left paused this way, Home shows **Paused for typing** with a **Resume switches** button, and so does the Switches page. This is separate from **Pause listening** below: if you paused listening, it stays paused after you close the editor.
+If switches are ever left paused this way, Home shows **Paused for typing** with a **Resume switches** button, ahead of anything else it would show, and so does the Switches page. Learning a key or adding a switch ends such a pause first. This is separate from **Pause listening** below: if you paused listening, it stays paused after you close the editor.
 
 Each key belongs to one switch, but several switches can run the same action.
 

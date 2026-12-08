@@ -1,39 +1,102 @@
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { DemoPlatform } from "../help/demonstrations";
 import { isGamepadButton, switchKeyFromEvent, switchKeyTypes } from "../help/keyAvailability";
-import type { SwitchController } from "./useSwitches";
+import { canonicalKey, modifierKeys } from "../panels/actions";
+import type { KeyboardEntryResult, SwitchController } from "./useSwitches";
 
 /** The action that ends a pause for typing left behind. */
 export const resumeSwitchesLabel = "Resume switches";
 
-// The hook instances that own a pause or have a request on its way, across
-// the app. A pause one of them owns is not left behind for another, such as
-// Switches showing behind the setup guide, or Home.
-const owners = new Set<object>();
-const ownerListeners = new Set<() => void>();
-function setOwning(owner: object, owning: boolean) {
-  if (owners.has(owner) === owning) return;
-  if (owning) owners.add(owner);
-  else owners.delete(owner);
-  for (const listener of ownerListeners) listener();
+/**
+ * Who holds the pause: one claim per field, the single record of whether it
+ * asked for a pause (`wants`, its latest request) and how many of its
+ * requests are still on their way. A field holds the pause while it wants
+ * one or has a request on its way, so its own resume landing can never look
+ * like the pause ending elsewhere, and a pause any field holds is never shown
+ * as left behind, on Switches behind the setup guide or on Home.
+ */
+type Claim = {
+  wants: boolean;
+  inFlight: number;
+  latest: number;
+  /** The backend has shown the pause since this field asked for it. */
+  confirmed: boolean;
+  /** The field has gone; its claim ends once its requests land. */
+  closing: boolean;
+};
+const claims = new Map<object, Claim>();
+const claimListeners = new Set<() => void>();
+let requests = 0;
+function claimsChanged() {
+  for (const listener of claimListeners) listener();
 }
-function subscribeToOwners(listener: () => void) {
-  ownerListeners.add(listener);
+function subscribeToClaims(listener: () => void) {
+  claimListeners.add(listener);
   return () => {
-    ownerListeners.delete(listener);
+    claimListeners.delete(listener);
   };
 }
-/** Switches are paused for typing with no field owning the pause: one left behind, such as after a failed resume. */
+function claimOf(owner: object) {
+  let claim = claims.get(owner);
+  if (!claim) {
+    claim = { wants: false, inFlight: 0, latest: 0, confirmed: false, closing: false };
+    claims.set(owner, claim);
+  }
+  return claim;
+}
+const holds = (claim: Claim | undefined) => !!claim && (claim.wants || claim.inFlight > 0);
+function anyHolds() {
+  for (const claim of claims.values()) if (holds(claim)) return true;
+  return false;
+}
+type Send = (active: boolean) => Promise<KeyboardEntryResult>;
+/**
+ * Asks for a pause or a resume as `owner`. `refused` hears a refusal of its
+ * latest request before anyone sees the claim change, so no render asks again
+ * in between.
+ */
+function request(owner: object, active: boolean, send: Send, refused?: (reason: string) => void) {
+  const claim = claimOf(owner);
+  const id = ++requests;
+  claim.wants = active;
+  claim.latest = id;
+  claim.inFlight += 1;
+  if (!active) claim.confirmed = false;
+  claimsChanged();
+  return send(active).then((result) => {
+    claim.inFlight -= 1;
+    const latest = claim.latest === id;
+    if (active && !result.ok && latest) {
+      claim.wants = false;
+      refused?.(result.error);
+    }
+    if (claim.closing && !holds(claim)) claims.delete(owner);
+    claimsChanged();
+  });
+}
+function openClaim(owner: object) {
+  claimOf(owner).closing = false;
+}
+function closeClaim(owner: object, send: Send) {
+  const claim = claims.get(owner);
+  if (!claim) return;
+  claim.closing = true;
+  if (claim.wants) void request(owner, false, send);
+  else if (!holds(claim)) claims.delete(owner);
+  claimsChanged();
+}
+/** Switches are paused for typing with no field holding the pause: one left behind, such as after a failed resume. */
 export function useTypingPauseLeftOver(paused: boolean) {
-  const owned = useSyncExternalStore(subscribeToOwners, () => owners.size > 0);
-  return paused && !owned;
+  const held = useSyncExternalStore(subscribeToClaims, anyHolds);
+  return paused && !held;
 }
 
 /**
  * Where a pause for typing stands for the open field.
  * - `unneeded`: nothing is open, or no saved switch uses a key that types.
  * - `on`: switches pause while the field has focus; `paused` says whether
- *   they are paused now.
+ *   they are paused now, and `releaseToResume` that a switch has been held
+ *   long enough for its release to bring them back.
  * - `off`: switches stay on: the person chose to keep them (`kept`), the
  *   window lost focus and has not had it back (`kept` too), or a gamepad
  *   switch is saved (`gamepad`): gamepad switches stop with the others and
@@ -42,7 +105,7 @@ export function useTypingPauseLeftOver(paused: boolean) {
  */
 export type TypingPauseStatus =
   | { kind: "unneeded" }
-  | { kind: "on"; paused: boolean }
+  | { kind: "on"; paused: boolean; releaseToResume: boolean }
   | { kind: "off"; why: "kept" | "gamepad" }
   | { kind: "refused"; reason: string };
 
@@ -54,33 +117,29 @@ export type TypingPause = {
   pause: () => void;
   /** Keep switches on for this field, and end any pause now. */
   keepSwitches: () => void;
-  /** End this field's pause now, before something that needs switch control, such as learning a key. */
+  /** End this field's pause, and one left behind, before something that needs switch control, such as learning a key. */
   release: () => void;
-  /** End a pause no field owns: one left behind. */
+  /** End a pause no field holds: one left behind. */
   resumeLeftOver: () => void;
   /** A pause or resume request is on its way. */
   changing: boolean;
-  /** Switches are paused but not by this field, with nothing on its way: a pause left behind, to offer a way out of. */
+  /** Switches are paused but no field holds the pause: one left behind, to offer a way out of. */
   leftOver: boolean;
 };
 
 type State = {
   /** The field that had focus, as the field was then named. */
   focusedField: string | null;
-  /** A pause request is on its way. */
-  pausing: boolean;
-  /** Resume requests on their way. */
-  resuming: number;
-  /** This hook started the pause that is on, or on its way. */
-  owned: boolean;
   /** Counts releases from event handlers; see the effect below. */
   epoch: number;
   keptFor: string | null;
   /** Asked to pause though a gamepad switch is saved. */
   askedFor: string | null;
   refusal: { field: string; reason: string } | null;
-  /** The backend ended a pause this hook owned, which it does only when the window loses focus. */
+  /** The backend ended this field's pause while the window was out of focus. */
   awaitingFocus: boolean;
+  /** A held switch has been down long enough for its release to resume. */
+  armed: boolean;
   lastField: string | null;
   lastReady: boolean;
 };
@@ -89,21 +148,19 @@ type PauseEvent =
   | { type: "ready"; ready: boolean }
   | { type: "focused"; field: string | null; windowFocused: boolean }
   | { type: "windowFocus" }
-  | { type: "pausing" }
-  | { type: "paused"; refusal: { field: string; reason: string } | null }
-  | { type: "resuming" }
-  | { type: "resumed" }
+  | { type: "refused"; field: string; reason: string }
   | { type: "released"; epoch: number }
   | { type: "keep"; field: string }
   | { type: "pause"; field: string }
-  | { type: "endedByBackend" };
+  | { type: "endedOutOfFocus" }
+  | { type: "armed"; armed: boolean };
 
 function reduce(state: State, event: PauseEvent): State {
   switch (event.type) {
     case "field":
       // Closing the field, or opening another, forgets the choices and any
       // refusal. Opening one is done in this window, so it has focus.
-      return { ...state, lastField: event.field, focusedField: null, keptFor: null, askedFor: null, refusal: null, awaitingFocus: event.field === null ? state.awaitingFocus : false };
+      return { ...state, lastField: event.field, focusedField: null, keptFor: null, askedFor: null, refusal: null, armed: false, awaitingFocus: event.field === null ? state.awaitingFocus : false };
     case "ready":
       // A refusal is tried again each time the field becomes ready, such as
       // once a key has been learned: learning is one reason it is refused.
@@ -117,22 +174,18 @@ function reduce(state: State, event: PauseEvent): State {
     case "windowFocus":
       if (state.refusal === null && !state.awaitingFocus) return state;
       return { ...state, refusal: null, awaitingFocus: false };
-    case "pausing":
-      return { ...state, pausing: true, owned: true };
-    case "paused":
-      return event.refusal ? { ...state, pausing: false, owned: false, refusal: event.refusal } : { ...state, pausing: false };
-    case "resuming":
-      return { ...state, owned: false, resuming: state.resuming + 1 };
-    case "resumed":
-      return { ...state, resuming: state.resuming - 1 };
+    case "refused":
+      return { ...state, refusal: { field: event.field, reason: event.reason } };
     case "released":
-      return { ...state, owned: false, epoch: event.epoch };
+      return { ...state, epoch: event.epoch };
     case "keep":
       return state.keptFor === event.field ? state : { ...state, keptFor: event.field };
     case "pause":
       return { ...state, keptFor: null, refusal: null, awaitingFocus: false, askedFor: event.field };
-    case "endedByBackend":
+    case "endedOutOfFocus":
       return state.awaitingFocus ? state : { ...state, awaitingFocus: true };
+    case "armed":
+      return state.armed === event.armed ? state : { ...state, armed: event.armed };
     default: {
       const unhandled: never = event;
       return unhandled;
@@ -212,121 +265,123 @@ function restoreField({ field, value, start, end }: FieldSnapshot) {
   if (start !== null && end !== null) field.setSelectionRange(start, end);
 }
 
-type Hold = { key: string; timer: ReturnType<typeof setTimeout> };
-// Keys that make the next key a shortcut.
-const shortcutModifiers = ["Control", "Alt", "Meta", "OS"];
+// A key pressed with one of these is a shortcut, not a switch. Shift is not:
+// it types capitals.
+const shortcutModifiers = modifierKeys.filter((key) => key !== "Shift");
+function isShortcut(event: KeyboardEvent) {
+  const pressed = canonicalKey(event.key);
+  return event.ctrlKey || event.altKey || event.metaKey || (pressed !== null && shortcutModifiers.includes(pressed));
+}
+
+type Hold = { key: string; timer: ReturnType<typeof setTimeout>; armed: boolean; undo: FieldSnapshot | null };
 
 /**
- * While switches are paused, a switch on a keyboard key reaches this window
- * as an ordinary key. Holding one for `holdMs` calls `onResume`: that is how
- * someone with only switches gets them back.
+ * While this field's pause is on, a switch on a keyboard key reaches the
+ * window as an ordinary key. Held for `holdMs`, it arms (`onArmed(true)`,
+ * so the editor can say to release it), and its release brings switches
+ * back (`onResume`). Resuming on the release means the switch is up by the
+ * time capture starts again, so capture never sees the release.
  *
- * Presses act as keys do: they type, or Tab leaves the field, which ends the
- * pause anyway. A press with Ctrl, Alt or Command is a shortcut, not a
- * switch, and cancels any hold: macOS sends no release for a key pressed
- * with Command, so Command+V on a V switch would otherwise become a hold.
+ * Presses act as keys do until the hold arms: they type, repeat, or Tab
+ * leaves the field, which ends the pause anyway. Once armed, repeats are
+ * swallowed, and so is the release. A key pressed with Ctrl, Alt or Command
+ * is a shortcut and cancels a hold: macOS sends no release for a key pressed
+ * with Command, so Command+V on a V switch would otherwise arm. Blur and the
+ * page hiding cancel a hold too.
  *
- * When a hold resumes, what switch keys typed is put back, once: the field
- * as it was when the pause began if nothing but switch keys were pressed
- * since (so taps that replaced a selected suggestion are undone too), or as
- * it was when the hold began. Nothing is restored after that, so text typed
- * later, such as with the scanning keyboard, is never wiped. The held key's
- * auto-repeat and release are swallowed until it is released, so it cannot
- * type more or press a focused button.
+ * When a hold resumes, what switch keys typed is put back: the field as it
+ * was when the pause began if nothing but switch keys changed it since (so
+ * taps that replaced a selected suggestion are undone), or as it was when
+ * the hold began. Any other edit, such as a paste, counts as typing and is
+ * kept. Someone typing with a keyboard who holds a key that is also a switch
+ * past the hold time gets the same: their switches come back on release,
+ * and that key's typing is undone.
  */
-function useHoldToResume(paused: boolean, keys: ReadonlySet<string>, holdMs: number, platform: DemoPlatform | undefined, onResume: () => void) {
-  const latest = useRef({ paused, keys, holdMs, platform, onResume });
-  latest.current.paused = paused;
+function useHoldToResume(on: boolean, keys: ReadonlySet<string>, holdMs: number, platform: DemoPlatform | undefined, onArmed: (armed: boolean) => void, onResume: () => void) {
+  const latest = useRef({ on, keys, holdMs, platform, onArmed, onResume });
+  latest.current.on = on;
   latest.current.keys = keys;
   latest.current.holdMs = holdMs;
   latest.current.platform = platform;
+  latest.current.onArmed = onArmed;
   latest.current.onResume = onResume;
   // What the field held when the pause began, while only switch keys have
-  // been pressed since.
+  // changed it since.
   const pauseStart = useRef<FieldSnapshot | null>(null);
   useEffect(() => {
-    pauseStart.current = paused ? snapshotFocusedField() : null;
-  }, [paused]);
+    pauseStart.current = on ? snapshotFocusedField() : null;
+  }, [on]);
   useEffect(() => {
     let hold: Hold | null = null;
-    // The key whose hold resumed switches, until it is released.
-    let swallowing: string | null = null;
     // A switch key is down, so the next edit is its typing.
     let switchKeyDown = false;
-    // Any other edit (a paste from the menu, a drop, an input method) is
-    // someone typing: keep it.
+    const cancel = () => {
+      if (!hold) return;
+      clearTimeout(hold.timer);
+      if (hold.armed) latest.current.onArmed(false);
+      hold = null;
+    };
     const edited = () => {
       if (switchKeyDown) switchKeyDown = false;
       else pauseStart.current = null;
     };
-    const end = () => {
-      if (hold) clearTimeout(hold.timer);
-      hold = null;
-    };
-    const stop = () => {
-      end();
-      swallowing = null;
-    };
     const down = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.altKey || event.metaKey || shortcutModifiers.includes(event.key)) {
-        stop();
+      if (isShortcut(event)) {
+        cancel();
         pauseStart.current = null;
         return;
       }
       const key = switchKeyFromEvent(event, latest.current.platform);
-      if (key === swallowing || key === hold?.key) {
-        if (event.repeat) {
-          event.preventDefault();
-          return;
-        }
-        // A fresh press: its release never reached this window.
-        stop();
-      }
       if (!latest.current.keys.has(key)) {
-        // Someone is typing with other keys: keep what they typed.
         pauseStart.current = null;
         return;
       }
       switchKeyDown = true;
-      if (hold || event.repeat || !latest.current.paused) return;
-      // Taken before the key's own typing lands.
-      const undo = pauseStart.current ?? snapshotFocusedField();
-      hold = {
+      if (hold?.key === key) {
+        // Once armed, the key's repeats would keep typing.
+        if (event.repeat && hold.armed) event.preventDefault();
+        if (event.repeat) return;
+        // A fresh press: the last release never reached this window.
+        cancel();
+      }
+      if (hold || event.repeat || !latest.current.on) return;
+      const started: Hold = {
         key,
+        armed: false,
+        // Taken before the key's own typing lands.
+        undo: pauseStart.current ?? snapshotFocusedField(),
         timer: setTimeout(() => {
-          hold = null;
-          // The pause may have ended another way during the hold.
-          if (!latest.current.paused) return;
-          swallowing = key;
-          latest.current.onResume();
-          switchKeyDown = true;
-          if (undo) restoreField(undo);
-          switchKeyDown = false;
+          if (!latest.current.on) return;
+          started.armed = true;
+          latest.current.onArmed(true);
         }, latest.current.holdMs),
       };
+      hold = started;
     };
     const up = (event: KeyboardEvent) => {
       switchKeyDown = false;
-      const key = switchKeyFromEvent(event, latest.current.platform);
-      if (key === swallowing) {
-        event.preventDefault();
-        swallowing = null;
-      } else if (key === hold?.key) {
-        end();
-      }
+      if (!hold || switchKeyFromEvent(event, latest.current.platform) !== hold.key) return;
+      const { armed, undo } = hold;
+      cancel();
+      if (!armed || !latest.current.on) return;
+      event.preventDefault();
+      latest.current.onResume();
+      switchKeyDown = true;
+      if (undo) restoreField(undo);
+      switchKeyDown = false;
     };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("input", edited, true);
-    window.addEventListener("blur", stop);
-    document.addEventListener("visibilitychange", stop);
+    window.addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", cancel);
     return () => {
-      stop();
+      cancel();
       window.removeEventListener("keydown", down, true);
       window.removeEventListener("keyup", up, true);
       window.removeEventListener("input", edited, true);
-      window.removeEventListener("blur", stop);
-      document.removeEventListener("visibilitychange", stop);
+      window.removeEventListener("blur", cancel);
+      document.removeEventListener("visibilitychange", cancel);
     };
   }, []);
 }
@@ -340,12 +395,12 @@ function useHoldToResume(paused: boolean, keys: ReadonlySet<string>, holdMs: num
  * returns when focus comes back to the field.
  *
  * Someone who types with their switches can keep them on with
- * `keepSwitches`, or by holding a switch, which works with nothing but a
- * switch. When a gamepad switch is saved, nothing pauses unless asked:
- * gamepad switches would stop too and cannot be held to resume.
+ * `keepSwitches`, or by holding a switch and releasing it, which works with
+ * nothing but a switch. When a gamepad switch is saved, nothing pauses
+ * unless asked: gamepad switches would stop too and cannot be held.
  *
- * This only ever ends a pause it started (or one the person asks to end),
- * and never touches Pause listening, so a manual pause stays paused.
+ * This only ever ends a pause it holds (or one left behind, when asked), and
+ * never touches Pause listening, so a manual pause stays paused.
  */
 export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, active = true, platform }: {
   controller: SwitchController;
@@ -362,7 +417,7 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
   const bindings = controller.settings.bindings;
   const needed = field !== null && bindings.some((binding) => switchKeyTypes(binding.key));
   const gamepad = bindings.some((binding) => isGamepadButton(binding.key));
-  const [state, dispatch] = useReducer(reduce, { focusedField: null, pausing: false, resuming: 0, owned: false, epoch: 0, keptFor: null, askedFor: null, refusal: null, awaitingFocus: false, lastField: field, lastReady: ready });
+  const [state, dispatch] = useReducer(reduce, { focusedField: null, epoch: 0, keptFor: null, askedFor: null, refusal: null, awaitingFocus: false, armed: false, lastField: field, lastReady: ready });
   if (field !== state.lastField) dispatch({ type: "field", field });
   if (ready !== state.lastReady) dispatch({ type: "ready", ready });
   const focused = useWindowFocus(() => dispatch({ type: "windowFocus" }));
@@ -373,29 +428,20 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
   const asked = !gamepad || (field !== null && state.askedFor === field);
   const refused = field !== null && state.refusal?.field === field ? state.refusal.reason : null;
   const want = active && needed && typing && ready && focused && asked && !state.awaitingFocus && !kept && refused === null;
-  // The synchronous truth of `state.owned`, for event handlers and effects
-  // that run before the next render.
-  const owner = useRef(false);
-  const epoch = useRef(0);
+
+  const [owner] = useState(() => ({}));
+  const holdsPause = useSyncExternalStore(subscribeToClaims, () => holds(claims.get(owner)));
+  const inFlight = useSyncExternalStore(subscribeToClaims, () => claims.get(owner)?.inFlight ?? 0);
+  const leftOverHere = useTypingPauseLeftOver(paused);
   const setEntry = useRef(controller.setKeyboardEntry);
   setEntry.current = controller.setKeyboardEntry;
+  const send: Send = (on) => setEntry.current(on);
+  useEffect(() => {
+    openClaim(owner);
+    return () => closeClaim(owner, (on) => setEntry.current(on));
+  }, [owner]);
 
-  const [instance] = useState(() => ({}));
-  // Resumes this instance sent that have not landed, and whether it has
-  // unmounted: an unmounted instance keeps its claim on the pause until they
-  // land, so nothing shows the pause as left behind meanwhile.
-  const resumesInFlight = useRef(0);
-  const unmounted = useRef(false);
-  const resume = () => {
-    owner.current = false;
-    resumesInFlight.current += 1;
-    dispatch({ type: "resuming" });
-    void setEntry.current(false).then(() => {
-      resumesInFlight.current -= 1;
-      dispatch({ type: "resumed" });
-      if (unmounted.current && resumesInFlight.current === 0) setOwning(instance, false);
-    });
-  };
+  const epoch = useRef(0);
   const release = () => {
     // A release from an event handler can land after a render commits but
     // before its effect runs. That effect's `want` predates the release, so
@@ -403,76 +449,55 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
     // release causes.
     epoch.current += 1;
     dispatch({ type: "released", epoch: epoch.current });
-    // Only a pause this field owns; one left behind has its own action.
-    if (owner.current) resume();
+    if (claims.get(owner)?.wants) void request(owner, false, send);
+    else if (leftOverHere) void send(false);
   };
   const keepSwitches = () => {
     if (field !== null) dispatch({ type: "keep", field });
     release();
   };
 
-  const wasPaused = useRef(paused);
   useEffect(() => {
-    // A pause this hook owns ended without it asking. With the window out of
-    // focus, the backend ended it for that: `want` is from before, so the
-    // next render decides, and pausing again waits for focus to return. The
-    // pause stays owned, so that render sends a resume, which does nothing
-    // if the pause really ended and corrects a stale view if it did not.
-    // With the window in focus it was something else, such as a stale reply
-    // or the runtime restarting: pause again now.
-    const endedElsewhere = wasPaused.current && !paused && owner.current;
-    wasPaused.current = paused;
-    if (endedElsewhere) {
+    const claim = claims.get(owner);
+    if (!claim || state.epoch !== epoch.current) return;
+    if (paused && claim.wants) claim.confirmed = true;
+    // This field's pause ended without it asking: none of its requests are on
+    // their way, so it is not its own resume landing. Out of focus, the
+    // backend ended it for that, and pausing again waits for focus; the
+    // claim is kept, so a resume is sent, which also corrects a stale view.
+    // In focus it was something else, such as a stale reply or the runtime
+    // starting again: pause again now.
+    if (!paused && claim.wants && claim.confirmed && claim.inFlight === 0) {
+      claim.confirmed = false;
       if (!document.hasFocus()) {
-        dispatch({ type: "endedByBackend" });
+        dispatch({ type: "endedOutOfFocus" });
         return;
       }
-      owner.current = false;
+      claim.wants = false;
     }
-    if (state.epoch !== epoch.current || state.pausing) return;
-    if (want && !owner.current && field !== null) {
-      // Owned before the request lands, so closing the field while it is in
-      // flight still queues the release behind it.
-      owner.current = true;
-      dispatch({ type: "pausing" });
-      void setEntry.current(true).then((result) => {
-        const refusal = !result.ok && owner.current ? { field, reason: result.error } : null;
-        if (refusal) owner.current = false;
-        dispatch({ type: "paused", refusal });
-      });
-    } else if (!want && owner.current) {
-      resume();
+    if (want && !claim.wants && field !== null) {
+      void request(owner, true, send, (reason) => dispatch({ type: "refused", field, reason }));
+    } else if (!want && claim.wants) {
+      void request(owner, false, send);
     }
-  }, [want, paused, state.pausing, state.epoch, field]);
-
-  const resumeOnUnmount = useRef(resume);
-  resumeOnUnmount.current = resume;
-  useEffect(() => () => {
-    unmounted.current = true;
-    if (owner.current) resumeOnUnmount.current();
-    setOwning(instance, resumesInFlight.current > 0);
-  }, [instance]);
-  useEffect(() => {
-    setOwning(instance, state.owned || state.pausing || state.resuming > 0);
-  }, [instance, state.owned, state.pausing, state.resuming]);
-  const leftOverHere = useTypingPauseLeftOver(paused);
+  }, [owner, want, paused, state.epoch, field, holdsPause]);
 
   const resumeHoldMs = controller.state?.resumeHoldMs ?? 0;
   const switchKeys = useMemo(() => new Set(bindings.map((binding) => binding.key)), [bindings]);
-  useHoldToResume(active && paused, switchKeys, resumeHoldMs, platform, keepSwitches);
+  useHoldToResume(active && paused && holdsPause, switchKeys, resumeHoldMs, platform, (armed) => dispatch({ type: "armed", armed }), keepSwitches);
 
-  const pausedHere = paused && (typing || state.owned);
+  const pausedHere = paused && (typing || holdsPause);
   const status: TypingPauseStatus = !needed
     ? { kind: "unneeded" }
     : refused !== null
       ? { kind: "refused", reason: refused }
       : pausedHere
-        ? { kind: "on", paused: true }
+        ? { kind: "on", paused: true, releaseToResume: state.armed }
         : kept || state.awaitingFocus
           ? { kind: "off", why: "kept" }
           : !asked
             ? { kind: "off", why: "gamepad" }
-            : { kind: "on", paused: false };
+            : { kind: "on", paused: false, releaseToResume: false };
   return {
     status,
     resumeHoldMs,
@@ -482,9 +507,9 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
     keepSwitches,
     release,
     resumeLeftOver: () => {
-      void setEntry.current(false);
+      void send(false);
     },
-    changing: state.pausing || state.resuming > 0,
+    changing: inFlight > 0,
     leftOver: active && !typing && leftOverHere,
   };
 }

@@ -142,7 +142,8 @@ impl Controller {
             .unwrap_or_else(|p| p.into_inner())
             .keyboard_entry
     }
-    pub fn set_keyboard_entry(&self, active: bool) -> Result<(), String> {
+    /// Returns whether keyboard entry changed.
+    pub fn set_keyboard_entry(&self, active: bool) -> Result<bool, String> {
         let mut d = self.data.lock().unwrap_or_else(|p| p.into_inner());
         if active && d.capture.active {
             return Err("Finish learning the switch before typing with the keyboard.".into());
@@ -158,7 +159,7 @@ impl Controller {
         if changed {
             self.publish();
         }
-        Ok(())
+        Ok(changed)
     }
     /// Starts keyboard entry while the main window has focus. Focus is
     /// checked again once it is on: a focus loss that lands between the
@@ -188,20 +189,15 @@ impl Controller {
     }
     /// Ends keyboard entry. Returns whether it was on.
     fn end_keyboard_entry(&self) -> bool {
-        let was = self.keyboard_entry();
         // Ending never fails: only starting is refused while learning.
-        let _ = self.set_keyboard_entry(false);
-        was
+        self.set_keyboard_entry(false).unwrap_or(false)
     }
     /// The main window lost focus or was hidden. Learning ends, and so does
     /// keyboard entry: it only starts while Switchify PC has focus, so the
     /// switch keys come back before the person types anywhere else. The
     /// switch editor pauses them again when the window regains focus.
-    pub fn focus_lost(&self) {
-        self.release_for_focus_loss();
-    }
     /// Returns whether anything ended. Keyboard entry publishes its own end.
-    fn release_for_focus_loss(&self) -> bool {
+    pub fn focus_lost(&self) -> bool {
         let learning = self.end_learning();
         if learning {
             self.publish();
@@ -945,11 +941,11 @@ mod tests {
             let _hold = gated(&log);
             controller.begin_learning().unwrap();
             wait_until("launch", || log.launched.load(SeqCst) == 1);
-            assert!(controller.release_for_focus_loss());
+            assert!(controller.focus_lost());
             assert_eq!(log.killed.load(SeqCst), 1);
             assert!(!controller.view().capture.active);
             assert!(!controller.starting());
-            assert!(!controller.release_for_focus_loss());
+            assert!(!controller.focus_lost());
         }
 
         /// Pausing for typing ends a scanning start at once and holds
@@ -969,7 +965,7 @@ mod tests {
                 }
                 assert_eq!(log.launched.load(SeqCst), 1);
                 if by_focus_loss {
-                    assert!(controller.release_for_focus_loss());
+                    assert!(controller.focus_lost());
                 } else {
                     controller.set_keyboard_entry(false).unwrap();
                 }
@@ -1044,7 +1040,7 @@ mod tests {
             calls.set(calls.get() + 1);
             if calls.get() == 1 {
                 // The window loses focus while the request is under way.
-                controller.release_for_focus_loss();
+                controller.focus_lost();
                 Ok(true)
             } else {
                 Ok(false)
@@ -1052,7 +1048,7 @@ mod tests {
         });
         assert!(result.is_err());
         assert!(!controller.keyboard_entry());
-        assert!(!controller.release_for_focus_loss());
+        assert!(!controller.focus_lost());
     }
     #[test]
     fn a_failed_focus_query_is_reported_and_leaves_keyboard_entry_off() {
@@ -1112,12 +1108,13 @@ mod tests {
     #[test]
     fn keyboard_entry_changes_are_idempotent() {
         let controller = idle();
-        for _ in 0..3 {
-            controller.set_keyboard_entry(true).unwrap();
+        // Only the first of each reports a change.
+        for attempt in 0..3 {
+            assert_eq!(controller.set_keyboard_entry(true), Ok(attempt == 0));
             assert!(controller.keyboard_entry());
         }
-        for _ in 0..3 {
-            controller.set_keyboard_entry(false).unwrap();
+        for attempt in 0..3 {
+            assert_eq!(controller.set_keyboard_entry(false), Ok(attempt == 0));
             assert!(!controller.keyboard_entry());
         }
     }
@@ -1126,13 +1123,13 @@ mod tests {
     #[test]
     fn losing_focus_ends_keyboard_entry_once() {
         let controller = idle();
-        assert!(!controller.release_for_focus_loss());
+        assert!(!controller.focus_lost());
         controller.set_keyboard_entry(true).unwrap();
-        assert!(controller.release_for_focus_loss());
+        assert!(controller.focus_lost());
         assert!(!controller.keyboard_entry());
         assert!(!controller.view().keyboard_entry);
         assert!(controller.require_switch_control().is_ok());
-        assert!(!controller.release_for_focus_loss());
+        assert!(!controller.focus_lost());
         // Focus returns: the editor may pause typing again.
         controller.set_keyboard_entry(true).unwrap();
         assert!(controller.keyboard_entry());

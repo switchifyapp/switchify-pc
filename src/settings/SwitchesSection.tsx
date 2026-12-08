@@ -186,9 +186,11 @@ function TypingPauseControl({ typing, onPause }: { typing: TypingPause; onPause:
       message = "";
       break;
     case "on":
-      message = status.paused ? "Switches paused while you name this switch." : "";
+      message = status.releaseToResume
+        ? "Release the switch to use your switches."
+        : status.paused ? "Switches paused while you name this switch." : "";
       control = <>
-        <p className="setting-note">Switches pause while you type a name here. To type with your switches instead, choose {keepSwitchesLabel}, or hold a switch for {formatSeconds(typing.resumeHoldMs)}.</p>
+        <p className="setting-note">Switches pause while you type a name here. To type with your switches instead, choose {keepSwitchesLabel}, or hold a switch for {formatSeconds(typing.resumeHoldMs)} and release it.</p>
         <Button type="button" className="secondary" onClick={typing.keepSwitches}>{keepSwitchesLabel}</Button>
       </>;
       break;

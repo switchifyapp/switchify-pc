@@ -126,7 +126,7 @@ describe("Switchify PC shell", () => {
     expect(switches.setKeyboardEntry).toHaveBeenCalledWith(false);
   });
 
-  it("offers only the action of the state Home shows", async () => {
+  it("puts a pause left behind first, with its own action", async () => {
     browserState.accessibility = "granted";
     browserState.bluetooth = "unsupported";
     browserState.switchKeysReleased = true;
@@ -136,10 +136,10 @@ describe("Switchify PC shell", () => {
     const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
     render(<App />);
-    // Listening paused comes first, and its own action with it.
-    await screen.findByRole("heading", { name: "Listening paused" });
-    expect(screen.queryByRole("button", { name: "Resume switches" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Resume listening" }).length).toBeGreaterThan(0);
+    // A pause left behind stops every switch, so it comes first, with its own action.
+    await screen.findByRole("heading", { name: "Paused for typing" });
+    fireEvent.click(screen.getByRole("button", { name: "Resume switches" }));
+    expect(switches.setKeyboardEntry).toHaveBeenCalledWith(false);
   });
 
   it("offers switch setup when no Select action is assigned", async () => {
