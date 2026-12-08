@@ -17,6 +17,11 @@ function start(view: AccountView, sync: SyncView = { status: "upToDate", lastSyn
   render(<AccountSection />);
 }
 
+/** The kinds of thing the sync chips say are synced. */
+function syncedKinds() {
+  return within(screen.getByRole("list", { name: "Syncs:" })).getAllByRole("listitem").map((item) => item.textContent);
+}
+
 describe("AccountSection", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -302,27 +307,22 @@ describe("AccountSection", () => {
     const toggle = await screen.findByRole("checkbox", { name: "Sync switches" });
     expect(toggle).toBeChecked();
     expect(toggle).toHaveAccessibleDescription(/different switch interface/);
-    expect(screen.getByText(/your switches and their keys/)).toBeInTheDocument();
+    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels"]);
     fireEvent.click(toggle);
     expect(onSettingsChange).toHaveBeenCalledWith({ ...browserState.settings, syncSwitches: false });
     rerender(<AccountSection settings={{ ...browserState.settings, syncSwitches: false }} onSettingsChange={onSettingsChange} />);
     expect(screen.getByRole("checkbox", { name: "Sync switches" })).not.toBeChecked();
-    expect(screen.queryByText(/your switches and their keys/)).not.toBeInTheDocument();
-    expect(screen.getByText(/^Your switches, their keys and timing, and remote switches; phone pairings/)).toBeInTheDocument();
+    expect(syncedKinds()).toEqual(["Settings", "Panels"]);
   });
 
-  it("lists what syncs and what stays on this computer, signed in or out", async () => {
+  it("names what syncs, signed in or out", async () => {
     start(signedIn);
     await screen.findByRole("button", { name: "Sync now" });
-    expect(screen.getByText("Syncs", { selector: "dt" })).toBeInTheDocument();
-    expect(screen.getByText("Stays on this computer", { selector: "dt" })).toBeInTheDocument();
-    expect(screen.getByText(/^Phone pairings, phone approval/)).toBeInTheDocument();
-    expect(screen.getByText(/and your panels, including changes to the built-in menus/)).toBeInTheDocument();
+    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels"]);
     cleanup();
     start(signedOut);
     await screen.findByLabelText("Email");
-    expect(screen.getByText("Syncs", { selector: "dt" })).toBeInTheDocument();
-    expect(screen.getByText("Stays on this computer", { selector: "dt" })).toBeInTheDocument();
+    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels"]);
   });
 
   it("hides automatic pairing while signed out", async () => {
@@ -334,13 +334,12 @@ describe("AccountSection", () => {
     expect(screen.queryByRole("checkbox", { name: "Sync switches" })).not.toBeInTheDocument();
   });
 
-  it("lists switches as staying here when signed out with switch sync off", async () => {
+  it("leaves switches out of what syncs when signed out with switch sync off", async () => {
     vi.spyOn(api, "account").mockResolvedValue(signedOut);
     vi.spyOn(api, "onAccount").mockResolvedValue(() => undefined);
     render(<AccountSection settings={{ ...browserState.settings, syncSwitches: false }} onSettingsChange={vi.fn()} />);
     await screen.findByLabelText("Email");
-    expect(screen.queryByText(/your switches and their keys/)).not.toBeInTheDocument();
-    expect(screen.getByText(/^Your switches, their keys and timing, and remote switches;/)).toBeInTheDocument();
+    expect(syncedKinds()).toEqual(["Settings", "Panels"]);
   });
 
 });

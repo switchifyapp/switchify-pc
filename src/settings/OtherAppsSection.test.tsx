@@ -60,8 +60,8 @@ describe("OtherAppsSection", () => {
     expect(toggle).not.toBeChecked();
     expect(toggle).toHaveAccessibleDescription("Other apps on this computer can see and change your panels.");
     showNoteDetail("other apps editing panels");
-    expect(screen.getByText(/reading the text on your panels/)).toBeInTheDocument();
-    expect(screen.getByText(/stays on this computer/)).toBeInTheDocument();
+    expect(screen.getByText(/delete panels and rearrange the built-in menus/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "See everything other apps can do" })).toHaveAttribute("href", assistantSetupGuideUrl);
     fireEvent.click(toggle);
     expect(update).toHaveBeenCalledWith("otherAppsEditPanels", true);
     await screen.findByRole("button", { name: "Add to PATH" });

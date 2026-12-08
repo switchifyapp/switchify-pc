@@ -13,7 +13,7 @@ export function PrivacySection({ state, settings, update, chooseTelemetry, busy 
     : undecided ? "No choice recorded yet. Nothing is sent unless you choose Share diagnostics."
     : state.telemetry.consent === "enabled" ? "Consent recorded. Turn this off at any time to delete queued reports."
     : "Opted out. No diagnostic reports are stored or sent." };
-  return <SettingGroup section="privacy" setting="privacy" title="Privacy" description="Optional anonymous app health and sanitized error reports, including internal errors, sent to Sentry. Never includes typed text, commands, pairing secrets, device names, or full paths.">{undecided
+  return <SettingGroup section="privacy" setting="privacy" title="Privacy" description="Anonymous app health and error reports, sent to Sentry. Never your typing, commands, pairing secrets, device names or full paths.">{undecided
     ? <><div className="privacy-choice" role="group" aria-label="Anonymous diagnostics choice"><Button className="secondary" type="button" disabled={busy || !state.telemetry.available} onClick={() => chooseTelemetry(true)}>Share diagnostics</Button><Button className="secondary" type="button" disabled={busy} onClick={() => chooseTelemetry(false)}>Don't share</Button></div><SettingNote {...note} /></>
     : <Toggle label="Share anonymous diagnostic data" disabled={!state.telemetry.available && !settings.shareDiagnostics} checked={settings.shareDiagnostics} onChange={(value) => update("shareDiagnostics", value)} note={note} />}
     <p className="setting-note"><a href="https://www.theswitchify.app/privacy" target="_blank" rel="noreferrer">Privacy policy</a></p></SettingGroup>;

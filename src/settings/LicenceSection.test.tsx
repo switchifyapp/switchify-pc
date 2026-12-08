@@ -68,7 +68,10 @@ it("pauses recovery scanning while a keyboard user enters a key", async () => {
     expect(invoke).toHaveBeenCalledWith("set_licence_recovery", { active: false });
     fireEvent.change(field, { target: { value: "a manually entered key" } });
     fireEvent.click(screen.getByRole("button", { name: "Resume automatic button scanning" }));
+    // Scanning starts again from the top: Check licence now, the note's More about, then Activate key.
     await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(screen.getByRole("button", { name: "More about choosing buttons with a switch" })).toHaveFocus();
+    await act(async () => { vi.advanceTimersByTime(1500); });
     expect(screen.getByRole("button", { name: "Activate key" })).toHaveFocus();
     expect(field).toHaveValue("a manually entered key");
   } finally {

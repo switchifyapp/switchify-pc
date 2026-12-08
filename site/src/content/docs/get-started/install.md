@@ -114,4 +114,6 @@ On a Mac, *Install and restart* stops switch input and closes the Bluetooth conn
 
 ## Practise safely
 
-Before you rely on a switch, open the switch practice area: the setup guide's **Try it** step, or **Test switches** in **Switches**. Nothing in it clicks, types, or changes settings, so you can try presses, holds and scanning without side effects. Practice follows your Home menu's scanning: with automatic scanning the highlight moves by itself at your auto scan rate, and with manual scanning **Next** and **Previous** move it. It closes itself after two minutes.
+Before you rely on a switch, open the switch practice area: the setup guide's **Try it** step, or **Test switches** in **Switches**. Nothing in it clicks, types, or changes settings, so you can try presses, holds and scanning without side effects. Practice follows your Home menu's scanning: with automatic scanning the highlight moves by itself at your auto scan rate, and with manual scanning **Next** and **Previous** move it.
+
+To stop, press **Escape**, choose **Exit practice**, or hold any switch until scanning resets. Practice also stops when Switchify PC is no longer the active window, when the phone you are testing disconnects, or after two minutes. If you are testing switches from Switchify Remote, forwarding stops when practice ends.

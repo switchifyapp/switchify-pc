@@ -7,11 +7,10 @@ import { Button, Input, StatusIcon } from "../ui/controls";
 import type { AccountView, AppSettings, SyncView } from "../types";
 import { Toggle } from "./controls";
 
-const panels = "and your panels, including changes to the built-in menus and the tiles you add around the mouse panel's and the keyboard's keys.";
-const syncs = `Pointer, repeat, dwell and cursor settings; your switches and their keys; scanning and keyboard layout; your switch profiles; remote switches; ${panels}`;
-const syncsWithoutSwitches = `Pointer, repeat, dwell and cursor settings; scanning and keyboard layout; your switch profiles; ${panels}`;
-const staysHere = "Phone pairings, phone approval, letting other apps edit your panels, diagnostics sharing, setup progress, text size, update channel and starting with your computer.";
-const staysHereWithSwitches = "Your switches, their keys and timing, and remote switches; phone pairings, phone approval, letting other apps edit your panels, diagnostics sharing, setup progress, text size, update channel and starting with your computer.";
+// The page names only the kinds of thing that sync. The full list, and what
+// stays on this computer, is on the docs site's Account page.
+const syncedWithSwitches = ["Settings", "Switches", "Panels"];
+const syncedWithoutSwitches = ["Settings", "Panels"];
 
 type FocusTarget = "email" | "code" | "signOut" | "deleteAccount" | "keepAccount";
 type Screen = "loading" | "unavailable" | "keychain" | "signedIn" | "pending" | "signedOut";
@@ -34,13 +33,13 @@ function Band({ tone, ok, icon, title, children, action }: { tone: "ready" | "at
   </section>;
 }
 
-// What sync carries and what stays put, read as two short rows under the
-// sync status so the explanation sits beside the control it explains.
-function SyncDetails({ syncSwitches = true }: { syncSwitches?: boolean }) {
-  return <dl className="sync-details">
-    <div><dt>Syncs</dt><dd>{syncSwitches ? syncs : syncsWithoutSwitches}</dd></div>
-    <div><dt>Stays on this computer</dt><dd>{syncSwitches ? staysHere : staysHereWithSwitches}</dd></div>
-  </dl>;
+// What sync carries, as a row of chips under the sync status.
+function SyncedChips({ syncSwitches = true }: { syncSwitches?: boolean }) {
+  const labelId = useId();
+  return <div className="sync-chips">
+    <span id={labelId}>Syncs:</span>
+    <ul aria-labelledby={labelId}>{(syncSwitches ? syncedWithSwitches : syncedWithoutSwitches).map((kind) => <li key={kind}>{kind}</li>)}</ul>
+  </div>;
 }
 
 /** Leaves this computer's switches out of sync, for a computer with its own switch interface. */
@@ -49,7 +48,7 @@ function SyncSwitchesRow({ settings, onChange }: { settings: AppSettings; onChan
   const noteId = useId();
   return <article data-setting="sync-switches">
     <StatusIcon><PageIcon page="switches" size={19} /></StatusIcon>
-    <div><h3 id={headingId}>Sync switches</h3><p id={noteId}>Turn this off if this computer uses a different switch interface from your other computers. Its switches stay as they are here and are not sent to your account.</p></div>
+    <div><h3 id={headingId}>Sync switches</h3><p id={noteId}>Turn off if this computer has a different switch interface.</p></div>
     <Toggle labelledBy={headingId} describedBy={noteId} checked={settings.syncSwitches} onChange={(value) => onChange({ ...settings, syncSwitches: value })} />
   </article>;
 }
@@ -186,7 +185,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
         <p role="status">Signed in.</p>
         {errorAt("signOut")}
       </Band>
-      <div className="status-list sync-card"><SyncRow />{settings && onSettingsChange && <SyncSwitchesRow settings={settings} onChange={onSettingsChange} />}<SyncDetails syncSwitches={settings?.syncSwitches ?? true} /></div>
+      <div className="status-list sync-card"><SyncRow />{settings && onSettingsChange && <SyncSwitchesRow settings={settings} onChange={onSettingsChange} />}<SyncedChips syncSwitches={settings?.syncSwitches ?? true} /></div>
       {settings && onSettingsChange && <div className="status-list"><AccountPairingRow settings={settings} onChange={onSettingsChange} /></div>}
       <section className="account-remove" aria-labelledby={removeHeadingId}>
         <h3 id={removeHeadingId}>Remove account</h3>
@@ -244,7 +243,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
         </div>
       </form>
     </div>
-    <div className="status-list sync-card"><SyncDetails syncSwitches={settings?.syncSwitches ?? true} /></div>
+    <div className="status-list sync-card"><SyncedChips syncSwitches={settings?.syncSwitches ?? true} /></div>
   </div>;
 }
 
