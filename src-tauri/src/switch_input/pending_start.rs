@@ -33,6 +33,15 @@ impl Cancel {
         }
         hooks.push(Box::new(hook));
     }
+    /// Runs `action` unless the start is cancelled, as one step against
+    /// `cancel`: a cancel either finds `action` done or stops it running.
+    #[cfg(test)]
+    pub fn unless_cancelled(&self, action: impl FnOnce()) {
+        let _hooks = self.0.hooks.lock().unwrap_or_else(|p| p.into_inner());
+        if !self.is_cancelled() {
+            action();
+        }
+    }
     /// The start finished and its result was taken: drop the hooks unrun.
     fn disarm(&self) {
         let hooks = std::mem::take(&mut *self.0.hooks.lock().unwrap_or_else(|p| p.into_inner()));
@@ -266,6 +275,20 @@ mod tests {
         cancel.on_cancel(move || flag.store(true, SeqCst));
         assert!(ran.load(SeqCst));
         assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn unless_cancelled_runs_only_before_a_cancel() {
+        let cancel = Cancel::default();
+        let runs = AtomicUsize::new(0);
+        cancel.unless_cancelled(|| {
+            runs.fetch_add(1, SeqCst);
+        });
+        cancel.cancel();
+        cancel.unless_cancelled(|| {
+            runs.fetch_add(1, SeqCst);
+        });
+        assert_eq!(runs.load(SeqCst), 1);
     }
 
     #[test]

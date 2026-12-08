@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Button } from "./controls";
 import { FeedbackMessage } from "./patterns";
 
-type Entry = { backdrop: HTMLDivElement; dialog: HTMLElement; previous: HTMLElement | null; id: symbol; parent: symbol | null };
+type Entry = { backdrop: HTMLDivElement; dialog: HTMLElement; previous: HTMLElement | null; fallback: HTMLElement | null; id: symbol; parent: symbol | null };
 const ParentDialog = createContext<{ id: symbol; suspended: boolean } | null>(null);
 const dialogs: Entry[] = [];
 const originalInert = new Map<Element, boolean>();
@@ -44,6 +44,8 @@ type DialogProps = Omit<ComponentProps<"section">, "ref" | "aria-label" | "aria-
   initialFocus?: RefObject<HTMLElement | null>;
   /** Record in the opening event when the opener will be disabled or inert. */
   returnFocus?: HTMLElement | null;
+  /** Where focus returns when the opener has gone, such as the row of a deleted item. */
+  fallbackFocus?: HTMLElement | null;
   onEscape?: () => void;
   /** A press on the dimmed page around the dialog, such as on the sidebar behind it. Without it, the press does nothing. */
   onBackdropPress?: () => void;
@@ -55,7 +57,7 @@ type DialogProps = Omit<ComponentProps<"section">, "ref" | "aria-label" | "aria-
 };
 
 /** One modal owner, including dialogs opened over setup or another editor. */
-export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, onBackdropPress, active = true, suspended = false, backdropClassName = "", captureKeyboard = false, className = "", role = "dialog", onKeyDown, children, ...props }: DialogProps) {
+export function Dialog({ dialogRef, initialFocus, returnFocus, fallbackFocus = null, onEscape, onBackdropPress, active = true, suspended = false, backdropClassName = "", captureKeyboard = false, className = "", role = "dialog", onKeyDown, children, ...props }: DialogProps) {
   const ownRef = useRef<HTMLElement>(null);
   const context = useContext(ParentDialog);
   const parent = context?.id ?? null;
@@ -65,7 +67,7 @@ export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, onBackd
   const backdrop = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!active || paused || !ref.current || !backdrop.current) return;
-    const entry: Entry = { backdrop: backdrop.current, dialog: ref.current, previous: returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null), id, parent };
+    const entry: Entry = { backdrop: backdrop.current, dialog: ref.current, previous: returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null), fallback: fallbackFocus, id, parent };
     const child = dialogs.findIndex((candidate) => {
       let ancestor = candidate.parent;
       while (ancestor) {
@@ -102,7 +104,9 @@ export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, onBackd
           // Leave deliberate focus changes alone, including a new switch's
           // name field or the initial action of a newly opened dialog.
           if (focused?.isConnected && focused !== document.body && !entry.dialog.contains(focused) && focused !== top?.dialog) return;
-          if (entry.previous?.isConnected && !entry.previous.closest("[inert], [hidden]") && !entry.previous.matches(":disabled") && (!top || top.dialog.contains(entry.previous))) entry.previous.focus();
+          const returnable = (element: HTMLElement | null): element is HTMLElement => !!element?.isConnected && !element.closest("[inert], [hidden]") && !element.matches(":disabled") && (!top || top.dialog.contains(element));
+          const target = [entry.previous, entry.fallback].find(returnable);
+          if (target) target.focus();
           else if (top && !top.dialog.contains(focused)) top.dialog.focus();
         };
         restoreFocus();
@@ -111,7 +115,7 @@ export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, onBackd
         requestAnimationFrame(restoreFocus);
       }
     };
-  }, [active, paused, captureKeyboard, ref, initialFocus, returnFocus, id, parent]);
+  }, [active, paused, captureKeyboard, ref, initialFocus, returnFocus, fallbackFocus, id, parent]);
 
   useLayoutEffect(() => {
     const shell = document.querySelector<HTMLElement>(".app-shell");
@@ -147,17 +151,17 @@ export function Dialog({ dialogRef, initialFocus, returnFocus, onEscape, onBackd
   </div>, document.body);
 }
 
-export function ConfirmDialog({ title, description, action, cancelLabel = "Keep editing", alternative, busy = false, destructive = true, error, returnFocus, onCancel, onConfirm }: {
+export function ConfirmDialog({ title, description, action, cancelLabel = "Keep editing", alternative, busy = false, destructive = true, error, returnFocus, fallbackFocus, onCancel, onConfirm }: {
   title: string; description?: string; action: string; cancelLabel?: string;
   /** A third choice, between cancelling and the action, such as loading a newer copy instead of saving over it. */
   alternative?: { label: string; onChoose: () => void };
-  busy?: boolean; destructive?: boolean; error?: string | null; returnFocus?: HTMLElement | null; onCancel: () => void; onConfirm: () => void;
+  busy?: boolean; destructive?: boolean; error?: string | null; returnFocus?: HTMLElement | null; fallbackFocus?: HTMLElement | null; onCancel: () => void; onConfirm: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   // IDs are local to the dialog rather than tied to a particular editor.
   const titleId = useId();
   const descriptionId = `${titleId}-description`;
-  return <Dialog className="profile-dialog confirm-dialog" role="alertdialog" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined} initialFocus={cancel} returnFocus={returnFocus} onEscape={() => { if (!busy) onCancel(); }}>
+  return <Dialog className="profile-dialog confirm-dialog" role="alertdialog" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined} initialFocus={cancel} returnFocus={returnFocus} fallbackFocus={fallbackFocus} onEscape={() => { if (!busy) onCancel(); }}>
     <header><div><h2 id={titleId}>{title}</h2>{description && <p id={descriptionId}>{description}</p>}</div></header>
     {error && <FeedbackMessage>{error}</FeedbackMessage>}
     <footer><span /><Button ref={cancel} className="secondary" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>{alternative && <Button className="secondary" disabled={busy} onClick={alternative.onChoose}>{alternative.label}</Button>}<Button className={destructive ? "primary danger" : "primary"} disabled={busy} onClick={onConfirm}>{busy ? "Saving…" : action}</Button></footer>

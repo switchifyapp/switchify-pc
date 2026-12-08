@@ -388,10 +388,10 @@ pub(crate) mod tests {
     /// in the thread that cancels. `Cancel` sets its flag before running
     /// its hooks, so once the flag is set only the hook may end the process:
     /// otherwise the start thread could see the flag and end it first, and
-    /// the cancel would not be counted as a kill when it returns.
+    /// the cancel would not be counted as a kill when it returns. It holds
+    /// no `Cancel`, because its cancel hook holds it.
     struct Process {
         log: Arc<Log>,
-        cancel: Cancel,
         alive: AtomicBool,
     }
     impl Process {
@@ -401,11 +401,15 @@ pub(crate) mod tests {
                 self.log.ended.fetch_add(1, SeqCst);
             }
         }
-        /// Ends the process on its own, unless a cancel ends it instead.
-        fn exit(&self) {
-            if !self.cancel.is_cancelled() && self.alive.swap(false, SeqCst) {
-                self.log.ended.fetch_add(1, SeqCst);
-            }
+        /// Ends the process on its own, unless `cancel` ends it instead.
+        /// Checked as one step with the cancel, so no cancel can land
+        /// between the check and the exit.
+        fn exit(&self, cancel: &Cancel) {
+            cancel.unless_cancelled(|| {
+                if self.alive.swap(false, SeqCst) {
+                    self.log.ended.fetch_add(1, SeqCst);
+                }
+            });
         }
     }
 
@@ -415,6 +419,7 @@ pub(crate) mod tests {
         shutdown_error: Option<&'static str>,
         unfinished_polls: usize,
         process: Arc<Process>,
+        cancel: Cancel,
     }
     impl Worker for Fake {
         fn check_health(&self) {}
@@ -440,7 +445,7 @@ pub(crate) mod tests {
     }
     impl Drop for Fake {
         fn drop(&mut self) {
-            self.process.exit();
+            self.process.exit(&self.cancel);
         }
     }
 
@@ -463,7 +468,6 @@ pub(crate) mod tests {
             };
             let process = Arc::new(Process {
                 log: log.clone(),
-                cancel: cancel.clone(),
                 alive: AtomicBool::new(true),
             });
             {
@@ -478,7 +482,7 @@ pub(crate) mod tests {
             let fail = |error: String| {
                 let mut core = driver.core.lock().unwrap_or_else(|p| p.into_inner());
                 wire::start_failed(&mut core, cancel.is_cancelled());
-                process.exit();
+                process.exit(cancel);
                 anyhow::anyhow!(error)
             };
             if let Some(error) = script.fail {
@@ -520,6 +524,7 @@ pub(crate) mod tests {
                 shutdown_error: script.shutdown_error,
                 unfinished_polls: script.unfinished_polls,
                 process,
+                cancel: cancel.clone(),
             }) as Box<dyn Worker>)
         })
     }
