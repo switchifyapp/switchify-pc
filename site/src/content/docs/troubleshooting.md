@@ -34,7 +34,7 @@ That is expected while a Select switch is saved: Switchify PC takes the key ever
 
 ## Input access on a Mac
 
-Choose **Open Accessibility Settings** in Switchify PC. In System Settings, open Privacy & Security, then Accessibility, and turn on Switchify PC. Return to the app and it checks again. If the row is already on but access is still required, remove the row, go back to Switchify PC, reopen Accessibility Settings, and turn on the newly added entry.
+Choose **Open Accessibility Settings** in Switchify PC. In System Settings, open Privacy & Security, then Accessibility, and turn on Switchify PC. Return to the app and it checks again. Help and the setup guide keep the next part behind **Still not working?**: if the row is already on but access is still required, remove the row, go back to Switchify PC, reopen Accessibility Settings, and turn on the newly added entry.
 
 ## Pairing storage messages
 

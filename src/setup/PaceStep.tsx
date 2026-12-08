@@ -48,7 +48,7 @@ export function PaceStep({ scanning, suspended = false }: { scanning: ScanningCo
   };
   return <div className="setup-pace">
     <h3>How fast should scanning move?</h3>
-    <p>Choose a pace you can keep up with. Slower is easier while you learn. You can change it at any time in Scanning.</p>
+    <p>Slower is easier while you learn. Change it any time in Scanning.</p>
     {!supported && <p className="setting-note">{scanning.state?.message ?? "Loading scanning settings…"}</p>}
     <div className="setup-choices setup-pace-choices" role="group" aria-label="Scanning pace">
       {paces.map(pace => <Button key={pace.id} className="secondary" disabled={!supported} aria-label={pace.label} aria-describedby={`${id}-${pace.id}`} aria-pressed={current?.id === pace.id} onClick={() => choose(pace)}>
@@ -70,7 +70,6 @@ export function PaceStep({ scanning, suspended = false }: { scanning: ScanningCo
       <ul aria-label={`Demo: the highlight moves every ${seconds(blockIntervalMs)}${moving ? "" : ", paused"}`}>
         {Array.from({ length: demoItems }, (_, index) => <li key={index} data-selected={index === item}>{index + 1}</li>)}
       </ul>
-      <p>The pace also sets Line speed, how fast lines cross the screen in Point scanning, to the same level.</p>
     </div>
   </div>;
 }

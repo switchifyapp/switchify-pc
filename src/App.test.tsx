@@ -489,7 +489,7 @@ describe("Switchify PC shell", () => {
     await screen.findByRole("heading", { name: "Switchify PC" });
     expect(screen.queryByRole("heading", { name: "Input access" }) !== null).toBe(visible);
     fireEvent.click(screen.getByRole("button", { name: "Help" }));
-    expect(screen.queryAllByRole("heading", { name: "Input access" }).length).toBe(visible ? 2 : 0);
+    expect(screen.queryAllByRole("heading", { name: "Input access" }).length).toBe(visible ? 1 : 0);
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     await screen.findByRole("dialog", { name: visible ? "Input access" : "How will you connect?" });
     expect(screen.getByLabelText(`Step 1 of ${visible ? 6 : 5}`)).toBeInTheDocument();
@@ -588,6 +588,10 @@ describe("Switchify PC shell", () => {
     expect(screen.getByLabelText("Step 5 of 5")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Finish" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Finish" })).toHaveAccessibleDescription("Choose how Switchify starts and whether to share diagnostics to enable Finish.");
+    // What diagnostics never include stays in view before anyone chooses; the details are one press away.
+    expect(screen.getByText("Anonymous error reports help fix problems. Never your typing.")).toBeVisible();
+    showNoteDetail("diagnostics");
+    expect(screen.getByText(/never include typed text, commands, pairing secrets, device names or full paths/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Don’t share" }));
     expect(screen.getByRole("button", { name: "Finish" })).toHaveAccessibleDescription("Choose Start with system or Start manually to enable Finish.");
     fireEvent.click(screen.getByRole("button", { name: "Start manually" }));
@@ -598,6 +602,8 @@ describe("Switchify PC shell", () => {
     const ready = await screen.findByRole("dialog", { name: "You’re ready" });
     await waitFor(() => expect(ready).toHaveFocus());
     expect(screen.getByText("Add a switch in Switches when you are ready, then press Select to open Home.")).toBeInTheDocument();
+    // Without a switch there is no scan to stop yet.
+    expect(screen.queryByText(/To stop scanning/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start using Switchify PC" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
@@ -619,6 +625,7 @@ describe("Switchify PC shell", () => {
     expect(screen.getByText("Press and release Select to open Home.")).toBeInTheDocument();
     // The instruction describes the dialog, and the next steps are labelled by their heading.
     expect(screen.getByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Press and release Select to open Home.");
+    expect(screen.getByText(/To stop scanning, press/)).toHaveTextContent("To stop scanning, press Escape or hold any switch for 4 seconds.");
     expect(screen.getByRole("group", { name: "Next steps" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Make a panel", level: 4 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open Panels" }));
@@ -1770,10 +1777,13 @@ describe("Switchify PC shell", () => {
     browserState.capabilities.platform = "macos";
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
-    // Setup and Fix a problem both carry the guidance, so it is found twice.
-    expect(screen.getAllByText(/Enable “Switchify PC” in Accessibility/)).toHaveLength(2);
-    expect(screen.getAllByText(/select the stale row, click Remove/)).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "Open Accessibility Settings" })).toHaveLength(2);
+    // Help shows the guidance once, with the stale-entry recovery a press away.
+    expect(screen.getAllByText(/Turn on “Switchify PC” in Accessibility/)).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Open Accessibility Settings" })).toHaveLength(1);
+    expect(screen.queryByText(/click Remove/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Still not working?" }));
+    expect(screen.getByRole("button", { name: "Still not working?" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/If it is already on, select it, click Remove/)).toBeInTheDocument();
     browserState.capabilities.platform = originalPlatform;
   });
 

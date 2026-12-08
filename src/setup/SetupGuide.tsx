@@ -10,6 +10,7 @@ import { Demonstration } from "../help/Demonstration";
 import { SwitchesSection } from "../settings/SwitchesSection";
 import type { SwitchController } from "../scanning/useSwitches";
 import type { ScanningController } from "../scanning/useScanning";
+import { Disclosure, SettingNote } from "../settings/controls";
 import { PaceStep } from "./PaceStep";
 import { TryItStep } from "./TryItStep";
 import { areaOptions } from "../scanning/preferences";
@@ -18,12 +19,18 @@ import type { AppState } from "../types";
 import type { Page } from "../find/index";
 
 export function AccessibilityCopy({ state, detailed = false }: { state: AppState; detailed?: boolean }) {
+  const [recoveryShown, setRecoveryShown] = useState(false);
+  const recoveryId = useId();
   if (state.accessibility === "granted") return <p>Ready</p>;
   if (state.accessibility === "unavailable") return <p>Unavailable on this system</p>;
   if (!detailed || state.capabilities.platform !== "macos") return <p>Permission required</p>;
+  // A stale entry from an older build looks turned on but grants nothing, so
+  // the way out stays one press away for anyone the first line does not help.
   return <>
-    <p>Enable “Switchify PC” in Accessibility, then return to the app. Status updates automatically.</p>
-    <p className="permission-recovery">If it is already enabled but access is still required, select the stale row, click Remove, return to Switchify, reopen Accessibility Settings, and enable the newly added entry.</p>
+    <p>Turn on “Switchify PC” in Accessibility, then come back here.</p>
+    <Disclosure label="Still not working?" expanded={recoveryShown} onToggle={() => setRecoveryShown(!recoveryShown)} controls={recoveryId}>
+      <p className="permission-recovery" id={recoveryId}>If it is already on, select it, click Remove, come back to Switchify, open Accessibility Settings again and turn on the new entry.</p>
+    </Disclosure>
   </>;
 }
 
@@ -88,6 +95,7 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
   const [ready, setReady] = useState(false);
   const next = () => last ? void finish(startupChoice!, diagnosticsChoice!).then(done => { if (done) setReady(true); }) : setStep(steps[index + 1]);
   const guidanceId = useId();
+  const escapeSeconds = switches.state ? switches.state.escapeHoldMs / 1000 : 4;
   const navigationGuidance = !switchBusy ? null : capturing
     ? "Finish capturing a switch or cancel capture before continuing."
     : switches.pending
@@ -122,11 +130,12 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
       <p className="setup-ready-lead" id={`${guidanceId}-ready`}><CircleCheck size={28} aria-hidden="true" />{connection === "phone"
         ? paired ? "Open PC control in Switchify on your phone to start." : "Pair your phone in Settings under Mobile when you are ready, then open PC control in Switchify."
         : hasSwitch ? "Press and release Select to open Home." : "Add a switch in Switches when you are ready, then press Select to open Home."}</p>
+      {connection !== "phone" && hasSwitch && <p>To stop scanning, press <strong>Escape</strong> or hold any switch for {escapeSeconds} seconds.</p>}
       <h3 id={`${guidanceId}-next`}>Next steps</h3>
       <div className="task-list" role="group" aria-labelledby={`${guidanceId}-next`}>
-        <article><PageIcon page="scanning" size={24} /><div><h4>Adjust scanning</h4><p>Speed, colour, manual or automatic, and what Select opens.</p></div><Button className="secondary" onClick={() => close("scanning")}>Open Scanning</Button></article>
-        <article><PageIcon page="panels" size={24} /><div><h4>Make a panel</h4><p>Tiles that type a phrase, press keys or run an action.</p></div><Button className="secondary" onClick={() => close("panels")}>Open Panels</Button></article>
-        <article><PageIcon page="support" size={24} /><div><h4>Get help</h4><p>Fix common problems or open this guide again.</p></div><Button className="secondary" onClick={() => close("support")}>Open Help</Button></article>
+        <article><PageIcon page="scanning" size={24} /><div><h4>Adjust scanning</h4><p>Speed, colour and more.</p></div><Button className="secondary" onClick={() => close("scanning")}>Open Scanning</Button></article>
+        <article><PageIcon page="panels" size={24} /><div><h4>Make a panel</h4><p>Tiles for phrases, keys and actions.</p></div><Button className="secondary" onClick={() => close("panels")}>Open Panels</Button></article>
+        <article><PageIcon page="support" size={24} /><div><h4>Get help</h4><p>Fix problems or reopen this guide.</p></div><Button className="secondary" onClick={() => close("support")}>Open Help</Button></article>
       </div>
     </div>
     <footer><span /><Button className="primary" onClick={() => close()}>Start using Switchify PC</Button></footer>
@@ -141,14 +150,13 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
         {needsInputAccess(state) && <article><StatusIcon ok={false}><Accessibility size={19} /></StatusIcon><div><h3>Input access</h3><AccessibilityCopy state={state} detailed /><Demonstration kind="access" /></div><Button className="secondary" disabled={busy} onClick={() => void accessibility()}>Open Accessibility Settings</Button></article>}
       </div>}
       {step === "connect" && <div>
-        <h3>Choose how you will use Switchify PC</h3>
-        <p>You can change this later. Switches on this computer and a paired phone can both be set up.</p>
+        <p>You can set up both, and change this later.</p>
         <div className="setup-choices setup-connection" role="group" aria-label="How you will connect">
           <Button className="secondary" aria-pressed={connection === "computer"} aria-labelledby={`${guidanceId}-computer-name`} aria-describedby={`${guidanceId}-computer`} onClick={() => setConnection("computer")}>
-            <PageIcon page="switches" size={28} /><span><strong id={`${guidanceId}-computer-name`}>A switch on this computer</strong><small id={`${guidanceId}-computer`}>Through a switch interface or a USB switch that sends a key.</small></span>
+            <PageIcon page="switches" size={28} /><span><strong id={`${guidanceId}-computer-name`}>A switch on this computer</strong><small id={`${guidanceId}-computer`}>Through a switch interface or USB switch.</small></span>
           </Button>
           <Button className="secondary" disabled={phoneUnavailable} aria-pressed={connection === "phone"} aria-labelledby={`${guidanceId}-phone-name`} aria-describedby={`${guidanceId}-phone`} onClick={() => setConnection("phone")}>
-            <PageIcon page="mobile" size={28} /><span><strong id={`${guidanceId}-phone-name`}>Switchify on my Android phone or tablet</strong><small id={`${guidanceId}-phone`}>{phoneUnavailable ? `Not available: ${bluetoothDescriptions[state.bluetooth]}` : "Pair over Bluetooth, then control this computer from the phone."}</small></span>
+            <PageIcon page="mobile" size={28} /><span><strong id={`${guidanceId}-phone-name`}>Switchify on my Android phone or tablet</strong><small id={`${guidanceId}-phone`}>{phoneUnavailable ? `Not available: ${bluetoothDescriptions[state.bluetooth]}` : "Pair over Bluetooth to control this computer."}</small></span>
           </Button>
         </div>
       </div>}
@@ -161,10 +169,10 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
         <MobileInstallCards attributes={false} level={3} />
       </div>}
       {step === "pace" && <PaceStep scanning={scanning} suspended={suspended} />}
-      {step === "try" && <TryItStep hasSwitch={hasSwitch} phone={connection === "phone"} automatic={areaOptions(scanning.config, "menu").automatic} escapeSeconds={switches.state ? switches.state.escapeHoldMs / 1000 : 4} suspended={suspended} />}
+      {step === "try" && <TryItStep hasSwitch={hasSwitch} phone={connection === "phone"} automatic={areaOptions(scanning.config, "menu").automatic} escapeSeconds={escapeSeconds} suspended={suspended} />}
       {step === "choices" && <div className="setup-last-choices">
-        <section aria-labelledby={`${guidanceId}-startup`}><h3 id={`${guidanceId}-startup`}>When should Switchify PC start?</h3><p>It can start quietly when you sign in, ready for your switches.</p><div className="setup-choices" role="group" aria-label="Start with system choice"><Button className="secondary" aria-pressed={startupChoice === true} onClick={() => setStartupChoice(true)}>Start with system</Button><Button className="secondary" aria-pressed={startupChoice === false} onClick={() => setStartupChoice(false)}>Start manually</Button></div><Demonstration kind="startup" /></section>
-        <section aria-labelledby={`${guidanceId}-diagnostics`}><h3 id={`${guidanceId}-diagnostics`}>Share anonymous diagnostics?</h3><p>Optional anonymous app health, internal error reports and sanitized errors, sent to Sentry, help improve Switchify. Typed text, commands, pairing secrets, device names, and full paths are never included.</p><div className="setup-choices" role="group" aria-label="Anonymous diagnostics choice"><Button className="secondary" disabled={!state.telemetry.available} aria-pressed={diagnosticsChoice === true} onClick={() => setDiagnosticsChoice(true)}>Share diagnostics</Button><Button className="secondary" aria-pressed={diagnosticsChoice === false} onClick={() => setDiagnosticsChoice(false)}>Don’t share</Button></div><WebLink className="setup-privacy" href={externalUrls.privacyPolicy}>Privacy policy</WebLink></section>
+        <section aria-labelledby={`${guidanceId}-startup`}><h3 id={`${guidanceId}-startup`}>When should Switchify PC start?</h3><p>It can start quietly when you sign in.</p><div className="setup-choices" role="group" aria-label="Start with system choice"><Button className="secondary" aria-pressed={startupChoice === true} onClick={() => setStartupChoice(true)}>Start with system</Button><Button className="secondary" aria-pressed={startupChoice === false} onClick={() => setStartupChoice(false)}>Start manually</Button></div><Demonstration kind="startup" /></section>
+        <section aria-labelledby={`${guidanceId}-diagnostics`}><h3 id={`${guidanceId}-diagnostics`}>Share anonymous diagnostics?</h3><SettingNote about="diagnostics" summary="Anonymous error reports help fix problems. Never your typing." detail="Reports hold app health and sanitized errors, and go to Sentry. They never include typed text, commands, pairing secrets, device names or full paths. Change this any time in Settings under Privacy." /><div className="setup-choices" role="group" aria-label="Anonymous diagnostics choice"><Button className="secondary" disabled={!state.telemetry.available} aria-pressed={diagnosticsChoice === true} onClick={() => setDiagnosticsChoice(true)}>Share diagnostics</Button><Button className="secondary" aria-pressed={diagnosticsChoice === false} onClick={() => setDiagnosticsChoice(false)}>Don’t share</Button></div><WebLink className="setup-privacy" href={externalUrls.privacyPolicy}>Privacy policy</WebLink></section>
       </div>}
     </div>
     <p id={guidanceId} className="setup-navigation-guidance" role="status">{guidance}</p>
