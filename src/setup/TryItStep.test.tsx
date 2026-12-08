@@ -19,7 +19,7 @@ function Guide({ shown = true, ...props }: StepProps & { shown?: boolean }) {
   const practice = usePractice();
   return shown ? <TryItStep practice={practice} {...props} /> : null;
 }
-const defaults: StepProps = { phone: false, automatic: true, escapeSeconds: 4, suspended: false };
+const defaults: StepProps = { hasSwitch: true, phone: false, automatic: true, escapeSeconds: 4, suspended: false };
 const step = (props: Partial<StepProps> = {}) => render(<Guide {...defaults} {...props} />);
 
 describe("setup Try it step", () => {
@@ -104,6 +104,12 @@ describe("setup Try it step", () => {
     invoke.mockClear();
     rerender(<Guide {...defaults} shown={false} />);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("end_switch_practice"));
+  });
+
+  it("asks for a switch first when none is saved", () => {
+    step({ hasSwitch: false });
+    expect(screen.queryByRole("button", { name: "Start practice" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Add a switch first/)).toBeInTheDocument();
   });
 
   it("points phone users at PC control instead of practice", () => {

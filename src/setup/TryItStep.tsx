@@ -9,10 +9,9 @@ export const goalBlock = "Block 3";
 
 /**
  * Use a switch for real before setup ends, with practice that cannot click or type.
- * The guide owns `practice` so it can end the session before saving setup; it is
- * only reached once a switch is saved.
+ * The guide owns `practice` so it can end the session before saving setup.
  */
-export function TryItStep({ practice, phone, automatic, escapeSeconds, suspended }: { practice: Practice; phone: boolean; automatic: boolean; escapeSeconds: number; suspended: boolean }) {
+export function TryItStep({ practice, hasSwitch, phone, automatic, escapeSeconds, suspended }: { practice: Practice; hasSwitch: boolean; phone: boolean; automatic: boolean; escapeSeconds: number; suspended: boolean }) {
   const { open, view, error, pending, begin, close } = practice;
   // Practice belongs to this step, so leaving the step ends it.
   const latest = useRef(practice);
@@ -37,6 +36,11 @@ export function TryItStep({ practice, phone, automatic, escapeSeconds, suspended
   if (phone) return <div className="setup-try">
     <h3>Try it from your phone</h3>
     <p>On your phone, open Switchify, choose <strong>PC control</strong>, then pick this computer. Scanning on this computer pauses while the phone is connected.</p>
+  </div>;
+  // Without a switch there is nothing to practise with, so the step says where to add one.
+  if (!hasSwitch) return <div className="setup-try">
+    <h3>Choose {goalBlock} with your switch</h3>
+    <p>Add a switch first, or practise later in <strong>Switches</strong>.</p>
   </div>;
   const missed = !!view?.lastChoice && !reached;
   const highlighted = view?.blocks.find(block => block.selected)?.label;

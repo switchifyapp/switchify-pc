@@ -925,6 +925,9 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Pair later" }));
     expect(screen.getByRole("dialog", { name: "Try it" })).toBeInTheDocument();
+    // With no switch and no paired phone there is nothing to practise here.
+    expect(screen.getByRole("heading", { name: "Try it from your phone" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start practice" })).not.toBeInTheDocument();
   });
 
   it("shows the compact diagnostic history in troubleshooting", async () => {
