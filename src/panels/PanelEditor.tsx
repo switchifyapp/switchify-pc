@@ -8,6 +8,8 @@ import { PanelPicture, tileColors, toolbarAction, type TilePlace } from "./Panel
 import { PanelChooser } from "./PanelChooser";
 import { Toggle } from "../settings/controls";
 import { hasAWayOut } from "../scanning/useScanning";
+import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
+import { TypingPauseControl } from "../scanning/TypingPauseControl";
 import { actionProblem, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
 
@@ -94,6 +96,11 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   const deleteRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  // Switches pause while the name or description has focus, so a switch on
+  // a letter or Space types there instead of running its action.
+  const detailsRef = useRef<HTMLFormElement>(null);
+  const named = !builtin && !extras;
+  const typingDetails = useTypingPauseField({ field: named ? panel.id : null, fieldRef: detailsRef });
   const rowsRef = useRef<HTMLElement>(null);
   const ids = useId();
   const dirty = JSON.stringify(draft) !== JSON.stringify(panel) || JSON.stringify(columns) !== JSON.stringify(extras?.columns ?? []);
@@ -329,10 +336,11 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
       {error && !confirmation && !conflict && <FeedbackMessage>{error}</FeedbackMessage>}
       <div className="panel-editor-layout">
         <div className="panel-editor-main">
-          <form className="panel-fields" onSubmit={(event) => { event.preventDefault(); save(); }}>
-            {!builtin && !extras && <>
+          <form ref={detailsRef} className="panel-fields" onSubmit={(event) => { event.preventDefault(); save(); }}>
+            {named && <>
               <FormField label="Panel name" error={problems.name}>{(field) => <Input {...field} ref={nameRef} value={draft.name} maxLength={maxPanelNameChars} onChange={(event) => update({ ...draft, name: event.target.value })} />}</FormField>
               <FormField label="Description">{(field) => <Input {...field} value={draft.description} maxLength={maxPanelDescriptionChars} placeholder="What this panel is for" onChange={(event) => update({ ...draft, description: event.target.value })} />}</FormField>
+              <TypingPauseControl typing={typingDetails} />
             </>}
           </form>
           <section ref={rowsRef} tabIndex={-1} className="panel-grid-editor" aria-label="Tiles">
@@ -404,6 +412,11 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
   // The button that opened the panel chooser, which focus returns to; null while it is closed.
   const [choosing, setChoosing] = useState<HTMLElement | null>(null);
   const ids = useId();
+  // Switches pause while any of its text fields has focus: the label, the
+  // keys, the text to type, and the action search. The key recorder needs
+  // it most: a key a switch uses never reaches it while switches listen.
+  const inspectorRef = useRef<HTMLDivElement>(null);
+  const typing = useTypingPauseField({ field: self, fieldRef: inspectorRef });
   // A newly chosen tile starts with an empty search; the inspector itself stays mounted so focus does.
   useEffect(() => { setQuery(""); setChoosing(null); }, [pick]);
   const results = useMemo(() => searchActions(catalogue, query), [catalogue, query]);
@@ -422,10 +435,11 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
     const keys = chordFromEvent(event);
     if (keys) onAction(keyAction(keys, cell.action.type === "key" && cell.action.repeat === true));
   };
-  return <div className="tile-inspector">
+  return <div ref={inspectorRef} className="tile-inspector">
     <h2>{selection.column ? "Column" : "Row"} {selection.row + 1}, tile {selection.cell + 1}</h2>
     <label className="field"><span>Label</span><Input value={cell.label} maxLength={maxLabelChars} aria-invalid={labelProblem ? true : undefined} aria-describedby={labelProblem ? `${ids}-label-error` : undefined} onChange={(event) => onChange({ ...cell, label: event.target.value })} /></label>
     {labelProblem && <p id={`${ids}-label-error`} className="field-error">{labelProblem}</p>}
+    <TypingPauseControl typing={typing} />
     <label className="field"><span>Width</span><Select value={cell.span} aria-label="Tile width" onChange={(event) => onChange({ ...cell, span: Number(event.target.value) })}>{Array.from({ length: maxSpan }, (_, index) => index + 1).map((span) => <option key={span} value={span}>{span === 1 ? "Normal" : `${span} tiles wide`}</option>)}</Select></label>
     <label className="field"><span>Colour</span><Select value={cell.color ?? ""} aria-label="Tile colour" onChange={(event) => onChange(withColor(cell, event.target.value as TileColor | ""))}><option value="">Default</option>{tileColors.map((colour) => <option key={colour.value} value={colour.value}>{colour.label}</option>)}</Select></label>
     <label className="field"><span>{selection.column ? "Column" : "Row"}</span><Select value={String(selection.row)} aria-label={`Move tile to ${lineNoun}`} onChange={(event) => { const value = event.target.value; if (value === "new") onMoveTo("new"); else if (Number(value) !== selection.row) onMoveTo(Number(value)); }}>

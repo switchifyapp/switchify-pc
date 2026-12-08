@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { DemoPlatform } from "../help/demonstrations";
 import { isGamepadButton, switchKeyFromEvent, switchKeyTypes } from "../help/keyAvailability";
 import { canonicalKey, modifierKeys } from "../panels/actions";
-import type { KeyboardEntryResult, SwitchController } from "./useSwitches";
+import { defaultSwitchSettings, switchControlUnavailable, type KeyboardEntryResult, type SwitchController } from "./useSwitches";
 
 /** The action that ends a pause for typing left behind. */
 export const resumeSwitchesLabel = "Resume switches";
@@ -49,13 +49,21 @@ function anyHolds() {
   for (const claim of claims.values()) if (holds(claim)) return true;
   return false;
 }
+function anotherWants(owner: object) {
+  for (const [other, claim] of claims) if (other !== owner && claim.wants) return true;
+  return false;
+}
 type Send = (active: boolean) => Promise<KeyboardEntryResult>;
 /**
  * Asks for a pause or a resume as `owner`. `refused` hears a refusal of its
  * latest request before anyone sees the claim change, so no render asks again
- * in between.
+ * in between. A resume is never sent while another field wants the pause.
+ * One from an effect (`afterEffects`) waits until the other effects of its
+ * commit have run: when focus moves between fields, each field asks in its
+ * own effect, children first, so the field focus moved to may only ask for
+ * its pause after this resume, which would otherwise end it.
  */
-function request(owner: object, active: boolean, send: Send, refused?: (reason: string) => void) {
+function request(owner: object, active: boolean, send: Send, { refused, afterEffects = false }: { refused?: (reason: string) => void; afterEffects?: boolean } = {}) {
   const claim = claimOf(owner);
   const id = ++requests;
   claim.wants = active;
@@ -63,8 +71,10 @@ function request(owner: object, active: boolean, send: Send, refused?: (reason: 
   claim.inFlight += 1;
   if (!active) claim.confirmed = false;
   claimsChanged();
+  const resume = () => anotherWants(owner) ? Promise.resolve<KeyboardEntryResult>({ ok: true }) : send(false);
+  const sent = active ? send(true) : afterEffects ? Promise.resolve().then(resume) : resume();
   // A send that fails outright is a refusal, and is no longer on its way.
-  const settled = send(active).catch((reason: unknown): KeyboardEntryResult => ({ ok: false, error: String(reason) }));
+  const settled = sent.catch((reason: unknown): KeyboardEntryResult => ({ ok: false, error: String(reason) }));
   return settled.then((result) => {
     claim.inFlight -= 1;
     const latest = claim.latest === id;
@@ -121,12 +131,16 @@ export type TypingPause = {
   pause: () => void;
   /** Keep switches on for this field, and end any pause now. */
   keepSwitches: () => void;
+  /** Put focus back in the text field that last had it, such as after choosing to pause again. */
+  refocus: () => void;
   /** End this field's pause, and one left behind, before something that needs switch control, such as learning a key. */
   release: () => void;
   /** End a pause no field holds: one left behind. */
   resumeLeftOver: () => void;
   /** A pause or resume request is on its way. */
   changing: boolean;
+  /** A text field in the open `field` has had focus since it opened, so a form nobody has typed in can leave its controls out. */
+  engaged: boolean;
   /** Switches are paused but no field holds the pause: one left behind, to offer a way out of. */
   leftOver: boolean;
 };
@@ -134,6 +148,8 @@ export type TypingPause = {
 type State = {
   /** The field that had focus, as the field was then named. */
   focusedField: string | null;
+  /** The field that has had focus since it opened. */
+  engagedFor: string | null;
   /** Counts releases from event handlers; see the effect below. */
   epoch: number;
   keptFor: string | null;
@@ -164,7 +180,7 @@ function reduce(state: State, event: PauseEvent): State {
     case "field":
       // Closing the field, or opening another, forgets the choices and any
       // refusal. Opening one is done in this window, so it has focus.
-      return { ...state, lastField: event.field, focusedField: null, keptFor: null, askedFor: null, refusal: null, armed: false, awaitingFocus: event.field === null ? state.awaitingFocus : false };
+      return { ...state, lastField: event.field, focusedField: null, engagedFor: null, keptFor: null, askedFor: null, refusal: null, armed: false, awaitingFocus: event.field === null ? state.awaitingFocus : false };
     case "ready":
       // A refusal is tried again each time the field becomes ready, such as
       // once a key has been learned: learning is one reason it is refused.
@@ -172,8 +188,9 @@ function reduce(state: State, event: PauseEvent): State {
     case "focused": {
       // Focus moving into the field shows the window has focus again.
       const awaitingFocus = event.field !== null && event.windowFocused ? false : state.awaitingFocus;
-      if (state.focusedField === event.field && state.awaitingFocus === awaitingFocus) return state;
-      return { ...state, focusedField: event.field, awaitingFocus };
+      const engagedFor = event.field ?? state.engagedFor;
+      if (state.focusedField === event.field && state.awaitingFocus === awaitingFocus && state.engagedFor === engagedFor) return state;
+      return { ...state, focusedField: event.field, awaitingFocus, engagedFor };
     }
     case "windowFocus":
       if (state.refusal === null && !state.awaitingFocus) return state;
@@ -228,19 +245,39 @@ function useWindowFocus(onFocus: () => void) {
   return focused;
 }
 
+type TextField = HTMLInputElement | HTMLTextAreaElement;
+// Inputs that take typing. Key recorders are read-only text inputs, so they
+// count too: pausing is what lets them record a key a switch also uses.
+const typedInputTypes = new Set(["text", "search", "email", "number", "tel", "url", "password"]);
+function isTextField(element: EventTarget | null): element is TextField {
+  return element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && typedInputTypes.has(element.type));
+}
+/** `element` when it is a text field that is, or sits inside, `area`. */
+function textFieldIn(area: HTMLElement | null, element: EventTarget | null): TextField | null {
+  return area !== null && element instanceof Node && area.contains(element) && isTextField(element) ? element : null;
+}
+/** The text field typed in: the one in `area` that has focus, or `area` itself when it is one. */
+function typedField(area: HTMLElement | null): TextField | null {
+  return textFieldIn(area, document.activeElement) ?? (isTextField(area) ? area : null);
+}
+
 /**
  * Reports which field has focus as `onFocused(field)`, or null when focus is
- * elsewhere. Native listeners, since focus that a closing dialog hands back
+ * elsewhere. Focus in any text field in `fieldRef` counts, so moving between
+ * the fields of one form keeps the pause. Returns the text field that last
+ * had focus. Native listeners, since focus that a closing dialog hands back
  * arrives during React's commit, where component focus handlers miss it.
  */
 function useFieldFocus(fieldRef: RefObject<HTMLElement | null>, field: string | null, onFocused: (field: string | null) => void) {
+  const lastFocused = useRef<TextField | null>(null);
   const latest = useRef({ field, onFocused });
   latest.current.field = field;
   latest.current.onFocused = onFocused;
   useEffect(() => {
     const moved = (event: FocusEvent) => {
-      const into = event.type === "focusin" ? event.target : event.relatedTarget;
-      latest.current.onFocused(into !== null && into === fieldRef.current ? latest.current.field : null);
+      const into = textFieldIn(fieldRef.current, event.type === "focusin" ? event.target : event.relatedTarget);
+      if (into) lastFocused.current = into;
+      latest.current.onFocused(into ? latest.current.field : null);
     };
     document.addEventListener("focusin", moved);
     document.addEventListener("focusout", moved);
@@ -249,14 +286,14 @@ function useFieldFocus(fieldRef: RefObject<HTMLElement | null>, field: string | 
       document.removeEventListener("focusout", moved);
     };
   }, [fieldRef]);
+  return lastFocused;
 }
 
-type TextField = HTMLInputElement | HTMLTextAreaElement;
 type FieldSnapshot = { field: TextField; value: string; start: number | null; end: number | null };
 
 // Only ever the field typed in, never whatever else has focus.
-function snapshotOf(field: HTMLElement | null): FieldSnapshot | null {
-  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return null;
+function snapshotOf(field: TextField | null): FieldSnapshot | null {
+  if (!field) return null;
   return { field, value: field.value, start: field.selectionStart, end: field.selectionEnd };
 }
 
@@ -332,7 +369,7 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
     if (!on) return;
     // What the field held when the pause began, while only switch keys have
     // changed it since.
-    let pauseStart = snapshotOf(fieldRef.current);
+    let pauseStart = snapshotOf(typedField(fieldRef.current));
     let hold: Hold | null = null;
     // A switch key is down, so the next edit is its typing.
     let switchKeyDown = false;
@@ -355,6 +392,12 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
       clearTimeout(hold.timer);
       if (hold.armed) latest.current.onArmed(false);
       hold = null;
+    };
+    // Moving to another field of the same form starts afresh there, so a
+    // restore never touches a field left behind.
+    const moved = (event: FocusEvent) => {
+      const into = textFieldIn(fieldRef.current, event.target);
+      if (into && pauseStart && pauseStart.field !== into) pauseStart = snapshotOf(into);
     };
     const edited = () => {
       if (switchKeyDown) switchKeyDown = false;
@@ -387,7 +430,7 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
         key,
         armed: false,
         // Taken before the key's own typing lands.
-        undo: pauseStart ?? snapshotOf(fieldRef.current),
+        undo: pauseStart ?? snapshotOf(typedField(fieldRef.current)),
         timer: setTimeout(() => {
           started.armed = true;
           latest.current.onArmed(true);
@@ -407,6 +450,7 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("input", edited, true);
+    document.addEventListener("focusin", moved);
     window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", cancel);
     return () => {
@@ -415,11 +459,27 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
       window.removeEventListener("keydown", down, true);
       window.removeEventListener("keyup", up, true);
       window.removeEventListener("input", edited, true);
+      document.removeEventListener("focusin", moved);
       window.removeEventListener("blur", cancel);
       document.removeEventListener("visibilitychange", cancel);
     };
   }, [on, automatic, fieldRef]);
 }
+
+type TypingFieldOptions = {
+  /** What is open for typing, such as the switch being edited, or null. Choices last until it changes. */
+  field: string | null;
+  /** The text field typed in, or a form around several: focus in any text field inside it counts. */
+  fieldRef: RefObject<HTMLElement | null>;
+  /** The field can take typing now (the default); false while, for example, a key is being learned. */
+  ready?: boolean;
+  /** The field is in front, not covered by another view such as the setup guide. Only the active one pauses, watches holds and offers to end a pause left behind. */
+  active?: boolean;
+  /** A switch key the field has learned but not saved yet. The person just pressed it as their switch, so holding it resumes like a saved one, and pressing it is not typing with other keys. */
+  fieldKey?: string | null;
+};
+/** What pausing needs from switch control. */
+export type TypingController = Pick<SwitchController, "settings" | "state" | "setKeyboardEntry">;
 
 /**
  * Pauses switches while the person types in a field in this window, so a
@@ -437,28 +497,18 @@ function useSwitchOnlyExits({ on, automatic, fieldRef, keys, holdMs, platform, o
  * This only ever ends a pause it holds (or one left behind, when asked), and
  * never touches Pause listening, so a manual pause stays paused.
  */
-export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, active = true, fieldKey = null, platform }: {
-  controller: SwitchController;
-  /** What is open for typing, such as the switch being edited, or null. Choices last until it changes. */
-  field: string | null;
-  /** The text field typed in. */
-  fieldRef: RefObject<HTMLElement | null>;
-  /** The field can take typing now; false while, for example, a key is being learned. */
-  ready: boolean;
-  /** The field is in front, not covered by another view such as the setup guide. Only the active one pauses, watches holds and offers to end a pause left behind. */
-  active?: boolean;
-  /** A switch key the field has learned but not saved yet. The person just pressed it as their switch, so holding it resumes like a saved one, and pressing it is not typing with other keys. */
-  fieldKey?: string | null;
+export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready = true, active = true, fieldKey = null, platform }: TypingFieldOptions & {
+  controller: TypingController;
   platform?: DemoPlatform;
 }): TypingPause {
   const bindings = controller.settings.bindings;
   const needed = field !== null && bindings.some((binding) => switchKeyTypes(binding.key));
   const gamepad = bindings.some((binding) => isGamepadButton(binding.key));
-  const [state, dispatch] = useReducer(reduce, { focusedField: null, epoch: 0, keptFor: null, askedFor: null, refusal: null, awaitingFocus: false, armed: false, lastField: field, lastReady: ready });
+  const [state, dispatch] = useReducer(reduce, { focusedField: null, engagedFor: null, epoch: 0, keptFor: null, askedFor: null, refusal: null, awaitingFocus: false, armed: false, lastField: field, lastReady: ready });
   if (field !== state.lastField) dispatch({ type: "field", field });
   if (ready !== state.lastReady) dispatch({ type: "ready", ready });
   const focused = useWindowFocus(() => dispatch({ type: "windowFocus" }));
-  useFieldFocus(fieldRef, field, (focusedField) => dispatch({ type: "focused", field: focusedField, windowFocused: document.hasFocus() }));
+  const lastFocused = useFieldFocus(fieldRef, field, (focusedField) => dispatch({ type: "focused", field: focusedField, windowFocused: document.hasFocus() }));
   const typing = field !== null && state.focusedField === field;
   const paused = !!controller.state?.keyboardEntry;
   const kept = field !== null && state.keptFor === field;
@@ -513,9 +563,9 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
       claim.wants = false;
     }
     if (want && !claim.wants && field !== null) {
-      void request(owner, true, send, (reason) => dispatch({ type: "refused", field, reason }));
+      void request(owner, true, send, { refused: (reason) => dispatch({ type: "refused", field, reason }) });
     } else if (!want && claim.wants) {
-      void request(owner, false, send);
+      void request(owner, false, send, { afterEffects: true });
     }
   }, [owner, want, paused, state.epoch, field, holdsPause]);
 
@@ -552,11 +602,33 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready, 
       if (field !== null) dispatch({ type: "pause", field });
     },
     keepSwitches,
+    refocus: () => {
+      const last = lastFocused.current;
+      (last && fieldRef.current?.contains(last) ? last : typedField(fieldRef.current))?.focus();
+    },
     release,
     resumeLeftOver: () => {
       void send(false);
     },
     changing: inFlight > 0,
+    engaged: field !== null && state.engagedFor === field,
     leftOver: active && !typing && leftOverHere,
   };
+}
+
+// Outside the app, such as a screen tested on its own, no switch is saved,
+// so nothing pauses.
+const noSwitchControl: TypingController = {
+  settings: defaultSwitchSettings,
+  state: null,
+  setKeyboardEntry: () => Promise.resolve(switchControlUnavailable),
+};
+const TypingPauseContext = createContext<{ controller: TypingController; platform?: DemoPlatform }>({ controller: noSwitchControl });
+/** Gives the text fields below it the app's switch control, so they can pause switches while someone types. */
+export const TypingPauseProvider = TypingPauseContext.Provider;
+
+/** `usePauseSwitchesForTyping` with the switch control from `TypingPauseProvider`. */
+export function useTypingPauseField(options: TypingFieldOptions): TypingPause {
+  const { controller, platform } = useContext(TypingPauseContext);
+  return usePauseSwitchesForTyping({ ...options, controller, platform });
 }

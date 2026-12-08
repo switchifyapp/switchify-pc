@@ -26,4 +26,4 @@ Built-in profiles are read-only. Duplicate one to make your own, then map each o
 - a scroll action;
 - a media action.
 
-Profiles are in **Settings** > **Mobile**, under **Switch Forwarding**. **Switch Forwarding profiles** in the tray or menu bar opens them there too. If you try to leave a profile with unsaved changes, for example by choosing the page behind it, Switchify PC asks before it discards them. Profiles sync to your other computers when you sign in.
+Profiles are in **Settings** > **Mobile**, under **Switch Forwarding**. **Switch Forwarding profiles** in the tray or menu bar opens them there too. If you try to leave a profile with unsaved changes, for example by choosing the page behind it, Switchify PC asks before it discards them. Profiles sync to your other computers when you sign in. While you type a profile's name or press keys to record, your switches pause, so a key one of them uses can be typed or recorded. See [Typing in other fields](/get-started/add-a-switch/#typing-in-other-fields).

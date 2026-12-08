@@ -264,7 +264,9 @@ button.tile:disabled { cursor: default; opacity: .55; }
 .tile-find input::-webkit-search-cancel-button { display: none; }
 .btn.find-clear { min-width: 64px; min-height: 64px; padding: 0; }
 .workspace-toolbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 88px; padding: 12px 32px; background: var(--surface); border-bottom: 1px solid var(--border); }
-.workspace-toolbar .tile-find { width: min(100%, 440px); }
+.workspace-toolbar .find-area { width: min(100%, 440px); }
+.find-typing { margin: 0; font-size: 14px; font-weight: 700; color: var(--text); }
+.find-typing:not(:empty) { margin-top: 6px; }
 .workspace-location { font-size: 16px; font-weight: 700; color: var(--muted); }
 .find-shortcut { flex: none; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 4px 8px; font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; color: var(--muted); }
 .app-shell :is([data-section], [data-setting]) { scroll-margin-top: 108px; }
@@ -969,7 +971,7 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
   .nav-utility-row { grid-column: span 2; }
   .workspace-toolbar { padding: 12px; }
   .workspace-location { display: none; }
-  .workspace-toolbar .tile-find { width: 100%; }
+  .workspace-toolbar .find-area { width: 100%; }
   .setting-group { padding: 18px; }
 }
 @media (max-width: 480px) {

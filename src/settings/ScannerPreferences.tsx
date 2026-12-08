@@ -8,6 +8,8 @@ import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanCon
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
 import type { SettingId } from '../find/index';
+import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
+import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
 // `requestedArea` opens a scanning area (or returns to the shared settings) on
 // behalf of a jump from Find; `pointer` is the Mouse pointer section shown
@@ -206,11 +208,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       </SettingGroup>
       <MoreOptions label="Click options"><SettingGroup setting="auto-select" title="Auto selection" description="Clicks the point after a delay. Press a switch for other actions.">
         <Toggle label="Auto select" checked={config.autoSelectEnabled} disabled={disabled} onChange={(value) => update("autoSelectEnabled", value)} />
-        {config.autoSelectEnabled && <label className="exact-speed">
-          <span>Auto select delay (seconds)</span>
-          <Input type="number" min={autoSelectDelayRange.min / 1000} max={autoSelectDelayRange.max / 1000} step={autoSelectDelayRange.step / 1000} disabled={disabled} value={config.autoSelectDelayMs / 1000}
-            onChange={(event) => { if (event.currentTarget.validity.valid && event.currentTarget.value !== "") update("autoSelectDelayMs", Math.round(event.currentTarget.valueAsNumber * 1000)); }} />
-        </label>}
+        {config.autoSelectEnabled && <AutoSelectDelayField disabled={disabled} delayMs={config.autoSelectDelayMs} onChange={(next) => update("autoSelectDelayMs", next)} />}
       </SettingGroup></MoreOptions>
 
     </>}
@@ -313,6 +311,21 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
 }
 
 /** A start panel as an option value: its name, or `menu:` or `custom:` and the menu or panel id. */
+// Switches pause while the delay has focus, so a switch on a digit or
+// Backspace edits it instead of running its action.
+function AutoSelectDelayField({ disabled, delayMs, onChange }: { disabled: boolean; delayMs: number; onChange: (next: number) => void }) {
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const typing = useTypingPauseField({ field: "auto-select-delay", fieldRef });
+  return <div ref={fieldRef}>
+    <label className="exact-speed">
+      <span>Auto select delay (seconds)</span>
+      <Input type="number" min={autoSelectDelayRange.min / 1000} max={autoSelectDelayRange.max / 1000} step={autoSelectDelayRange.step / 1000} disabled={disabled} value={delayMs / 1000}
+        onChange={(event) => { if (event.currentTarget.validity.valid && event.currentTarget.value !== "") onChange(Math.round(event.currentTarget.valueAsNumber * 1000)); }} />
+    </label>
+    <TypingPauseControl typing={typing} />
+  </div>;
+}
+
 function encodeStartPanel(panel: StartPanel) {
   if (typeof panel === 'string') return panel;
   return 'menu' in panel ? `menu:${panel.menu}` : `custom:${panel.custom}`;

@@ -24,7 +24,7 @@ import { useSwitches, type SwitchController } from "./scanning/useSwitches";
 import { lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
 import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
 import { homeStatus } from "./homeStatus";
-import { resumeSwitchesLabel, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
+import { resumeSwitchesLabel, TypingPauseProvider, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 import { BuyLicence } from "./licensing/BuyLicence";
 import { switchInterfaceAdvice } from "./help/keyAvailability";
 import { SwitchesSection } from "./settings/SwitchesSection";
@@ -556,7 +556,8 @@ export function App() {
   if (!state || !settings) return <div className="loading"><RefreshCw className="spin" size={24} /><span>Starting Switchify PC...</span></div>;
   const modal = setupOpen || state.pendingPairings.length > 0 || discard !== null;
   const current = ctx!;
-  return <DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
+  // Text fields anywhere below pause switches while someone types in them.
+  return <TypingPauseProvider value={{ controller: switches, platform: state.capabilities.platform }}><DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
     <header className="app-bar" inert={modal}>
       <div className="brand"><img className="brand-mark" src={brandIconUrl} alt="" aria-hidden="true" /><div><strong>Switchify</strong><small>PC</small></div></div>
       <nav aria-label="Pages">
@@ -599,5 +600,5 @@ export function App() {
     }} />}
     {setupOpen && <SetupGuide state={state} switches={switches} scanning={scanning} suspended={state.pendingPairings.length > 0} busy={busy} error={error} skip={skipSetup} finish={finishSetup} close={closeSetup} accessibility={() => perform(() => api.checkAccessibility(true))} />}
     {state.pendingPairings.length > 0 && <PairingDialog error={error} requests={state.pendingPairings} connectedDeviceName={state.connectedDeviceName} busy={busy} reject={(requestId) => perform(() => api.rejectPairing(requestId))} approve={(requestId) => perform(() => api.approvePairing(requestId))} />}
-  </div></DemonstrationProvider>;
+  </div></DemonstrationProvider></TypingPauseProvider>;
 }

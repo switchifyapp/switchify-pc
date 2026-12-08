@@ -22,7 +22,7 @@ Text size covers the Switchify PC window only. To make the keyboard, the mouse p
 
 ## Account
 
-Signing in is optional. It uses the same Switchify account as the Android app: enter your email and the six-digit code it receives. There is no password.
+Signing in is optional. It uses the same Switchify account as the Android app: enter your email and the six-digit code it receives. There is no password. Your switches pause while you type in these boxes; see [Typing in other fields](/get-started/add-a-switch/#typing-in-other-fields).
 
 **What syncs** between your computers: pointer, repeat, dwell and cursor settings; your switches and what they do; scanning preferences; keyboard layout; Switch Forwarding profiles; remote switch slots; and your [panels](/using/panels/), including rearranged built-in menus and the tiles you add around the mouse panel's and the keyboard's keys.
 

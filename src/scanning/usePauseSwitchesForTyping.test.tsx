@@ -36,3 +36,39 @@ it("treats a pause request that fails outright as a refusal, and is no longer wa
   expect(setKeyboardEntry).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(setKeyboardEntry).toHaveBeenCalledWith(true));
 });
+
+// A form with every kind of field, around which the hook watches focus.
+function Form({ controller }: { controller: SwitchController }) {
+  const form = useRef<HTMLFormElement>(null);
+  const typing = usePauseSwitchesForTyping({ controller, field: "form", fieldRef: form });
+  return <form ref={form}>
+    <input aria-label="Text" />
+    <input aria-label="Email" type="email" />
+    <input aria-label="Search" type="search" />
+    <input aria-label="Number" type="number" />
+    <textarea aria-label="Words" />
+    <input aria-label="Key recorder" readOnly />
+    <input aria-label="Choice" type="checkbox" />
+    <button type="button">Action</button>
+    <p>{typing.status.kind === "on" && typing.status.paused ? "paused" : "listening"}</p>
+  </form>;
+}
+
+it.each(["Text", "Email", "Search", "Number", "Words", "Key recorder"])("pauses while the %s field in a form has focus", async (label) => {
+  const setKeyboardEntry = vi.fn((): Promise<KeyboardEntryResult> => Promise.resolve({ ok: true }));
+  const controller = { settings, state, setKeyboardEntry } as unknown as SwitchController;
+  render(<Form controller={controller} />);
+  act(() => { screen.getByLabelText(label).focus(); });
+  await waitFor(() => expect(setKeyboardEntry).toHaveBeenCalledWith(true));
+  act(() => { screen.getByRole("button", { name: "Action" }).focus(); });
+  await waitFor(() => expect(setKeyboardEntry).toHaveBeenLastCalledWith(false));
+});
+
+it.each(["checkbox", "button"])("leaves switches on while a %s in a form has focus", async (role) => {
+  const setKeyboardEntry = vi.fn((): Promise<KeyboardEntryResult> => Promise.resolve({ ok: true }));
+  const controller = { settings, state, setKeyboardEntry } as unknown as SwitchController;
+  render(<Form controller={controller} />);
+  act(() => { screen.getByRole(role).focus(); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(setKeyboardEntry).not.toHaveBeenCalled();
+});
