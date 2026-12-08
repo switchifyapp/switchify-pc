@@ -10,6 +10,8 @@ import { defaultScanPreferences } from "./scanning/preferences";
 import { captureHandler, openSettingsCategory, showNoteDetail } from "./test-utils";
 
 const defaultBrowserState = structuredClone(browserState);
+/** The sidebar entries by name, in order; icon-only entries are named by their label. */
+const navigationNames = () => within(screen.getByRole("navigation", { name: "Pages" })).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent);
 
 describe("Switchify PC shell", () => {
   beforeEach(() => {
@@ -1320,7 +1322,7 @@ describe("Switchify PC shell", () => {
       render(<App />);
       await screen.findByRole("heading", { name: "Switchify PC" });
       const navigation = screen.getByRole("navigation", { name: "Pages" });
-      expect(within(navigation).getAllByRole("button").map((button) => button.textContent))
+      expect(navigationNames())
         .toEqual(["Home", "Switches", "Scanning", "Panels", "Settings", "Help"]);
       expect(within(navigation).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
       expect(screen.queryByRole("button", { name: "Mouse" })).not.toBeInTheDocument();
@@ -1527,13 +1529,17 @@ describe("Switchify PC shell", () => {
       expect(screen.getByRole("button", { name: "Back to settings" })).toBeInTheDocument();
     });
 
-    it("opens the account from the sidebar, above Help, and shows the signed-in email", async () => {
+    it("puts Account and Help in the bottom row, in that order, and opens the signed-in account", async () => {
       mockAccount(signedIn);
       render(<App />);
       const navigation = await screen.findByRole("navigation", { name: "Pages" });
       const account = await within(navigation).findByRole("button", { name: "Account, me@example.com" });
-      const names = within(navigation).getAllByRole("button").map((button) => button.textContent);
-      expect(names.slice(-3)).toEqual(["Settings", "Accountme@example.com", "Help"]);
+      expect(navigationNames().slice(-3)).toEqual(["Settings", "Account, me@example.com", "Help"]);
+      // The email has no visible line in the icon row, so the tooltip carries it.
+      expect(account).toHaveAttribute("title", "Account, me@example.com");
+      const help = within(navigation).getByRole("button", { name: "Help" });
+      expect(account.parentElement).toBe(help.parentElement);
+      expect(account.parentElement).toHaveClass("nav-utility-row");
       fireEvent.click(account);
       expect(await screen.findByRole("heading", { name: "me@example.com" })).toBeInTheDocument();
       expect(account).toHaveAttribute("aria-current", "page");
@@ -1542,6 +1548,16 @@ describe("Switchify PC shell", () => {
       expect(screen.getByRole("button", { name: "Account and licence" })).toBeInTheDocument();
       expect(within(navigation).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
       expect(within(navigation).getByRole("button", { name: "Account, me@example.com" })).not.toHaveAttribute("aria-current");
+      fireEvent.click(help);
+      expect(help).toHaveAttribute("aria-current", "page");
+      expect(within(navigation).getByRole("button", { name: "Account, me@example.com" })).not.toHaveAttribute("aria-current");
+    });
+
+    it("names the signed-out account button Account", async () => {
+      mockAccount(signedOut);
+      render(<App />);
+      const navigation = await screen.findByRole("navigation", { name: "Pages" });
+      expect(await within(navigation).findByRole("button", { name: "Account" })).toHaveAttribute("title", "Account");
     });
 
     it("offers sign-in when signed out and follows account changes", async () => {
@@ -1586,7 +1602,10 @@ describe("Switchify PC shell", () => {
       fireEvent.click(screen.getByRole("button", { name: "Back to settings" }));
       expect(screen.getByRole("button", { name: "Licence" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Account and licence" })).not.toBeInTheDocument();
-      expect(within(screen.getByRole("navigation", { name: "Pages" })).queryByRole("button", { name: /^Account/ })).not.toBeInTheDocument();
+      const navigation = screen.getByRole("navigation", { name: "Pages" });
+      expect(within(navigation).queryByRole("button", { name: /^Account/ })).not.toBeInTheDocument();
+      // Help sits alone in the bottom row, in the same place.
+      expect(within(navigation).getByRole("button", { name: "Help" }).parentElement?.children).toHaveLength(1);
       fireEvent.click(screen.getByRole("button", { name: "About" }));
       expect(screen.getByRole("region", { name: "About" })).toHaveTextContent(`Switchify PC ${browserState.version}`);
     });
