@@ -13,7 +13,6 @@ import type { SwitchState } from "./types";
 import { useScanning, defaultPointScanConfig } from "./scanning/useScanning";
 import { SwitchesSection } from "./settings/SwitchesSection";
 import { ScanningSection } from "./settings/ScanningSection";
-import { showNoteDetail } from "./test-utils";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
@@ -695,8 +694,6 @@ it("separates an empty local configuration from the six remote presets", async (
   expect(screen.getByText(/No local switches configured/)).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);
   fireEvent.click(screen.getByRole("button", { name: "Switch help" }));
-  showNoteDetail("remote assignments");
-  expect(screen.getByText(/not detected physical switches/)).toBeInTheDocument();
   expect(screen.getByText(/No mobile device connected/)).toBeInTheDocument();
   expect(screen.getAllByText(/Remote forwarding slot/)).toHaveLength(6);
   expect(mocks.invoke.mock.calls.some(([command]) => command.startsWith("save_"))).toBe(false);
@@ -714,7 +711,7 @@ it("keeps source identity after renaming and separates connection from tested in
   const localRow = screen.getByRole("heading", { name: "Head switch" }).closest("article")!;
   expect(within(localRow).getByText("On this computer")).toBeInTheDocument();
   view.rerender(<Shell mobileConnected />);
-  expect(screen.getByText(/Mobile device connected. This does not confirm/)).toHaveTextContent("A connection alone does not verify a physical switch press.");
+  expect(screen.getByText("Mobile device connected.")).toBeInTheDocument();
   expect(screen.queryByText(/No mobile device connected/)).not.toBeInTheDocument();
   view.rerender(<Shell />);
   expect(screen.getByText(/No mobile device connected/)).toBeInTheDocument();

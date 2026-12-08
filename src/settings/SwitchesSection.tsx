@@ -974,7 +974,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
       <SettingGroup
         section="timing"
         title="Press timing"
-        description="Ignore presses that are too short or come too soon after the last one, such as a tremor, a bump or a switch that bounces."
+        description="Ignore presses that are too short or too soon."
       >
         <TimeStepper
           setting="accept-time"
@@ -984,7 +984,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           disabled={disabled}
           value={settings.acceptMs ?? 0}
           onChange={(acceptMs) => controller.update({ ...settings, acceptMs })}
-          note={{ about: "holding before a press counts", summary: "A press released sooner than this does nothing.", detail: "Hold action timing starts once the press counts, so each hold action takes this much longer, and the hold that resets the scan can too. Each switch and the reset hold below show the resulting times." }}
+          note={{ about: "holding before a press counts", summary: "A press released sooner than this does nothing." }}
         />
         <TimeStepper
           setting="ignore-repeat"
@@ -994,10 +994,9 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           disabled={disabled}
           value={settings.ignoreRepeatMs ?? 0}
           onChange={(ignoreRepeatMs) => controller.update({ ...settings, ignoreRepeatMs })}
-          note={{ about: "ignoring presses", summary: "After a press that counts, further presses within this time do nothing.", detail: "Timing starts when the switch is released." }}
+          note={{ about: "ignoring presses", summary: "After a press that counts, further presses within this time do nothing." }}
         />
-        <SettingNote about="press timing" summary="These apply to switches connected to this computer."
-          detail="They do not apply to switches forwarded from Switchify Remote. Escape and holding a switch to reset the scan still work." />
+        <SettingNote summary="These apply to switches connected to this computer." />
       </SettingGroup>
       <SettingGroup
         section="hold"
@@ -1014,9 +1013,8 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
             onChange={(holdIntervalMs) =>
               controller.update({ ...settings, holdIntervalMs })
             }
-            note={{ about: "hold timing", summary: "Each hold action appears one interval after the last.", detail: "The first appears after one interval, and the last action stays offered." }}
           />
-          {/* A live time, so it stays in view rather than in the note's detail. */}
+          {/* A live time, so it stays in view. */}
           <p className="setting-note">Holding any switch for {formatSeconds(escapeMs)} resets the scan.</p>
         </div>
       </SettingGroup>
@@ -1025,20 +1023,13 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           <p className="setting-note">{!state ? "Loading local switch configuration..." : settings.bindings.length === 0
             ? "No local switches configured. Use Add switch to learn a switch."
             : `${settings.bindings.length} local ${settings.bindings.length === 1 ? "switch configured" : "switches configured"}.`}</p>
-          <SettingNote about="remote assignments" summary="Remote assignments are numbered forwarding slots in Switchify Remote."
-            detail="They are not detected physical switches. The supplied presets can be changed or removed." />
           <p className="setting-note" role="status">{mobileConnected === true
-            ? "Mobile device connected. This does not confirm that remote assignments match your switches."
+            ? "Mobile device connected."
             : mobileConnected === false
-              ? "No mobile device connected. Remote assignments are available for a future connection."
-              : "Mobile connection status is unavailable here."} A connection alone does not verify a physical switch press.</p>
+              ? "No mobile device connected."
+              : "Mobile connection status is unavailable here."}</p>
         </div>
         <SettingNote {...interfaceNote} />
-        <SettingNote
-          about="switches"
-          summary="Press and release a switch to run its action."
-          detail={`Hold it to step through its hold actions instead. Movement freezes while a switch is held, and each hold action is offered on screen in turn. Escape resets the scan. Holding any switch for ${formatSeconds(escapeMs)} also resets it. Remote switches are numbered as they appear on the Forwarding screen in Switchify Remote and share the hold timing below.`}
-        />
 <SwitchDemonstrations /></MoreOptions>
       </MoreOptions>}
     </>

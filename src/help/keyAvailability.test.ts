@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keysNotLearned, reservedKeyAdvice, switchKeyLabel, unavailableKeyReason } from "./keyAvailability";
+import { keysNotLearned, switchInterfaceAdvice, switchKeyLabel, unavailableKeyReason } from "./keyAvailability";
 
 describe("switchKeyLabel", () => {
   it("spells out controller buttons and leaves keys alone", () => {
@@ -25,10 +25,10 @@ describe("unavailableKeyReason", () => {
   });
 });
 
-describe("reservedKeyAdvice", () => {
+describe("switchInterfaceAdvice", () => {
   it("never recommends keys the platform cannot capture", () => {
-    expect(reservedKeyAdvice("macos")).toMatch(/F13 to F20/);
-    expect(reservedKeyAdvice("windows")).toMatch(/F13 or higher/);
+    expect(switchInterfaceAdvice("macos").detail).toMatch(/F13 to F20/);
+    expect(switchInterfaceAdvice("windows").detail).toMatch(/F13 or higher/);
   });
 });
 

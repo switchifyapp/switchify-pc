@@ -77,7 +77,7 @@ export function LicenceSection({ state }: { state: AppState }) {
         <Button disabled={busy} onClick={() => setConfirmTransfer(false)}>Cancel move</Button>
       </> : <Button disabled={busy} onClick={() => setConfirmTransfer(true)}>Move licence here</Button>}</div>}
       {view?.storageWarning && <p className="licence-notice">Your licence storage is unavailable or its backup needs updating. Unlock your keychain and try Check licence now. Your current offline allowance is unchanged.</p>}
-      {locked && <p className="licence-notice">Switch control here stays available. Buttons receive focus automatically; press any configured local switch to choose one. Copy your key first, then choose Paste and activate. Using the mouse, Tab key or key entry field pauses automatic button scanning.</p>}
+      {locked && <p className="licence-notice">Press any switch to choose the highlighted button.</p>}
       {locked && recoveryPaused && <Button onClick={() => setRecoveryPaused(false)}>Resume automatic button scanning</Button>}
       {view?.configured && <>
         {/* Once a licence is active the page's job is done: no key entry until it is removed. */}

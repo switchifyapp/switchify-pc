@@ -36,7 +36,7 @@ Each computer can have its own switch interface. If this computer uses a differe
 
 Changes upload a few seconds after they settle. If two computers change the same thing, the account's copy wins, but an edit is never lost to a deletion. The first sync on a computer whose settings differ asks which to keep. Some updates change how settings are saved. After a computer with one of those updates saves a change to your account, computers on your account running an older version ask you to update Switchify PC before they sync again.
 
-Choose **Account** in the sidebar, or open **Settings**, then **Account and licence**, for signing in and settings sync. When you are signed in, the sidebar shows your email under Account. The Settings sync card there lists what syncs and what stays on this computer. Under **Remove account** at the end of the Account section, **Delete account…** deletes the account and its saved settings from every device after you confirm.
+Choose **Account** in the sidebar, or open **Settings**, then **Account and licence**, for signing in and settings sync. When you are signed in, the sidebar shows your email under Account. The Settings sync card there names what syncs: **Settings**, **Switches** and **Panels**, or just **Settings** and **Panels** with **Sync switches** off. The full lists are above. Under **Remove account** at the end of the Account section, **Delete account…** deletes the account and its saved settings from every device after you confirm.
 
 ## Updates
 

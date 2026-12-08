@@ -913,7 +913,7 @@ describe("Switchify PC settings", () => {
     openSection("Input");
     fireEvent.click(screen.getByRole("button", { name: "More options" }));
     const pointerNames = screen.getAllByRole("button", { name: /More about/ }).map((button) => button.textContent);
-    expect(pointerNames).toEqual(["More about clicking when you stop", "More about repeating scanned keys", "More about the repeat delay", "More about key repeat"]);
+    expect(pointerNames).toEqual(["More about clicking when you stop", "More about the repeat delay", "More about key repeat"]);
     await openSettingsCategory("Mobile");
     const cursorNames = screen.getAllByRole("button", { name: /More about/ }).map((button) => button.textContent);
     expect(cursorNames).toEqual(["More about overlay visibility"]);

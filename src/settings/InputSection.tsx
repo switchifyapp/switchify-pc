@@ -14,7 +14,7 @@ export function InputSection({ settings, update }: { settings: AppSettings; upda
     </div>
     <div className="repeat-settings" data-setting="key-repeat">
       <Toggle label="Repeat keys on the scanned keyboard" checked={settings.scanKeyRepeatEnabled} onChange={(value) => update("scanKeyRepeatEnabled", value)}
-        note={{ about: "repeating scanned keys", summary: "Navigation keys keep repeating until you press a switch.", detail: "Applies to Backspace, Delete, the arrow keys, Tab, Page Up and Page Down after you choose them. They use the key repeat timing under More options below. Choose whether a press or a release stops them under Scanning, Mouse pointer, Stop repeating." }} />
+        note={{ summary: "Navigation keys repeat until you press a switch." }} />
     </div>
     <MoreOptions><div className="repeat-settings">
       <Toggle label="Repeat held keys" checked={settings.keyRepeatEnabled} onChange={(value) => update("keyRepeatEnabled", value)} />

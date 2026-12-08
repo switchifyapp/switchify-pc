@@ -1003,12 +1003,11 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 /* Account section: the status band and grouped rows, as on Home. */
 .account-page { display: grid; gap: 12px; }
 .account-band h2 .account-email { overflow-wrap: anywhere; }
-/* Sync explanation under the sync row: a label lane and a text lane. */
+/* What sync carries, as chips under the sync row. */
 .sync-card { grid-template-columns: minmax(0, 1fr); }
-.sync-details { display: grid; gap: 8px; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-card); padding: 18px; background: var(--surface-muted); }
-.sync-details > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 16px; }
-.sync-details dt { font-size: 15px; font-weight: 600; }
-.sync-details dd { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.45; }
+.sync-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; }
+.sync-chips ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.sync-chips li { border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; background: var(--surface-muted); color: var(--text); }
 /* A switch on its own at the end of a row. */
 .toggle-row.toggle-bare { position: relative; min-width: 64px; min-height: 64px; flex-direction: row; align-items: center; border: 0; padding: 0; background: transparent; box-shadow: none; }
 .toggle-row.toggle-bare .toggle { margin-top: 0; font-size: 24px; }
@@ -1033,7 +1032,6 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 @container page (min-width: 1200px) {
   .setting-note { max-width: 80ch; }
   .scanner-panel-heading > p { max-width: 80ch; }
-  .sync-details > div { grid-template-columns: 170px minmax(0, 1fr); }
 }
 
 } /* end @layer components */

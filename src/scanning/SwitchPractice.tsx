@@ -78,8 +78,8 @@ export function SwitchPractice({ disabled = false }: { disabled?: boolean }) {
     {!open && error && <FeedbackMessage>{error}</FeedbackMessage>}
     {open && <Dialog className="switch-practice-dialog" aria-labelledby="practice-title" onEscape={() => { if (!pending) void close(); }}>
       <h2 id="practice-title">Safe switch practice</h2>
-      <p>{practiceInstructions(view?.automatic)} Nothing here clicks, types, or changes settings.</p>
-      <p>Press Escape, use Stop scanning, or hold any switch through its emergency stop to finish. The practice window closes when testing stops, including on loss of focus, disconnect, or after two minutes. Remote forwarding stops when practice ends.</p>
+      <p>{practiceInstructions(view?.automatic)}</p>
+      <p>Escape or hold any switch to stop.</p>
       <p role="status" aria-live="polite">{view?.message ?? "Starting practice…"}</p>
       <p>{view?.source} · {view?.input ? `Last input: ${view.input}` : "No input received yet"}{view?.action && ` · ${actionLabel(view.action)}`} · Completed: {view?.completed ?? 0}</p>
       <ul className="switch-practice-blocks" aria-label="Practice blocks">
