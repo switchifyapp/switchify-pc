@@ -243,13 +243,18 @@ button.tile:disabled { cursor: default; opacity: .55; }
 .app-bar nav { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 0; }
 .btn.tile-nav { flex-shrink: 0; min-width: 64px; min-height: 64px; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 12px 16px; border-color: transparent; background: transparent; font-weight: 700; text-align: left; position: relative; }
 .btn.tile-nav[data-utility="settings"] { margin-top: auto; }
-.btn.tile-nav:hover { background: var(--surface-muted); border-color: transparent; }
-.btn.tile-nav .tile-icon { color: var(--muted); }
-.btn.tile-nav[data-active="true"] { color: var(--brand-label); background: var(--brand-container); }
+/* Account and Help share one row under Settings. Each button fills its half
+   of the row, wider than the 64px minimum, so point scanning lands on it
+   easily. Help keeps the first cell when Account is hidden. */
+.nav-utility-row { display: grid; grid-template-columns: repeat(2, minmax(64px, 1fr)); gap: 6px; flex-shrink: 0; }
+.btn.nav-icon { position: relative; width: 100%; }
+.btn:is(.tile-nav, .nav-icon):hover { background: var(--surface-muted); border-color: transparent; }
+.btn.tile-nav .tile-icon, .btn.nav-icon .button-icon { color: var(--muted); }
+.btn:is(.tile-nav, .nav-icon)[data-active="true"] { color: var(--brand-label); background: var(--brand-container); }
 .btn.tile-nav[data-active="true"]::after { content: ""; position: absolute; top: calc(50% - 12px); left: 0; width: 4px; height: 24px; border-radius: 3px; background: currentColor; }
-.btn.tile-nav[data-active="true"] .tile-icon { color: inherit; }
-.tile-nav-text { display: grid; gap: 2px; min-width: 0; }
-.tile-nav-text small { overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+/* An icon button has no text to sit beside, so its marker goes underneath. */
+.btn.nav-icon[data-active="true"]::after { content: ""; position: absolute; bottom: 6px; left: calc(50% - 12px); width: 24px; height: 4px; border-radius: 3px; background: currentColor; }
+.btn.tile-nav[data-active="true"] .tile-icon, .btn.nav-icon[data-active="true"] .button-icon { color: inherit; }
 
 .tile-find { min-height: 64px; flex-direction: row; align-items: center; gap: 10px; padding: 0 12px; cursor: text; color: var(--muted); background: var(--app-background); border-radius: var(--radius-control); }
 .tile-find:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
@@ -918,10 +923,13 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
   .segmented .btn[aria-pressed="true"], .setup-choices .btn[aria-pressed="true"], .btn.hold-tile[aria-pressed="true"], .color-options label:has(input:checked) { forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: ButtonText; outline: none; }
   .segmented .btn[aria-pressed="true"]::after, .setup-choices .btn[aria-pressed="true"]::after { border-color: currentColor; }
   .setup-choices .btn[aria-pressed="true"] small, .btn.hold-tile[aria-pressed="true"] .hold-tile-when { color: inherit; }
-  .btn.tile-nav[data-active="true"], .toggle-row:has(input:checked), .switch-row[data-open], .tile-find:focus-within, .tile-find.tile-chosen, [data-found] { outline: 3px solid Highlight; outline-offset: -3px; }
+  .btn:is(.tile-nav, .nav-icon)[data-active="true"], .toggle-row:has(input:checked), .switch-row[data-open], .tile-find:focus-within, .tile-find.tile-chosen, [data-found] { outline: 3px solid Highlight; outline-offset: -3px; }
   .segmented .btn:focus-visible, .setup-choices .btn:focus-visible, .btn.hold-tile:focus-visible, .color-options label:has(input:focus-visible) { outline: 3px solid CanvasText; outline-offset: 3px; }
   /* Focus must still read as focus on the current page's own button. */
-  .btn.tile-nav[data-active="true"]:focus-visible { outline: 3px solid CanvasText; outline-offset: 3px; }
+  .btn:is(.tile-nav, .nav-icon)[data-active="true"]:focus-visible { outline: 3px solid CanvasText; outline-offset: 3px; }
+  /* Without text, a borderless icon button would show no edge to aim at.
+     The .app-bar prefix outranks the transparent hover edge whatever the order. */
+  .app-bar .btn.nav-icon, .app-bar .btn.nav-icon:hover { border-color: ButtonText; }
   .toggle { forced-color-adjust: none; color: CanvasText; }
   .toggle-row input:checked + .toggle { color: HighlightText; background: Highlight; border-color: Highlight; }
   .toggle-row input:not(:checked) + .toggle { color: CanvasText; background: Canvas; border-color: CanvasText; }
@@ -967,7 +975,7 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
   .app-bar nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .btn.tile-nav { justify-content: center; flex-direction: column; gap: 4px; font-size: 16px; padding: 8px; }
   .btn.tile-nav[data-utility="settings"] { margin-top: 0; }
-  .tile-nav-text small { display: none; }
+  .nav-utility-row { grid-column: span 2; }
   .workspace-toolbar { padding: 12px; }
   .workspace-location { display: none; }
   .workspace-toolbar .tile-find { width: 100%; }

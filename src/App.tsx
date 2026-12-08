@@ -1,12 +1,12 @@
 import { Dialog, ConfirmDialog } from "./ui/Dialog";
 import { FeedbackMessage, SectionHeader } from "./ui/patterns";
-import { Button, StatusIcon } from "./ui/controls";
+import { Button, IconButton, StatusIcon } from "./ui/controls";
 import { PageIcon } from "./ui/PageIcon";
 import { needsInputAccess } from "./inputAccess";
 import { bluetoothLabels } from "./mobile";
 import { AccessibilityCopy, SetupGuide } from "./setup/SetupGuide";
 import { Demonstration, DemonstrationProvider } from "./help/Demonstration";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Accessibility, Bluetooth, CircleUserRound, Download,
   KeyRound, Power, RefreshCw, Wrench,
@@ -32,16 +32,24 @@ import { accountCategory, mobileCategory, pageLabels, settingsCategory, type Fin
 
 type View = Page;
 
-/** A sidebar entry. The note, when given, is a second line such as the signed-in email. */
-function NavTile({ utility, active, icon, label, note, onClick }: { utility?: string; active: boolean; icon: ReactNode; label: string; note?: string | null; onClick: () => void }) {
-  return <Button className="tile tile-nav" data-utility={utility} data-active={active} aria-current={active ? "page" : undefined} aria-label={note ? `${label}, ${note}` : undefined} onClick={onClick}>
+/** Marks the sidebar entry for the page on screen, for sight and for screen readers. */
+const currentPage = (active: boolean) => ({ "data-active": active, "aria-current": active ? "page" as const : undefined });
+
+/** A sidebar page tile with its name beside the icon. */
+function NavTile({ utility, active, icon, label, onClick }: { utility?: string; active: boolean; icon: ReactNode; label: string; onClick: () => void }) {
+  return <Button className="tile tile-nav" data-utility={utility} {...currentPage(active)} onClick={onClick}>
     <span className="tile-icon" aria-hidden="true">{icon}</span>
-    {note ? <span className="tile-nav-text"><span>{label}</span><small>{note}</small></span> : <span>{label}</span>}
+    <span>{label}</span>
   </Button>;
 }
 
-/** The pages, in sidebar order. */
-const pages: Page[] = ["home", "switches", "scanning", "panels", "settings", "support"];
+/** A secondary destination in the sidebar's bottom row: icon only, named by its label and tooltip. */
+function NavIcon({ active, icon, label, onClick }: { active: boolean; icon: ReactNode; label: string; onClick: () => void }) {
+  return <IconButton className="nav-icon" {...currentPage(active)} label={label} onClick={onClick}>{icon}</IconButton>;
+}
+
+/** The main pages, in sidebar order. Help sits in the bottom icon row with Account. */
+const pages: Exclude<Page, "support">[] = ["home", "switches", "scanning", "panels", "settings"];
 
 const brandIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDisconnect, onAccessibility, onReleaseSwitchKeys }: { state: AppState; switches: SwitchController; scanning: ScanningController; navigate: (view: View) => void; ctx: FindContext; jump: Jump; recent: string[]; onDisconnect: () => void; onAccessibility: () => void; onReleaseSwitchKeys: (released: boolean) => void }) {
@@ -546,10 +554,14 @@ export function App() {
   return <DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
     <header className="app-bar" inert={modal}>
       <div className="brand"><img className="brand-mark" src={brandIconUrl} alt="" aria-hidden="true" /><div><strong>Switchify</strong><small>PC</small></div></div>
-      <nav aria-label="Pages">{pages.map(id => <Fragment key={id}>
-        {id === "support" && showAccount && <NavTile utility="account" active={accountOpen} icon={<CircleUserRound size={24} />} label="Account" note={account?.signedIn ? account.email : null} onClick={openAccount} />}
-        <NavTile utility={id === "settings" || id === "support" ? id : undefined} active={view === id && !query && !(id === "settings" && accountOpen)} icon={<PageIcon page={id} />} label={pageLabels[id]} onClick={() => selectView(id)} />
-      </Fragment>)}</nav>
+      <nav aria-label="Pages">
+        {pages.map(id => <NavTile key={id} utility={id === "settings" ? id : undefined} active={view === id && !query && !(id === "settings" && accountOpen)} icon={<PageIcon page={id} />} label={pageLabels[id]} onClick={() => selectView(id)} />)}
+        <div className="nav-utility-row">
+          {/* The email has no visible line here, so it travels in the name and tooltip. */}
+          {showAccount && <NavIcon active={accountOpen} icon={<CircleUserRound size={28} />} label={account?.signedIn && account.email ? `Account, ${account.email}` : "Account"} onClick={openAccount} />}
+          <NavIcon active={view === "support" && !query} icon={<PageIcon page="support" size={28} />} label={pageLabels.support} onClick={() => selectView("support")} />
+        </div>
+      </nav>
     </header>
     <DemonstrationProvider platform={state.capabilities.platform} suspended={modal || switches.capturing || !!switches.state?.capture.active}><main inert={modal}>
       <div className="workspace-toolbar"><span className="workspace-location">{query ? "Find settings" : pageLabels[view]}</span><FindTile query={query} onChange={changeQuery} inputRef={findRef} shortcut={state.capabilities.platform === "macos" ? "⌘ K" : "Ctrl K"} /></div>
