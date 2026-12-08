@@ -248,10 +248,14 @@ button.tile:disabled { cursor: default; opacity: .55; }
    of the tray, wider than the 64px minimum, so point scanning lands on it
    easily. Help fills the tray alone when Account is hidden. */
 .nav-utility-row { display: flex; flex-shrink: 0; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-muted); }
-.btn.nav-segment { flex: 1 1 0; position: relative; flex-direction: column; gap: 2px; min-width: 64px; padding: 6px 8px 14px; border-color: transparent; border-radius: 10px; background: transparent; font-size: 13px; font-weight: 700; }
+.btn.nav-segment { flex: 1 1 0; position: relative; flex-direction: column; gap: 2px; min-width: 64px; padding: 6px 4px 14px; border-color: transparent; border-radius: 10px; background: transparent; font-size: 15px; font-weight: 700; }
 .btn.nav-segment:hover { background: var(--surface-hover); border-color: transparent; }
-/* A straight divider between segments, inset so it never meets a rounded corner. */
+/* Segments touch, so the focused one comes forward or its neighbour paints over its ring. */
+.btn.nav-segment:focus-visible { z-index: 1; }
+/* A straight divider between segments, inset so it never meets a rounded corner.
+   A filled segment needs no divider, and one would show as a seam through the fill. */
 .btn.nav-segment + .btn.nav-segment::before { content: ""; position: absolute; top: 12px; bottom: 12px; left: -1px; width: 1px; background: var(--border); }
+.nav-utility-row:has(.nav-segment:is(:hover, [data-active="true"])) .nav-segment::before { display: none; }
 .btn.tile-nav:hover { background: var(--surface-muted); border-color: transparent; }
 .btn:is(.tile-nav, .nav-segment) .tile-icon { color: var(--muted); }
 .btn:is(.tile-nav, .nav-segment)[data-active="true"] { color: var(--brand-label); background: var(--brand-container); }
@@ -928,7 +932,8 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
      shows its own edge. The .app-bar prefix outranks the transparent hover edge
      whatever the order. */
   .app-bar .btn.nav-segment, .app-bar .btn.nav-segment:hover { border-color: ButtonText; }
-  .nav-utility-row { gap: 4px; }
+  /* Each segment draws its own edge, so the tray drops its own to avoid a double line. */
+  .nav-utility-row { gap: 4px; padding: 0; border: 0; }
   .toggle { forced-color-adjust: none; color: CanvasText; }
   .toggle-row input:checked + .toggle { color: HighlightText; background: Highlight; border-color: Highlight; }
   .toggle-row input:not(:checked) + .toggle { color: CanvasText; background: Canvas; border-color: CanvasText; }
@@ -981,6 +986,8 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
   .setting-group { padding: 18px; }
 }
 @media (max-width: 480px) {
+  /* Two grid columns are too narrow for both labelled segments, so the tray takes a row of its own. */
+  .nav-utility-row { grid-column: 1 / -1; }
   .grid, .strip { grid-template-columns: minmax(0, 1fr); }
   .setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog { padding: 20px; }
   .btn.profile-row { display: flex; flex-wrap: wrap; }

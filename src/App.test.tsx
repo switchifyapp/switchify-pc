@@ -1703,6 +1703,7 @@ describe("Switchify PC shell", () => {
       expect(account).toHaveAttribute("title", "Account, me@example.com");
       const help = within(navigation).getByRole("button", { name: "Help" });
       expect(help).toHaveTextContent(/^Help$/);
+      expect(help).toHaveAttribute("title", "Help");
       fireEvent.click(account);
       expect(await screen.findByRole("heading", { name: "me@example.com" })).toBeInTheDocument();
       expect(account).toHaveAttribute("aria-current", "page");
@@ -1722,6 +1723,7 @@ describe("Switchify PC shell", () => {
       const navigation = await screen.findByRole("navigation", { name: "Pages" });
       const account = await within(navigation).findByRole("button", { name: "Account" });
       expect(account).toHaveTextContent(/^Account$/);
+      expect(account).toHaveAttribute("title", "Account");
       expectNavigationEndsWith(["Settings", "Account", "Help"]);
     });
 
