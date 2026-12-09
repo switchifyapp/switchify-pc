@@ -1,6 +1,6 @@
 [package]
 name = "switchify-panel-ipc"
-version = "1.29.0"
+version = "1.29.1"
 description = "What Switchify PC and its switchify tool share about how they talk"
 edition = "2021"
 rust-version = "1.100.1"
