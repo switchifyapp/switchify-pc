@@ -856,20 +856,20 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
    the one moment of motion, and it is skipped under reduced motion. */
 .modal-backdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 12px; background: rgb(28 26 24 / 55%); }
 .dialog { max-height: calc(100dvh - 24px); overflow: auto; border: 1px solid var(--border-strong); border-radius: var(--radius-dialog); padding: 28px; color: var(--text); background: var(--app-background); }
-.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog { animation: dialog-in 160ms ease-out; }
+.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog, .feedback-dialog { animation: dialog-in 160ms ease-out; }
 /* No fill mode, and never a lasting transform: the switch capture dialog
    renders inside the setup guide with position: fixed, and a transform on the
    guide would trap it inside the guide's clipped box instead of the window. */
 @keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.985); } }
-:is(.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog):focus { outline: none; }
-:is(.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
-.pairing-dialog { width: min(100%, 640px); }
+:is(.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog, .feedback-dialog):focus { outline: none; }
+:is(.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog, .feedback-dialog):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.pairing-dialog, .feedback-dialog { width: min(100%, 640px); }
 .profile-dialog, .switch-practice-dialog { width: min(100%, 760px); }
 .confirm-dialog { width: min(100%, 520px); }
-:is(.setup-dialog, .pairing-dialog, .profile-dialog) > header h2, .switch-practice-dialog > h2 { font-size: 28px; line-height: 1.25; font-weight: 800; letter-spacing: -0.025em; }
-:is(.setup-dialog, .pairing-dialog, .profile-dialog) > header p { margin-top: 4px; color: var(--muted); }
-:is(.setup-dialog, .profile-dialog) > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; border-top: 1px solid var(--border); padding-top: 20px; }
-:is(.setup-dialog, .profile-dialog) > footer > span { flex: 1; }
+:is(.setup-dialog, .pairing-dialog, .profile-dialog, .feedback-dialog) > header h2, .switch-practice-dialog > h2 { font-size: 28px; line-height: 1.25; font-weight: 800; letter-spacing: -0.025em; }
+:is(.setup-dialog, .pairing-dialog, .profile-dialog, .feedback-dialog) > header p { margin-top: 4px; color: var(--muted); }
+:is(.setup-dialog, .profile-dialog, .feedback-dialog) > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; border-top: 1px solid var(--border); padding-top: 20px; }
+:is(.setup-dialog, .profile-dialog, .feedback-dialog) > footer > span { flex: 1; }
 .confirm-dialog > footer { border-top: 0; padding-top: 0; }
 
 /* The setup guide sizes to its step, up to the window, and scrolls only its
@@ -937,7 +937,9 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .pairing-list output { border-radius: 10px; padding: 8px 14px; color: var(--text); background: var(--surface-muted); font: 700 28px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.12em; white-space: nowrap; }
 .pairing-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; grid-column: 1 / -1; }
 
-.profile-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+:is(.profile-dialog, .feedback-dialog) > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.feedback-consent { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 20px; }
+.feedback-consent > .feedback-message { flex: 1 1 240px; margin-top: 0; }
 .binding-list { margin-top: 20px; border-top: 1px solid var(--border); }
 /* Switch label, action, then the action's value; both controls share the
    row instead of the action squeezing into a fixed narrow column. */

@@ -49,6 +49,10 @@ fn contract() -> String {
         "pointScan": point_scan,
         "scanPreferences": scan_preferences,
         "switches": crate::switches::Settings::default(),
+        "feedback": {
+            "maxMessageChars": crate::telemetry::MAX_FEEDBACK_MESSAGE_CHARS,
+            "maxEmailChars": crate::telemetry::MAX_FEEDBACK_EMAIL_CHARS,
+        },
         "ranges": {
             "dwellClickDelay": timing::DWELL_CLICK_DELAY,
             "keyRepeatInitialDelay": timing::KEY_REPEAT_INITIAL_DELAY,

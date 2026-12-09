@@ -93,6 +93,18 @@ When sharing is on, Switchify PC sends reports to [Sentry](https://sentry.io), a
 
 Each report carries a random number made for this installation, not your name, account or computer name. Reports never include typed text, device names or file paths. Turning sharing off deletes the random number and any reports still waiting to be sent.
 
+### Feedback
+
+**Send feedback** in the Feedback section of Help sends a message from you to us. Like Switchify on Android, it works only while anonymous diagnostics are on. When you choose **Send feedback** in the form, Switchify PC sends to Sentry:
+
+- the type you picked and the message you wrote
+- your email, only if you typed one, so we can reply
+- the app version, whether you use Windows or a Mac, and the same random number as diagnostics reports
+
+It is sent once. Switchify PC does not save your message or email on the computer or add them to diagnostics reports. If it cannot be sent, the form says so and keeps what you wrote so you can try again.
+
+### Diagnostics export
+
 Separately, you can **export** a local diagnostics file of up to 500 recent sanitised events at any time, for example to attach to a support email. Nothing is sent unless you send it.
 
 ## What stays on the computer

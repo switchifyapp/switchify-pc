@@ -110,7 +110,7 @@ export const sections: Record<Page, Section[]> = {
     { id: "profiles", label: "Switch Forwarding", category: mobileCategory.id }, { id: "cursor", label: "Cursor overlay", category: mobileCategory.id, when: (c) => c.state.capabilities.cursorOverlay },
     { id: "licence", label: "Licence", category: accountCategory.id }, { id: "account", label: "Account", category: accountCategory.id, when: (c) => accountsAvailable(c.account) },
   ],
-  support: [{ id: "setup", label: "Setup" }, { id: "fix", label: "Fix a problem" }],
+  support: [{ id: "setup", label: "Setup" }, { id: "fix", label: "Fix a problem" }, { id: "feedback", label: "Feedback" }],
 };
 
 /** A section's label on its page. */
@@ -255,6 +255,8 @@ const catalogue = [
     value: (c) => (c.state.setup.completed ? "Finished; open it again any time" : "Not finished yet"), related: ["input-access", "switch-list", "startup"] },
   { id: "bluetooth", label: "Bluetooth connection", words: ["disconnect", "bluetooth off", "turn on bluetooth", "another switchify pc", "advertising", "nearby"], page: "support", section: "fix", status: true,
     value: (c) => bluetoothWords[c.state.bluetooth], related: ["connection", "devices"] },
+  { id: "send-feedback", label: "Send feedback", words: ["feedback", "bug", "report a bug", "feature request", "suggestion", "idea", "contact", "tell us"], page: "support", section: "feedback", status: true,
+    value: (c) => (!c.state.telemetry.available ? "Unavailable in this build" : c.state.telemetry.consent === "enabled" ? "Ready to send" : "Needs anonymous diagnostics"), related: ["privacy", "diagnostics"] },
 ] as const satisfies readonly Entry[];
 
 /** An id the index knows, so a component can only mark itself as a setting that exists. */

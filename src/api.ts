@@ -1,7 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 /** Whether this window runs in the app. A plain browser build has no backend. */
 export const hasBackend = () => "__TAURI_INTERNALS__" in window;
@@ -192,6 +192,10 @@ export const api = {
     browserState.telemetry = { ...browserState.telemetry, consent: enabled ? "enabled" : "disabled" };
     browserState.settings.shareDiagnostics = enabled;
     return Promise.resolve(structuredClone(browserState));
+  },
+  /** Sends feedback written in Help once. Rejects with the message the form shows. A plain browser has nowhere to send it. */
+  sendFeedback: async (feedback: Feedback): Promise<void> => {
+    if (hasBackend()) await invoke<null>("send_feedback", { feedback });
   },
   markSetupShown: () => {
     if (hasBackend()) return call<AppState>("mark_setup_shown");

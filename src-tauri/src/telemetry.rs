@@ -21,6 +21,11 @@ use crate::diagnostics::sanitize_detail;
 use crate::state::{ActivityKind, AppState};
 use crate::storage::replace_file;
 
+mod feedback;
+pub use feedback::Feedback;
+#[cfg(test)]
+pub(crate) use feedback::{MAX_FEEDBACK_EMAIL_CHARS, MAX_FEEDBACK_MESSAGE_CHARS};
+
 const MAX_QUEUED_REPORTS: usize = 20;
 /// Delays before flushing again after a retryable failure; the last repeats.
 const RETRY_DELAYS: [Duration; 4] = [
@@ -1082,20 +1087,20 @@ mod tests {
 
     const TEST_DSN: &str = "https://abc123@o1.ingest.de.sentry.io/4500000000000001";
 
-    struct FakeTransport {
+    pub(super) struct FakeTransport {
         outcomes: Mutex<VecDeque<SendOutcome>>,
         sent: Mutex<Vec<String>>,
     }
 
     impl FakeTransport {
-        fn new(outcomes: impl IntoIterator<Item = SendOutcome>) -> Self {
+        pub(super) fn new(outcomes: impl IntoIterator<Item = SendOutcome>) -> Self {
             Self {
                 outcomes: Mutex::new(outcomes.into_iter().collect()),
                 sent: Mutex::new(Vec::new()),
             }
         }
 
-        fn sent(&self) -> Vec<String> {
+        pub(super) fn sent(&self) -> Vec<String> {
             self.sent.lock().unwrap().clone()
         }
     }
@@ -1113,10 +1118,10 @@ mod tests {
         }
     }
 
-    struct BlockingTransport {
-        started: Arc<tokio::sync::Notify>,
-        release: Arc<tokio::sync::Notify>,
-        delivered: Arc<AtomicUsize>,
+    pub(super) struct BlockingTransport {
+        pub(super) started: Arc<tokio::sync::Notify>,
+        pub(super) release: Arc<tokio::sync::Notify>,
+        pub(super) delivered: Arc<AtomicUsize>,
     }
 
     impl TelemetryTransport for BlockingTransport {
@@ -1133,13 +1138,13 @@ mod tests {
         }
     }
 
-    fn temp_path() -> PathBuf {
+    pub(super) fn temp_path() -> PathBuf {
         std::env::temp_dir()
             .join(format!("switchify-telemetry-{}", uuid::Uuid::new_v4()))
             .join("telemetry.json")
     }
 
-    fn test_service(
+    pub(super) fn test_service(
         consent: TelemetryConsent,
         transport: Arc<dyn TelemetryTransport>,
     ) -> (TelemetryService, PathBuf) {
@@ -1156,7 +1161,7 @@ mod tests {
     }
 
     /// Parses an envelope into its JSON lines.
-    fn lines(envelope: &str) -> Vec<Value> {
+    pub(super) fn lines(envelope: &str) -> Vec<Value> {
         envelope
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())

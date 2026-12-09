@@ -613,6 +613,25 @@ describe("Switchify PC shell", () => {
     expect(await screen.findByRole("dialog", { name: "Input access" })).toBeInTheDocument();
   });
 
+  it("opens the feedback form from Help, lets diagnostics be turned on there, and returns focus", async () => {
+    const consent = vi.spyOn(api, "setTelemetryConsent");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Help" }));
+    const opener = screen.getByRole("button", { name: "Send feedback" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Send feedback" });
+    fireEvent.change(within(dialog).getByLabelText("Your feedback"), { target: { value: "Hello" } });
+    expect(within(dialog).getByRole("button", { name: "Send feedback" })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Share diagnostics" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send feedback" })).toBeEnabled());
+    expect(consent).toHaveBeenCalledWith(true);
+    expect(within(dialog).queryByRole("button", { name: "Share diagnostics" })).not.toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send feedback" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send feedback" })).toHaveFocus());
+  });
+
   it("does not infer first-run eligibility from a temporarily empty device list", async () => {
     browserState.setup = { shown: false, completed: false, autoOpenEligible: false };
     browserState.pairedDevices = [];
@@ -1992,8 +2011,8 @@ describe("Switchify PC shell", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
 
     const strip = screen.getByRole("navigation", { name: "On this page" });
-    expect(within(strip).getAllByRole("button").map((button) => button.getAttribute("aria-label")!.split(",")[0])).toEqual(["Setup", "Fix a problem"]);
-    // Both sections are on the page at once.
+    expect(within(strip).getAllByRole("button").map((button) => button.getAttribute("aria-label")!.split(",")[0])).toEqual(["Setup", "Fix a problem", "Feedback"]);
+    // The sections are all on the page at once.
     expect(screen.getByRole("heading", { name: "Local switches" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
 

@@ -39,6 +39,7 @@ fn main() {
         "forget_device",
         "save_settings",
         "set_telemetry_consent",
+        "send_feedback",
         "mark_setup_shown",
         "complete_setup",
         "list_switch_profiles",
