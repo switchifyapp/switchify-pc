@@ -50,6 +50,7 @@
     "allow-forget-device",
     "allow-save-settings",
     "allow-set-telemetry-consent",
+    "allow-send-feedback",
     "allow-mark-setup-shown",
     "allow-complete-setup",
     "allow-list-switch-profiles",

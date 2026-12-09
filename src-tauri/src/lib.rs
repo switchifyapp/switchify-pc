@@ -818,6 +818,20 @@ fn set_telemetry_consent(model: State<'_, AppModel>, enabled: bool) -> Result<Ap
     Ok(model.snapshot())
 }
 
+/// Sends feedback written in Help. The text and email are not logged or
+/// added to the activity line; only the outcome goes back to the form.
+#[tauri::command]
+async fn send_feedback(
+    model: State<'_, AppModel>,
+    feedback: telemetry::Feedback,
+) -> Result<(), String> {
+    let telemetry = model.telemetry.clone();
+    telemetry
+        .send_feedback(feedback)
+        .await
+        .map_err(|error| error.message().to_owned())
+}
+
 #[tauri::command]
 fn mark_setup_shown(model: State<'_, AppModel>) -> Result<AppState, String> {
     model.mark_setup_shown()
@@ -2607,6 +2621,7 @@ pub fn run() {
             forget_device,
             save_settings,
             set_telemetry_consent,
+            send_feedback,
             mark_setup_shown,
             complete_setup,
             list_switch_profiles,

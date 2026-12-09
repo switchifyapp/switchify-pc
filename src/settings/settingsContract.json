@@ -28,6 +28,10 @@
     "textSizePercent": 0,
     "updateChannel": null
   },
+  "feedback": {
+    "maxEmailChars": 254,
+    "maxMessageChars": 4000
+  },
   "pointScan": {
     "autoSelectDelayMs": 1000,
     "autoSelectEnabled": false,

@@ -3,7 +3,7 @@ title: Troubleshooting
 description: The switch is not recognised, input access on a Mac, Bluetooth, and where to get help.
 ---
 
-Switchify PC's Help page has **Setup** and **Fix a problem** sections with the same checks as below, plus illustrated guides for connecting a switch, learning a key, assigning Select, grid and line scanning, press-hold-release, macOS access, pairing and startup. It also links to this guide.
+Switchify PC's Help page has **Setup** and **Fix a problem** sections with the same checks as below, a **Feedback** section for sending us a message, plus illustrated guides for connecting a switch, learning a key, assigning Select, grid and line scanning, press-hold-release, macOS access, pairing and startup. It also links to this guide.
 
 ## Nothing happens when I press the switch
 
@@ -51,4 +51,6 @@ If it says **Another Switchify PC is running**, another copy already has Bluetoo
 
 ## Get help
 
-Email [info@theswitchify.app](mailto:info@theswitchify.app). Attach the diagnostics export from the Fix a problem section of Help if it helps; it contains no typed text, device names or paths. Bugs and ideas are welcome on [GitHub](https://github.com/switchifyapp/switchify-pc/issues).
+To tell us about a problem or an idea from inside the app, open Help and choose **Send feedback** in the Feedback section. Pick a type (bug report, feature request, suggestion or other), write your message, and add your email if you would like a reply. Sending feedback needs anonymous diagnostics to be on. If they are off, the form has a **Share diagnostics** button. See [Feedback](/account-and-privacy/#feedback) for what is sent.
+
+You can also email [info@theswitchify.app](mailto:info@theswitchify.app). Attach the diagnostics export from the Fix a problem section of Help if it helps; it contains no typed text, device names or paths. Bugs and ideas are welcome on [GitHub](https://github.com/switchifyapp/switchify-pc/issues).

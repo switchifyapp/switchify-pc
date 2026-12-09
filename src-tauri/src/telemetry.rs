@@ -21,6 +21,11 @@ use crate::diagnostics::sanitize_detail;
 use crate::state::{ActivityKind, AppState};
 use crate::storage::replace_file;
 
+mod feedback;
+pub(crate) use feedback::Feedback;
+#[cfg(test)]
+pub(crate) use feedback::{MAX_FEEDBACK_EMAIL_CHARS, MAX_FEEDBACK_MESSAGE_CHARS};
+
 const MAX_QUEUED_REPORTS: usize = 20;
 /// Delays before flushing again after a retryable failure; the last repeats.
 const RETRY_DELAYS: [Duration; 4] = [
@@ -826,29 +831,16 @@ fn report_envelope(report: &QueuedReport, install_id: &str) -> String {
         .get(1)
         .cloned()
         .unwrap_or_else(|| "unknown".into());
-    let mut event = json!({
-        "event_id": event_id,
-        "timestamp": timestamp_ms as f64 / 1000.0,
-        "platform": "native",
-        "level": report.level,
-        "logger": report.dataset,
-        "release": format!("{RELEASE_PREFIX}{}", report.version),
-        "environment": environment(&report.version),
-        // Sentry looks up a city-level location from the connection's IP
-        // address unless the event already has one, even with `infer_ip: never`
-        // and IP storage off. An empty `geo` stops that lookup.
-        "user": { "id": install_id, "geo": {} },
-        "tags": { "os": platform, "dataset": report.dataset },
-        "contexts": { "os": { "name": platform } },
-        // `infer_ip: never` stops Sentry deriving an IP address from the
-        // connection for the event, on top of the project's "prevent storing IP
-        // addresses" setting.
-        "sdk": {
-            "name": SDK_NAME,
-            "version": env!("CARGO_PKG_VERSION"),
-            "settings": { "infer_ip": "never" },
-        },
+    let mut event = base_event(&EventBase {
+        event_id: &event_id,
+        timestamp_ms,
+        level: &report.level,
+        version: &report.version,
+        platform: &platform,
+        install_id,
     });
+    event["logger"] = json!(report.dataset);
+    event["tags"]["dataset"] = json!(report.dataset);
     if report.dataset == "panic" {
         let mut exception = json!({
             "type": "panic",
@@ -873,7 +865,7 @@ fn report_envelope(report: &QueuedReport, install_id: &str) -> String {
         event["logentry"] = json!({ "formatted": report.message });
     }
     let mut lines = vec![
-        json!({ "event_id": event_id, "sent_at": rfc3339(crate::state::now_ms()) }).to_string(),
+        envelope_header(&event_id, crate::state::now_ms()),
         json!({ "type": "event" }).to_string(),
         event.to_string(),
     ];
@@ -891,6 +883,48 @@ fn report_envelope(report: &QueuedReport, install_id: &str) -> String {
         );
     }
     lines.join("\n") + "\n"
+}
+
+/// What every event Switchify PC sends is built from.
+struct EventBase<'a> {
+    event_id: &'a str,
+    timestamp_ms: i64,
+    level: &'a str,
+    version: &'a str,
+    platform: &'a str,
+    install_id: &'a str,
+}
+
+/// The fields every event carries, error report or feedback alike. Callers
+/// add their own content and tags, never more identity.
+fn base_event(base: &EventBase) -> serde_json::Value {
+    json!({
+        "event_id": base.event_id,
+        "timestamp": base.timestamp_ms as f64 / 1000.0,
+        "platform": "native",
+        "level": base.level,
+        "release": format!("{RELEASE_PREFIX}{}", base.version),
+        "environment": environment(base.version),
+        // Sentry looks up a city-level location from the connection's IP
+        // address unless the event already has one, even with `infer_ip: never`
+        // and IP storage off. An empty `geo` stops that lookup.
+        "user": { "id": base.install_id, "geo": {} },
+        "tags": { "os": base.platform },
+        "contexts": { "os": { "name": base.platform } },
+        // `infer_ip: never` stops Sentry deriving an IP address from the
+        // connection for the event, on top of the project's "prevent storing IP
+        // addresses" setting.
+        "sdk": {
+            "name": SDK_NAME,
+            "version": env!("CARGO_PKG_VERSION"),
+            "settings": { "infer_ip": "never" },
+        },
+    })
+}
+
+/// The first line of an envelope that carries an event.
+fn envelope_header(event_id: &str, now_ms: i64) -> String {
+    json!({ "event_id": event_id, "sent_at": rfc3339(now_ms) }).to_string()
 }
 
 /// The update that opens a session as healthy.
@@ -1082,20 +1116,20 @@ mod tests {
 
     const TEST_DSN: &str = "https://abc123@o1.ingest.de.sentry.io/4500000000000001";
 
-    struct FakeTransport {
+    pub(super) struct FakeTransport {
         outcomes: Mutex<VecDeque<SendOutcome>>,
         sent: Mutex<Vec<String>>,
     }
 
     impl FakeTransport {
-        fn new(outcomes: impl IntoIterator<Item = SendOutcome>) -> Self {
+        pub(super) fn new(outcomes: impl IntoIterator<Item = SendOutcome>) -> Self {
             Self {
                 outcomes: Mutex::new(outcomes.into_iter().collect()),
                 sent: Mutex::new(Vec::new()),
             }
         }
 
-        fn sent(&self) -> Vec<String> {
+        pub(super) fn sent(&self) -> Vec<String> {
             self.sent.lock().unwrap().clone()
         }
     }
@@ -1113,10 +1147,10 @@ mod tests {
         }
     }
 
-    struct BlockingTransport {
-        started: Arc<tokio::sync::Notify>,
-        release: Arc<tokio::sync::Notify>,
-        delivered: Arc<AtomicUsize>,
+    pub(super) struct BlockingTransport {
+        pub(super) started: Arc<tokio::sync::Notify>,
+        pub(super) release: Arc<tokio::sync::Notify>,
+        pub(super) delivered: Arc<AtomicUsize>,
     }
 
     impl TelemetryTransport for BlockingTransport {
@@ -1133,13 +1167,13 @@ mod tests {
         }
     }
 
-    fn temp_path() -> PathBuf {
+    pub(super) fn temp_path() -> PathBuf {
         std::env::temp_dir()
             .join(format!("switchify-telemetry-{}", uuid::Uuid::new_v4()))
             .join("telemetry.json")
     }
 
-    fn test_service(
+    pub(super) fn test_service(
         consent: TelemetryConsent,
         transport: Arc<dyn TelemetryTransport>,
     ) -> (TelemetryService, PathBuf) {
@@ -1156,7 +1190,7 @@ mod tests {
     }
 
     /// Parses an envelope into its JSON lines.
-    fn lines(envelope: &str) -> Vec<Value> {
+    pub(super) fn lines(envelope: &str) -> Vec<Value> {
         envelope
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -1594,6 +1628,15 @@ mod tests {
         assert_eq!(event["contexts"], json!({ "os": { "name": "macos" } }));
         assert_eq!(event["logentry"]["formatted"], "Bluetooth stopped");
         assert_eq!(event["timestamp"], 1_700_000_000.123);
+        assert_eq!(
+            event["tags"],
+            json!({ "os": "macos", "dataset": "runtime" })
+        );
+        assert_eq!(event["logger"], "runtime");
+        assert_eq!(event["level"], "error");
+        assert_eq!(event["release"], "switchify-pc@1.6.0");
+        assert_eq!(event["environment"], "production");
+        assert_eq!(event["platform"], "native");
         assert_eq!(parsed[0]["event_id"], event["event_id"]);
     }
 

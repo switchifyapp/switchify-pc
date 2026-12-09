@@ -7,10 +7,11 @@ import { needsInputAccess } from "./inputAccess";
 import { bluetoothLabels } from "./mobile";
 import { AccessibilityCopy, SetupGuide } from "./setup/SetupGuide";
 import { Demonstration, DemonstrationProvider } from "./help/Demonstration";
+import { FeedbackDialog } from "./help/FeedbackDialog";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Accessibility, Bluetooth, CircleUserRound, Download,
-  KeyRound, Power, RefreshCw, Wrench,
+  KeyRound, MessageSquare, Power, RefreshCw, Wrench,
 } from "lucide-react";
 import { api, type NavigationTarget, type ProfileExitAction } from "./api";
 import type { AccountView, AppSettings, AppState, PendingPairing, ScanArea, SwitchProfile, UpdateState } from "./types";
@@ -125,6 +126,7 @@ function UpdateBanner({ update, openUpdates }: { update: UpdateState; openUpdate
 
 function SupportView({ state, switches, busy, perform, openSetup, openUpdates, ctx, jump }: { state: AppState; switches: SwitchController; busy: boolean; perform: (operation: () => Promise<AppState>) => void; openSetup: () => void; openUpdates: () => void; ctx: FindContext; jump: Jump }) {
   const interfaceAdvice = switchInterfaceAdvice(state.capabilities.platform);
+  const [feedback, setFeedback] = useState<{ opener: HTMLElement } | null>(null);
   return <div className="view"><PageHead title="Help" blurb={<>Set up Switchify PC and fix common problems. The full guide is at <WebLink href={externalUrls.onlineGuide}>pc.theswitchify.app</WebLink>.</>} />
     <SectionStrip page="support" ctx={ctx} jump={jump} />
     <section className="subview" data-section="setup" aria-labelledby="support-setup-heading"><SectionHeader data-setting="setup-guide" headingId="support-setup-heading" title="Setup" description="Set up your switches and optional mobile connection." action={<Button className="primary setup-launch" onClick={openSetup}><Wrench size={16} />Open setup guide</Button>} /><div className="task-list" aria-label="Setup status">
@@ -141,6 +143,10 @@ function SupportView({ state, switches, busy, perform, openSetup, openUpdates, c
       <article className="diagnostic-detail"><StatusIcon><Power size={19} /></StatusIcon><div><h3>Last disconnect</h3><p>{state.diagnostics.lastDisconnect ? `${state.diagnostics.lastDisconnect.detail ?? state.diagnostics.lastDisconnect.status}` : "No disconnect recorded yet"}</p></div></article>
       <article className="diagnostic-detail"><StatusIcon><PageIcon page="support" size={19} /></StatusIcon><div><h3>Recent errors</h3><p>{state.diagnostics.recentErrors.length > 0 ? state.diagnostics.recentErrors.map((event) => event.detail ?? event.status).join(". ") : "No recent errors"}</p></div></article>
     </div></section>
+    <section className="subview" data-section="feedback" aria-labelledby="support-feedback-heading"><SectionHeader headingId="support-feedback-heading" title="Feedback" /><div className="task-list" aria-label="Feedback">
+      <article data-setting="send-feedback"><StatusIcon><MessageSquare size={19} /></StatusIcon><div><h3>Send feedback</h3><p>Report a problem, ask for a feature, or share an idea.</p></div><Button className="secondary" onClick={(event) => setFeedback({ opener: event.currentTarget })}><MessageSquare size={16} />Send feedback</Button></article>
+    </div></section>
+    {feedback && <FeedbackDialog telemetry={state.telemetry} busy={busy} shareDiagnostics={() => perform(() => api.setTelemetryConsent(true))} onClose={() => setFeedback(null)} returnFocus={feedback.opener} />}
     <AlsoSee page="support" ctx={ctx} jump={jump} />
   </div>;
 }

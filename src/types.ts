@@ -9,6 +9,10 @@ export type DiagnosticSummary = {
   recentErrors: DiagnosticEvent[];
 };
 export type TelemetryState = { consent: "undecided" | "enabled" | "disabled"; available: boolean };
+/** Mirrors `FeedbackKind` in src-tauri/src/telemetry/feedback.rs. */
+export type FeedbackKind = "bugReport" | "featureRequest" | "suggestion" | "other";
+/** Mirrors `Feedback` in src-tauri/src/telemetry/feedback.rs. */
+export type Feedback = { kind: FeedbackKind; message: string; contactEmail: string | null };
 export type UpdateStatus = "unconfigured" | "idle" | "checking" | "available" | "downloading" | "readyToInstall" | "applying" | "current" | "failed" | "cancelled";
 export type UpdateState = {
   status: UpdateStatus;
