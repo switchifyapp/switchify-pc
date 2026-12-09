@@ -51,7 +51,7 @@ export function FeedbackDialog({ telemetry, busy, shareDiagnostics, onClose, ret
   };
 
   const close = () => { if (!sending) onClose(); };
-  // A stray press beside the dialog must not throw away a written message.
+  // A stray press beside the dialog must not throw away a written message or email.
   const pressBackdrop = () => { if (progress.step === "sent" || (message.trim() === "" && email.trim() === "")) close(); };
 
   // Focus would fall back to the top of the dialog when the focused control

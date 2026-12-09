@@ -8,11 +8,14 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const shared: TelemetryState = { consent: "enabled", available: true };
 
-function show(telemetry: TelemetryState = shared, props: { shareDiagnostics?: () => void; onClose?: () => void } = {}) {
-  const shareDiagnostics = props.shareDiagnostics ?? vi.fn();
-  const onClose = props.onClose ?? vi.fn();
-  render(<FeedbackDialog telemetry={telemetry} busy={false} shareDiagnostics={shareDiagnostics} onClose={onClose} returnFocus={null} />);
-  return { shareDiagnostics, onClose };
+function show(telemetry: TelemetryState = shared) {
+  const shareDiagnostics = vi.fn();
+  const onClose = vi.fn();
+  const dialog = (current: TelemetryState) => <FeedbackDialog telemetry={current} busy={false} shareDiagnostics={shareDiagnostics} onClose={onClose} returnFocus={null} />;
+  const { rerender } = render(dialog(telemetry));
+  /** Shows the same dialog with a new diagnostics choice, as the app does after one is recorded. */
+  const update = (current: TelemetryState) => rerender(dialog(current));
+  return { shareDiagnostics, onClose, update };
 }
 
 const sendButton = () => screen.getByRole("button", { name: "Send feedback" });
@@ -65,23 +68,22 @@ describe("feedback form", () => {
   });
 
   it("moves focus on after Share diagnostics only when that button had it", () => {
-    const view = (telemetry: TelemetryState) => <FeedbackDialog telemetry={telemetry} busy={false} shareDiagnostics={vi.fn()} onClose={vi.fn()} returnFocus={null} />;
     const off: TelemetryState = { consent: "undecided", available: true };
-    const { rerender } = render(view(off));
+    const { update } = show(off);
     const message = screen.getByLabelText("Your feedback");
     message.focus();
-    rerender(view(shared));
+    update(shared);
     expect(message).toHaveFocus();
 
-    rerender(view(off));
+    update(off);
     screen.getByRole("button", { name: "Share diagnostics" }).focus();
-    rerender(view(shared));
+    update(shared);
     expect(message).toHaveFocus();
 
     write("Your feedback", "Hello");
-    rerender(view(off));
+    update(off);
     screen.getByRole("button", { name: "Share diagnostics" }).focus();
-    rerender(view(shared));
+    update(shared);
     expect(sendButton()).toHaveFocus();
   });
 
@@ -117,13 +119,16 @@ describe("feedback form", () => {
     expect(screen.getByRole("dialog", { name: "Thank you" })).toBeInTheDocument();
   });
 
-  it("keeps a written message when the page beside the dialog is pressed", () => {
+  it("keeps a written message or email when the page beside the dialog is pressed", () => {
     const { onClose } = show();
     const backdrop = () => document.querySelector<HTMLElement>("[data-dialog-backdrop]")!;
     write("Your feedback", "Hello");
     fireEvent.click(backdrop());
-    expect(onClose).not.toHaveBeenCalled();
     write("Your feedback", "");
+    write("Email (optional)", "me@example.com");
+    fireEvent.click(backdrop());
+    expect(onClose).not.toHaveBeenCalled();
+    write("Email (optional)", "");
     fireEvent.click(backdrop());
     expect(onClose).toHaveBeenCalledOnce();
   });
