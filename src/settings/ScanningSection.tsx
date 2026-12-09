@@ -3,35 +3,11 @@ import { Button } from "../ui/controls";
 import { Demonstration } from "../help/Demonstration";
 import { WebLink } from "../ui/patterns";
 import { externalUrls } from "../externalUrls";
-import { type ScanningController, validSwitches, mouseRepeatStopInstruction } from "../scanning/useScanning";
+import { type ScanningController, validSwitches } from "../scanning/useScanning";
 import { ScannerPreferences } from "./ScannerPreferences";
 import { PointerSection } from "./PointerSection";
 import { OptionGroup, type SettingsUpdate } from "./controls";
 import type { AppSettings, BuiltinPanelView, CustomPanel, ScanArea } from "../types";
-
-const phases = {
-  keyboard: "Choose a keyboard row, then a key",
-  keyboardSuspended: "Select to resume the keyboard",
-  keyboardOpening: "Opening the keyboard",
-  keyboardRepeating: "Repeating a key",
-  mouse: "Choose a mouse control",
-  mouseSuspended: "Select to resume the mouse",
-  mouseMoving: "Moving pointer",
-  mouseScrolling: "Scrolling",
-  mouseRadar: "Choose an area, then a direction, then a distance, to move the pointer",
-  idle: "Ready to begin",
-  autoSelecting: "Waiting to click. Press a switch for the action menu",
-  menu: "Choose an action at the selected point",
-  menuSuspended: "Select to resume the action menu",
-  dragDestination: "Choose drag destination",
-  dragConfirmation: "Confirm drag",
-  executing: "Performing drag",
-  row: "Choose a row",
-  cell: "Choose a cell",
-  rowEscape: "Select to return to rows",
-  x: "Choose the horizontal position",
-  y: "Choose the vertical position",
-};
 
 /** Where the last scanning change came from, so its save status and any error sit beside it. */
 type SavedFrom = "settings" | "pointer";
@@ -70,7 +46,7 @@ export function ScanningSection({ controller, panels = null, builtins = [], sett
   const feedback = <SaveFeedback controller={controller} />;
   return <div className="scanner-settings">
     <div className="scanner-status">
-      <p role="status">{state?.enabled ? `${state.paused ? "Paused. " : ""}${phases[state.phase]}${state.phase === "mouseMoving" || state.phase === "mouseScrolling" || state.phase === "keyboardRepeating" ? `. ${mouseRepeatStopInstruction(state.config)}` : ""}.` : (state?.message ?? "Loading point scan...")}</p>
+      {!state?.enabled && <p role="status">{state?.message ?? "Loading point scan..."}</p>}
       {savedFrom === "settings" && feedback}
       {!validSwitches(config) && <p role="alert">Each switch action needs a different key. Escape is reserved for cancel.</p>}
     </div>
