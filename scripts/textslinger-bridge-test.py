@@ -1015,7 +1015,7 @@ class NeuralModel(unittest.TestCase):
                                nn=SimpleNamespace(functional=SimpleNamespace(linear=linear)))
 
     def test_bf16_is_chosen_only_where_it_is_clearly_faster(self):
-        for bf16, faster in ((0.44, True), (0.7, True), (0.8, False), (1.0, False), (3.8, False)):
+        for bf16, faster in ((0.44, True), (0.59, True), (0.61, False), (0.88, False), (3.8, False)):
             clock = [0.0]
             torch = self.fake_torch({"fp32": 1.0, "bf16": bf16}, clock)
             self.assertEqual(neural.bf16_is_faster(torch, clock=lambda: clock[0]), faster, bf16)

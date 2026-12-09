@@ -60,14 +60,17 @@ CACHE_BYTES = 64 * 1024**2
 # The precision check times the model's feed-forward multiplication, from its
 # hidden size to four times it, for a few tokens: MATMUL_REPEATS of them a
 # round, fastest of MATMUL_ROUNDS.
-HIDDEN = 768
+HIDDEN_SIZE = 768
 MATMUL_TOKENS = 4
 MATMUL_REPEATS = 50
 MATMUL_ROUNDS = 5
 # bf16 is chosen only when its multiplication takes less than this share of
-# fp32's. Measured, the share is about 0.4 with bf16 instructions and about 4
-# without; fp32 keeps anything between.
-BF16_MARGIN = 0.75
+# fp32's. The whole model gains less than the multiplication: with bf16
+# instructions the share measured 0.42-0.44 and the model took 0.6-0.7 times
+# as long. With AVX-512 but no bf16 instructions (many Intel laptops) the
+# share measured 0.88 and the model was about 25% slower at bf16; with only
+# AVX2, 3.6-3.8. fp32 keeps anything between.
+BF16_MARGIN = 0.6
 # Typical requests, a next word and two completions in fresh contexts, timed
 # once the model has loaded.
 SPEED_CHECKS = (("Can you ", ""), ("I would like a ", "c"), ("Thank you for ", "th"))
@@ -182,8 +185,9 @@ def read_words(path):
 
 def bf16_is_faster(torch, clock=None):
     """Whether this processor runs the model faster at bf16 than at fp32,
-    told from one of its matrix multiplications in a few tens of
-    milliseconds, so only one precision is ever loaded.
+    told from one of its matrix multiplications, so only one precision is
+    ever loaded. It takes about 0.1 s with bf16 instructions, 0.2 s with
+    AVX2, and over a second with no vector instructions.
 
     The weights are stored as bf16, but most processors have no bf16
     instructions, and on them bf16 is far slower than the bridge's speed
@@ -195,11 +199,12 @@ def bf16_is_faster(torch, clock=None):
     261 ms. There this check's bf16 took 0.44 times as long as fp32; limited
     to AVX2, 3.8 times as long. Loaded and timed, the process peaked at
     about 1.4 GB at fp32 against 1.1 GB at bf16."""
+    # Looked up on each call, so a test of load can replace time.perf_counter.
     clock = clock or time.perf_counter
 
     def fastest(dtype, rounds):
-        inputs = torch.randn(MATMUL_TOKENS, HIDDEN, dtype=dtype)
-        weights = torch.randn(4 * HIDDEN, HIDDEN, dtype=dtype)
+        inputs = torch.randn(MATMUL_TOKENS, HIDDEN_SIZE, dtype=dtype)
+        weights = torch.randn(4 * HIDDEN_SIZE, HIDDEN_SIZE, dtype=dtype)
         times = []
         for _ in range(rounds):
             start = clock()
