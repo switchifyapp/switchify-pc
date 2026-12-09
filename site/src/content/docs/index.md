@@ -11,7 +11,7 @@ It is open source under the AGPL-3.0. See [licences, trial and purchase keys](/l
 
 - **Point anywhere.** A line sweeps across the screen, then down it. Press to stop each one, and a menu offers click, double click, right click, drag and scroll. Narrow it first with a grid if you prefer.
 - **Open menus for the things you do every day.** Switch and close windows, copy and paste, go back and forward in the browser, play and pause media, and change volume, all from a scanning menu that opens on a press.
-- **Type.** Switchify PC has its own scanning keyboard with word prediction that runs on the computer. Nothing you type with it leaves the computer.
+- **Type.** Switchify PC has its own scanning keyboard with word prediction that runs on the computer. Nothing you type is sent anywhere, unless you send it as feedback.
 - **Move the pointer step by step** from a mouse panel, or send it out across the screen with Radar.
 - **Make panels of your own.** A panel is a page of tiles that scans like Home: each tile types a phrase, presses keys, runs an action or opens another panel. Build them in the Panels section and open them from Home. Home and the built-in menus can be rearranged there too, and the mouse panel and keyboard can take rows of your own tiles. See [Panels](/using/panels/).
 - **Find any setting.** Type a word such as *speed* or *colour* into **Find a setting** and go straight to it. Section buttons at the top of a page take you to its controls, and Home lists common tasks.

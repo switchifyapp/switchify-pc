@@ -111,7 +111,7 @@ Separately, you can **export** a local diagnostics file of up to 500 recent sani
 
 ## What stays on the computer
 
-- Typed text. Switchify PC never logs it, and word prediction runs on the computer.
+- Typed text. Switchify PC never logs it, and word prediction runs on the computer. The only typed text that leaves is a feedback message you choose to send.
 - Pairing tokens, stored in the Windows credential store or the macOS Keychain.
 
 Commands from a paired phone travel only over Bluetooth.

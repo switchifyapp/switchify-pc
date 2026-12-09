@@ -96,6 +96,17 @@ describe("feedback form", () => {
     expect(screen.getByRole("dialog", { name: "Thank you" })).toBeInTheDocument();
   });
 
+  it("keeps a written message when the page beside the dialog is pressed", () => {
+    const { onClose } = show();
+    const backdrop = () => document.querySelector<HTMLElement>("[data-dialog-backdrop]")!;
+    write("Your feedback", "Hello");
+    fireEvent.click(backdrop());
+    expect(onClose).not.toHaveBeenCalled();
+    write("Your feedback", "");
+    fireEvent.click(backdrop());
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("closes with Escape or Cancel", () => {
     const { onClose } = show();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });

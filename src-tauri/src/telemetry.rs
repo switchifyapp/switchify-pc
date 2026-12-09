@@ -1628,6 +1628,15 @@ mod tests {
         assert_eq!(event["contexts"], json!({ "os": { "name": "macos" } }));
         assert_eq!(event["logentry"]["formatted"], "Bluetooth stopped");
         assert_eq!(event["timestamp"], 1_700_000_000.123);
+        assert_eq!(
+            event["tags"],
+            json!({ "os": "macos", "dataset": "runtime" })
+        );
+        assert_eq!(event["logger"], "runtime");
+        assert_eq!(event["level"], "error");
+        assert_eq!(event["release"], "switchify-pc@1.6.0");
+        assert_eq!(event["environment"], "production");
+        assert_eq!(event["platform"], "native");
         assert_eq!(parsed[0]["event_id"], event["event_id"]);
     }
 

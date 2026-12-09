@@ -218,6 +218,8 @@ fn feedback_envelope(
         platform: &build.platform,
         install_id,
     });
+    // Sentry's own SDKs mark the event body as feedback as well as the item.
+    event["type"] = json!("feedback");
     event["tags"]["feedback_type"] = json!(feedback.kind.tag());
     event["contexts"]["feedback"] = context;
     [
@@ -244,6 +246,44 @@ mod tests {
             message: message.into(),
             contact_email: email.map(Into::into),
         }
+    }
+
+    /// Records the build as `start` does, without opening a session that
+    /// would take a fake transport's first outcome.
+    fn record_build(service: &TelemetryService, platform: &str) {
+        service.inner.data.lock().unwrap().build = Some(BuildInfo {
+            version: "1.30.0".into(),
+            platform: platform.into(),
+        });
+    }
+
+    #[test]
+    fn the_json_the_ui_sends_deserializes() {
+        for (kind, expected) in [
+            ("bugReport", FeedbackKind::BugReport),
+            ("featureRequest", FeedbackKind::FeatureRequest),
+            ("suggestion", FeedbackKind::Suggestion),
+            ("other", FeedbackKind::Other),
+        ] {
+            let parsed: Feedback = serde_json::from_value(
+                json!({ "kind": kind, "message": "Hi", "contactEmail": "me@example.com" }),
+            )
+            .unwrap();
+            assert_eq!(parsed.kind, expected);
+            assert_eq!(parsed.contact_email.as_deref(), Some("me@example.com"));
+        }
+        let without: Feedback = serde_json::from_value(
+            json!({ "kind": "other", "message": "Hi", "contactEmail": null }),
+        )
+        .unwrap();
+        assert_eq!(without.contact_email, None);
+        let missing: Feedback =
+            serde_json::from_value(json!({ "kind": "other", "message": "Hi" })).unwrap();
+        assert_eq!(missing.contact_email, None);
+        assert!(
+            serde_json::from_value::<Feedback>(json!({ "kind": "praise", "message": "Hi" }))
+                .is_err()
+        );
     }
 
     fn feedback_items(transport: &FakeTransport) -> Vec<Vec<Value>> {
@@ -350,6 +390,7 @@ mod tests {
                 "sdk",
                 "tags",
                 "timestamp",
+                "type",
                 "user"
             ]
         );
@@ -446,13 +487,7 @@ mod tests {
             let (service, path) = test_service(TelemetryConsent::Enabled, transport.clone());
             // The build is recorded without `start`, so no session opening
             // takes the failing outcome.
-            {
-                let mut data = service.inner.data.lock().unwrap();
-                data.build = Some(BuildInfo {
-                    version: "1.30.0".into(),
-                    platform: "windows".into(),
-                });
-            }
+            record_build(&service, "windows");
             assert_eq!(
                 service
                     .send_feedback(feedback(FeedbackKind::BugReport, "Crash", None))
@@ -509,13 +544,7 @@ mod tests {
             delivered: delivered.clone(),
         });
         let (service, path) = test_service(TelemetryConsent::Enabled, transport);
-        {
-            let mut data = service.inner.data.lock().unwrap();
-            data.build = Some(BuildInfo {
-                version: "1.30.0".into(),
-                platform: "macos".into(),
-            });
-        }
+        record_build(&service, "macos");
         let started_signal = started.notified();
         let sender = service.clone();
         let send = tokio::spawn(async move {

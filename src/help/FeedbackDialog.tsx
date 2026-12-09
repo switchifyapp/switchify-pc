@@ -50,6 +50,9 @@ export function FeedbackDialog({ telemetry, busy, shareDiagnostics, onClose, ret
   };
 
   const close = () => { if (!sending) onClose(); };
+  // A stray press beside the dialog must not throw away a written message.
+  const pressBackdrop = () => { if (progress.step === "sent" || message.trim() === "") close(); };
+  const dialogRef = useRef<HTMLElement>(null);
 
   // Focus would fall back to the top of the dialog when the focused control
   // goes away or is disabled, so a scanning user would start over. Move it to
@@ -60,11 +63,13 @@ export function FeedbackDialog({ telemetry, busy, shareDiagnostics, onClose, ret
     else if (progress.step === "editing" && progress.error) sendRef.current?.focus();
   }, [progress]);
   useEffect(() => {
-    if (wasBlocked.current && blocked === null) (message.trim() === "" ? messageRef : sendRef).current?.focus();
+    // Only when focus was lost with the button, not if the user moved on.
+    const lost = document.activeElement === document.body || document.activeElement === dialogRef.current;
+    if (wasBlocked.current && blocked === null && lost) (message.trim() === "" ? messageRef : sendRef).current?.focus();
     wasBlocked.current = blocked !== null;
   }, [blocked, message]);
 
-  return <Dialog className="feedback-dialog" aria-labelledby="feedback-title" aria-describedby="feedback-intro" returnFocus={returnFocus} onEscape={close} onBackdropPress={close}>
+  return <Dialog className="feedback-dialog" aria-labelledby="feedback-title" aria-describedby="feedback-intro" dialogRef={dialogRef} returnFocus={returnFocus} onEscape={close} onBackdropPress={pressBackdrop}>
     {progress.step === "sent" ? <>
       <header><div><h2 id="feedback-title">Thank you</h2><p id="feedback-intro" role="status">Your feedback has been sent.</p></div></header>
       <footer><span /><Button ref={doneRef} className="primary" onClick={onClose}>Done</Button></footer>
