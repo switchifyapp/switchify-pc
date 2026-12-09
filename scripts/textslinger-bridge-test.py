@@ -1003,15 +1003,39 @@ class NeuralModel(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=repr(text)):
                     neural.read_words(path)
 
+    @staticmethod
+    def fake_torch(seconds, clock, threads=None):
+        """A torch whose multiplications at each dtype take seconds[dtype] on
+        clock, a list holding the time."""
+        def linear(inputs, weights):
+            clock[0] += seconds[inputs]
+
+        return SimpleNamespace(set_num_threads=(threads if threads is not None else []).append,
+                               float32="fp32", bfloat16="bf16", randn=lambda *shape, dtype: dtype,
+                               nn=SimpleNamespace(functional=SimpleNamespace(linear=linear)))
+
+    def test_bf16_is_chosen_only_where_it_is_clearly_faster(self):
+        for bf16, faster in ((0.44, True), (0.59, True), (0.61, False), (0.88, False), (3.8, False)):
+            clock = [0.0]
+            torch = self.fake_torch({"fp32": 1.0, "bf16": bf16}, clock)
+            self.assertEqual(neural.bf16_is_faster(torch, clock=lambda: clock[0]), faster, bf16)
+
     def test_loading_stays_offline_bounds_threads_and_warms_up(self):
-        created, threads = [], []
+        # Apple Silicon keeps fp32 without the check, however fast bf16 is.
+        for machine, bf16, precision in (("AMD64", 3.8, "fp32"), ("AMD64", 0.44, "bf16"),
+                                         ("x86_64", 0.44, "bf16"), ("arm64", 0.44, "fp32")):
+            with self.subTest(machine=machine, bf16=bf16):
+                self.check_loading(machine, bf16, precision)
+
+    def check_loading(self, machine, bf16_seconds, precision):
+        created, threads, clock = [], [], [0.0]
 
         def model_class(**kwargs):
             created.append(kwargs)
             return FakeNeuralModel(["day"])
 
         modules = {
-            "torch": SimpleNamespace(set_num_threads=threads.append),
+            "torch": self.fake_torch({"fp32": 1.0, "bf16": bf16_seconds}, clock, threads),
             "textslinger": SimpleNamespace(CausalSubwordLanguageModel=model_class,
                                            Device=SimpleNamespace(CPU="cpu"),
                                            Precision=SimpleNamespace(FP32="fp32", BF16="bf16")),
@@ -1032,15 +1056,17 @@ class NeuralModel(unittest.TestCase):
             offline = {"HF_HUB_OFFLINE": "", "TRANSFORMERS_OFFLINE": ""}
             with patch.dict(sys.modules, modules), patch.dict(os.environ, offline), \
                     patch.object(neural.os, "cpu_count", return_value=32), \
+                    patch.object(neural.time, "perf_counter", lambda: clock[0]), \
+                    patch.object(neural.platform, "machine", return_value=machine), \
                     patch("builtins.__import__", watched_import):
                 loaded = neural.load(runtime)
         # Set before the imports, so nothing they do at import reaches the network.
         self.assertEqual(imported_offline, {"torch": ("1", "1"), "textslinger": ("1", "1")})
         self.assertEqual(loaded.known, {"day": -2.9})
         self.assertEqual(threads, [neural.MAX_THREADS])
-        # Full precision: most processors have no bf16 instructions.
+        # One model, at the precision this processor runs faster.
         self.assertEqual(created, [{"lang_model_name": str(runtime / "model/neural"), "device": "cpu",
-                                    "precision": "fp32", "cache_max_bytes": neural.CACHE_BYTES}])
+                                    "precision": precision, "cache_max_bytes": neural.CACHE_BYTES}])
 
 
 def fault_bridge(mode):

@@ -22,6 +22,7 @@ import argparse
 import bisect
 import importlib.util
 import os
+import platform
 import queue
 from pathlib import Path
 import sys
@@ -57,6 +58,24 @@ MAX_THREADS = 4
 # set at about 1.5 GB against 2.9 GB; with GPT-Neo at bf16, through a typing
 # session, it was about 2 GB either way.
 CACHE_BYTES = 64 * 1024**2
+# The precision check times the model's feed-forward multiplication, from its
+# hidden size to four times it, for a few tokens: MATMUL_REPEATS of them a
+# round, fastest of MATMUL_ROUNDS.
+HIDDEN_SIZE = 768
+MATMUL_TOKENS = 4
+MATMUL_REPEATS = 50
+MATMUL_ROUNDS = 5
+# bf16 is chosen only when its multiplication takes less than this share of
+# fp32's. The whole model gains less than the multiplication: with bf16
+# instructions the share measured 0.42-0.50 and the model took 0.6-0.7 times
+# as long. With AVX-512 but no bf16 instructions (many Intel laptops) the
+# share measured 0.88-0.98 and the model was about 25% slower at bf16; with
+# only AVX2, 3.6-3.8. fp32 keeps anything between.
+BF16_MARGIN = 0.6
+# Processors the check runs on: those it was measured on. Elsewhere, such as
+# Apple Silicon, the model loads at fp32, which keeps well inside the speed
+# check there; bf16 was slower on an M1, and M2 and later are unmeasured.
+BF16_CHECKED_MACHINES = frozenset({"AMD64", "x86_64"})
 # Typical requests, a next word and two completions in fresh contexts, timed
 # once the model has loaded.
 SPEED_CHECKS = (("Can you ", ""), ("I would like a ", "c"), ("Thank you for ", "th"))
@@ -169,6 +188,42 @@ def read_words(path):
     return known
 
 
+def bf16_is_faster(torch, clock=None):
+    """Whether this processor runs the model faster at bf16 than at fp32,
+    told from one of its matrix multiplications, so only one precision is
+    ever loaded. It takes about 0.1 s with bf16 instructions, 0.2 s with
+    AVX2, and over a second with no vector instructions.
+
+    The weights are stored as bf16, but most processors have no bf16
+    instructions, and on them bf16 is far slower than the bridge's speed
+    check allows (0.5 s). Speed checks, fastest of three: on an AVX2 EPYC
+    7763 CI runner bf16 took 1.88 s against 0.42 s at fp32, and on an Apple
+    M1 runner with 4 threads 0.51 s against 0.27 s. Where bf16 is native it
+    is faster: 0.20 s against 0.34 s on an EPYC 9V74, and on a Ryzen AI 9
+    HX 370, typing after a paragraph, a median of 182 ms a keystroke against
+    261 ms. There this check's bf16 took 0.44-0.50 times as long as fp32;
+    limited to AVX2, 3.8 times as long. Loaded and timed, the process peaked at
+    about 1.4 GB at fp32 against 1.1 GB at bf16."""
+    # Looked up on each call, so a test of load can replace time.perf_counter.
+    clock = clock or time.perf_counter
+
+    def fastest(dtype, rounds):
+        inputs = torch.randn(MATMUL_TOKENS, HIDDEN_SIZE, dtype=dtype)
+        weights = torch.randn(4 * HIDDEN_SIZE, HIDDEN_SIZE, dtype=dtype)
+        times = []
+        for _ in range(rounds):
+            start = clock()
+            for _ in range(MATMUL_REPEATS):
+                torch.nn.functional.linear(inputs, weights)
+            times.append(clock() - start)
+        return min(times)
+
+    # The first call of each picks and prepares its kernels.
+    fastest(torch.float32, 1)
+    fastest(torch.bfloat16, 1)
+    return fastest(torch.bfloat16, MATMUL_ROUNDS) < BF16_MARGIN * fastest(torch.float32, MATMUL_ROUNDS)
+
+
 def load(runtime):
     """The runtime's neural model and word list, warmed up, or an exception."""
     model_path, words_path = bridge.runtime_neural(runtime)
@@ -179,16 +234,10 @@ def load(runtime):
     from textslinger import CausalSubwordLanguageModel, Device, Precision
 
     torch.set_num_threads(max(1, min(MAX_THREADS, (os.cpu_count() or 2) // 2)))
-    # fp32, though the weights are stored as bf16: most processors have no
-    # bf16 instructions, and on them bf16 is far slower than the bridge's
-    # speed check allows (0.5 s). Speed checks, fastest of three: on an AVX2
-    # EPYC 7763 CI runner bf16 took 1.88 s against 0.42 s at fp32, and on an
-    # Apple M1 runner with 4 threads 0.51 s against 0.27 s. Where bf16 is
-    # native it was faster (0.20 s against 0.34 s on an EPYC 9V74), but fp32
-    # is well inside the check everywhere. Loaded and timed, the process
-    # peaked at about 1.4 GB at fp32 against 1.1 GB at bf16.
+    checked = platform.machine() in BF16_CHECKED_MACHINES
+    precision = Precision.BF16 if checked and bf16_is_faster(torch) else Precision.FP32
     neural = Neural(CausalSubwordLanguageModel(lang_model_name=str(model_path), device=Device.CPU,
-                                               precision=Precision.FP32, cache_max_bytes=CACHE_BYTES),
+                                               precision=precision, cache_max_bytes=CACHE_BYTES),
                     read_words(words_path))
     # Ready means a model that predicts, not just a constructor that returned.
     if not suggest(neural, "Have a nice ", ""):
