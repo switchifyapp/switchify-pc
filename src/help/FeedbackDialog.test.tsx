@@ -64,6 +64,27 @@ describe("feedback form", () => {
     expect(shareDiagnostics).toHaveBeenCalled();
   });
 
+  it("moves focus on after Share diagnostics only when that button had it", () => {
+    const view = (telemetry: TelemetryState) => <FeedbackDialog telemetry={telemetry} busy={false} shareDiagnostics={vi.fn()} onClose={vi.fn()} returnFocus={null} />;
+    const off: TelemetryState = { consent: "undecided", available: true };
+    const { rerender } = render(view(off));
+    const message = screen.getByLabelText("Your feedback");
+    message.focus();
+    rerender(view(shared));
+    expect(message).toHaveFocus();
+
+    rerender(view(off));
+    screen.getByRole("button", { name: "Share diagnostics" }).focus();
+    rerender(view(shared));
+    expect(message).toHaveFocus();
+
+    write("Your feedback", "Hello");
+    rerender(view(off));
+    screen.getByRole("button", { name: "Share diagnostics" }).focus();
+    rerender(view(shared));
+    expect(sendButton()).toHaveFocus();
+  });
+
   it("explains that a build without diagnostics cannot send feedback", () => {
     show({ consent: "undecided", available: false });
     write("Your feedback", "Hello");

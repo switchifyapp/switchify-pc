@@ -218,7 +218,7 @@ fn feedback_envelope(
         platform: &build.platform,
         install_id,
     });
-    // Sentry's own SDKs mark the event body as feedback as well as the item.
+    // Sentry's JavaScript SDK marks the event body as feedback as well as the item.
     event["type"] = json!("feedback");
     event["tags"]["feedback_type"] = json!(feedback.kind.tag());
     event["contexts"]["feedback"] = context;
