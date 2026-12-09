@@ -1021,11 +1021,13 @@ class NeuralModel(unittest.TestCase):
             self.assertEqual(neural.bf16_is_faster(torch, clock=lambda: clock[0]), faster, bf16)
 
     def test_loading_stays_offline_bounds_threads_and_warms_up(self):
-        for bf16, precision in ((3.8, "fp32"), (0.44, "bf16")):
-            with self.subTest(precision=precision):
-                self.check_loading(bf16, precision)
+        # Apple Silicon keeps fp32 without the check, however fast bf16 is.
+        for machine, bf16, precision in (("AMD64", 3.8, "fp32"), ("AMD64", 0.44, "bf16"),
+                                         ("x86_64", 0.44, "bf16"), ("arm64", 0.44, "fp32")):
+            with self.subTest(machine=machine, bf16=bf16):
+                self.check_loading(machine, bf16, precision)
 
-    def check_loading(self, bf16_seconds, precision):
+    def check_loading(self, machine, bf16_seconds, precision):
         created, threads, clock = [], [], [0.0]
 
         def model_class(**kwargs):
@@ -1055,6 +1057,7 @@ class NeuralModel(unittest.TestCase):
             with patch.dict(sys.modules, modules), patch.dict(os.environ, offline), \
                     patch.object(neural.os, "cpu_count", return_value=32), \
                     patch.object(neural.time, "perf_counter", lambda: clock[0]), \
+                    patch.object(neural.platform, "machine", return_value=machine), \
                     patch("builtins.__import__", watched_import):
                 loaded = neural.load(runtime)
         # Set before the imports, so nothing they do at import reaches the network.

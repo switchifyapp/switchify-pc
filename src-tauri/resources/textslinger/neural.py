@@ -22,6 +22,7 @@ import argparse
 import bisect
 import importlib.util
 import os
+import platform
 import queue
 from pathlib import Path
 import sys
@@ -66,11 +67,15 @@ MATMUL_REPEATS = 50
 MATMUL_ROUNDS = 5
 # bf16 is chosen only when its multiplication takes less than this share of
 # fp32's. The whole model gains less than the multiplication: with bf16
-# instructions the share measured 0.42-0.44 and the model took 0.6-0.7 times
+# instructions the share measured 0.42-0.50 and the model took 0.6-0.7 times
 # as long. With AVX-512 but no bf16 instructions (many Intel laptops) the
-# share measured 0.88 and the model was about 25% slower at bf16; with only
-# AVX2, 3.6-3.8. fp32 keeps anything between.
+# share measured 0.88-0.98 and the model was about 25% slower at bf16; with
+# only AVX2, 3.6-3.8. fp32 keeps anything between.
 BF16_MARGIN = 0.6
+# Processors the check runs on: those it was measured on. Elsewhere, such as
+# Apple Silicon, the model loads at fp32, which keeps well inside the speed
+# check there; bf16 was slower on an M1, and M2 and later are unmeasured.
+BF16_CHECKED_MACHINES = frozenset({"AMD64", "x86_64"})
 # Typical requests, a next word and two completions in fresh contexts, timed
 # once the model has loaded.
 SPEED_CHECKS = (("Can you ", ""), ("I would like a ", "c"), ("Thank you for ", "th"))
@@ -196,8 +201,8 @@ def bf16_is_faster(torch, clock=None):
     M1 runner with 4 threads 0.51 s against 0.27 s. Where bf16 is native it
     is faster: 0.20 s against 0.34 s on an EPYC 9V74, and on a Ryzen AI 9
     HX 370, typing after a paragraph, a median of 182 ms a keystroke against
-    261 ms. There this check's bf16 took 0.44 times as long as fp32; limited
-    to AVX2, 3.8 times as long. Loaded and timed, the process peaked at
+    261 ms. There this check's bf16 took 0.44-0.50 times as long as fp32;
+    limited to AVX2, 3.8 times as long. Loaded and timed, the process peaked at
     about 1.4 GB at fp32 against 1.1 GB at bf16."""
     # Looked up on each call, so a test of load can replace time.perf_counter.
     clock = clock or time.perf_counter
@@ -229,7 +234,8 @@ def load(runtime):
     from textslinger import CausalSubwordLanguageModel, Device, Precision
 
     torch.set_num_threads(max(1, min(MAX_THREADS, (os.cpu_count() or 2) // 2)))
-    precision = Precision.BF16 if bf16_is_faster(torch) else Precision.FP32
+    checked = platform.machine() in BF16_CHECKED_MACHINES
+    precision = Precision.BF16 if checked and bf16_is_faster(torch) else Precision.FP32
     neural = Neural(CausalSubwordLanguageModel(lang_model_name=str(model_path), device=Device.CPU,
                                                precision=precision, cache_max_bytes=CACHE_BYTES),
                     read_words(words_path))
