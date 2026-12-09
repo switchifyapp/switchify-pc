@@ -81,9 +81,6 @@ export function lastModeName(config: PointScanConfig) {
 export function lastModeStart(config: PointScanConfig, sources?: StartPanelSources) {
   return config.controlMode === "point" ? `starts ${modeNames.point}` : `opens ${startPanelName(config.startPanel, sources)}`;
 }
-export function mouseRepeatStopInstruction(config: PointScanConfig) {
-  return config.mouseRepeatStopEdge === "press" ? "Press a switch to stop" : "Press and release a switch to stop";
-}
 type OutsideField = {
   get: (config: PointScanConfig) => unknown;
   set: (config: PointScanConfig, value: unknown) => PointScanConfig;

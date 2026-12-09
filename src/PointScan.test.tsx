@@ -74,7 +74,8 @@ it("saves settings without an enabled flag and keeps them editable while scannin
       : { ...initial, enabled: true, ...args },
   );
   render(<PointScan />);
-  await screen.findByText("Ready to begin.");
+  await screen.findByText("Saved automatically.");
+  await waitFor(() => expect(screen.queryByText("Loading point scan...")).not.toBeInTheDocument());
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
   fireEvent.click(screen.getByRole("button", { name: "Grid then line" }));
@@ -87,15 +88,18 @@ it("saves settings without an enabled flag and keeps them editable while scannin
   expect(screen.getByRole("link", { name: "How scanning works" })).toHaveAttribute("href", externalUrls.scanningGuide);
 });
 
-it("reports the scan phase while enabled", async () => {
-  mocks.invoke.mockImplementation(async () => ({
-    ...initial,
-    enabled: true,
-    phase: "x",
-    paused: true,
-  }));
+it.each(["idle", "x", "row", "menu", "keyboard", "mouseMoving"] as const)("does not narrate the %s scan phase at the top of the page", async (phase) => {
+  mocks.invoke.mockImplementation(async () => ({ ...initial, enabled: true, phase, paused: true }));
   render(<PointScan />);
-  await screen.findByText("Paused. Choose the horizontal position.");
+  await waitFor(() => expect(screen.queryByText("Loading point scan...")).not.toBeInTheDocument());
+  expect(screen.queryByText(initial.message)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Ready to begin|Paused\.|Choose the horizontal position|Choose a row|Choose an action|Choose a keyboard row|Moving pointer/)).not.toBeInTheDocument();
+  expect(screen.getByText("Saved automatically.")).toBeInTheDocument();
+});
+
+it("keeps the stopped-scanning message at the top of the page", async () => {
+  render(<PointScan />);
+  expect(await screen.findByText(initial.message)).toHaveAttribute("role", "status");
 });
 
 it("keeps newer edits across old events", async () => {
@@ -186,29 +190,6 @@ it("keeps a newer runtime event when an older save response arrives", async () =
   expect(
     screen.getByText("Mobile device connected. Local scanning stopped."),
   ).toBeInTheDocument();
-});
-
-it("explains the selectable row escape phase", async () => {
-  mocks.invoke.mockResolvedValue({ ...initial, enabled: true, phase: "rowEscape" });
-  render(<PointScan />);
-  expect(await screen.findByText("Select to return to rows.")).toBeInTheDocument();
-});
-
-it.each([
-  ["autoSelecting", "Waiting to click. Press a switch for the action menu."],
-  ["menu", "Choose an action at the selected point."],
-  ["menuSuspended", "Select to resume the action menu."],
-  ["dragDestination", "Choose drag destination."],
-  ["dragConfirmation", "Confirm drag."],
-  ["executing", "Performing drag."],
-  ["keyboard", "Choose a keyboard row, then a key."],
-  ["keyboardSuspended", "Select to resume the keyboard."],
-  ["keyboardOpening", "Opening the keyboard."],
-  ["keyboardRepeating", "Repeating a key. Press and release a switch to stop."],
-])("explains the %s workflow phase", async (phase, message) => {
-  mocks.invoke.mockResolvedValue({ ...initial, enabled: true, phase });
-  render(<PointScan />);
-  expect(await screen.findByText(message)).toBeInTheDocument();
 });
 
 it("saves scanner colour and updates the sample", async () => {
@@ -772,11 +753,18 @@ it("saves the accessible Mouse stop choice and retains failed edits for retry", 
   });
 });
 
-it.each(["press", "release"] as const)("reports the saved %s stop instruction during Mouse repeats", async mouseRepeatStopEdge => {
-  mocks.invoke.mockResolvedValue({ ...initial, config: { ...initial.config, mouseRepeatStopEdge }, enabled: true, phase: "mouseScrolling" });
-  render(<PointScan />);
-  const instruction = mouseRepeatStopEdge === "press" ? "Press a switch to stop" : "Press and release a switch to stop";
-  await screen.findByText(`Scrolling. ${instruction}.`);
+it("hides the empty status box while scanning runs and the save status sits beside Mouse pointer", async () => {
+  mocks.invoke.mockImplementation(async (command, args) =>
+    command === "get_point_scan" ? { ...initial, enabled: true } : { ...initial, enabled: true, ...args },
+  );
+  const { container } = render(<MouseSettings />);
+  const press = screen.getByRole("button", { name: "On switch press" });
+  await waitFor(() => expect(press).toBeEnabled());
+  expect(container.querySelector(".scanner-status")).toHaveTextContent("Saved automatically.");
+  fireEvent.click(press);
+  await waitFor(() => expect(press).toHaveAttribute("aria-pressed", "true"));
+  await waitFor(() => expect(container.querySelector(".scanner-status")).toBeNull());
+  expect(container.querySelector('[data-section="pointer"]')).toHaveTextContent("Saved automatically.");
 });
 
 it("defaults old settings to Medium and saves one shared panel size", async () => {
