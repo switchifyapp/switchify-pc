@@ -753,6 +753,20 @@ it("saves the accessible Mouse stop choice and retains failed edits for retry", 
   });
 });
 
+it("hides the empty status box while scanning runs and the save status sits beside Mouse pointer", async () => {
+  mocks.invoke.mockImplementation(async (command, args) =>
+    command === "get_point_scan" ? { ...initial, enabled: true } : { ...initial, enabled: true, ...args },
+  );
+  const { container } = render(<MouseSettings />);
+  const press = screen.getByRole("button", { name: "On switch press" });
+  await waitFor(() => expect(press).toBeEnabled());
+  expect(container.querySelector(".scanner-status")).toHaveTextContent("Saved automatically.");
+  fireEvent.click(press);
+  await waitFor(() => expect(press).toHaveAttribute("aria-pressed", "true"));
+  await waitFor(() => expect(container.querySelector(".scanner-status")).toBeNull());
+  expect(container.querySelector('[data-section="pointer"]')).toHaveTextContent("Saved automatically.");
+});
+
 it("defaults old settings to Medium and saves one shared panel size", async () => {
   const oldPreferences = { ...defaultScanPreferences, panelSize: undefined };
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan"

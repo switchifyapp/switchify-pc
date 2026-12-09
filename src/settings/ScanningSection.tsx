@@ -44,12 +44,15 @@ export function ScanningSection({ controller, panels = null, builtins = [], sett
     chooseKeyboardLayout: layout => { setSavedFrom(origin); controller.chooseKeyboardLayout(layout); },
   });
   const feedback = <SaveFeedback controller={controller} />;
+  const stopped = !state?.enabled;
+  const feedbackHere = savedFrom === "settings";
+  const conflict = !validSwitches(config);
   return <div className="scanner-settings">
-    <div className="scanner-status">
-      {!state?.enabled && <p role="status">{state?.message ?? "Loading point scan..."}</p>}
-      {savedFrom === "settings" && feedback}
-      {!validSwitches(config) && <p role="alert">Each switch action needs a different key. Escape is reserved for cancel.</p>}
-    </div>
+    {(stopped || feedbackHere || conflict) && <div className="scanner-status">
+      {stopped && <p role="status">{state?.message ?? "Loading point scan..."}</p>}
+      {feedbackHere && feedback}
+      {conflict && <p role="alert">Each switch action needs a different key. Escape is reserved for cancel.</p>}
+    </div>}
     <ScannerPreferences controller={changesFrom("settings")} panels={panels} builtins={builtins} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
       pointer={settings && onSettingsChange ? <PointerSettings settings={settings} onSettingsChange={onSettingsChange} scanning={changesFrom("pointer")} feedback={savedFrom === "pointer" && feedback} /> : null} />
     <p className="setting-note"><WebLink href={externalUrls.scanningGuide}>How scanning works</WebLink></p>
