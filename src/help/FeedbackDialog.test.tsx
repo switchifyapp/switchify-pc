@@ -58,7 +58,7 @@ describe("feedback form", () => {
   it.each(["undecided", "disabled"] as const)("asks to share diagnostics when consent is %s", (consent) => {
     const { shareDiagnostics } = show({ consent, available: true });
     write("Your feedback", "Hello");
-    expect(screen.getByText("Feedback is sent with anonymous diagnostics, so they need to be on.")).toBeInTheDocument();
+    expect(screen.getByText(/Feedback is sent with anonymous diagnostics, so they need to be on. This also sends anonymous error reports/)).toBeInTheDocument();
     expect(sendButton()).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Share diagnostics" }));
     expect(shareDiagnostics).toHaveBeenCalled();
@@ -80,6 +80,7 @@ describe("feedback form", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Your feedback could not be sent.");
     expect(screen.getByLabelText("Your feedback")).toHaveValue("Hello");
     expect(sendButton()).toBeEnabled();
+    expect(sendButton()).toHaveFocus();
   });
 
   it("cannot be closed while sending", async () => {

@@ -22,7 +22,7 @@ use crate::state::{ActivityKind, AppState};
 use crate::storage::replace_file;
 
 mod feedback;
-pub use feedback::Feedback;
+pub(crate) use feedback::Feedback;
 #[cfg(test)]
 pub(crate) use feedback::{MAX_FEEDBACK_EMAIL_CHARS, MAX_FEEDBACK_MESSAGE_CHARS};
 
@@ -831,29 +831,16 @@ fn report_envelope(report: &QueuedReport, install_id: &str) -> String {
         .get(1)
         .cloned()
         .unwrap_or_else(|| "unknown".into());
-    let mut event = json!({
-        "event_id": event_id,
-        "timestamp": timestamp_ms as f64 / 1000.0,
-        "platform": "native",
-        "level": report.level,
-        "logger": report.dataset,
-        "release": format!("{RELEASE_PREFIX}{}", report.version),
-        "environment": environment(&report.version),
-        // Sentry looks up a city-level location from the connection's IP
-        // address unless the event already has one, even with `infer_ip: never`
-        // and IP storage off. An empty `geo` stops that lookup.
-        "user": { "id": install_id, "geo": {} },
-        "tags": { "os": platform, "dataset": report.dataset },
-        "contexts": { "os": { "name": platform } },
-        // `infer_ip: never` stops Sentry deriving an IP address from the
-        // connection for the event, on top of the project's "prevent storing IP
-        // addresses" setting.
-        "sdk": {
-            "name": SDK_NAME,
-            "version": env!("CARGO_PKG_VERSION"),
-            "settings": { "infer_ip": "never" },
-        },
+    let mut event = base_event(&EventBase {
+        event_id: &event_id,
+        timestamp_ms,
+        level: &report.level,
+        version: &report.version,
+        platform: &platform,
+        install_id,
     });
+    event["logger"] = json!(report.dataset);
+    event["tags"]["dataset"] = json!(report.dataset);
     if report.dataset == "panic" {
         let mut exception = json!({
             "type": "panic",
@@ -878,7 +865,7 @@ fn report_envelope(report: &QueuedReport, install_id: &str) -> String {
         event["logentry"] = json!({ "formatted": report.message });
     }
     let mut lines = vec![
-        json!({ "event_id": event_id, "sent_at": rfc3339(crate::state::now_ms()) }).to_string(),
+        envelope_header(&event_id, crate::state::now_ms()),
         json!({ "type": "event" }).to_string(),
         event.to_string(),
     ];
@@ -896,6 +883,48 @@ fn report_envelope(report: &QueuedReport, install_id: &str) -> String {
         );
     }
     lines.join("\n") + "\n"
+}
+
+/// What every event Switchify PC sends is built from.
+struct EventBase<'a> {
+    event_id: &'a str,
+    timestamp_ms: i64,
+    level: &'a str,
+    version: &'a str,
+    platform: &'a str,
+    install_id: &'a str,
+}
+
+/// The fields every event carries, error report or feedback alike. Callers
+/// add their own content and tags, never more identity.
+fn base_event(base: &EventBase) -> serde_json::Value {
+    json!({
+        "event_id": base.event_id,
+        "timestamp": base.timestamp_ms as f64 / 1000.0,
+        "platform": "native",
+        "level": base.level,
+        "release": format!("{RELEASE_PREFIX}{}", base.version),
+        "environment": environment(base.version),
+        // Sentry looks up a city-level location from the connection's IP
+        // address unless the event already has one, even with `infer_ip: never`
+        // and IP storage off. An empty `geo` stops that lookup.
+        "user": { "id": base.install_id, "geo": {} },
+        "tags": { "os": base.platform },
+        "contexts": { "os": { "name": base.platform } },
+        // `infer_ip: never` stops Sentry deriving an IP address from the
+        // connection for the event, on top of the project's "prevent storing IP
+        // addresses" setting.
+        "sdk": {
+            "name": SDK_NAME,
+            "version": env!("CARGO_PKG_VERSION"),
+            "settings": { "infer_ip": "never" },
+        },
+    })
+}
+
+/// The first line of an envelope that carries an event.
+fn envelope_header(event_id: &str, now_ms: i64) -> String {
+    json!({ "event_id": event_id, "sent_at": rfc3339(now_ms) }).to_string()
 }
 
 /// The update that opens a session as healthy.

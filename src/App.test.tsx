@@ -627,6 +627,8 @@ describe("Switchify PC shell", () => {
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Send feedback" })).toBeEnabled());
     expect(consent).toHaveBeenCalledWith(true);
     expect(within(dialog).queryByRole("button", { name: "Share diagnostics" })).not.toBeInTheDocument();
+    // The button that had focus is gone, so focus moves on to Send.
+    expect(within(dialog).getByRole("button", { name: "Send feedback" })).toHaveFocus();
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send feedback" })).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("button", { name: "Send feedback" })).toHaveFocus());

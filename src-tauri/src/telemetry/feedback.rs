@@ -10,8 +10,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{
-    environment, rfc3339, BuildInfo, SendOutcome, TelemetryConsent, TelemetryService,
-    RELEASE_PREFIX, SDK_NAME,
+    base_event, envelope_header, BuildInfo, EventBase, SendOutcome, TelemetryConsent,
+    TelemetryService, SDK_NAME,
 };
 
 /// The longest message accepted, in characters. The UI reads it from the
@@ -23,7 +23,7 @@ pub(crate) const MAX_FEEDBACK_EMAIL_CHARS: usize = 254;
 /// What the feedback is about, as on Android.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum FeedbackKind {
+pub(crate) enum FeedbackKind {
     BugReport,
     FeatureRequest,
     Suggestion,
@@ -42,17 +42,27 @@ impl FeedbackKind {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Feedback {
-    pub kind: FeedbackKind,
-    pub message: String,
+pub(crate) struct Feedback {
+    pub(crate) kind: FeedbackKind,
+    pub(crate) message: String,
     #[serde(default)]
-    pub contact_email: Option<String>,
+    pub(crate) contact_email: Option<String>,
+}
+
+/// Leaves out what the user wrote, so a `{:?}` in a log cannot leak it.
+impl std::fmt::Debug for Feedback {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Feedback")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FeedbackError {
+pub(crate) enum FeedbackError {
     /// Diagnostics sharing is off or undecided.
     NotShared,
     /// This build has no diagnostics DSN, or has not started telemetry yet.
@@ -67,10 +77,10 @@ pub enum FeedbackError {
 
 impl FeedbackError {
     /// What the form shows. None of them repeat what the user wrote.
-    pub fn message(self) -> &'static str {
+    pub(crate) fn message(self) -> &'static str {
         match self {
             Self::NotShared => "Turn on anonymous diagnostics to send feedback.",
-            Self::Unavailable => "Feedback cannot be sent from this build.",
+            Self::Unavailable => "This copy of Switchify PC is not set up to send feedback.",
             Self::EmptyMessage => "Write your feedback first.",
             Self::MessageTooLong => "Your feedback is too long. Shorten it and try again.",
             Self::InvalidEmail => "Check the email address, or leave it empty.",
@@ -81,8 +91,9 @@ impl FeedbackError {
     }
 }
 
-/// Checked feedback, trimmed and within the limits.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Checked feedback, trimmed and within the limits. No `Debug`, so it
+/// cannot be logged; tests compare its fields.
+#[derive(Clone, PartialEq, Eq)]
 struct ValidFeedback {
     kind: FeedbackKind,
     message: String,
@@ -141,7 +152,7 @@ fn is_plausible_email(email: &str) -> bool {
 impl TelemetryService {
     /// Sends feedback once and reports whether Sentry accepted it. Opting out
     /// while it is in flight cancels it.
-    pub async fn send_feedback(&self, feedback: Feedback) -> Result<(), FeedbackError> {
+    pub(crate) async fn send_feedback(&self, feedback: Feedback) -> Result<(), FeedbackError> {
         let feedback = validate(feedback)?;
         let config = self
             .inner
@@ -199,26 +210,18 @@ fn feedback_envelope(
     if let Some(email) = &feedback.contact_email {
         context["contact_email"] = json!(email);
     }
-    let event = json!({
-        "event_id": event_id,
-        "timestamp": now_ms as f64 / 1000.0,
-        "platform": "native",
-        "level": "info",
-        "release": format!("{RELEASE_PREFIX}{}", build.version),
-        "environment": environment(&build.version),
-        // See `report_envelope`: an empty `geo` and `infer_ip: never` keep
-        // Sentry from deriving a location or IP address.
-        "user": { "id": install_id, "geo": {} },
-        "tags": { "os": build.platform, "feedback_type": feedback.kind.tag() },
-        "contexts": { "os": { "name": build.platform }, "feedback": context },
-        "sdk": {
-            "name": SDK_NAME,
-            "version": env!("CARGO_PKG_VERSION"),
-            "settings": { "infer_ip": "never" },
-        },
+    let mut event = base_event(&EventBase {
+        event_id,
+        timestamp_ms: now_ms,
+        level: "info",
+        version: &build.version,
+        platform: &build.platform,
+        install_id,
     });
+    event["tags"]["feedback_type"] = json!(feedback.kind.tag());
+    event["contexts"]["feedback"] = context;
     [
-        json!({ "event_id": event_id, "sent_at": rfc3339(now_ms) }).to_string(),
+        envelope_header(event_id, now_ms),
         json!({ "type": "feedback" }).to_string(),
         event.to_string(),
     ]
@@ -263,14 +266,14 @@ mod tests {
         assert_eq!(valid.message, "More voices");
         assert_eq!(valid.contact_email, None);
         assert_eq!(
-            validate(feedback(FeedbackKind::Other, " \n\t", None)),
-            Err(FeedbackError::EmptyMessage)
+            validate(feedback(FeedbackKind::Other, " \n\t", None)).err(),
+            Some(FeedbackError::EmptyMessage)
         );
         let longest = "é".repeat(MAX_FEEDBACK_MESSAGE_CHARS);
         assert!(validate(feedback(FeedbackKind::Other, &longest, None)).is_ok());
         assert_eq!(
-            validate(feedback(FeedbackKind::Other, &format!("{longest}e"), None)),
-            Err(FeedbackError::MessageTooLong)
+            validate(feedback(FeedbackKind::Other, &format!("{longest}e"), None)).err(),
+            Some(FeedbackError::MessageTooLong)
         );
     }
 
@@ -295,8 +298,8 @@ mod tests {
             too_long.as_str(),
         ] {
             assert_eq!(
-                validate(feedback(FeedbackKind::Other, "hi", Some(bad))),
-                Err(FeedbackError::InvalidEmail),
+                validate(feedback(FeedbackKind::Other, "hi", Some(bad))).err(),
+                Some(FeedbackError::InvalidEmail),
                 "{bad}"
             );
         }

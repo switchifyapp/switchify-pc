@@ -101,7 +101,9 @@ Each report carries a random number made for this installation, not your name, a
 - your email, only if you typed one, so we can reply
 - the app version, whether you use Windows or a Mac, and the same random number as diagnostics reports
 
-It is sent once. Switchify PC does not save your message or email on the computer or add them to diagnostics reports. If it cannot be sent, the form says so and keeps what you wrote so you can try again.
+Your feedback is sent once. Switchify PC does not save your message or email on the computer or add them to diagnostics reports. If it cannot be sent, the form says so and keeps what you wrote so you can try again.
+
+Turning diagnostics on from the feedback form turns on the anonymous error reports above too. You can turn them off again in the **Privacy** section of Settings.
 
 ### Diagnostics export
 
