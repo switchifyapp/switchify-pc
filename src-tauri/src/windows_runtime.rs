@@ -383,7 +383,7 @@ fn subscribed_client_id(client: &GattSubscribedClient) -> Option<String> {
         .and_then(|session| session.DeviceId())
         .and_then(|device| device.Id())
         .ok()
-        .map(|id| id.to_string())
+        .map(|id| id.to_string_lossy())
 }
 
 fn subscribed_client_ids(tx: &GattLocalCharacteristic) -> Result<HashSet<String>, String> {
@@ -1718,7 +1718,7 @@ async fn handle_write(
             .and_then(|session| session.DeviceId())
             .and_then(|device| device.Id())
             .ok()
-            .map(|id| id.to_string());
+            .map(|id| id.to_string_lossy());
         let bytes = {
             let lifecycle_guard = lifecycle
                 .lock()
