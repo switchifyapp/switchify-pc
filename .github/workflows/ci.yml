@@ -12,11 +12,11 @@ permissions:
 jobs:
   dependency-audit:
     name: Dependency audit
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     env:
       CARGO_AUDIT_VERSION: 0.22.2
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: useblacksmith/checkout@v1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -49,9 +49,9 @@ jobs:
           cargo audit --file tools/updater-signature-verifier/Cargo.lock
 
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: useblacksmith/checkout@v1 # v7.0.1
       - name: Reject retired product identity
         run: |
           retired_identity="pre""view"
@@ -111,11 +111,11 @@ jobs:
 
   changes:
     name: Detect docs-only change
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     outputs:
       app: ${{ steps.filter.outputs.app }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: useblacksmith/checkout@v1 # v7.0.1
         with:
           fetch-depth: 0
       - id: filter
@@ -154,13 +154,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - os: blacksmith-4vcpu-windows-2025
             bundles: nsis
             check_name: native (windows-latest, nsis)
-          - os: windows-11-arm
+          - os: blacksmith-4vcpu-windows-2025
             bundles: nsis
             check_name: native (windows-11-arm, nsis)
-          - os: macos-15
+          - os: blacksmith-6vcpu-macos-15
             bundles: app,dmg
             check_name: native (macos-14, app,dmg)
     runs-on: ${{ matrix.os }}
