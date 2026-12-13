@@ -900,23 +900,38 @@ fn mouse_action_feedback(
         (feedback, _) => feedback,
     }
 }
-fn render_countdown(countdown: Option<&crate::scanning::Countdown>) -> Result<(), String> {
-    COUNTDOWN.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        if slot.1.as_ref() == countdown {
-            return Ok(());
-        }
-        if let Some(countdown) = countdown {
-            if slot.0.is_none() {
-                slot.0 = Some(Host::new()?);
-            }
-            slot.0.as_mut().unwrap().countdown(countdown)?;
-        } else if let Some(host) = slot.0.as_mut() {
+type PictureSlot<Content> = RefCell<(Option<Host>, Option<Content>)>;
+thread_local! {
+    static BEAM: PictureSlot<crate::scan_sketch::Sketch> = const { RefCell::new((None, None)) };
+}
+fn render_picture<Content: Clone + PartialEq>(
+    slot: &PictureSlot<Content>,
+    content: Option<&Content>,
+    present: impl FnOnce(&mut Host, &Content) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut slot = slot.borrow_mut();
+    if slot.1.as_ref() == content {
+        return Ok(());
+    }
+    slot.1 = None;
+    if let Some(content) = content {
+        let host = match &mut slot.0 {
+            Some(host) => host,
+            empty => empty.insert(Host::new()?),
+        };
+        present(host, content)?;
+        slot.1 = Some(content.clone());
+    } else if let Some(host) = slot.0.as_mut() {
+        host.hide();
+    }
+    Ok(())
+}
+fn hide_picture<Content>(slot: &PictureSlot<Content>) {
+    clear_cached_visual(&mut slot.borrow_mut(), |host| {
+        if let Some(host) = host {
             host.hide();
         }
-        slot.1 = countdown.cloned();
-        Ok(())
-    })
+    });
 }
 
 /// Shows each cell of the sketch in a window of its own and hides the rest.
@@ -1057,13 +1072,8 @@ fn hide_scan_visuals() {
             }
         })
     });
-    COUNTDOWN.with(|slot| {
-        clear_cached_visual(&mut slot.borrow_mut(), |host| {
-            if let Some(host) = host {
-                host.hide();
-            }
-        })
-    });
+    COUNTDOWN.with(hide_picture);
+    BEAM.with(hide_picture);
     SKETCH.with(|slot| clear_cached_visual(&mut slot.borrow_mut(), SketchHosts::hide_all));
 }
 #[cfg_attr(
@@ -1199,7 +1209,12 @@ fn render<A: Adapter>(
     })?;
     render_tiles(&frame.tiles)?;
     render_sketch(frame.sketch.as_ref(), &rectangles)?;
-    render_countdown(frame.countdown.as_ref())?;
+    BEAM.with(|slot| {
+        render_picture(slot, frame.beam.as_ref(), |host, beam| {
+            host.picture(beam.bounds, |ratio| beam.draw(beam.bounds, ratio))
+        })
+    })?;
+    COUNTDOWN.with(|slot| render_picture(slot, frame.countdown.as_ref(), Host::countdown))?;
     render_label(frame.label_for_prompt(prompt.is_some()))?;
     show_prompt(app, prompt)?;
     Ok(())
@@ -1609,7 +1624,7 @@ fn render_label(label: Option<&crate::scanning::FrameLabel>) -> Result<(), Strin
     })
 }
 fn hide_prompt() {
-    let _ = render_countdown(None);
+    COUNTDOWN.with(hide_picture);
     let _ = render_label(None);
     hide_hold_prompt();
 }

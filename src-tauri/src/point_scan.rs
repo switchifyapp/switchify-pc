@@ -619,6 +619,7 @@ impl Technique for Engine {
             tiles: vec![],
             countdown: None,
             sketch: None,
+            beam: None,
             label: (self.phase == Phase::RowEscape).then(|| {
                 let scale = self.units_per_logical_pixel;
                 let width = (360.0 * scale).min(self.screen.width);

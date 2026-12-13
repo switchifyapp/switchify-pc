@@ -1,8 +1,4 @@
 //! Smooth lines, rings and outlines for scan overlays, such as Radar's beam.
-//! Native overlays only show rectangles and bitmaps, so a drawing is cut into
-//! square cells that never overlap. Only cells something passes through are
-//! drawn, each as its own small bitmap, so a turning beam never repaints the
-//! whole display.
 use crate::scanning::Rect;
 use tiny_skia::{
     FillRule, LineCap, Paint, Path, PathBuilder, Pixmap, Stroke, StrokeDash, Transform,
@@ -295,13 +291,17 @@ impl Sketch {
         } else {
             1.0
         };
-        let width = (cell.width * ratio).round().clamp(1.0, 4096.0) as u32;
-        let height = (cell.height * ratio).round().clamp(1.0, 4096.0) as u32;
+        let width = (cell.width * ratio).round().max(1.0) as u32;
+        let height = (cell.height * ratio).round().max(1.0) as u32;
+        if u64::from(width) * u64::from(height) > 8192 * 4320 {
+            return Err("Scanning overlay exceeds the bitmap size limit.".into());
+        }
+        let margin = if cell == self.bounds { 0 } else { MARGIN };
         // Drawn with a margin and cropped, so anti-aliasing at the edges of a
         // cell matches its neighbours rather than being cut by the bitmap edge.
-        let mut pixmap = Pixmap::new(width + MARGIN * 2, height + MARGIN * 2)
+        let mut pixmap = Pixmap::new(width + margin * 2, height + margin * 2)
             .ok_or("Cannot draw the scanning overlay.")?;
-        let transform = Transform::from_translate(MARGIN as f32, MARGIN as f32)
+        let transform = Transform::from_translate(margin as f32, margin as f32)
             .pre_scale(ratio as f32, ratio as f32)
             .pre_translate(-cell.x as f32, -cell.y as f32);
         let styles: Vec<Style> = self
@@ -342,6 +342,9 @@ impl Sketch {
                 };
                 pixmap.stroke_path(&style.path, &paint, &stroke, transform, None);
             }
+        }
+        if margin == 0 {
+            return Ok(pixmap);
         }
         pixmap
             .clone_rect(
