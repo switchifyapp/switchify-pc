@@ -73,6 +73,14 @@ pub enum MouseRepeatStopEdge {
     #[default]
     Release,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RadarStart {
+    #[default]
+    Area,
+    Pointer,
+    Off,
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
@@ -96,6 +104,7 @@ pub struct Config {
     /// The radar's speed on the same scale. `None`, as saved before it
     /// existed, follows `speed`.
     pub radar_speed: Option<usize>,
+    pub radar_start: RadarStart,
     pub grid_size: usize,
     pub block_interval_ms: u64,
     pub auto_select_enabled: bool,
@@ -122,6 +131,7 @@ impl Default for Config {
             automatic: true,
             speed: 2,
             radar_speed: None,
+            radar_start: RadarStart::default(),
             grid_size: 4,
             block_interval_ms: 1000,
             auto_select_enabled: false,
@@ -196,6 +206,7 @@ impl Config {
             mode: self.mode,
             speed: self.speed,
             radar_speed: self.radar_speed.unwrap_or(self.speed),
+            radar_start: self.radar_start,
             grid_size: self.grid_size,
             block_interval_ms: self
                 .resolved(crate::scan_preferences::Area::Point)
@@ -227,6 +238,7 @@ pub struct PointSettings {
     pub mode: Mode,
     pub speed: usize,
     pub radar_speed: usize,
+    pub radar_start: RadarStart,
     pub grid_size: usize,
     pub block_interval_ms: u64,
     pub auto_select_enabled: bool,
@@ -1298,6 +1310,7 @@ mod tests {
         json["keyboardWaitAfterTyping"] = serde_json::json!(false);
         json["panelAvoidsPointer"] = serde_json::json!(false);
         json["radarSpeed"] = serde_json::Value::Null;
+        json["radarStart"] = serde_json::json!("area");
         json["scanPreferences"] =
             serde_json::to_value(crate::scan_preferences::Preferences::default()).unwrap();
         assert_eq!(serde_json::to_value(&config).unwrap(), json);

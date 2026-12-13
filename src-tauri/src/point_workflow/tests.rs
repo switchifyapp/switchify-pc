@@ -842,6 +842,36 @@ fn home_opens_from_the_point_action_menu_and_the_mouse_panel() {
 }
 
 #[test]
+fn radar_from_pointer_skips_areas_and_returns_directly_to_mouse() {
+    let mut workflow = workflow_on(
+        &Config {
+            radar_start: crate::point_scan::RadarStart::Pointer,
+            ..last_mode()
+        },
+        SCREEN,
+    );
+    workflow.handle(Action::OpenMouse);
+    workflow.set_pointer(Some((183.0, 291.0)));
+    workflow.mouse.dragging = true;
+    assert_eq!(workflow.mouse_key(crate::scan_mouse::Key::Radar), None);
+    assert!(workflow.steps_back(Action::OpenMouse));
+    assert_eq!(
+        workflow.frame().label.unwrap().text,
+        "Radar · Select a direction"
+    );
+    assert_eq!(workflow.handle(Action::Select), None);
+    assert_eq!(
+        workflow.handle(Action::Next),
+        Some(Request::MouseMoveAbsolute { x: 183, y: 271 })
+    );
+    assert!(workflow.steps_back(Action::OpenMouse));
+    assert_eq!(workflow.handle(Action::OpenMouse), None);
+    assert!(workflow.mouse.dragging);
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    assert!(workflow.radar.is_none());
+}
+
+#[test]
 fn radar_moves_at_the_radar_speed_or_else_the_line_speed() {
     use crate::scan_mouse::Key;
     let screen = SCREEN;

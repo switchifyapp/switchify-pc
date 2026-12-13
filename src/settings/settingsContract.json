@@ -48,6 +48,7 @@
     "panelAvoidsPointer": false,
     "pauseKey": "F8",
     "radarSpeed": null,
+    "radarStart": "area",
     "scannerColor": "blue",
     "selectKey": "Space",
     "speed": 2,

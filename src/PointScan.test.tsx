@@ -543,6 +543,13 @@ it("sets the radar speed on the mouse page, following line speed until chosen", 
   render(<PointScan />);
   await screen.findByText(initial.message);
   fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
+  const start = within(screen.getByRole("group", { name: "Start Radar" }));
+  expect(start.getByRole("button", { name: "Choose an area" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(start.getByRole("button", { name: "Off" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Radar speed" })).not.toBeInTheDocument());
+  fireEvent.click(start.getByRole("button", { name: "At the pointer" }));
+  await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", { config: expect.objectContaining({ radarStart: "pointer" }) }));
+  fireEvent.click(start.getByRole("button", { name: "Choose an area" }));
   const radar = screen.getByRole("group", { name: "Radar speed" });
   expect(within(radar).getByRole("button", { name: "Slow" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText(/Follows Line speed in Point scanning until you choose a speed here/)).toBeInTheDocument();

@@ -288,7 +288,8 @@ impl Workflow {
             ),
             keyboard_layout_pending: false,
             keyboard_area: screen,
-            mouse: crate::scan_mouse::MousePanel::new(mouse_options, 1, 100),
+            mouse: crate::scan_mouse::MousePanel::new(mouse_options, 1, 100)
+                .with_radar_start(config.radar_start),
             mouse_area: screen,
             dock: Default::default(),
             saved_dock: Default::default(),
@@ -504,6 +505,7 @@ impl Workflow {
             1,
             self.mouse.speed_percent,
         )
+        .with_radar_start(self.point.config.radar_start)
         .with_extras(self.extras_for(ExtraTarget::Mouse));
         mouse.dock = self.dock;
         mouse.blocks = self.mouse.blocks;
@@ -1433,18 +1435,27 @@ impl Workflow {
             }
         }
         if key == Key::Radar {
-            // Without the pointer, the display it is on may not be known.
-            if self.pointer.is_none() {
-                self.mouse.block_actions("Pointer unavailable · Try again");
+            use crate::point_scan::RadarStart;
+            let start = self.point.config.radar_start;
+            if start == RadarStart::Off {
                 return None;
             }
+            // Without the pointer, the display it is on may not be known.
+            let Some(pointer) = self.pointer else {
+                self.mouse.block_actions("Pointer unavailable · Try again");
+                return None;
+            };
             self.mouse.choose(key);
-            self.radar = Some(crate::scan_radar::Radar::new(
+            let mut radar = crate::scan_radar::Radar::new(
                 self.point.config.mouse_scan,
                 self.point.config.radar_speed,
                 self.point.screen,
                 self.point.units_per_logical_pixel,
-            ));
+            );
+            if start == RadarStart::Pointer {
+                radar.start_at_pointer(pointer);
+            }
+            self.radar = Some(radar);
             self.stage = Stage::MouseRadar;
             return None;
         }
@@ -1597,8 +1608,6 @@ impl Workflow {
             self.mouse.opened();
         }
     }
-    /// Goes back from a direction, a distance or inside a row to the rows of
-    /// areas, and from the rows to the mouse panel, without moving the pointer.
     fn radar_back(&mut self) {
         if !self.radar.as_mut().is_some_and(|radar| radar.back()) {
             self.end_radar(false);
@@ -2047,8 +2056,6 @@ impl Technique for Workflow {
         self.menu.suspend();
         self.error = Some(message);
     }
-    /// Open Mouse takes the radar from a direction, a distance or inside a
-    /// row back to the rows of areas. From the rows it opens the panel afresh.
     fn steps_back(&self, action: Action) -> bool {
         action == Action::OpenMouse
             && self.stage == Stage::MouseRadar

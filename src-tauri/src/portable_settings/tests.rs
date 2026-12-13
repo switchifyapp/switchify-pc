@@ -1483,6 +1483,7 @@ fn synced_point_scan_fields_are_deliberate() {
             "panelAvoidsPointer",
             "pauseKey",
             "radarSpeed",
+            "radarStart",
             "scanPreferences",
             "scannerColor",
             "selectKey",
@@ -1581,6 +1582,30 @@ fn version_twenty_four_documents_read_with_sound_while_scanning_off() {
     );
     let parsed = parse(value, SCHEMA_VERSION).unwrap();
     assert!(parsed.point_scan.scan_preferences.scan_sound);
+}
+
+#[test]
+fn radar_start_defaults_to_areas_only_for_older_documents() {
+    use point_scan::RadarStart;
+    let mut local = local();
+    for start in [RadarStart::Pointer, RadarStart::Off] {
+        local.point_scan.radar_start = start;
+        let current = serde_json::to_value(local.document()).unwrap();
+        assert_eq!(
+            parse(current, SCHEMA_VERSION)
+                .unwrap()
+                .point_scan
+                .radar_start,
+            start
+        );
+    }
+    let mut old = written_by(serde_json::to_value(local.document()).unwrap(), 27);
+    assert_eq!(
+        parse(old.clone(), 27).unwrap().point_scan.radar_start,
+        RadarStart::Area
+    );
+    old["pointScan"]["radarStart"] = json!("pointer");
+    assert!(matches!(parse(old, 27), Err(ParseError::Invalid(_))));
 }
 
 #[test]

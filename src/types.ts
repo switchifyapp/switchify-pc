@@ -360,6 +360,7 @@ export type PointScanConfig = {
   speed: number;
   /** The radar's speed on the line speed scale. Null, or missing in older saved state, follows `speed`. */
   radarSpeed?: number | null;
+  radarStart: 'area' | 'pointer' | 'off';
   gridSize: number;
   blockIntervalMs: number;
   autoSelectEnabled: boolean;

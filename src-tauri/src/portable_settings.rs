@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 27;
+pub const SCHEMA_VERSION: u32 = 28;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -270,7 +270,8 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             23 => upgrade_v23(value)?,
             24 => upgrade_v24(value)?,
             25 => upgrade_v25(value)?,
-            _ => upgrade_v26(value)?,
+            26 => add_point_setting(value, version, "startPanel", "mouse")?,
+            _ => add_point_setting(value, version, "radarStart", "area")?,
         };
     }
     let document: Document = serde_json::from_value(value.clone())
@@ -741,19 +742,24 @@ fn upgrade_v25(mut value: Value) -> Result<Value, ParseError> {
     Ok(value)
 }
 
-/// Version 26 had no start panel: Panels always started on the mouse panel.
-/// Version 27 adds the choice, on the mouse panel.
-fn upgrade_v26(mut value: Value) -> Result<Value, ParseError> {
-    if value.get("schemaVersion") != Some(&Value::from(26)) {
+fn add_point_setting(
+    mut value: Value,
+    version: u32,
+    key: &str,
+    default: &str,
+) -> Result<Value, ParseError> {
+    if value.get("schemaVersion") != Some(&Value::from(version)) {
         return Err(ParseError::Invalid("version mismatch".into()));
     }
     value
         .get_mut("pointScan")
         .and_then(Value::as_object_mut)
-        .filter(|point_scan| !point_scan.contains_key("startPanel"))
-        .ok_or_else(|| ParseError::Invalid("it does not match version 26 settings".into()))?
-        .insert("startPanel".into(), Value::from("mouse"));
-    value["schemaVersion"] = Value::from(SCHEMA_VERSION);
+        .filter(|point_scan| !point_scan.contains_key(key))
+        .ok_or_else(|| {
+            ParseError::Invalid(format!("it does not match version {version} settings"))
+        })?
+        .insert(key.into(), Value::from(default));
+    value["schemaVersion"] = Value::from(version + 1);
     Ok(value)
 }
 
@@ -992,6 +998,12 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 28 {
+        value["pointScan"]
+            .as_object_mut()
+            .unwrap()
+            .remove("radarStart");
+    }
     if version < 27 {
         value["pointScan"]
             .as_object_mut()

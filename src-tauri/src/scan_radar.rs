@@ -99,6 +99,7 @@ pub struct Radar {
     /// The chosen area. The marker stays inside it.
     area: Rect,
     origin: (f64, f64),
+    starts_at_pointer: bool,
     pub phase: Phase,
     /// Radians clockwise from straight up.
     angle: f64,
@@ -127,6 +128,7 @@ impl Radar {
             areas: ItemScanner::configured_rows(&rows(), Policy::KEYBOARD, options),
             area: screen,
             origin: centre(screen),
+            starts_at_pointer: false,
             phase: Phase::Area,
             angle: 0.0,
             distance: 0.0,
@@ -137,6 +139,12 @@ impl Radar {
         };
         radar.choose_area();
         radar
+    }
+    pub fn start_at_pointer(&mut self, pointer: (f64, f64)) {
+        self.starts_at_pointer = true;
+        self.phase = Phase::Angle;
+        self.origin = pointer;
+        self.placed = Some(self.target());
     }
     /// Scans the areas again, from the first in the scan direction.
     fn choose_area(&mut self) {
@@ -152,15 +160,11 @@ impl Radar {
         // The pointer stays where it is until another area is chosen.
         self.placed = None;
     }
-    /// Whether `back` stays in the radar: from a direction or distance, or
-    /// from inside a row of areas.
     pub fn can_go_back(&self) -> bool {
         self.phase != Phase::Area || !self.areas.nav.path().is_empty()
     }
-    /// Goes back to choosing an area, or from inside a row to the rows.
-    /// False when the rows are already being scanned, so the radar should end.
     pub fn back(&mut self) -> bool {
-        if !self.can_go_back() {
+        if self.starts_at_pointer || !self.can_go_back() {
             return false;
         }
         self.choose_area();
