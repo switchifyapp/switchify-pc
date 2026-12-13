@@ -1608,8 +1608,6 @@ impl Workflow {
             self.mouse.opened();
         }
     }
-    /// Goes back from a direction, a distance or inside a row to the rows of
-    /// areas, and from the rows to the mouse panel, without moving the pointer.
     fn radar_back(&mut self) {
         if !self.radar.as_mut().is_some_and(|radar| radar.back()) {
             self.end_radar(false);
@@ -2058,8 +2056,6 @@ impl Technique for Workflow {
         self.menu.suspend();
         self.error = Some(message);
     }
-    /// Open Mouse takes the radar from a direction, a distance or inside a
-    /// row back to the rows of areas. From the rows it opens the panel afresh.
     fn steps_back(&self, action: Action) -> bool {
         action == Action::OpenMouse
             && self.stage == Stage::MouseRadar

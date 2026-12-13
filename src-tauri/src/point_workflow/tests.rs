@@ -852,7 +852,9 @@ fn radar_from_pointer_skips_areas_and_returns_directly_to_mouse() {
     );
     workflow.handle(Action::OpenMouse);
     workflow.set_pointer(Some((183.0, 291.0)));
+    workflow.mouse.dragging = true;
     assert_eq!(workflow.mouse_key(crate::scan_mouse::Key::Radar), None);
+    assert!(workflow.steps_back(Action::OpenMouse));
     assert_eq!(
         workflow.frame().label.unwrap().text,
         "Radar · Select a direction"
@@ -862,7 +864,9 @@ fn radar_from_pointer_skips_areas_and_returns_directly_to_mouse() {
         workflow.handle(Action::Next),
         Some(Request::MouseMoveAbsolute { x: 183, y: 271 })
     );
-    workflow.handle(Action::OpenMouse);
+    assert!(workflow.steps_back(Action::OpenMouse));
+    assert_eq!(workflow.handle(Action::OpenMouse), None);
+    assert!(workflow.mouse.dragging);
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
     assert!(workflow.radar.is_none());
 }

@@ -160,15 +160,11 @@ impl Radar {
         // The pointer stays where it is until another area is chosen.
         self.placed = None;
     }
-    /// Whether `back` stays in the radar: from a direction or distance, or
-    /// from inside a row of areas.
     pub fn can_go_back(&self) -> bool {
-        !self.starts_at_pointer && (self.phase != Phase::Area || !self.areas.nav.path().is_empty())
+        self.phase != Phase::Area || !self.areas.nav.path().is_empty()
     }
-    /// Goes back to choosing an area, or from inside a row to the rows.
-    /// False when the rows are already being scanned, so the radar should end.
     pub fn back(&mut self) -> bool {
-        if !self.can_go_back() {
+        if self.starts_at_pointer || !self.can_go_back() {
             return false;
         }
         self.choose_area();
