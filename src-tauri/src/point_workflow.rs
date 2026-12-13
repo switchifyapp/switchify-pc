@@ -2539,7 +2539,7 @@ impl Technique for Workflow {
             tile.color = frame.color;
             tile.thickness = preferences.thickness;
         }
-        if let Some(sketch) = &mut frame.sketch {
+        for sketch in frame.sketch.iter_mut().chain(&mut frame.beam) {
             sketch.color = frame.color.rgb();
         }
         frame

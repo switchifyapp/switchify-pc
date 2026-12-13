@@ -201,6 +201,7 @@ pub struct Frame {
     pub countdown: Option<Countdown>,
     /// Smooth lines and outlines drawn over everything but the label.
     pub sketch: Option<crate::scan_sketch::Sketch>,
+    pub beam: Option<crate::scan_sketch::Sketch>,
 }
 impl Frame {
     pub fn rectangles(&self) -> Vec<PaintedRect> {

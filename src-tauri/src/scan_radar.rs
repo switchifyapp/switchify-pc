@@ -16,8 +16,6 @@ const SWEEP_RADIUS: f64 = 300.0;
 /// Manual steps, in degrees and logical pixels.
 const ANGLE_STEP: f64 = 5.0;
 const DISTANCE_STEP: f64 = 20.0;
-/// The drawing is cut into squares this many logical pixels wide, so a
-/// turning beam only redraws the squares it passes through.
 const CELL: f64 = 160.0;
 /// Top left, top right, bottom left, bottom right, then the whole display.
 const AREAS: usize = 5;
@@ -381,13 +379,8 @@ impl Radar {
     /// it reaches the edge of the area and ends in a dot. While the distance
     /// is chosen it stops at the pointer, which is its tip, and the rest of
     /// the way is dotted.
-    fn beam_shapes(&self, width: f64) -> Vec<Shape> {
-        // A chosen quarter stays outlined, showing how far the marker can go.
-        let mut shapes = if self.area == self.screen {
-            vec![]
-        } else {
-            Self::sides(self.area).to_vec()
-        };
+    fn beam(&self, width: f64) -> Sketch {
+        let mut shapes = Vec::new();
         let reach = self.reach();
         let end = self.at(reach);
         if self.phase == Phase::Angle {
@@ -418,31 +411,52 @@ impl Radar {
                 });
             }
         }
+        let radius = width * 2.25;
         shapes.push(Shape::Ring {
             centre: self.origin,
-            radius: width * 2.25,
+            radius,
         });
-        shapes
+        let margin = radius + width + 2.0;
+        let extent = |start: f64, finish: f64, low: f64, size: f64| {
+            let first = (start.min(finish) - margin).floor().max(low);
+            let last = (start.max(finish) + margin).ceil().min(low + size);
+            (first, last - first)
+        };
+        let (left, horizontal) = extent(self.origin.0, end.0, self.screen.x, self.screen.width);
+        let (top, vertical) = extent(self.origin.1, end.1, self.screen.y, self.screen.height);
+        self.sketch(
+            shapes,
+            width,
+            Rect {
+                x: left,
+                y: top,
+                width: horizontal,
+                height: vertical,
+            },
+        )
+    }
+    fn sketch(&self, shapes: Vec<Shape>, width: f64, bounds: Rect) -> Sketch {
+        Sketch {
+            shapes,
+            color: [255; 3],
+            width,
+            bounds,
+            cell: CELL * self.units,
+        }
     }
     pub fn frame(&self) -> Frame {
         let t = 2.0 * self.units * self.options.thickness.scale();
         let width = t * 3.0;
         let mut fills = vec![];
-        let shapes = if self.phase == Phase::Area {
-            self.area_shapes(width, &mut fills)
-        } else {
-            self.beam_shapes(width)
+        let shapes = match self.phase {
+            Phase::Area => Some(self.area_shapes(width, &mut fills)),
+            _ if self.area != self.screen => Some(Self::sides(self.area).to_vec()),
+            _ => None,
         };
         let mut frame = Frame {
             fills,
-            sketch: Some(Sketch {
-                shapes,
-                // The scan workflow sets the cursor overlay's colour.
-                color: [255, 255, 255],
-                width,
-                bounds: self.screen,
-                cell: CELL * self.units,
-            }),
+            sketch: shapes.map(|shapes| self.sketch(shapes, width, self.screen)),
+            beam: (self.phase != Phase::Area).then(|| self.beam(width)),
             ..Frame::default()
         };
         let width = (480.0 * self.units).min(self.screen.width);
@@ -907,7 +921,12 @@ mod tests {
     }
 
     fn shapes(frame: &Frame) -> &[Shape] {
-        &frame.sketch.as_ref().expect("radar draws a sketch").shapes
+        &frame
+            .beam
+            .as_ref()
+            .or(frame.sketch.as_ref())
+            .expect("radar draws a sketch")
+            .shapes
     }
 
     #[test]
@@ -1006,7 +1025,7 @@ mod tests {
 
         // It grows to the pointer, which is its tip. The way ahead starts
         // at the next dot counted from the centre.
-        let spacing = crate::scan_sketch::dot_spacing(r.frame().sketch.unwrap().width);
+        let spacing = crate::scan_sketch::dot_spacing(r.frame().beam.unwrap().width);
         r.distance = spacing * 10.5;
         let tip = r.at(r.distance);
         assert_eq!(
@@ -1033,11 +1052,58 @@ mod tests {
                 .any(|s| matches!(s, Shape::Dotted { .. })),
             "nothing is left to go"
         );
-        for cell in r.frame().sketch.unwrap().cells() {
-            assert!(cell.x >= SCREEN.x && cell.y >= SCREEN.y);
-            assert!(cell.x + cell.width <= SCREEN.x + SCREEN.width + 1e-9);
-            assert!(cell.y + cell.height <= SCREEN.y + SCREEN.height + 1e-9);
+        let cell = r.frame().beam.unwrap().bounds;
+        assert!(cell.x >= SCREEN.x && cell.y >= SCREEN.y);
+        assert!(cell.x + cell.width <= SCREEN.x + SCREEN.width + 1e-9);
+        assert!(cell.y + cell.height <= SCREEN.y + SCREEN.height + 1e-9);
+    }
+
+    #[test]
+    fn a_pointer_start_beam_reaches_the_far_edge_on_a_retina_display() {
+        let screen = Rect {
+            width: 3000.0,
+            ..SCREEN
+        };
+        let mut radar = Radar::new(Resolved::default(), 2, screen, 1.0);
+        assert!(radar.frame().beam.is_none());
+        radar.start_at_pointer((screen.x, screen.y + 100.0));
+        radar.angle = TAU / 4.0;
+        for phase in [Phase::Angle, Phase::Distance] {
+            let frame = radar.frame();
+            assert!(frame.sketch.is_none());
+            let beam = frame.beam.unwrap();
+            assert_eq!(beam.bounds.width, screen.width);
+            assert!(beam.bounds.height < 100.0);
+            let bitmap = beam.draw(beam.bounds, 2.0).unwrap();
+            assert_eq!(bitmap.width(), 6000);
+            assert!(bitmap
+                .pixels()
+                .as_chunks::<6000>()
+                .0
+                .iter()
+                .any(|row| row[5998].alpha() > 0));
+            assert_eq!(radar.phase, phase);
+            radar.handle(Action::Select);
+            radar.distance = radar.reach();
         }
+    }
+
+    #[test]
+    fn only_the_beam_changes_as_it_turns_across_a_quarter() {
+        let mut radar = chosen(SCALED, 1.5, 2);
+        let initial = radar.frame();
+        for _ in 0..72 {
+            radar.handle(Action::Next);
+            let frame = radar.frame();
+            assert_eq!(frame.sketch, initial.sketch);
+            let bounds = frame.beam.unwrap().bounds;
+            assert!(inside(bounds, radar.target()));
+            let (left, top) = radar.at(radar.reach());
+            assert!(inside(bounds, (left.round() as i32, top.round() as i32)));
+            assert!(bounds.width * bounds.height < SCALED.width * SCALED.height / 8.0);
+        }
+        assert!(radar.back());
+        assert!(radar.frame().beam.is_none());
     }
 
     #[test]
@@ -1049,7 +1115,7 @@ mod tests {
         let mut r = Radar::new(thick, 2, SCALED, 1.5);
         pick(&mut r, 0);
         assert_eq!(r.phase, Phase::Angle);
-        assert_eq!(r.frame().sketch.unwrap().width, 2.0 * 1.5 * 2.0 * 3.0);
+        assert_eq!(r.frame().beam.unwrap().width, 2.0 * 1.5 * 2.0 * 3.0);
     }
 
     #[test]
@@ -1107,7 +1173,8 @@ mod tests {
     fn a_chosen_quarter_stays_outlined_around_the_beam() {
         let r = chosen(SCREEN, 1.0, 3);
         let frame = r.frame();
-        assert_eq!(shapes(&frame)[..4], Radar::sides(area(SCREEN, 3)));
+        assert_eq!(frame.sketch.unwrap().shapes, Radar::sides(area(SCREEN, 3)));
+        assert!(frame.beam.is_some());
         let whole = chosen(SCREEN, 1.0, 4);
         assert!(!shapes(&whole.frame())
             .iter()
