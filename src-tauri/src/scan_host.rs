@@ -402,7 +402,7 @@ mod platform {
                 style: Some(crate::scanning::TileStyle {
                     role,
                     active: false,
-                    row_scan: false,
+                    row_scan: None,
                 }),
                 selected: false,
             };
@@ -929,7 +929,7 @@ mod platform {
             use objc2_quartz_core::CATransaction;
             let mtm =
                 MainThreadMarker::new().ok_or("Scan tiles require the AppKit main thread.")?;
-            let rects: Vec<Rect> = tiles.iter().map(|tile| tile.rect).collect();
+            let rects: Vec<Rect> = tiles.iter().map(|tile| tile.paint_rect()).collect();
             let Some((bounds, frames)) = super::tile_panel_layout(&rects) else {
                 self.hide();
                 return Ok(());
@@ -1058,7 +1058,9 @@ mod platform {
         let font_size = crate::scan_tile::keyboard_font_size(tile) * tile.scale;
         label.setFont(Some(&NSFont::boldSystemFontOfSize(font_size)));
         let padding = 8.0 * tile.scale;
-        let width = (frame.width - padding * 2.0).max(1.0);
+        let label_left = tile.rect.x.round() - tile.paint_rect().x.round();
+        let width = ((tile.rect.x + tile.rect.width).round() - tile.rect.x.round() - padding * 2.0)
+            .max(1.0);
         let cell = label.cell().ok_or("Keyboard label is unavailable.")?;
         // A long word shrinks the label, down to a floor, so it fits the key;
         // a word still too wide is split with a hyphen instead of breaking
@@ -1090,7 +1092,7 @@ mod platform {
         ));
         let height = measured.height.min(frame.height);
         label.setFrame(NSRect::new(
-            NSPoint::new(padding, (frame.height - height) / 2.0),
+            NSPoint::new(label_left + padding, (frame.height - height) / 2.0),
             NSSize::new(width, height),
         ));
         label.setHidden(false);

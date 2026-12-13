@@ -748,7 +748,9 @@ mod tests {
                 assert!(selected
                     .iter()
                     .all(|tile| tile.rect.y == selected[0].rect.y));
-                assert!(selected.iter().all(|tile| tile.style.unwrap().row_scan));
+                assert!(selected
+                    .iter()
+                    .all(|tile| tile.style.unwrap().row_scan.is_some()));
                 assert!(frame.label.is_none(), "going back is not written out");
                 panel.handle(Action::Select);
                 assert_eq!(panel.scan.position(&panel.rows), (row, None));

@@ -308,11 +308,16 @@ pub enum TileRole {
     /// never highlighted, scanned or clicked.
     Placeholder,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileStyle {
     pub role: TileRole,
     pub active: bool,
-    pub row_scan: bool,
+    pub row_scan: Option<RowJoin>,
+}
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct RowJoin {
+    pub left: Option<f64>,
+    pub right: Option<f64>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameTile {
@@ -332,6 +337,19 @@ pub struct FrameTile {
     pub selected: bool,
 }
 impl FrameTile {
+    pub fn paint_rect(&self) -> Rect {
+        let Some(join) = self.style.and_then(|style| style.row_scan) else {
+            return self.rect;
+        };
+        let left = join.left.unwrap_or(self.rect.x);
+        let right = join.right.unwrap_or(self.rect.x + self.rect.width);
+        Rect {
+            x: left.round(),
+            width: (right.round() - left.round()).max(1.0),
+            ..self.rect
+        }
+    }
+
     /// Rounded panel behind a panel's keys.
     pub fn panel_background(
         rect: Rect,
@@ -348,7 +366,7 @@ impl FrameTile {
             style: Some(TileStyle {
                 role: TileRole::Panel,
                 active: false,
-                row_scan: false,
+                row_scan: None,
             }),
             rect,
             scale,

@@ -1541,14 +1541,14 @@ mod tests {
             selected.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
             ["Left click", "Right click", "Double click"]
         );
-        assert!(selected.iter().all(|t| t.style.unwrap().row_scan));
+        assert!(selected.iter().all(|t| t.style.unwrap().row_scan.is_some()));
         menu.handle(Action::Select);
         let item = menu.frame(screen, 1.0, Dock::default(), false);
         assert_eq!(message(&item), None);
         let selected: Vec<_> = keys(&item).into_iter().filter(|t| t.selected).collect();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].text, "Left click");
-        assert!(!selected[0].style.unwrap().row_scan);
+        assert!(selected[0].style.unwrap().row_scan.is_none());
         // Keys in a row share its width, in the panels' text style.
         let keys = keys(&item);
         assert_eq!(keys[0].rect.width, keys[1].rect.width);

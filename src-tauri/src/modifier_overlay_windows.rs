@@ -571,22 +571,25 @@ pub(crate) fn present_scan_tile(
     tile: &crate::scanning::FrameTile,
 ) -> Result<(), String> {
     let pixmap = crate::scan_tile::bitmap(tile)?;
+    let paint = tile.paint_rect();
+    let label_left = (tile.rect.x.round() - paint.x.round()) as i32;
+    let label_width = tile.rect.width.round().max(1.0) as i32;
     let width = pixmap.width() as i32;
     let height = pixmap.height() as i32;
     let horizontal_padding = (8.0 * tile.scale).round().max(1.0) as i32;
     let vertical_padding = (6.0 * tile.scale).round().max(1.0) as i32;
-    let horizontal_padding = horizontal_padding.min((width - 1).max(0) / 2);
+    let horizontal_padding = horizontal_padding.min((label_width - 1) / 2);
     let vertical_padding = vertical_padding.min((height - 1).max(0) / 2);
     let layout = Layout {
-        x: tile.rect.x.round() as i32,
+        x: paint.x.round() as i32,
         y: tile.rect.y.round() as i32,
         width,
         height,
         scale: tile.scale * crate::scan_tile::keyboard_font_size(tile) / FONT_SIZE,
         chips: vec![RECT {
-            left: horizontal_padding,
+            left: label_left + horizontal_padding,
             top: vertical_padding,
-            right: width - horizontal_padding,
+            right: label_left + label_width - horizontal_padding,
             bottom: height - vertical_padding,
         }],
     };
