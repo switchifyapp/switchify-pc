@@ -267,13 +267,23 @@ pub fn move_frame(frame: &mut Frame, to: Dock, screen: Rect) {
     };
     let from = background.rect;
     let to = to.rect(screen, (from.width, from.height));
+    let shift = to.x - from.x;
     for tile in &mut frame.tiles {
-        tile.rect.x += to.x - from.x;
+        tile.rect.x += shift;
         tile.rect.y += to.y - from.y;
+        if let Some(join) = tile
+            .style
+            .as_mut()
+            .and_then(|style| style.row_scan.as_mut())
+        {
+            for edge in join.left.iter_mut().chain(&mut join.right) {
+                *edge += shift;
+            }
+        }
     }
     // A message floats beside the panel, so it moves with it.
     if let Some(label) = &mut frame.label {
-        label.rect.x += to.x - from.x;
+        label.rect.x += shift;
         label.rect.y += to.y - from.y;
     }
 }
@@ -463,22 +473,23 @@ impl Panel {
                             && columns.as_ref().is_none_or(|keys| keys.contains(&column))
                     })
             };
-            let mut previous_selected = false;
+            let mut shared_edge = None;
             for (index, key) in row.iter().enumerate() {
                 let key_width = cell_unit * key.weight;
                 if key.blank {
-                    previous_selected = false;
+                    shared_edge = None;
                     left += key_width + gap;
                     continue;
                 }
                 let selected = is_selected(key, c);
                 let row_scan = (self.row_scan && selected).then(|| crate::scanning::RowJoin {
-                    left: previous_selected,
+                    left: shared_edge,
                     right: row
                         .get(index + 1)
-                        .is_some_and(|next| is_selected(next, c + 1)),
+                        .filter(|next| is_selected(next, c + 1))
+                        .map(|_| left + key_width + gap / 2.0),
                 });
-                previous_selected = selected;
+                shared_edge = row_scan.and_then(|join| join.right);
                 // A hidden key is still a slot: it draws a faint placeholder
                 // outline in its cell and keeps its scanner column, but the
                 // highlight never lands on it.
@@ -780,6 +791,35 @@ mod tests {
             assert_eq!(edge, seam(&start, start.width() / 2));
             assert_ne!(edge, seam(&end, end.width() - 1));
         }
+        let centred = Panel {
+            key_width: 128.0,
+            size: PanelSize::Small,
+            rows: vec![vec![
+                key("a", 1.0),
+                key("b", 1.0),
+                key("c", 1.0),
+                key("d", 1.0),
+            ]],
+            selected: Some((0, None)),
+            ..panel
+        };
+        let screen = Rect {
+            x: 0.0,
+            width: 1365.0,
+            ..screen
+        };
+        let mut frame = centred.frame(screen, 1.5);
+        let check_edges = |frame: &Frame| {
+            for pair in frame.tiles[3..].windows(2) {
+                let left = pair[0].paint_rect();
+                let right = pair[1].paint_rect();
+                assert_eq!(left.x + left.width, right.x);
+                assert!(left.width >= pair[0].rect.width);
+            }
+        };
+        check_edges(&frame);
+        move_frame(&mut frame, Dock { column: 0, row: 0 }, screen);
+        check_edges(&frame);
     }
 
     #[test]

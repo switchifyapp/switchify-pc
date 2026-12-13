@@ -308,16 +308,16 @@ pub enum TileRole {
     /// never highlighted, scanned or clicked.
     Placeholder,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileStyle {
     pub role: TileRole,
     pub active: bool,
     pub row_scan: Option<RowJoin>,
 }
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct RowJoin {
-    pub left: bool,
-    pub right: bool,
+    pub left: Option<f64>,
+    pub right: Option<f64>,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameTile {
@@ -341,9 +341,8 @@ impl FrameTile {
         let Some(join) = self.style.and_then(|style| style.row_scan) else {
             return self.rect;
         };
-        let half_gap = crate::scan_panel::KEY_GAP * self.scale / 2.0;
-        let left = self.rect.x - if join.left { half_gap } else { 0.0 };
-        let right = self.rect.x + self.rect.width + if join.right { half_gap } else { 0.0 };
+        let left = join.left.unwrap_or(self.rect.x);
+        let right = join.right.unwrap_or(self.rect.x + self.rect.width);
         Rect {
             x: left.round(),
             width: (right.round() - left.round()).max(1.0),

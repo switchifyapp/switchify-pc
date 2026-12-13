@@ -304,8 +304,12 @@ fn joined_outline(
     radius: f32,
     join: crate::scanning::RowJoin,
 ) -> tiny_skia::Path {
-    let left = if join.left { -radius - inset } else { inset };
-    let right = if join.right {
+    let left = if join.left.is_some() {
+        -radius - inset
+    } else {
+        inset
+    };
+    let right = if join.right.is_some() {
         width + radius + inset
     } else {
         width - inset
