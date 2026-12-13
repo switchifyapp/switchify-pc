@@ -137,6 +137,7 @@ export const defaultPointScanConfig: PointScanConfig = {
   automatic: true,
   speed: 2,
   radarSpeed: null,
+  radarStart: 'area',
   gridSize: 4,
   blockIntervalMs: 1000,
   autoSelectEnabled: false,

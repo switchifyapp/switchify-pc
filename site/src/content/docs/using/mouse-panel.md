@@ -60,12 +60,18 @@ Every scanning panel has a slim bar along its top, with the panel's name on the 
 
 ## Radar
 
-Radar sits in the middle of the panel's arrows and reaches any point in three steps:
+In **Scanning**, choose **Customise mouse panel**. Under **Start Radar**, choose where the beam starts:
+
+- **Choose an area** is the default. Start at step 1.
+- **At the pointer** skips the areas. The pointer stays where it is and the beam turns around it. Start at step 2. You can move to the edge of the display.
+- **Off** removes Radar from the panel. Scanning goes straight from the left arrow to the right arrow when moving forwards.
+
+Select **Radar** between the arrows on the mouse panel.
 
 1. Dashed lines divide the display into quarters, and you choose one, or the whole display, the way you choose a key on the panel. With **Groups, then items** or **Rows, groups, then items**, the top two quarters, the bottom two, then the whole display highlight in turn with a rounded outline. Press Select on a row, then on a quarter in it; the row's own highlight after its last quarter takes you back to the rows. With **One item at a time**, each quarter and then the whole display highlight in turn. Extra time on the first item, the time inside a row and the direction work as they do on the panel. If the pass limit is reached while you are choosing an area, Radar closes and the panel comes back. Once you choose an area, the pointer moves to its centre.
-2. A coloured line sweeps clockwise from a ring at that centre. It has a dark edge so it shows on light and dark windows, and it gets thicker or thinner with the mouse panel's **Highlight thickness**. Press Select to fix the direction.
+2. A coloured line sweeps around the pointer. It has a dark edge so it shows on light and dark windows, and it gets thicker or thinner with the mouse panel's **Highlight thickness**. Press Select to fix the direction.
 3. The line grows out along that direction towards the edge of the area, and the pointer travels with its tip so you can see what it is over. A faint dotted line shows how much further it can go. Press Select to leave the pointer there.
 
 The panel then comes back. A drag in progress stays held, so Radar can drop something a long way away.
 
-A switch set to **Mouse**, under **Open a panel**, takes Radar back a step: from a direction, a distance or inside a row to the rows of areas, and from the rows to the panel. The pointer stays where it is.
+A switch set to **Mouse**, under **Open a panel**, takes you back without moving the pointer. With **At the pointer**, it returns straight to the panel. With **Choose an area**, it returns to the rows of areas first. Press it again to return to the panel.

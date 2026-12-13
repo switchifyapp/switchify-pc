@@ -19,6 +19,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
   const [area, setArea] = useState<'shared' | ScanArea>('shared');
   const heading = useRef<HTMLHeadingElement>(null);
   const container = useRef<HTMLDivElement>(null);
+  const radarSpeeds = useRef<HTMLDivElement>(null);
   const returnArea = useRef<ScanArea | null>(null);
   const cardId = useId();
   const overviewScroll = useRef(0);
@@ -138,24 +139,37 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       })}</div>
     </section>}
     {area === 'mouse' && <SettingNote summary="Pointer speed and repeat are under Mouse pointer, in scanning settings." />}
-    {area === 'mouse' && <SettingGroup setting="radar" title="Radar" description="Pick an area, then a direction, then a distance.">
-      <OptionGroup<number>
-        legend="Radar speed"
-        columns="five"
+    {area === 'mouse' && <SettingGroup setting="radar" title="Radar" description="Choose where the beam starts, or remove Radar from the mouse panel.">
+      <OptionGroup<PointScanConfig['radarStart']>
+        legend="Start Radar"
+        columns="three"
         disabled={disabled}
-        value={config.radarSpeed ?? config.speed}
-        onChange={value => update('radarSpeed', value)}
-        options={lineSpeedOptions}
-        note={config.radarSpeed == null
-          ? { about: 'radar speed', summary: 'Follows Line speed in Point scanning until you choose a speed here.', detail: 'Sets how fast the beam turns and grows. Areas move at the auto scan rate.' }
-          : { about: 'radar speed', summary: 'How fast the beam turns and grows.', detail: 'Areas move at the auto scan rate.' }}
+        value={config.radarStart}
+        onChange={value => update('radarStart', value)}
+        options={[
+          { value: 'area', label: 'Choose an area' },
+          { value: 'pointer', label: 'At the pointer' },
+          { value: 'off', label: 'Off' },
+        ]}
       />
-      {config.radarSpeed != null && <Button type="button" className="text-button" disabled={disabled} onClick={event => {
-        const group = event.currentTarget.closest<HTMLElement>('.setting-group');
-        update('radarSpeed', null);
-        // The button goes once the radar follows line speed, so keep focus on the speeds.
-        requestAnimationFrame(() => group?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus());
-      }}>Follow line speed</Button>}
+      {config.radarStart !== 'off' && <div ref={radarSpeeds}>
+        <OptionGroup<number>
+          legend="Radar speed"
+          columns="five"
+          disabled={disabled}
+          value={config.radarSpeed ?? config.speed}
+          onChange={value => update('radarSpeed', value)}
+          options={lineSpeedOptions}
+          note={config.radarSpeed == null
+            ? { about: 'radar speed', summary: 'Follows Line speed in Point scanning until you choose a speed here.', detail: 'Sets how fast the beam turns and grows. Areas move at the auto scan rate.' }
+            : { about: 'radar speed', summary: 'How fast the beam turns and grows.', detail: 'Areas move at the auto scan rate.' }}
+        />
+        {config.radarSpeed != null && <Button type="button" className="text-button" disabled={disabled} onClick={() => {
+          update('radarSpeed', null);
+          // The button goes once the radar follows line speed, so keep focus on the speeds.
+          requestAnimationFrame(() => radarSpeeds.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus());
+        }}>Follow line speed</Button>}
+      </div>}
     </SettingGroup>}
     {area === 'point' && <>
       <SettingGroup
@@ -180,7 +194,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
           value={config.speed}
           onChange={(value) => update("speed", value)}
           options={lineSpeedOptions}
-          note={config.radarSpeed == null ? { summary: "The Mouse panel's radar follows this speed until it has its own." } : undefined}
+          note={config.radarStart !== 'off' && config.radarSpeed == null ? { summary: "The Mouse panel's radar follows this speed until it has its own." } : undefined}
         />
 
         {config.mode === "grid" && (

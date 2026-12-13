@@ -2,6 +2,7 @@
 use crate::{
     custom_panels::Cell,
     panel_extras::PanelExtras,
+    point_scan::RadarStart,
     scan_items::{ItemScanner, Policy},
     scan_panel::{Dock, Panel, PanelKey, Repeat},
     scan_preferences::Resolved,
@@ -11,7 +12,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Move(i8, i8),
-    /// Chooses a target with a radar sweep from the centre of a chosen screen area.
+    /// Chooses a target with a radar sweep.
     Radar,
     Click,
     RightClick,
@@ -59,6 +60,7 @@ pub struct MousePanel {
     /// row, columns down its right.
     extras: PanelExtras,
     rows: Vec<Vec<Key>>,
+    radar_start: RadarStart,
     scan: ItemScanner<Key>,
 }
 
@@ -74,7 +76,8 @@ impl MousePanel {
     }
 
     pub fn new(options: Resolved, displays: usize, speed_percent: u16) -> Self {
-        let rows = Self::rows(false, false, displays, &PanelExtras::default());
+        let radar_start = RadarStart::default();
+        let rows = Self::rows(false, false, displays, &PanelExtras::default(), radar_start);
         let scan = ItemScanner::configured_rows(&rows, Policy::KEYBOARD, options);
         Self {
             more: false,
@@ -87,10 +90,18 @@ impl MousePanel {
             chosen: None,
             positioning: false,
             displays,
+            radar_start,
             extras: PanelExtras::default(),
             rows,
             scan,
         }
+    }
+    pub fn with_radar_start(mut self, start: RadarStart) -> Self {
+        if self.radar_start != start {
+            self.radar_start = start;
+            self.rebuild_rows();
+        }
+        self
     }
     /// Adds the user's tiles around the keys.
     pub fn with_extras(mut self, extras: PanelExtras) -> Self {
@@ -185,7 +196,13 @@ impl MousePanel {
             _ => tile,
         }
     }
-    fn rows(more: bool, positioning: bool, displays: usize, extras: &PanelExtras) -> Vec<Vec<Key>> {
+    fn rows(
+        more: bool,
+        positioning: bool,
+        displays: usize,
+        extras: &PanelExtras,
+        radar_start: RadarStart,
+    ) -> Vec<Vec<Key>> {
         use Key::*;
         if positioning {
             crate::scan_panel::position_rows(Position, Back)
@@ -193,7 +210,11 @@ impl MousePanel {
             let mut rows = vec![
                 vec![Click, RightClick, DoubleClick, Drag],
                 vec![Move(-1, -1), Move(0, -1), Move(1, -1), Scroll(1)],
-                vec![Move(-1, 0), Radar, Move(1, 0)],
+                if radar_start == RadarStart::Off {
+                    vec![Move(-1, 0), Move(1, 0)]
+                } else {
+                    vec![Move(-1, 0), Radar, Move(1, 0)]
+                },
                 vec![Move(-1, 1), Move(0, 1), Move(1, 1), Scroll(-1)],
             ];
             rows.extend(
@@ -271,7 +292,13 @@ impl MousePanel {
         let _ = self.scan.handle(Action::Reverse);
     }
     fn rebuild_rows(&mut self) {
-        self.rows = Self::rows(self.more, self.positioning, self.displays, &self.extras);
+        self.rows = Self::rows(
+            self.more,
+            self.positioning,
+            self.displays,
+            &self.extras,
+            self.radar_start,
+        );
         self.scan = ItemScanner::configured_rows(&self.rows, Policy::KEYBOARD, self.scan.options);
     }
     pub fn handle(&mut self, action: Action) -> Option<Key> {
@@ -316,7 +343,8 @@ impl MousePanel {
         if self.displays != displays {
             self.displays = displays;
             if !self.positioning
-                && self.rows != Self::rows(self.more, false, displays, &self.extras)
+                && self.rows
+                    != Self::rows(self.more, false, displays, &self.extras, self.radar_start)
             {
                 self.rebuild_rows_keeping_pause();
             }
@@ -436,8 +464,9 @@ impl MousePanel {
         let mut keys: Vec<PanelKey> = Vec::new();
         for &key in row.iter().filter(|key| !matches!(key, Key::Column(..))) {
             keys.push(self.tile_repeating(key, repeating));
-            // Keep → under its diagonal arrow, with Radar between.
-            if key == Key::Move(1, 0) {
+            if key == Key::Move(1, 0)
+                || (key == Key::Move(-1, 0) && self.radar_start == RadarStart::Off)
+            {
                 keys.push(PanelKey::blank());
             }
         }
@@ -775,6 +804,14 @@ mod tests {
         let selected: Vec<_> = frame.tiles.iter().filter(|tile| tile.selected).collect();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].text, "→");
+        assert_eq!(panel.handle(Action::Select), Some(Key::Move(1, 0)));
+        let mut panel = panel.with_radar_start(RadarStart::Off);
+        let without_radar = panel.frame(screen, 1.0, false);
+        assert!(!without_radar.tiles.iter().any(|tile| tile.text == "Radar"));
+        assert_eq!(tile(&without_radar, "→"), tile(&frame, "→"));
+        for action in [Action::Next, Action::Next, Action::Select, Action::Next] {
+            panel.handle(action);
+        }
         assert_eq!(panel.handle(Action::Select), Some(Key::Move(1, 0)));
     }
 
