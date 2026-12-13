@@ -67,6 +67,8 @@ How menus, the keyboard and the mouse panel are grouped. [Radar](/using/mouse-pa
 - **Rows, groups, then items**: long rows of seven or more items are split into two to four groups first.
 - **One item at a time**.
 
+On menus, the keyboard and the mouse panel, one outline joins the neighbouring tiles in the highlighted row or group. Press Select to scan inside it. Empty slots break the outline because scanning skips them. When you reach individual items, only one tile lights up.
+
 ## After a selection
 
 - **After a selection**: keep scanning, or wait for Select.

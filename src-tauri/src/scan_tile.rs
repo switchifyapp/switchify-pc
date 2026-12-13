@@ -53,7 +53,7 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
         return Ok(bitmap);
     }
     let mut bitmap = Pixmap::new(
-        tile.rect.width.round().max(1.0) as u32,
+        tile.paint_rect().width.round().max(1.0) as u32,
         tile.rect.height.round().max(1.0) as u32,
     )
     .ok_or("Cannot allocate keyboard key")?;
@@ -116,11 +116,9 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
     } else {
         base
     };
-    let stroke_width = if tile.selected && (tinted || !style.is_some_and(|s| s.row_scan)) {
-        3.0
-    } else {
-        1.0
-    } * tile.scale as f32
+    let join = style.and_then(|style| style.row_scan).unwrap_or_default();
+    let stroke_width = if tile.selected { 3.0 } else { 1.0 }
+        * tile.scale as f32
         * if tile.selected {
             tile.thickness.scale() as f32
         } else {
@@ -130,7 +128,8 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
     let radius = (if on_band { 6.0 } else { 8.0 } * tile.scale) as f32;
     let width = bitmap.width() as f32;
     let height = bitmap.height() as f32;
-    let path = key_outline(width, height, inset.min(width.min(height) / 4.0), radius);
+    let outline = |inset, radius| joined_outline(width, height, inset, radius, join);
+    let path = outline(inset.min(width.min(height) / 4.0), radius);
     let mut paint = Paint::default();
     paint.set_color(rgb(fill));
     bitmap.fill_path(
@@ -164,7 +163,7 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
             ((inset + stroke_width / 2.0).round() + line / 2.0).min(width.min(height) / 4.0);
         paint.set_color(rgb(palette.text));
         bitmap.stroke_path(
-            &key_outline(width, height, inner, (radius - (inner - inset)).max(0.0)),
+            &outline(inner, (radius - (inner - inset)).max(0.0)),
             &paint,
             &Stroke {
                 width: line,
@@ -295,7 +294,23 @@ fn band_outline(width: f32, height: f32, radius: f32) -> tiny_skia::Path {
     p.finish().unwrap()
 }
 fn key_outline(width: f32, height: f32, inset: f32, radius: f32) -> tiny_skia::Path {
-    let (left, top, right, bottom) = (inset, inset, width - inset, height - inset);
+    joined_outline(width, height, inset, radius, Default::default())
+}
+
+fn joined_outline(
+    width: f32,
+    height: f32,
+    inset: f32,
+    radius: f32,
+    join: crate::scanning::RowJoin,
+) -> tiny_skia::Path {
+    let left = if join.left { -radius - inset } else { inset };
+    let right = if join.right {
+        width + radius + inset
+    } else {
+        width - inset
+    };
+    let (top, bottom) = (inset, height - inset);
     let r = radius.min((right - left) / 2.0).min((bottom - top) / 2.0);
     let mut p = PathBuilder::new();
     p.move_to(left + r, top);
@@ -322,7 +337,7 @@ mod tests {
             style: Some(TileStyle {
                 role,
                 active: false,
-                row_scan: false,
+                row_scan: None,
             }),
             color: ScannerColor::default(),
             text: text.into(),
@@ -427,7 +442,7 @@ mod tests {
             style: Some(TileStyle {
                 role: TileRole::Placeholder,
                 active: false,
-                row_scan: false,
+                row_scan: None,
             }),
             color: ScannerColor::Red,
             text: String::new(),
@@ -482,7 +497,7 @@ mod tests {
                 style: Some(TileStyle {
                     role: TileRole::Utility,
                     active: false,
-                    row_scan: false,
+                    row_scan: None,
                 }),
                 color,
                 text: "Left click".into(),
@@ -521,12 +536,12 @@ mod tests {
             panel_theme::{Appearance, TileColor},
             scanning::{Rect, ScannerColor, TileRole, TileStyle},
         };
-        let tile = |appearance, role, selected, row_scan| FrameTile {
+        let tile = |appearance, role, selected, row_scan: bool| FrameTile {
             thickness: Default::default(),
             style: Some(TileStyle {
                 role,
                 active: false,
-                row_scan,
+                row_scan: row_scan.then(crate::scanning::RowJoin::default),
             }),
             color: ScannerColor::Red,
             appearance,
@@ -594,7 +609,7 @@ mod tests {
             style: Some(TileStyle {
                 role,
                 active: false,
-                row_scan: false,
+                row_scan: None,
             }),
             color: ScannerColor::White,
             appearance,

@@ -312,7 +312,12 @@ pub enum TileRole {
 pub struct TileStyle {
     pub role: TileRole,
     pub active: bool,
-    pub row_scan: bool,
+    pub row_scan: Option<RowJoin>,
+}
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RowJoin {
+    pub left: bool,
+    pub right: bool,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameTile {
@@ -332,6 +337,20 @@ pub struct FrameTile {
     pub selected: bool,
 }
 impl FrameTile {
+    pub fn paint_rect(&self) -> Rect {
+        let Some(join) = self.style.and_then(|style| style.row_scan) else {
+            return self.rect;
+        };
+        let half_gap = crate::scan_panel::KEY_GAP * self.scale / 2.0;
+        let left = self.rect.x - if join.left { half_gap } else { 0.0 };
+        let right = self.rect.x + self.rect.width + if join.right { half_gap } else { 0.0 };
+        Rect {
+            x: left.round(),
+            width: (right.round() - left.round()).max(1.0),
+            ..self.rect
+        }
+    }
+
     /// Rounded panel behind a panel's keys.
     pub fn panel_background(
         rect: Rect,
@@ -348,7 +367,7 @@ impl FrameTile {
             style: Some(TileStyle {
                 role: TileRole::Panel,
                 active: false,
-                row_scan: false,
+                row_scan: None,
             }),
             rect,
             scale,

@@ -381,7 +381,7 @@ impl Panel {
             .rect(screen, (preferred_width * scale, preferred_height * scale));
         let padding = 16.0 * scale;
         let content_width = width - padding * 2.0;
-        let gap = 8.0 * scale;
+        let gap = KEY_GAP * scale;
         let row_height = 64.0 * scale;
         let menu_bar_height = MENU_BAR_HEIGHT * scale;
         let mut frame = Frame::default();
@@ -417,7 +417,7 @@ impl Panel {
             style: Some(TileStyle {
                 role: TileRole::Title,
                 active: false,
-                row_scan: false,
+                row_scan: None,
             }),
             rect: Rect {
                 x,
@@ -437,7 +437,7 @@ impl Panel {
             style: Some(TileStyle {
                 role: TileRole::MenuBar,
                 active: false,
-                row_scan: false,
+                row_scan: None,
             }),
             rect: Rect {
                 x: x + width - item_width,
@@ -455,12 +455,30 @@ impl Panel {
                 (width - gap * row.len().saturating_sub(1) as f64).max(1.0) / total_weight;
             let mut left = x;
             let mut c = 0;
-            for key in row {
+            let is_selected = |key: &PanelKey, column| {
+                !key.blank
+                    && !key.hidden
+                    && self.selected.as_ref().is_some_and(|(active_row, columns)| {
+                        r == *active_row
+                            && columns.as_ref().is_none_or(|keys| keys.contains(&column))
+                    })
+            };
+            let mut previous_selected = false;
+            for (index, key) in row.iter().enumerate() {
                 let key_width = cell_unit * key.weight;
                 if key.blank {
+                    previous_selected = false;
                     left += key_width + gap;
                     continue;
                 }
+                let selected = is_selected(key, c);
+                let row_scan = (self.row_scan && selected).then(|| crate::scanning::RowJoin {
+                    left: previous_selected,
+                    right: row
+                        .get(index + 1)
+                        .is_some_and(|next| is_selected(next, c + 1)),
+                });
+                previous_selected = selected;
                 // A hidden key is still a slot: it draws a faint placeholder
                 // outline in its cell and keeps its scanner column, but the
                 // highlight never lands on it.
@@ -481,7 +499,7 @@ impl Panel {
                             key.role
                         },
                         active: key.active && !key.hidden,
-                        row_scan: self.row_scan,
+                        row_scan,
                     }),
                     rect: Rect {
                         x: left,
@@ -490,11 +508,7 @@ impl Panel {
                         height: (row_height - gap).max(1.0),
                     },
                     scale,
-                    selected: !key.hidden
-                        && self.selected.as_ref().is_some_and(|(active_row, columns)| {
-                            r == *active_row
-                                && columns.as_ref().is_none_or(|keys| keys.contains(&c))
-                        }),
+                    selected,
                 });
                 left += key_width + gap;
                 c += 1;
@@ -706,6 +720,65 @@ mod tests {
             let placeholder = tile.style.is_some_and(|s| s.role == TileRole::Placeholder);
             let key = tile.text == "a" || tile.text == "c";
             assert_eq!(tile.selected, key && !placeholder, "{:?}", tile.text);
+        }
+    }
+
+    #[test]
+    fn only_neighbouring_selected_keys_share_a_continuous_outline() {
+        let panel = Panel {
+            key_width: 72.0,
+            size: PanelSize::Medium,
+            rows: vec![vec![
+                key("a", 1.0),
+                key("b", 1.5),
+                key("c", 1.0),
+                hidden_key(),
+                key("d", 1.0),
+                PanelKey::blank(),
+                key("e", 1.0),
+            ]],
+            message: None,
+            dock: Dock::default(),
+            selected: Some((0, Some(1..6))),
+            row_scan: true,
+            thickness: Thickness::Thick,
+            appearance: Appearance::Dark,
+            title: MENU_BAR_TITLE.into(),
+            accent: None,
+            color: ScannerColor::default(),
+        };
+        let screen = Rect {
+            x: -1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        for scale in [1.0, 1.17, 1.5] {
+            let frame = panel.frame(screen, scale);
+            let [_, _, _, first, left, right, empty, fourth, last] = frame.tiles.as_slice() else {
+                panic!("expected six slots")
+            };
+            assert!(!first.selected && !empty.selected);
+            assert!(fourth.selected && last.selected);
+            for tile in [first, empty, fourth, last] {
+                assert_eq!(tile.paint_rect().x.round(), tile.rect.x.round());
+                assert!((tile.paint_rect().width - tile.rect.width).abs() < 1.0);
+            }
+            let start = crate::scan_tile::bitmap(left).unwrap();
+            let end = crate::scan_tile::bitmap(right).unwrap();
+            assert_eq!(
+                left.paint_rect().x + f64::from(start.width()),
+                right.paint_rect().x
+            );
+            let seam = |image: &tiny_skia::Pixmap, column| {
+                (0..image.height())
+                    .map(|row| image.pixel(column, row).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let edge = seam(&start, start.width() - 1);
+            assert_eq!(edge, seam(&end, 0));
+            assert_eq!(edge, seam(&start, start.width() / 2));
+            assert_ne!(edge, seam(&end, end.width() - 1));
         }
     }
 

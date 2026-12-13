@@ -1889,7 +1889,9 @@ fn stopped_mouse_motion_waits_at_the_arrow_where_the_user_chose_to() {
     let frame = session.technique.frame();
     let selected: Vec<_> = frame.tiles.iter().filter(|tile| tile.selected).collect();
     assert!(selected.len() > 1);
-    assert!(selected.iter().all(|tile| tile.style.unwrap().row_scan));
+    assert!(selected
+        .iter()
+        .all(|tile| tile.style.unwrap().row_scan.is_some()));
 }
 #[test]
 fn panels_wait_on_opening_where_the_user_chose_to() {

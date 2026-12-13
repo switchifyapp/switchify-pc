@@ -1255,7 +1255,7 @@ impl Keyboard {
                 Key::Position(dock) => self.dock == dock,
                 _ => false,
             },
-            row_scan: false,
+            row_scan: None,
         }
     }
     pub fn frame(&self, screen: Rect, units: f64) -> Frame {

@@ -1046,7 +1046,9 @@ fn row_escape_highlights_its_row_and_modifier_state_is_separate() {
     assert!(selected
         .iter()
         .all(|tile| tile.rect.y == selected[0].rect.y));
-    assert!(selected.iter().all(|tile| tile.style.unwrap().row_scan));
+    assert!(selected
+        .iter()
+        .all(|tile| tile.style.unwrap().row_scan.is_some()));
     // Going back shows through the row highlight alone.
     assert!(escaping.label.is_none());
     k.handle(Action::Select);

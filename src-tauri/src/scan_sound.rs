@@ -169,7 +169,7 @@ mod tests {
             tile.style = Some(crate::scanning::TileStyle {
                 role,
                 active: true,
-                row_scan: false,
+                row_scan: None,
             });
             tile
         };
