@@ -2495,7 +2495,10 @@ impl Technique for Workflow {
                 .map(|tile| tile.rect);
             frame.label = Some(self.error_label(error, panel));
         }
-        if matches!(self.stage, Stage::Menu | Stage::Destination) && !self.home_open() {
+        let point_menu = self.stage == Stage::Menu
+            && (matches!(self.menu.kind, Kind::Actions | Kind::ConfirmDrag)
+                || self.chosen_point().is_some());
+        if self.stage == Stage::Destination || point_menu {
             let s = self.point.units_per_logical_pixel;
             frame
                 .strips

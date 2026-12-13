@@ -45,7 +45,7 @@ To turn Auto select on or off without opening settings, give a switch the **Auto
 | **Home** | Open [Home](/using/home-menu/) for editing, windows, browser, media, zoom and the rest. |
 | **Close menu** | Stop scanning. |
 
-A crosshair marks the chosen point while the menu is open.
+A crosshair marks the point you chose while the action menu is open. If you open More clicks from this menu, the crosshair stays at that point. If you open More clicks from the mouse panel, no crosshair appears.
 
 ## After a selection
 

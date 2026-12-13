@@ -1574,6 +1574,7 @@ fn more_clicks_use_the_current_pointer_and_return_to_mouse() {
     workflow.set_pointer(Some((321.4, 246.6)));
     open_more_clicks(&mut workflow);
     assert_eq!(workflow.menu.kind, Kind::Mouse);
+    assert!(workflow.frame().strips.is_empty());
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Menu));
     assert_eq!(
         workflow.mouse_feedback(),
@@ -1742,6 +1743,7 @@ fn more_clicks_after_a_point_click_at_that_point_not_the_pointer() {
         assert_ne!(chosen, (0, 0));
         s.technique.selected(Item::Group(Kind::Mouse));
         assert_eq!(s.technique.menu.kind, Kind::Mouse);
+        assert!(!s.technique.frame().strips.is_empty());
         // Neither a missing pointer nor one elsewhere moves the click.
         s.technique.set_pointer(pointer);
         assert_eq!(
@@ -3236,6 +3238,7 @@ fn switch_panel_actions_start_resume_and_handle_deleted_panels() {
         session.technique.menu.custom_id.as_deref(),
         Some("greetings")
     );
+    assert!(session.technique.frame().strips.is_empty());
     session.action(Action::Pause);
     assert!(session.paused());
     session.action(Action::OpenMenu(Kind::Editing));
