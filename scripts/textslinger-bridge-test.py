@@ -736,8 +736,13 @@ class NeuralSuggestions(Serving):
             helper.stop()
         helper, _ = ready_helper(lambda request: [])
         pending = bridge.suggestions(self.ngram([]), "That is ", "co", neural=helper, refine=True)
-        pending.start -= bridge.NEURAL_BUDGET_SECONDS + bridge.NEURAL_GRACE_SECONDS
-        self.assertEqual(pending.result(wait=False), [])
+        budget_end = pending.start + bridge.NEURAL_BUDGET_SECONDS
+        with patch.object(bridge.time, "monotonic", return_value=budget_end) as clock:
+            with self.assertRaises(queue.Empty):
+                pending.result(wait=False)
+            self.assertEqual(helper.misses, 0)
+            clock.return_value += bridge.NEURAL_GRACE_SECONDS
+            self.assertEqual(pending.result(wait=False), [])
         self.assertEqual(helper.misses, 1)
         helper.stop()
 

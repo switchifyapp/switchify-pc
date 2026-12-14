@@ -1,21 +1,21 @@
 {
-  "release": "v0.10.1",
+  "release": "v0.10.2",
   "source": "https://github.com/switchifyapp/switchify-prediction",
   "targets": {
     "x86_64-pc-windows-msvc": {
-      "url": "https://github.com/switchifyapp/switchify-prediction/releases/download/v0.10.1/textslinger-runtime-x86_64-pc-windows-msvc.zip",
-      "bytes": 404419940,
-      "sha256": "2612c120a3f66b517abccb5d45ffda649e4ad10efa7bccd6d2c91da08d3f6e77"
+      "url": "https://github.com/switchifyapp/switchify-prediction/releases/download/v0.10.2/textslinger-runtime-x86_64-pc-windows-msvc.zip",
+      "bytes": 404419948,
+      "sha256": "6ffa83740bc2256262b04273b9fac098cdbb10e393b3b1375b7ac14d2a86c3d6"
     },
     "aarch64-apple-darwin": {
-      "url": "https://github.com/switchifyapp/switchify-prediction/releases/download/v0.10.1/textslinger-runtime-aarch64-apple-darwin.zip",
-      "bytes": 418768461,
-      "sha256": "e9c307a7142094027ea1f3759e4f0f0a78261dc2e20fd4834a681ae59ef418ad"
+      "url": "https://github.com/switchifyapp/switchify-prediction/releases/download/v0.10.2/textslinger-runtime-aarch64-apple-darwin.zip",
+      "bytes": 418768443,
+      "sha256": "336643164fd203f33eba23350738e2afc6981659aba464e403596dfd8de85b3d"
     },
     "x86_64-apple-darwin": {
-      "url": "https://github.com/switchifyapp/switchify-prediction/releases/download/v0.10.1/textslinger-runtime-x86_64-apple-darwin.zip",
-      "bytes": 52678293,
-      "sha256": "2919d5cbda1eb6d30aefef995da6f96943d8a52e52c9e8af1ceaa27b03b9225d"
+      "url": "https://github.com/switchifyapp/switchify-prediction/releases/download/v0.10.2/textslinger-runtime-x86_64-apple-darwin.zip",
+      "bytes": 52678297,
+      "sha256": "99cdc6cd99dc8c45b84110c5479f9b67ba92e9fa4ddea499c06a5139217b6b5a"
     }
   },
   "runtime_for": {
