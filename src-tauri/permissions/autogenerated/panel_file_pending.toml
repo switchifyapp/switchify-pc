@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-panel-file-pending"
+description = "Enables the panel_file_pending command without any pre-configured scope."
+commands.allow = ["panel_file_pending"]
+
+[[permission]]
+identifier = "deny-panel-file-pending"
+description = "Denies the panel_file_pending command without any pre-configured scope."
+commands.deny = ["panel_file_pending"]

@@ -1,0 +1,21 @@
+{
+  "format": "switchify.panel",
+  "schemaVersion": 1,
+  "roots": ["p1"],
+  "panels": [
+    {
+      "id": "p1", "name": "Greetings", "description": "Say hello",
+      "rows": [[
+        {"label": "Names", "action": {"type": "openCustomPanel", "id": "p2"}, "span": 2, "color": "green"},
+        {"label": "Back", "action": {"type": "back"}, "span": 1}
+      ]]
+    },
+    {
+      "id": "p2", "name": "Names", "description": "",
+      "rows": [[
+        {"label": "Hello", "action": {"type": "text", "text": "Hello, Jos\u00e9!"}, "span": 1},
+        {"label": "Back", "action": {"type": "back"}, "span": 1}
+      ]]
+    }
+  ]
+}

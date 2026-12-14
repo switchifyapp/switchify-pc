@@ -919,6 +919,23 @@ pub fn replace(app: &AppHandle, panels: Vec<CustomPanel>) -> Result<(), String> 
     store(app, current, next).map(|_| ())
 }
 
+pub(crate) fn append_import(
+    app: &AppHandle,
+    expected: &[CustomPanel],
+    additions: &[CustomPanel],
+) -> Result<bool, String> {
+    let current = lock(app);
+    if current.panels != expected {
+        return Ok(false);
+    }
+    let mut panels = current.panels.clone();
+    panels.extend_from_slice(additions);
+    validate_set(&panels)?;
+    let next = current.replacing_panels(panels);
+    commit(app, current, next).map_err(|error| error.message())?;
+    Ok(true)
+}
+
 /// Saves a rearranged built-in menu if it is still at `expected` (see
 /// [`plan_override_save`]). The version rises above the saved copy's.
 pub(crate) fn save_override_expecting(
@@ -1140,8 +1157,16 @@ pub fn merge(
             Some(chosen)
         })
         .collect();
-    let mut seen = HashSet::new();
-    for panel in &mut merged {
+    resolve_names(&[], &mut merged);
+    merged
+}
+
+pub(crate) fn resolve_names(existing: &[CustomPanel], additions: &mut [CustomPanel]) {
+    let mut seen: HashSet<_> = existing
+        .iter()
+        .map(|panel| panel.name.trim().to_lowercase())
+        .collect();
+    for panel in additions {
         if !seen.insert(panel.name.trim().to_lowercase()) {
             let base: String = panel.name.chars().take(MAX_NAME_CHARS - 6).collect();
             let name = (2..)
@@ -1152,7 +1177,6 @@ pub fn merge(
             panel.name = name;
         }
     }
-    merged
 }
 
 #[cfg(test)]

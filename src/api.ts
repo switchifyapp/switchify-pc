@@ -1,7 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PanelPreview, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 /** Whether this window runs in the app. A plain browser build has no backend. */
 export const hasBackend = () => "__TAURI_INTERNALS__" in window;
@@ -142,6 +142,11 @@ async function subscribe<T>(event: string, handler: (payload: T) => void): Promi
   return listen<T>(event, (message) => handler(message.payload));
 }
 
+async function panelFileCommand<T>(command: string, args: Record<string, unknown>) {
+  if (!hasBackend()) throw new Error("Open Switchify PC to import or export panels.");
+  return call<T>(command, args);
+}
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!hasBackend()) return structuredClone(browserState) as T;
   return invoke<T>(command, args);
@@ -231,6 +236,13 @@ export const api = {
   checkPanelAction: (action: PanelAction) => hasBackend()
     ? invoke<string>("check_panel_action", { action })
     : Promise.resolve(action.type),
+  previewPanelExport: (ids: string[]) => panelFileCommand<PanelPreview>("preview_panel_export", { ids }),
+  savePanelExport: (token: string) => panelFileCommand<boolean>("save_panel_export", { token }),
+  previewPanelImport: (queued: boolean) => panelFileCommand<PanelPreview | null>("preview_panel_import", { queued }),
+  confirmPanelImport: (token: string) => panelFileCommand<PanelPreview | null>("confirm_panel_import", { token }),
+  cancelPanelTransfer: (token: string) => panelFileCommand<void>("cancel_panel_transfer", { token }),
+  panelFilePending: () => hasBackend() ? call<boolean>("panel_file_pending") : Promise.resolve(false),
+  onPanelFileOpen: (handler: () => void) => subscribe("panel-file-open", handler),
   listPanels: () => hasBackend()
     ? call<CustomPanel[]>("list_custom_panels")
     : Promise.resolve(structuredClone(browserPanels)),

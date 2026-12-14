@@ -37,12 +37,26 @@
   },
   "bundle": {
     "resources": [
+      "icons/panel.ico",
       "resources/textslinger/bridge.py",
       "resources/textslinger/neural.py",
       "resources/textslinger/runtime/**/*"
     ],
     "active": true,
     "targets": "all",
+    "fileAssociations": [
+      {
+        "ext": ["switchifypanel"],
+        "name": "Switchify Panel",
+        "description": "Switchify Panel",
+        "mimeType": "application/vnd.switchify.panel+json",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "com.enaboapps.switchify.pc.panel",
+          "conformsTo": ["public.json"]
+        }
+      }
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -53,9 +67,13 @@
     "shortDescription": "Mobile control for Windows and macOS",
     "longDescription": "Cross-platform Switchify desktop companion for mobile control.",
     "windows": {
-      "nsis": { "installMode": "perMachine" }
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
     },
     "macOS": {
+      "files": { "Resources/panel.icns": "icons/panel.icns" },
       "hardenedRuntime": true,
       "entitlements": "Entitlements.plist",
       "minimumSystemVersion": "13.3",

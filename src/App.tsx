@@ -21,6 +21,7 @@ import type { MobileControls } from "./settings/MobileSection";
 import { updateDescription, updateInFlight, updateLiveness, updateProgress, updateStanding, useUpdateProgress, type UpdateAction } from "./settings/UpdatesSection";
 import { PanelsView } from "./panels/PanelsView";
 import { usePanels } from "./panels/usePanels";
+import { PanelFiles } from "./panels/PanelFiles";
 import { useSwitches, type SwitchController } from "./scanning/useSwitches";
 import { lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
 import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
@@ -588,7 +589,7 @@ export function App() {
   };
 
   if (!state || !settings) return <div className="loading"><RefreshCw className="spin" size={24} /><span>Starting Switchify PC...</span></div>;
-  const modal = setupOpen || state.pendingPairings.length > 0 || discard !== null;
+  const modal = setupOpen || pairingOpen || discard !== null || customPanels.transfer !== null;
   const current = ctx!;
   // Text fields anywhere below pause switches while someone types in them.
   return <TypingPauseProvider value={typingPause}><DemonstrationProvider platform={state.capabilities.platform} suspended={state.pendingPairings.length > 0 || switches.capturing || !!switches.state?.capture.active}><div ref={rootRef} className="app-shell" data-scan={scanning.config.scannerColor} data-thickness={resolveScanPreferences(scanning.config).thickness}>
@@ -626,6 +627,7 @@ export function App() {
       {view === "support" && <SupportView state={state} switches={switches} busy={busy} perform={(operation) => void perform(operation)} openSetup={openSetup} openUpdates={openUpdates} ctx={current} jump={jump} />}
       </>}
     </main></DemonstrationProvider>
+    <PanelFiles controller={customPanels} theme={resolveScanPreferences(scanning.config).panelTheme} blocked={modal || captureActive} onImported={() => selectView("panels")} />
     {discard && <ConfirmDialog title={`Discard unsaved ${discard.kind} changes?`} description="Your changes have not been saved." action="Discard changes" returnFocus={discard.opener} onCancel={() => setDiscard(null)} onConfirm={() => {
       const proceed = discard.proceed;
       profileEditorDirty.current = false; panelEditorDirty.current = false;

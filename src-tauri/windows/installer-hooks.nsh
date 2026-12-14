@@ -95,6 +95,8 @@
 ; the exit code 0 (the updater does not wait for it anyway: it exits right
 ; after starting the installer).
 !macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Switchify Panel\DefaultIcon" "" '$INSTDIR\icons\panel.ico,0'
+  !insertmacro UPDATEFILEASSOC
   ; The finish page's "Run" and a non-update /R start the app with the
   ; template's RunAsUser, which falls back to ShellExecute from this elevated
   ; installer (#1564). The template defines those launches, so they cannot be

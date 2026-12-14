@@ -1,0 +1,145 @@
+use super::*;
+use crate::custom_panels::{sample, MAX_CELLS_PER_ROW, MAX_LABEL_CHARS, MAX_ROWS};
+use crate::panel_actions::{PanelAction, MAX_TEXT_CHARS};
+use serde_json::{json, Value};
+
+const EXAMPLE: &[u8] = include_bytes!("../../../docs/Greetings.switchifypanel");
+
+fn linked(id: &str, target: &str) -> CustomPanel {
+    let mut panel = sample(id, id);
+    panel.version = 32;
+    panel.rows[0][0].action = PanelAction::OpenCustomPanel { id: target.into() };
+    panel
+}
+
+#[test]
+fn cycles_and_shared_links_travel_once_without_local_identity() {
+    let source = [
+        linked("first", "shared"),
+        linked("second", "shared"),
+        linked("shared", "first"),
+        sample("private", "Private"),
+    ];
+    let bytes = Bundle::select(&source, vec!["first".into(), "second".into()])
+        .unwrap()
+        .encode()
+        .unwrap();
+    let file: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(file["roots"], json!(["p1", "p2"]));
+    assert!(file["panels"][0].get("version").is_none());
+    let bundle = Bundle::decode(&bytes).unwrap();
+    assert_eq!(bundle.panels.len(), 3);
+    for (index, target) in [2, 2, 0].into_iter().enumerate() {
+        let panel = &bundle.panels[index];
+        assert_eq!(panel.version, 1);
+        assert_eq!(
+            panel.rows[0][0].action,
+            PanelAction::OpenCustomPanel {
+                id: bundle.panels[target].id.clone()
+            }
+        );
+    }
+    assert_eq!(bundle.encode().unwrap(), bytes);
+}
+
+#[test]
+fn example_round_trips_and_repeated_imports_are_independent() {
+    let first = Bundle::decode(EXAMPLE).unwrap();
+    let second = Bundle::decode(EXAMPLE).unwrap();
+    assert_ne!(first.roots, second.roots);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&first.encode().unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(EXAMPLE).unwrap()
+    );
+    let transfers = Transfers::default();
+    let preview = transfers
+        .stage(
+            second,
+            Direction::Import {
+                existing: vec![sample("old", "greetings")],
+            },
+        )
+        .unwrap();
+    assert_eq!(preview.panels[0].name, "Greetings (2)");
+    assert_eq!(preview.original_names[0], "Greetings");
+    assert!(transfers.take("expired").is_err());
+    assert!(transfers.take(&preview.token).is_ok());
+    assert!(transfers.take(&preview.token).is_err());
+}
+
+#[test]
+fn invalid_files_and_missing_links_are_rejected_without_echoing_text() {
+    let mut file: Value = serde_json::from_slice(EXAMPLE).unwrap();
+    for (pointer, value) in [
+        ("/format", json!("settings")),
+        ("/schemaVersion", json!(2)),
+        ("/roots", json!([])),
+        ("/roots", json!(["p1", "p1"])),
+        ("/roots", json!(["p2"])),
+        ("/panels/1/id", json!("p1")),
+        (
+            "/panels/0/rows/0/0/action",
+            json!({"type":"unknown", "text":"secret"}),
+        ),
+        (
+            "/panels/0/rows/0/0/action",
+            json!({"type":"key", "keys":["secret"]}),
+        ),
+    ] {
+        let field = file.pointer_mut(pointer).unwrap();
+        let original = std::mem::replace(field, value);
+        let error = Bundle::decode(&serde_json::to_vec(&file).unwrap())
+            .err()
+            .expect("invalid document");
+        assert!(!error.contains("secret"));
+        *file.pointer_mut(pointer).unwrap() = original;
+    }
+    let broken = linked("hello", "missing");
+    assert!(Bundle::select(&[broken], vec!["hello".into()])
+        .err()
+        .unwrap()
+        .contains("row 1, tile 1"));
+}
+
+#[test]
+fn largest_grid_fits_and_capacity_is_checked_before_import() {
+    let mut cell = sample("a", "A").rows[0][0].clone();
+    cell.label = "🌻".repeat(MAX_LABEL_CHARS);
+    cell.action = PanelAction::Text {
+        text: "🌻".repeat(MAX_TEXT_CHARS),
+    };
+    let panels: Vec<_> = (0..MAX_PANELS)
+        .map(|index| {
+            let mut panel = sample(&format!("id-{index}"), &format!("Panel {index}"));
+            panel.rows = vec![vec![cell.clone(); MAX_CELLS_PER_ROW]; MAX_ROWS];
+            panel
+        })
+        .collect();
+    let roots = panels.iter().map(|panel| panel.id.clone()).collect();
+    let bytes = Bundle { panels, roots }.encode().unwrap();
+    assert!(bytes.len() as u64 <= MAX_BYTES);
+    let bundle = Bundle::decode(&bytes).unwrap();
+    assert!(Transfers::default()
+        .stage(
+            bundle,
+            Direction::Import {
+                existing: vec![sample("a", "A")]
+            }
+        )
+        .is_err());
+}
+
+#[test]
+fn size_and_write_failures_leave_destination_intact() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(format!("My panels 你好.{EXTENSION}"));
+    save(&path, EXAMPLE).unwrap();
+    assert!(save(&path, &vec![0; MAX_BYTES as usize + 1]).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), EXAMPLE);
+    assert!(load(&path).is_ok());
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(MAX_BYTES + 1)
+        .unwrap();
+    assert!(matches!(load(&path), Err(message) if message == TOO_LARGE));
+}
