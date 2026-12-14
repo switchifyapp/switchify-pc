@@ -52,7 +52,7 @@ fn example_round_trips_and_repeated_imports_are_independent() {
         serde_json::from_slice::<Value>(EXAMPLE).unwrap()
     );
     let transfers = Transfers::default();
-    let preview = transfers
+    let review = transfers
         .stage(
             second,
             Direction::Import {
@@ -60,11 +60,11 @@ fn example_round_trips_and_repeated_imports_are_independent() {
             },
         )
         .unwrap();
-    assert_eq!(preview.panels[0].name, "Greetings (2)");
-    assert_eq!(preview.original_names[0], "Greetings");
+    assert_eq!(review.panels[0].name, "Greetings (2)");
+    assert_eq!(review.original_names[0], "Greetings");
     assert!(transfers.take("expired").is_err());
-    assert!(transfers.take(&preview.token).is_ok());
-    assert!(transfers.take(&preview.token).is_err());
+    assert!(transfers.take(&review.token).is_ok());
+    assert!(transfers.take(&review.token).is_err());
 }
 
 #[test]
@@ -137,6 +137,11 @@ fn size_and_write_failures_leave_destination_intact() {
     assert!(save(&path, &vec![0; MAX_BYTES as usize + 1]).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), EXAMPLE);
     assert!(load(&path).is_ok());
+    let blocked = folder.path().join(format!("blocked.{EXTENSION}"));
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(save(&blocked, EXAMPLE).is_err());
+    assert!(blocked.is_dir());
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
     std::fs::File::create(&path)
         .unwrap()
         .set_len(MAX_BYTES + 1)

@@ -161,6 +161,7 @@ export function defaultLabel(action: PanelAction, catalogue: PanelActionEntry[],
 /** What a tile does, in words, for the inspector and screen readers. */
 export function describeAction(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string {
   switch (action.type) {
+    case "click": return `Click the ${action.button} button ${action.count === 1 ? "once" : `${action.count} times`}`;
     case "key": return action.keys.length ? `Press ${action.keys.map(friendlyKey).join(" + ")}${action.repeat ? ", repeating until a switch is pressed" : ""}` : "Press keys (none chosen yet)";
     case "text": return action.text ? `Type "${action.text}"` : "Type text (none yet)";
     case "openCustomPanel":

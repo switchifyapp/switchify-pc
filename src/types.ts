@@ -173,7 +173,7 @@ export type PanelCell = {
 /** The colours a tile can be given. Each has a shade for dark panels and one for light panels. */
 export type TileColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "pink" | "grey";
 
-export type PanelPreview = {
+export type PanelReview = {
   token: string;
   panels: CustomPanel[];
   roots: string[];

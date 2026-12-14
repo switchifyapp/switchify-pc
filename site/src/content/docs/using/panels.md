@@ -19,7 +19,7 @@ Below them, **Built-in menus and panels** lists everything else that scans, one 
 You can send someone a `.switchifypanel` file without sharing your settings. For example, if **Greetings** has a tile that opens **Writing**, the file includes both panels. A link to the keyboard or a built-in menu opens the one on the other computer. The file does not include your changes to built-in menus or the extra tiles around the keyboard or mouse panel.
 
 1. Save your changes. In the editor, choose **Export panel**. To send several panels together, go to **Panels**, choose **Export panels**, tick the ones you want or choose **Select all**, then choose **Review export**.
-2. Check the list, including any panels marked **Included by a link**. The file is not encrypted. Anyone with it can read your phrases and key combinations. If a link is broken, fix the tile shown in the message and try again.
+2. Expand **Tile actions** to check exactly what you're sharing, including panels marked **Included by a link**. The file is not encrypted. Anyone with it can read your phrases and key combinations. If a link is broken, fix the tile shown in the message and try again.
 3. Choose **Save as...**, pick a folder and save the file. You can now send it as an attachment.
 
 ## Import a panel file

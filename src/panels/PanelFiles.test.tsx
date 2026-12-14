@@ -3,11 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, browserState, resetBrowserPanels } from "../api";
 import { captureHandler, settle } from "../test-utils";
-import type { CustomPanel, PanelPreview } from "../types";
+import type { CustomPanel, PanelReview } from "../types";
 
 const linked: CustomPanel = { id: "linked", version: 1, name: "Greetings", description: "", rows: [[{ label: "Hi", action: { type: "text", text: "Good morning" }, span: 1 }]] };
 const root: CustomPanel = { ...linked, id: "root", name: "Start", rows: [[{ label: "Next", action: { type: "openCustomPanel", id: linked.id }, span: 1 }]] };
-const preview: PanelPreview = { token: "first", panels: [linked, root], roots: [root.id], originalNames: [linked.name, root.name] };
+const review: PanelReview = { token: "first", panels: [linked, root], roots: [root.id], originalNames: [linked.name, root.name] };
 const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
 
@@ -25,8 +25,8 @@ async function openPanels() {
 }
 
 it("exports selected saved panels with linked names and returns to review after Save As cancellation", async () => {
-  vi.spyOn(api, "listPanels").mockResolvedValue(preview.panels);
-  const prepare = vi.spyOn(api, "previewPanelExport").mockResolvedValue(preview);
+  vi.spyOn(api, "listPanels").mockResolvedValue([{ ...linked, rows: root.rows }, root]);
+  const prepare = vi.spyOn(api, "reviewPanelExport").mockResolvedValue(review);
   const save = vi.spyOn(api, "savePanelExport").mockResolvedValueOnce(false).mockResolvedValue(true);
   await openPanels();
   click("Export panels");
@@ -38,14 +38,16 @@ it("exports selected saved panels with linked names and returns to review after 
   expect(prepare).toHaveBeenCalledWith([root.id]);
   expect(screen.getByText("Included by a link")).toBeVisible();
   expect(button("Cancel")).toHaveFocus();
+  click("Tile actions for Greetings");
+  expect(screen.getByText(/Good morning/)).toBeVisible();
   click("Save as...");
   fireEvent.click(await screen.findByRole("button", { name: "Save as..." }));
-  expect(save).toHaveBeenLastCalledWith(preview.token);
+  expect(save).toHaveBeenLastCalledWith(review.token);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 it("returns focus to Import panels when the native picker closes without a file", async () => {
-  vi.spyOn(api, "previewPanelImport").mockResolvedValue(null);
+  vi.spyOn(api, "reviewPanelImport").mockResolvedValue(null);
   await openPanels();
   const opener = button("Import panels");
   opener.focus();
@@ -56,9 +58,9 @@ it("returns focus to Import panels when the native picker closes without a file"
 });
 
 it("inspects without running tiles, reconfirms a stale copy and focuses the selected panel", async () => {
-  const updated = { ...preview, token: "second", panels: [linked, { ...root, name: "Start 2" }] };
+  const updated = { ...review, token: "second", panels: [linked, { ...root, name: "Start 2" }] };
   const list = vi.spyOn(api, "listPanels").mockResolvedValue([]);
-  const prepare = vi.spyOn(api, "previewPanelImport").mockResolvedValue(preview);
+  const prepare = vi.spyOn(api, "reviewPanelImport").mockResolvedValue(review);
   const confirm = vi.spyOn(api, "confirmPanelImport").mockResolvedValueOnce(updated).mockResolvedValue(null);
   const tryPanel = vi.spyOn(api, "tryPanel");
   await openPanels();
@@ -85,7 +87,7 @@ it("inspects without running tiles, reconfirms a stale copy and focuses the sele
 it("drains startup and later file opens one at a time, even after an invalid file", async () => {
   const opened = captureHandler("onPanelFileOpen");
   const pending = vi.spyOn(api, "panelFilePending").mockResolvedValueOnce(true).mockResolvedValue(false);
-  const prepare = vi.spyOn(api, "previewPanelImport").mockResolvedValueOnce(preview).mockRejectedValueOnce("Unsupported tile action");
+  const prepare = vi.spyOn(api, "reviewPanelImport").mockResolvedValueOnce(review).mockRejectedValueOnce("Unsupported tile action");
   render(<App />);
   await screen.findByRole("button", { name: "Import copies" });
   pending.mockResolvedValueOnce(true);
@@ -94,7 +96,7 @@ it("drains startup and later file opens one at a time, even after an invalid fil
   expect(prepare).toHaveBeenCalledTimes(1);
   fireEvent.keyDown(button("Cancel"), { key: "Escape" });
   expect(await screen.findByText("Unsupported tile action")).toHaveAttribute("role", "alert");
-  expect(api.cancelPanelTransfer).toHaveBeenCalledWith(preview.token);
+  expect(api.cancelPanelTransfer).toHaveBeenCalledWith(review.token);
   expect(prepare).toHaveBeenNthCalledWith(2, true);
   click("Cancel");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -103,8 +105,8 @@ it("drains startup and later file opens one at a time, even after an invalid fil
 it("waits for the editor to close and protects unsaved changes", async () => {
   const opened = captureHandler("onPanelFileOpen");
   const pending = vi.spyOn(api, "panelFilePending").mockResolvedValue(false);
-  const prepare = vi.spyOn(api, "previewPanelImport").mockResolvedValue(preview);
-  const exportPanel = vi.spyOn(api, "previewPanelExport").mockResolvedValue(preview);
+  const prepare = vi.spyOn(api, "reviewPanelImport").mockResolvedValue(review);
+  const exportPanel = vi.spyOn(api, "reviewPanelExport").mockResolvedValue(review);
   await openPanels();
   click("New panel");
   const name = await screen.findByRole("textbox", { name: "Panel name" });

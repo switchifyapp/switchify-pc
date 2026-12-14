@@ -14,12 +14,12 @@ use uuid::Uuid;
 
 pub(crate) const EXTENSION: &str = "switchifypanel";
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
-const EXPIRED: &str = "This preview is no longer available. Open it again.";
+const EXPIRED: &str = "This review is no longer available. Open it again.";
 const TOO_LARGE: &str = "Choose a panel file no larger than 8 MB.";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Preview {
+pub(crate) struct Review {
     token: String,
     panels: Vec<CustomPanel>,
     roots: Vec<String>,
@@ -32,10 +32,10 @@ enum Direction {
 }
 
 #[derive(Default)]
-pub(crate) struct Transfers(Mutex<Option<(Preview, Direction)>>);
+pub(crate) struct Transfers(Mutex<Option<(Review, Direction)>>);
 
 impl Transfers {
-    fn stage(&self, mut bundle: Bundle, direction: Direction) -> Result<Preview, String> {
+    fn stage(&self, mut bundle: Bundle, direction: Direction) -> Result<Review, String> {
         let original_names = bundle
             .panels
             .iter()
@@ -48,22 +48,22 @@ impl Transfers {
             }
             custom_panels::resolve_names(existing, &mut bundle.panels);
         }
-        let preview = Preview {
+        let review = Review {
             token: Uuid::new_v4().to_string(),
             panels: bundle.panels,
             roots: bundle.roots,
             original_names,
         };
         *self.0.lock().unwrap_or_else(|error| error.into_inner()) =
-            Some((preview.clone(), direction));
-        Ok(preview)
+            Some((review.clone(), direction));
+        Ok(review)
     }
 
-    fn take(&self, token: &str) -> Result<(Preview, Direction), String> {
+    fn take(&self, token: &str) -> Result<(Review, Direction), String> {
         self.0
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .take_if(|(preview, _)| preview.token == token)
+            .take_if(|(review, _)| review.token == token)
             .ok_or_else(|| EXPIRED.into())
     }
 }
@@ -140,11 +140,11 @@ pub(crate) fn cancel_panel_transfer(
 }
 
 #[tauri::command]
-pub(crate) fn preview_panel_export(
+pub(crate) fn review_panel_export(
     window: WebviewWindow,
     app: AppHandle,
     ids: Vec<String>,
-) -> Result<Preview, String> {
+) -> Result<Review, String> {
     require_main(&window)?;
     let bundle = Bundle::select(&custom_panels::list(&app), ids)?;
     app.state::<Transfers>().stage(bundle, Direction::Export)
@@ -165,12 +165,12 @@ pub(crate) async fn save_panel_export(
         return Ok(false);
     };
     blocking(move || {
-        let (preview, Direction::Export) = app.state::<Transfers>().take(&token)? else {
+        let (review, Direction::Export) = app.state::<Transfers>().take(&token)? else {
             return Err(EXPIRED.into());
         };
         let bundle = Bundle {
-            panels: preview.panels,
-            roots: preview.roots,
+            panels: review.panels,
+            roots: review.roots,
         };
         save(file.path(), &bundle.encode()?)?;
         Ok(true)
@@ -179,11 +179,11 @@ pub(crate) async fn save_panel_export(
 }
 
 #[tauri::command]
-pub(crate) async fn preview_panel_import(
+pub(crate) async fn review_panel_import(
     window: WebviewWindow,
     app: AppHandle,
     queued: bool,
-) -> Result<Option<Preview>, String> {
+) -> Result<Option<Review>, String> {
     require_main(&window)?;
     let path = if queued {
         panel_files::take(&app)
@@ -215,22 +215,22 @@ pub(crate) async fn confirm_panel_import(
     window: WebviewWindow,
     app: AppHandle,
     token: String,
-) -> Result<Option<Preview>, String> {
+) -> Result<Option<Review>, String> {
     require_main(&window)?;
     blocking(move || {
         let transfers = app.state::<Transfers>();
-        let (mut preview, Direction::Import { existing }) = transfers.take(&token)? else {
+        let (mut review, Direction::Import { existing }) = transfers.take(&token)? else {
             return Err(EXPIRED.into());
         };
-        if custom_panels::append_import(&app, &existing, &preview.panels)? {
+        if custom_panels::append_import(&app, &existing, &review.panels)? {
             return Ok(None);
         }
-        for (panel, name) in preview.panels.iter_mut().zip(preview.original_names) {
+        for (panel, name) in review.panels.iter_mut().zip(review.original_names) {
             panel.name = name;
         }
         let bundle = Bundle {
-            panels: preview.panels,
-            roots: preview.roots,
+            panels: review.panels,
+            roots: review.roots,
         };
         transfers
             .stage(

@@ -45,8 +45,8 @@ mod panel_position;
 mod panel_theme;
 mod panel_transfer;
 use panel_transfer::{
-    cancel_panel_transfer, confirm_panel_import, panel_file_pending, preview_panel_export,
-    preview_panel_import, save_panel_export,
+    cancel_panel_transfer, confirm_panel_import, panel_file_pending, review_panel_export,
+    review_panel_import, save_panel_export,
 };
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod phone_messages;
@@ -2634,9 +2634,9 @@ pub fn run() {
             get_panel_actions,
             check_panel_action,
             list_custom_panels,
-            preview_panel_export,
+            review_panel_export,
             save_panel_export,
-            preview_panel_import,
+            review_panel_import,
             confirm_panel_import,
             cancel_panel_transfer,
             panel_file_pending,

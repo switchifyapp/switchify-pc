@@ -864,17 +864,33 @@ fn lock(app: &AppHandle) -> std::sync::MutexGuard<'_, Contents> {
 /// Returns whether anything changed.
 fn store(
     app: &AppHandle,
+    current: std::sync::MutexGuard<'_, Contents>,
+    next: Contents,
+) -> Result<bool, String> {
+    store_in(&folder(app)?, current, next, || {
+        crate::scanning_runtime::refresh_custom_panels(app)
+    })
+}
+
+fn store_in(
+    folder: &Path,
     mut current: std::sync::MutexGuard<'_, Contents>,
     next: Contents,
+    on_saved: impl FnOnce(),
 ) -> Result<bool, String> {
     if next == *current {
         return Ok(false);
     }
-    persist(&folder(app)?, &current, &next)?;
+    persist(folder, &current, &next)?;
     *current = next;
     drop(current);
-    crate::scanning_runtime::refresh_custom_panels(app);
+    on_saved();
     Ok(true)
+}
+
+fn notify_local_change(app: &AppHandle) {
+    crate::scanning_runtime::refresh_custom_panels(app);
+    let _ = app.emit(EVENT, ());
 }
 
 /// Stores `next`, then lets the window and settings sync know, as every
@@ -884,10 +900,14 @@ fn commit(
     current: std::sync::MutexGuard<'_, Contents>,
     next: Contents,
 ) -> Result<(), Refusal> {
-    if store(app, current, next).map_err(Refusal::Failed)? {
-        let _ = app.emit(EVENT, ());
-    }
-    Ok(())
+    store_in(
+        &folder(app).map_err(Refusal::Failed)?,
+        current,
+        next,
+        || notify_local_change(app),
+    )
+    .map(|_| ())
+    .map_err(Refusal::Failed)
 }
 
 /// Adds or replaces one panel if the saved copy is as `expect` says.
@@ -924,7 +944,18 @@ pub(crate) fn append_import(
     expected: &[CustomPanel],
     additions: &[CustomPanel],
 ) -> Result<bool, String> {
-    let current = lock(app);
+    append_import_in(&folder(app)?, lock(app), expected, additions, || {
+        notify_local_change(app)
+    })
+}
+
+fn append_import_in(
+    folder: &Path,
+    current: std::sync::MutexGuard<'_, Contents>,
+    expected: &[CustomPanel],
+    additions: &[CustomPanel],
+    on_saved: impl FnOnce(),
+) -> Result<bool, String> {
     if current.panels != expected {
         return Ok(false);
     }
@@ -932,8 +963,7 @@ pub(crate) fn append_import(
     panels.extend_from_slice(additions);
     validate_set(&panels)?;
     let next = current.replacing_panels(panels);
-    commit(app, current, next).map_err(|error| error.message())?;
-    Ok(true)
+    store_in(folder, current, next, on_saved)
 }
 
 /// Saves a rearranged built-in menu if it is still at `expected` (see
@@ -2079,6 +2109,42 @@ mod tests {
         // on load.
         std::fs::write(folder.join(FLOORS_FILE), br#"{"panels":{"b":1}}"#).unwrap();
         assert!(read_folder(&folder).floors.panels.is_empty());
+    }
+
+    #[test]
+    fn import_notifies_only_after_saving_the_whole_set_against_the_reviewed_state() {
+        let folder = test_folder();
+        let start = Contents::with_panels(vec![at("a", 2)]);
+        persist(&folder, &Contents::default(), &start).unwrap();
+        let current = Mutex::new(start.clone());
+        let notifications = std::cell::Cell::new(0);
+        let additions = [at("b", 1), at("c", 1)];
+        let import = |expected: &[CustomPanel]| {
+            append_import_in(
+                &folder,
+                current.lock().unwrap(),
+                expected,
+                &additions,
+                || {
+                    assert_eq!(*current.try_lock().unwrap(), read_folder(&folder));
+                    notifications.set(notifications.get() + 1);
+                },
+            )
+        };
+        assert!(!import(&[at("a", 1)]).unwrap());
+        let blocked = folder.join(STORE_FILE).with_extension("json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(import(&start.panels).is_err());
+        assert_eq!(*current.lock().unwrap(), start);
+        assert_eq!(read_folder(&folder), start);
+        assert_eq!(notifications.get(), 0);
+        std::fs::remove_dir(blocked).unwrap();
+        assert!(import(&start.panels).unwrap());
+        assert_eq!(
+            read_folder(&folder).panels,
+            [at("a", 2), at("b", 1), at("c", 1)]
+        );
+        assert_eq!(notifications.get(), 1);
     }
 
     #[test]

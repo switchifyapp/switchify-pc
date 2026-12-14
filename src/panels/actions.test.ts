@@ -69,6 +69,8 @@ describe("panel action helpers", () => {
     expect(describeAction({ type: "key", keys: ["Ctrl", "ArrowUp"] }, catalogue, panels)).toBe("Press Ctrl + Up Arrow");
     expect(describeAction({ type: "text", text: "Hi" }, catalogue, panels)).toBe('Type "Hi"');
     expect(describeAction({ type: "openCustomPanel", id: "b" }, catalogue, panels)).toBe("Open Board");
+    expect(describeAction({ type: "click", button: "left", count: 3 }, [], panels)).toBe("Click the left button 3 times");
+    expect(describeAction({ type: "click", button: "middle", count: 1 }, [], panels)).toBe("Click the middle button once");
   });
 
   it("searches every word across name, category and keywords", () => {
