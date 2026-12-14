@@ -20,8 +20,8 @@ fn refinement_keeps_visible_words_and_selection_stable() {
             token: 2,
             refined: true,
             words: [
-                Some("water".into()),
                 Some("walk".into()),
+                Some("water".into()),
                 None,
                 Some("walnut".into()),
                 Some("wavy".into()),

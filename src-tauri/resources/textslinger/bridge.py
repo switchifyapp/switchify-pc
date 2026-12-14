@@ -19,6 +19,9 @@ neural.py runs it in a helper process that reads all of "before"; the n-gram
 model only ever reads the current sentence. The n-gram model answers while
 the neural model loads, when its answer would come too late, and for words
 straight after punctuation.
+With optional `refine` true, the first reply contains only n-gram words.
+If it includes `pending` true, send {"poll": <same id>} for an update.
+An empty final word list means to keep the first reply.
   -> {"neural": true}
   <- {"neural": "absent" | "unsupported" | "loading" | "ready" | "unavailable"}
 "unsupported" means a computer the neural model cannot run usefully on:
@@ -328,33 +331,53 @@ def nearby_prefix(prefix, positions):
                 and all(character.lower() in positions for character in prefix))
 
 
-def suggestions(model, before, prefix, positions=None, cased=False, neural=None):
+class Refinement:
+    def __init__(self, neural, start, ngram, prefix):
+        self.neural = neural
+        self.start = start
+        self.ngram = ngram
+        self.prefix = prefix
+
+    def result(self, *, wait):
+        deadline = self.start + NEURAL_BUDGET_SECONDS + NEURAL_GRACE_SECONDS
+        words = self.neural.receive(deadline, wait=wait)
+        if not words:
+            return []
+        if time.monotonic() - self.start > NEURAL_SLOW_REQUEST_SECONDS:
+            self.neural.miss()
+        merged_words = with_ngram(words, self.ngram, self.prefix)
+        return merged_words if merged_words != self.ngram else []
+
+
+def suggestions(model, before, prefix, positions=None, cased=False, neural=None, *, refine=False):
     """Up to SUGGESTIONS words for prefix, or none.
 
-    With a ready neural helper, the request goes to it first, and the n-gram
-    model works out its own answer for the current sentence while the helper
-    reads all of before. The helper's words come first, then the n-gram
+    In refinement mode the n-gram search gets the CPU to itself before the
+    helper starts reading all of before. The helper's words come first, then the n-gram
     model's best nearby-key correction in the last slot, and its completions
     in any slots left. When the helper is not ready, busy or late, the n-gram
-    answer is already there. A request takes the longer of the two. With
+    answer is already there. With refine, return the n-gram result and a
+    handle to poll instead of waiting for the helper. With
     nothing typed yet, there is no context to read: the n-gram model offers
     the words that begin sentences.
     """
-    start = time.monotonic()
     context = spaced(before)
+    def immediate():
+        return ngram_suggestions(model, spaced(current_sentence(before)), prefix, positions, cased)
+
+    if refine:
+        ngram = immediate()
+    start = time.monotonic()
     asked = (neural is not None and context.strip() and at_word_start(context)
              and neural.send(context, prefix))
-    ngram = ngram_suggestions(model, spaced(current_sentence(before)), prefix, positions, cased)
+    if not refine:
+        ngram = immediate()
     if not asked:
         return ngram
-    words = neural.receive(start + NEURAL_BUDGET_SECONDS + NEURAL_GRACE_SECONDS)
-    # The n-gram search competes with the helper for the processor: a request
-    # that ran long counts against the helper, though its words arrived.
-    if words is not None and time.monotonic() - start > NEURAL_SLOW_REQUEST_SECONDS:
-        neural.miss()
-    if words is None:
-        return ngram
-    return with_ngram(words, ngram, prefix)
+    refinement = Refinement(neural, start, ngram, prefix)
+    if refine:
+        return refinement
+    return refinement.result(wait=True) or ngram
 
 
 def with_ngram(words, ngram, prefix):
@@ -426,6 +449,7 @@ def valid_request(request, optional=frozenset(), required=frozenset()):
 
 def serve(model, source, target, cased=False, neural=None):
     send(target, {"ready": True})
+    pending = None
     try:
         while True:
             # Idle waiting has no deadline; EOF from Switchify exits at once.
@@ -438,12 +462,29 @@ def serve(model, source, target, cased=False, neural=None):
                     send(target, {"stopped": True})
                     return
                 if request == {"neural": True}:
-                    send(target, {"neural": neural.status() if neural else "absent"})
+                    status = neural.state if pending is not None else neural.status() if neural else "absent"
+                    send(target, {"neural": status})
                     continue
-                sequence, before, prefix = valid_request(request, optional={"keys"})
+                if pending is not None and request == {"poll": sequence} and type(request["poll"]) is int:
+                    try:
+                        words = pending.result(wait=False)
+                    except queue.Empty:
+                        send(target, {"id": sequence, "pending": True})
+                    else:
+                        pending = None
+                        send(target, {"id": sequence, "words": words})
+                    continue
+                sequence, before, prefix = valid_request(request, optional={"keys", "refine"})
+                refine = request.get("refine", False)
+                if type(refine) is not bool:
+                    raise ValueError
                 positions = key_positions(request["keys"]) if "keys" in request else None
-                words = suggestions(model, before, prefix, positions, cased, neural)
-                send(target, {"id": sequence, "words": words})
+                result = suggestions(model, before, prefix, positions, cased, neural, refine=refine)
+                pending = result if isinstance(result, Refinement) else None
+                if pending is None:
+                    send(target, {"id": sequence, "words": result})
+                else:
+                    send(target, {"id": sequence, "words": pending.ngram, "pending": True})
             finally:
                 timer.cancel()
     finally:
@@ -673,13 +714,15 @@ class NeuralHelper:
             return False
         return True
 
-    def receive(self, deadline):
+    def receive(self, deadline, *, wait=True):
         """The words for the request just sent, or None when they do not
         arrive by deadline (time.monotonic())."""
         while True:
             try:
-                reply = self.replies.get(timeout=max(0.0, deadline - time.monotonic()))
+                reply = self.replies.get(timeout=max(0.0, deadline - time.monotonic()) if wait else 0)
             except queue.Empty:
+                if not wait and time.monotonic() < deadline:
+                    raise
                 self.miss()
                 return None
             if not isinstance(reply, dict) or reply.get("id") != self.sequence:

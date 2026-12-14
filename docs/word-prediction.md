@@ -29,6 +29,8 @@ On Windows x64 and Apple Silicon the runtime also has a neural model, GPT-Neo 12
 
 The model does not learn or suggest phrases. It can suggest non-words, or the word already typed, in which case accepting adds only a space. Earlier versions could learn from typing into `prediction/personal.sqlite` in this computer's app data. Switchify deletes that file and its journals when it starts. The removed options (`enhancedWordPrediction`, `nearbyKeyPredictions`, `abbreviationPredictions`) are ignored in a local settings file and no longer written. Synced settings moved to schema version 13 without them. Version 12 documents read with them dropped, and older versions ask to be updated rather than overwrite a version 13 document.
 
+The worker returns the n-gram suggestions without waiting for the neural model. It polls for a refinement only while the request is current. The keyboard holds a refinement until the scan leaves the suggestion row. The displayed batch token still selects the original word even if the new list puts another word in that slot.
+
 ### Capitals
 
 The runtime's model is TextSlinger's mixed-case 12-gram model, whose alphabet (in `manifest.json`) is letters in both cases, the apostrophe and space. The bridge sees capitals in the alphabet and then keeps the context's case, asks for words in both cases with `predict_lower=False`, and returns words with their capitals, such as I, London and Monday. A runtime whose model has no capitals is used as before: lowercase context and lowercase words.

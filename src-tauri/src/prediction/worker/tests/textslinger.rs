@@ -172,7 +172,7 @@ fn the_bundled_neural_model_reads_earlier_sentences() {
     // the current sentence, so only the neural model knows this is about food.
     let until = Instant::now() + Duration::from_secs(180);
     loop {
-        let batch = response_batch(e.respond(request(
+        let mut batch = response_batch(e.respond(request(
             vec![
                 edit(Edit::Reset),
                 append("I'm hungry. Can I have something to "),
@@ -180,7 +180,11 @@ fn the_bundled_neural_model_reads_earlier_sentences() {
             e.revision + 1,
             None,
         )));
-        if batch.words.iter().flatten().any(|word| word == "eat") {
+        while e.database.pending() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            batch = response_batch(e.respond(request(vec![], e.revision, Some(batch.token))));
+        }
+        if batch.refined && batch.words.iter().flatten().any(|word| word == "eat") {
             break;
         }
         assert!(Instant::now() < until, "{:?}", batch.words);
@@ -532,6 +536,26 @@ fn a_runtime_without_its_model_never_reports_ready() {
     *argv.last_mut().unwrap() = copy.to_string_lossy().into_owned();
     assert!(TextSlinger::launch_within(&argv, Duration::from_secs(60)).is_err());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_refinement_cannot_change_what_a_displayed_slot_inserts() {
+    let Some(runtime) = runtime() else { return };
+    let mut adapter = TextSlinger::launch(&faulty(&runtime, "refine")).unwrap();
+    adapter.predict("", "co").unwrap();
+    assert!(adapter.pending());
+    adapter.reset();
+    assert!(!adapter.pending());
+    assert!(adapter.poll().is_none());
+    let mut worker = engine();
+    worker.database = Database::with_predictor(Box::new(adapter));
+    let first = response_batch(worker.respond(request(vec![append("co")], 1, None)));
+    assert_eq!(first.words, crate::prediction::slots(["coffee"]));
+    let refined = response_batch(worker.respond(request(vec![], 1, Some(first.token))));
+    assert!(refined.refined);
+    assert_eq!(refined.words, crate::prediction::slots(["cold"]));
+    assert!(!worker.database.pending());
+    assert_eq!(worker.accept(first.token, 0), Some((0, "ffee ".into())));
 }
 
 #[test]

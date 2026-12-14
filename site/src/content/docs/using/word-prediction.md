@@ -19,7 +19,7 @@ When there are no suggestions at all, the row shows five empty outlines and the 
 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 
-Suggestions only change when they need to, so the scan does not restart under you.
+Switchify PC shows the first suggestions without waiting for the model that reads earlier sentences. That model may update the list while you type. Once the scan highlights the suggestion row, the words stay in place until the scan leaves the row.
 
 ## Earlier sentences
 
