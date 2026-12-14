@@ -68,13 +68,13 @@ class Transport(unittest.TestCase):
 
 
 class Serving(unittest.TestCase):
-    def run_requests(self, model, requests, cased=False):
+    def run_requests(self, model, requests, cased=False, neural=None):
         source, target = io.BytesIO(), io.BytesIO()
         for request in requests:
             bridge.send(source, request)
         bridge.send(source, {"shutdown": True})
         source.seek(0)
-        bridge.serve(model, source, target, cased)
+        bridge.serve(model, source, target, cased, neural)
         target.seek(0)
         replies = []
         while target.tell() < len(target.getvalue()):
@@ -718,6 +718,29 @@ class NeuralHelperClient(unittest.TestCase):
 
 
 class NeuralSuggestions(Serving):
+    def test_refinement_never_waits_or_counts_an_early_poll_as_a_miss(self):
+        helper, _ = ready_helper(lambda request: [])
+        request = {"id": 1, "before": "That is ", "prefix": "co", "refine": True}
+        replies = self.run_requests(self.ngram([]), [request, {"poll": 1},
+                                    dict(request, id=2, prefix="ca")], neural=helper)
+        self.assertEqual(replies[1:-1], [{"id": 1, "words": ["cop"], "pending": True},
+                                        {"id": 1, "pending": True}, {"id": 2, "words": ["cap"]}])
+        self.assertEqual(helper.misses, 0)
+
+    def test_refinement_returns_only_changed_words_and_expires(self):
+        for word, expected in (("cool", ["cool", "cop"]), ("cop", [])):
+            helper, _ = ready_helper(answer(word))
+            pending = bridge.suggestions(self.ngram([]), "That is ", "co", neural=helper, refine=True)
+            wait_for(lambda: not helper.replies.empty())
+            self.assertEqual(pending.result(wait=False), expected)
+            helper.stop()
+        helper, _ = ready_helper(lambda request: [])
+        pending = bridge.suggestions(self.ngram([]), "That is ", "co", neural=helper, refine=True)
+        pending.start -= bridge.NEURAL_BUDGET_SECONDS + bridge.NEURAL_GRACE_SECONDS
+        self.assertEqual(pending.result(wait=False), [])
+        self.assertEqual(helper.misses, 1)
+        helper.stop()
+
     def ngram(self, calls):
         class Model:
             def predict_words(self, **kwargs):
@@ -1084,7 +1107,12 @@ def fault_bridge(mode):
             time.sleep(2.5)
         if mode == "stall":
             time.sleep(10)
+        if mode == "refine" and "poll" in request:
+            bridge.send(target, {"id": request["poll"], "words": ["cold", "tea"]})
+            continue
         reply = {"id": request["id"], "words": ["coffee"]}
+        if mode == "refine" and request.get("refine"):
+            reply["pending"] = True
         if mode == "malformed":
             reply["unexpected"] = True
         bridge.send(target, reply)

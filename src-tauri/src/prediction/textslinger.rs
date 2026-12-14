@@ -78,6 +78,12 @@ pub(in crate::prediction) struct TextSlinger {
     reader: Option<JoinHandle<()>>,
     healthy: bool,
     sequence: u64,
+    refinement: Option<Refinement>,
+}
+
+struct Refinement {
+    prefix: String,
+    corrections: bool,
 }
 
 impl TextSlinger {
@@ -138,6 +144,7 @@ impl TextSlinger {
             reader: Some(reader),
             healthy: true,
             sequence: 0,
+            refinement: None,
         };
         match adapter.reply(startup) {
             Ok(ready) if ready == serde_json::json!({"ready": true}) => Ok(adapter),
@@ -165,16 +172,42 @@ impl TextSlinger {
             return Err(());
         }
         self.sequence = self.sequence.checked_add(1).ok_or(())?;
-        let mut request =
-            serde_json::json!({"id": self.sequence, "before": before, "prefix": prefix});
+        let mut request = serde_json::json!({"id": self.sequence, "before": before, "prefix": prefix, "refine": true});
         // Keys only matter when the bridge may correct this prefix.
         let corrections = !keys.is_empty() && correctable(prefix);
         if corrections {
             request["keys"] = serde_json::to_value(keys).map_err(|_| ())?;
         }
-        send(self.input.as_mut().ok_or(())?, &request)?;
-        let value = self.reply(REPLY)?;
+        let mut value = self.exchange(&request)?;
+        if let Some(pending) = value
+            .as_object_mut()
+            .and_then(|reply| reply.remove("pending"))
+        {
+            if pending != true {
+                return Err(());
+            }
+            self.refinement = Some(Refinement {
+                prefix: prefix.to_owned(),
+                corrections,
+            });
+        }
         prediction_reply(value, self.sequence, prefix, corrections)
+    }
+
+    fn exchange(&mut self, request: &serde_json::Value) -> Result<serde_json::Value, ()> {
+        send(self.input.as_mut().ok_or(())?, request)?;
+        self.reply(REPLY)
+    }
+
+    fn poll_refinement(&mut self, pending: Refinement) -> Result<Option<Prediction>, ()> {
+        let value = self.exchange(&serde_json::json!({"poll": self.sequence}))?;
+        if value == serde_json::json!({"id": self.sequence, "pending": true}) {
+            self.refinement = Some(pending);
+            return Ok(None);
+        }
+        let prediction =
+            prediction_reply(value, self.sequence, &pending.prefix, pending.corrections)?;
+        Ok(prediction.words[0].is_some().then_some(prediction))
     }
 }
 
@@ -222,10 +255,30 @@ impl Predict for TextSlinger {
         prefix: &str,
         keys: &[KeyPosition],
     ) -> Result<Prediction, ()> {
+        self.reset();
         let result = self.query(before, prefix, keys);
         // Never let a late response answer another request after a timeout.
         self.healthy &= result.is_ok();
         result
+    }
+
+    fn pending(&self) -> bool {
+        self.healthy && self.refinement.is_some()
+    }
+
+    fn reset(&mut self) {
+        self.refinement = None;
+    }
+
+    fn poll(&mut self) -> Option<Prediction> {
+        let pending = self.refinement.take()?;
+        match self.poll_refinement(pending) {
+            Ok(prediction) => prediction,
+            Err(()) => {
+                self.healthy = false;
+                None
+            }
+        }
     }
 }
 
