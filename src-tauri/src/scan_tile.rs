@@ -5,20 +5,32 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 pub(crate) const HUD_FONT_SIZE: f64 = 18.0;
 pub(crate) const HUD_PADDING: f64 = 12.0;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct HudStyle {
+    pub appearance: crate::panel_theme::Appearance,
+    pub color: crate::scanning::ScannerColor,
+    pub progress: Option<f64>,
+}
+
+fn rgb([r, g, b]: [u8; 3]) -> Color {
+    Color::from_rgba8(r, g, b, 255)
+}
+
 /// The native text sits over the same card on both platforms. Keep the
 /// interval track in the lower padding so it never moves the label.
 pub(crate) fn hud_bitmap(
     width: u32,
     height: u32,
     scale: f64,
-    progress: Option<f64>,
+    style: HudStyle,
 ) -> Result<Pixmap, String> {
     let mut image = Pixmap::new(width, height).ok_or("Cannot allocate scan prompt")?;
     let (width, height, scale) = (width as f32, height as f32, scale as f32);
     let mut paint = Paint::default();
-    let accent = Color::from_rgba8(93, 231, 211, 255);
+    let palette = style.appearance.palette();
+    let accent = rgb(style.appearance.highlight(style.color));
     let border = (2.0 * scale).min(width.min(height) / 4.0);
-    for (inset, color) in [(0.0, accent), (border, Color::from_rgba8(16, 29, 46, 255))] {
+    for (inset, color) in [(0.0, accent), (border, rgb(palette.panel))] {
         paint.set_color(color);
         image.fill_path(
             &key_outline(width, height, inset, 14.0 * scale - inset),
@@ -28,12 +40,9 @@ pub(crate) fn hud_bitmap(
             None,
         );
     }
-    if let Some(progress) = progress {
+    if let Some(progress) = style.progress {
         let margin = 16.0 * scale;
-        for (fraction, color) in [
-            (1.0, Color::from_rgba8(79, 99, 120, 255)),
-            (progress as f32, accent),
-        ] {
+        for (fraction, color) in [(1.0, rgb(palette.border)), (progress as f32, accent)] {
             if let Some(bar) = tiny_skia::Rect::from_xywh(
                 margin,
                 height - 10.0 * scale,
@@ -61,7 +70,6 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
     let band = tile
         .band
         .map_or(palette.band, |color| tile.appearance.tile_fill(color));
-    let rgb = |[r, g, b]: [u8; 3]| Color::from_rgba8(r, g, b, 255);
     if tile.is_panel_background() {
         let mut bitmap = Pixmap::new(
             tile.rect.width.round().max(1.0) as u32,
@@ -383,7 +391,16 @@ mod tests {
     fn hold_track_fills_left_to_right_and_disappears_on_the_last_action() {
         for scale in [1, 2] {
             let draw = |progress| {
-                hud_bitmap(360 * scale, 100 * scale, f64::from(scale), progress).unwrap()
+                hud_bitmap(
+                    360 * scale,
+                    100 * scale,
+                    f64::from(scale),
+                    HudStyle {
+                        progress,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
             };
             let plain = draw(None);
             let empty = draw(Some(0.0));
@@ -393,6 +410,35 @@ mod tests {
             assert_eq!(at(&half, 240), at(&empty, 240));
             assert_ne!(at(&half, 100), at(&empty, 100));
             assert_eq!(half.pixel(0, 0).unwrap().alpha(), 0);
+        }
+    }
+
+    #[test]
+    fn hud_uses_the_panel_and_scanner_colours_for_both_themes() {
+        use crate::panel_theme::Appearance;
+        use crate::scanning::ScannerColor;
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            for color in [ScannerColor::Red, ScannerColor::White, ScannerColor::Blue] {
+                let image = hud_bitmap(
+                    360,
+                    100,
+                    1.0,
+                    HudStyle {
+                        appearance,
+                        color,
+                        progress: Some(0.5),
+                    },
+                )
+                .unwrap();
+                let pixel = |x, y| {
+                    let p = image.pixel(x, y).unwrap();
+                    [p.red(), p.green(), p.blue()]
+                };
+                assert_eq!(pixel(180, 0), appearance.highlight(color));
+                assert_eq!(pixel(50, 93), appearance.highlight(color));
+                assert_eq!(pixel(300, 93), appearance.palette().border);
+                assert_eq!(pixel(180, 50), appearance.palette().panel);
+            }
         }
     }
 

@@ -267,7 +267,7 @@ mod platform {
             rect: Rect,
             scale: f64,
             screen: Option<Rect>,
-            progress: Option<f64>,
+            style: crate::scan_tile::HudStyle,
         ) -> Result<(), String> {
             self.ensure_windows(1)?;
             self.last_picture = None;
@@ -277,7 +277,7 @@ mod platform {
                 rect,
                 scale,
                 screen,
-                progress,
+                style,
             )?;
             // The prompt host can predate an open panel. Showing an already
             // visible window does not put it above newly created tile hosts.
@@ -397,7 +397,7 @@ mod platform {
             let foreground = unsafe { GetForegroundWindow() };
             let mut title = Host::new().unwrap();
             title
-                .text_panel("Hold Select", rect, 1.0, None, None)
+                .text_panel("Hold Select", rect, 1.0, None, Default::default())
                 .unwrap();
             let mut panel = Host::new().unwrap();
             panel
@@ -414,7 +414,9 @@ mod platform {
             // Reuse the prompt created before the opaque panel, including an
             // unchanged prompt on the next scan tick and a change of text.
             for text in ["Hold Select", "Hold Select", "Choose drag destination"] {
-                title.text_panel(text, rect, 1.0, None, None).unwrap();
+                title
+                    .text_panel(text, rect, 1.0, None, Default::default())
+                    .unwrap();
                 // SAFETY: both hosts are alive, so their windows exist;
                 // GetWindow walks the z-order by handle and the loop stops on
                 // an invalid one. No call here takes a pointer.
@@ -563,12 +565,21 @@ mod platform {
     use objc2::{rc::Retained, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{NSColor, NSPanel, NSScreen};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
+    fn set_label_color(label: &objc2_app_kit::NSTextField, [r, g, b]: [u8; 3]) {
+        label.setTextColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
+            f64::from(r) / 255.0,
+            f64::from(g) / 255.0,
+            f64::from(b) / 255.0,
+            1.0,
+        )));
+    }
+
     struct PromptCache {
         text: String,
         requested: Rect,
         scale: f64,
         screen: Option<Rect>,
-        progress: Option<f64>,
+        style: crate::scan_tile::HudStyle,
     }
     pub struct Host {
         panels: Vec<Retained<NSPanel>>,
@@ -645,7 +656,7 @@ mod platform {
             requested: Rect,
             scale: f64,
             screen: Option<Rect>,
-            progress: Option<f64>,
+            style: crate::scan_tile::HudStyle,
         ) -> Result<(), String> {
             use objc2_app_kit::{
                 NSFont, NSFontWeightSemibold, NSImageView, NSTextAlignment, NSTextField,
@@ -656,7 +667,7 @@ mod platform {
                     && old.requested == requested
                     && old.scale == scale
                     && old.screen == screen
-                    && old.progress == progress
+                    && old.style == style
             }) {
                 // Tile windows may have been raised since this title was
                 // painted, even when its text and geometry are unchanged.
@@ -672,13 +683,13 @@ mod platform {
             if self.title.is_none() {
                 let view = NSImageView::initWithFrame(NSImageView::alloc(mtm), bounds);
                 let label = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
-                label.setTextColor(Some(&NSColor::whiteColor()));
                 label.setAlignment(NSTextAlignment::Center);
                 view.addSubview(&label);
                 self.title = Some((view, label));
             }
             let (view, label) = self.title.as_ref().ok_or("Scan prompt is unavailable.")?;
             view.setFrame(bounds);
+            set_label_color(label, style.appearance.palette().text);
             let value = NSString::from_str(text);
             if label.stringValue() != value {
                 label.setStringValue(&value);
@@ -731,7 +742,7 @@ mod platform {
                 (rect.width * ratio).round().max(1.0) as u32,
                 (rect.height * ratio).round().max(1.0) as u32,
                 scale * ratio,
-                progress,
+                style,
             )?;
             let image = crate::overlay::platform::image_from_rgba_rect(
                 pixels.data(),
@@ -749,7 +760,7 @@ mod platform {
                 requested,
                 scale,
                 screen,
-                progress,
+                style,
             });
             Ok(())
         }
@@ -1120,13 +1131,7 @@ mod platform {
             return Ok(());
         }
         let label = &view.label;
-        let [r, g, b] = crate::scan_tile::text_rgb(tile);
-        label.setTextColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-            f64::from(r) / 255.0,
-            f64::from(g) / 255.0,
-            f64::from(b) / 255.0,
-            1.0,
-        )));
+        set_label_color(label, crate::scan_tile::text_rgb(tile));
         let font_size = crate::scan_tile::keyboard_font_size(tile) * tile.scale;
         label.setFont(Some(&NSFont::boldSystemFontOfSize(font_size)));
         let padding = 8.0 * tile.scale;
@@ -1188,7 +1193,7 @@ mod platform {
             _: Rect,
             _: f64,
             _: Option<Rect>,
-            _: Option<f64>,
+            _: crate::scan_tile::HudStyle,
         ) -> Result<(), String> {
             Err("Scanning is unavailable.".into())
         }
@@ -1320,13 +1325,17 @@ pub fn close_foreground_window() -> Result<(), String> {
 }
 
 impl Host {
-    pub fn label(&mut self, label: &crate::scanning::FrameLabel) -> Result<(), String> {
+    pub fn label(
+        &mut self,
+        label: &crate::scanning::FrameLabel,
+        style: crate::scan_tile::HudStyle,
+    ) -> Result<(), String> {
         self.text_panel(
             &label.text,
             label.rect,
             label.hud.as_ref().map_or(label.scale, |hud| hud.scale),
             label.hud.as_ref().map(|hud| hud.screen),
-            None,
+            style,
         )
     }
 }

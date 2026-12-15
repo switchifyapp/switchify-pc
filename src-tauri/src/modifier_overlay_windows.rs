@@ -628,7 +628,7 @@ pub(crate) fn present_scan_prompt(
     rect: crate::scanning::Rect,
     scale: f64,
     screen: Option<crate::scanning::Rect>,
-    progress: Option<f64>,
+    style: crate::scan_tile::HudStyle,
 ) -> Result<(), String> {
     let labels = [text.to_owned()];
     let draw = |rect: crate::scanning::Rect| {
@@ -649,8 +649,15 @@ pub(crate) fn present_scan_prompt(
                 bottom: (height - padding).max(height / 2 + 1),
             }],
         };
-        let bitmap = hud_bitmap(width as u32, height as u32, scale, progress)?;
-        surface_with_text(&labels, &layout, bitmap.data(), true, true, [255; 3])
+        let bitmap = hud_bitmap(width as u32, height as u32, scale, style)?;
+        surface_with_text(
+            &labels,
+            &layout,
+            bitmap.data(),
+            true,
+            true,
+            style.appearance.palette().text,
+        )
     };
     let (mut surface, height) = draw(rect)?;
     let fitted = screen.map_or(rect, |screen| {

@@ -87,7 +87,7 @@ To change a saved switch later, choose **Edit** next to it on the Switches page.
 
 A switch can also have an ordered list of **hold actions**. Keep the switch down and each action is offered in turn on screen, one per interval. Release while an action is offered to run it. The interval is 1 second by default. Set it under **More options** on the Switches page, in **Hold timing**, with **Hold action interval**: use **−** and **+** to set it from 0.25 to 5 seconds, 0.05 seconds at a time. Holding on its own never runs anything; only the release does.
 
-When the first hold action is ready, a dark box with a green outline appears near the top of the screen. **Release for** tells you what you can choose now. **Keep holding for** shows what comes next. The bar fills until the next action takes over. The switch name and **Hold 1 of 3**, for example, tell you which switch you are holding and where you are in its list.
+When the first hold action is ready, a message appears near the top of the screen. It follows your **Panel theme**. The outline and progress bar use the same highlight colour as the scanner. **Release for** tells you what you can choose now. **Keep holding for** shows what comes next. The bar fills until the next action takes over. The switch name and **Hold 1 of 3**, for example, tell you which switch you are holding and where you are in its list.
 
 On the last choice, **Last action** replaces the next action and the bar disappears. Release to choose it. If you keep holding for an emergency stop, the action is cancelled.
 
