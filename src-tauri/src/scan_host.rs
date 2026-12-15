@@ -1109,7 +1109,7 @@ mod platform {
         tile: &crate::scanning::FrameTile,
         frame: &Rect,
     ) -> Result<(), String> {
-        use objc2_app_kit::{NSColor, NSFont};
+        use objc2_app_kit::NSFont;
         use objc2_foundation::NSString;
         let pixels = crate::scan_tile::bitmap(tile)?;
         let image = crate::overlay::platform::image_from_rgba_rect(
