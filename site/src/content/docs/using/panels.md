@@ -26,11 +26,17 @@ You can send someone a `.switchifypanel` file without sharing your settings. For
 
 1. Choose **Panels**, then **Import panels** and select the file. You can also open it in File Explorer or Finder. If you're editing a panel, return to **All panels** to review the file.
 2. Check the pictures and expand **Tile actions** to see what the tiles do. A label can say something different from the action. Opening the file does not run any actions. Choose **Cancel** to leave your panels unchanged.
-3. Choose **Import copies** to add the whole set to **Your panels**. If you're signed in, the copies can sync to your other computers with your settings.
+3. Leave **Update existing panels** off and choose **Import copies** to keep your saved panels. If you already have **Writing**, the new copy becomes **Writing (2)**. The imported **Greetings** opens the new copy. If you import both again, the next copies are **Writing (3)** and **Writing (4)**.
 
-If you already have **Writing**, the new copy becomes **Writing (2)**. The imported **Greetings** opens the new copy. Your original stays as it was. If your saved panels change during review, check the updated names and confirm again.
+### Update panels you already have
 
-You can have up to 32 custom panels. If there isn't room, ask the sender for a smaller set or make space before trying again. If the file uses a newer format, check for a Switchify PC update. For a damaged file, ask the sender to export it again.
+If a name in the file matches one of your saved panels, you can tick **Update existing panels**. Switchify ignores capital letters when comparing names. Two unrelated panels can have the same name.
+
+Check every panel marked **Replace saved panel**, including those added by a link. **Confirm updates** replaces their tiles and descriptions. You lose any changes you made to those panels. Links to them still work. Panels marked **Add new panel** are added to your list. To keep your own version, untick the box or choose **Cancel**.
+
+If your saved panels change during review, check the names and choose how to import again. If you're signed in, both copies and updates can sync to your other computers.
+
+You can have up to 32 custom panels. Updating a saved panel takes no extra space. If there isn't room, ask the sender for a smaller set or make space before trying again. If the file uses a newer format, check for a Switchify PC update. For a damaged file, ask the sender to export it again.
 
 ## Make a panel
 

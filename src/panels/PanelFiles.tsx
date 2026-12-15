@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { CustomPanel, PanelActionEntry, PanelReview, PanelTheme } from "../types";
+import type { CustomPanel, PanelActionEntry, PanelImportMode, PanelReview, PanelTheme } from "../types";
 import { Button, Input, MoreOptions } from "../ui/controls";
 import { Dialog } from "../ui/Dialog";
 import { FeedbackMessage } from "../ui/patterns";
@@ -56,6 +56,8 @@ type Step = { kind: "choose" } | { kind: "working" } | { kind: "error"; message:
 function TransferDialog({ request, controller, theme, onImported }: FileProps & { request: Request }) {
   const { setTransfer, panels, setImported, refresh } = controller;
   const choices = panels ?? [];
+  const [mode, setMode] = useState<PanelImportMode>("copies");
+  const updating = mode === "update";
   const [selected, setSelected] = useState<string[]>([]);
   const ids = selected.filter((id) => choices.some((panel) => panel.id === id));
   const [step, setStep] = useState<Step>(request.kind === "export" && !request.ids.length ? { kind: "choose" } : { kind: "working" });
@@ -91,9 +93,10 @@ function TransferDialog({ request, controller, theme, onImported }: FileProps & 
     const { token, roots } = step.review;
     void run(async () => {
       if (importing) {
-        const updated = await api.confirmPanelImport(token);
-        if (updated) { setStep({ ...step, review: updated, refreshed: true }); return; }
-        setImported(roots[0]);
+        const updated = await api.confirmPanelImport(token, mode);
+        if (updated) { setMode("copies"); setStep({ ...step, review: updated, refreshed: true }); return; }
+        const rootIndex = step.review.panels.findIndex((panel) => panel.id === roots[0]);
+        setImported(updating ? step.review.matches[rootIndex]?.id ?? roots[0] : roots[0]);
         void refresh();
         onImported();
       } else if (!await api.savePanelExport(token)) {
@@ -103,6 +106,10 @@ function TransferDialog({ request, controller, theme, onImported }: FileProps & 
       setTransfer(null);
     });
   };
+  const preview = step.kind === "review" ? step.review : null;
+  const displayed = preview?.panels.map((panel, index) => updating
+    ? { ...panel, name: preview.matches[index]?.name ?? preview.originalNames[index] }
+    : panel) ?? [];
   return <Dialog className="panel-files" aria-labelledby="panel-file-title" initialFocus={cancel} onEscape={dismiss}>
     <header className="panel-header-actions">
       <h2 id="panel-file-title">{!importing && step.kind === "review" ? "Review panels to export" : title}</h2>
@@ -116,18 +123,28 @@ function TransferDialog({ request, controller, theme, onImported }: FileProps & 
       {choices.map((panel) => <label key={panel.id}><Input type="checkbox" checked={ids.includes(panel.id)} onChange={(event) => setSelected(event.target.checked ? [...ids, panel.id] : ids.filter((id) => id !== panel.id))} />{panel.name}</label>)}
     </fieldset>}
     {step.kind === "review" && <>
-      {step.refreshed && <FeedbackMessage>Your saved panels changed. Check the updated names before importing.</FeedbackMessage>}
-      <p>{importing ? "These panels will be added as copies. Check the tile actions before importing. Built-in links open this computer's menus." : "This file is not encrypted. Check all panels, including linked panels, for private phrases and key combinations before sharing."}</p>
-      {step.review.panels.map((panel, index) => <section key={panel.id}>
+      {step.refreshed && <FeedbackMessage>Your saved panels changed. Check the updated names and choose how to import again.</FeedbackMessage>}
+      {importing ? <>
+        <p>Check the tile actions before importing. Built-in links open this computer's menus.</p>
+        {step.review.matches.some(Boolean) && <>
+          <label><Input type="checkbox" checked={updating} onChange={(event) => setMode(event.target.checked ? "update" : "copies")} />Update existing panels</label>
+          <p role="status">{updating
+            ? "This replaces the tiles and descriptions of all panels with matching names, including linked panels. Your edits to those panels will be lost."
+            : "Importing copies leaves your saved panels unchanged. Updates match by name, ignoring capital letters."}</p>
+        </>}
+        {!updating && step.review.copyLimit && <FeedbackMessage>{step.review.copyLimit}</FeedbackMessage>}
+      </> : <p>This file is not encrypted. Check all panels, including linked panels, for private phrases and key combinations before sharing.</p>}
+      {displayed.map((panel, index) => <section key={panel.id}>
         <h3>{panel.name}</h3>
+        {importing && <p>{updating && step.review.matches[index] ? "Replace saved panel" : "Add new panel"}</p>}
         <p>{step.review.roots.includes(panel.id) ? "Selected" : "Included by a link"}</p>
         {panel.name !== step.review.originalNames[index] && <p>Name in file: {step.review.originalNames[index]}</p>}
-        <InspectPanel panel={panel} theme={theme} catalogue={step.catalogue} panels={step.review.panels} />
+        <InspectPanel panel={panel} theme={theme} catalogue={step.catalogue} panels={displayed} />
       </section>)}
     </>}
     <div className="panel-header-actions">
       {step.kind === "choose" && <Button className="primary" disabled={!ids.length} onClick={() => void review({ kind: "export", ids })}>Review export</Button>}
-      {step.kind === "review" && <Button className="primary" onClick={confirm}>{importing ? "Import copies" : "Save as..."}</Button>}
+      {step.kind === "review" && <Button className="primary" disabled={!updating && !!step.review.copyLimit} onClick={confirm}>{!importing ? "Save as..." : updating ? "Confirm updates" : "Import copies"}</Button>}
     </div>
   </Dialog>;
 }

@@ -62,12 +62,15 @@ impl Bundle {
         Ok(Self { roots, panels })
     }
 
-    fn remap(mut self, new_id: impl Fn(usize) -> String) -> Result<Self, String> {
+    pub(super) fn remap(
+        mut self,
+        new_id: impl Fn(usize, &CustomPanel) -> String,
+    ) -> Result<Self, String> {
         let ids: HashMap<_, _> = self
             .panels
             .iter()
             .enumerate()
-            .map(|(index, panel)| (panel.id.clone(), new_id(index)))
+            .map(|(index, panel)| (panel.id.clone(), new_id(index, panel)))
             .collect();
         let rewrite = |id: &mut String| -> Result<(), String> {
             *id = ids.get(id).ok_or(INVALID)?.clone();
@@ -89,7 +92,7 @@ impl Bundle {
     }
 
     pub fn encode(self) -> Result<Vec<u8>, String> {
-        let bundle = self.remap(|index| format!("p{}", index + 1))?;
+        let bundle = self.remap(|index, _| format!("p{}", index + 1))?;
         let panels = bundle
             .panels
             .into_iter()
@@ -143,6 +146,6 @@ impl Bundle {
         if bundle.panels.len() != panels.len() {
             return Err("The file includes panels outside the selected set.".into());
         }
-        bundle.remap(|_| Uuid::new_v4().to_string())
+        bundle.remap(|_, _| Uuid::new_v4().to_string())
     }
 }

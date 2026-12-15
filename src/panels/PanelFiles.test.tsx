@@ -7,7 +7,7 @@ import type { CustomPanel, PanelReview } from "../types";
 
 const linked: CustomPanel = { id: "linked", version: 1, name: "Greetings", description: "", rows: [[{ label: "Hi", action: { type: "text", text: "Good morning" }, span: 1 }]] };
 const root: CustomPanel = { ...linked, id: "root", name: "Start", rows: [[{ label: "Next", action: { type: "openCustomPanel", id: linked.id }, span: 1 }]] };
-const review: PanelReview = { token: "first", panels: [linked, root], roots: [root.id], originalNames: [linked.name, root.name] };
+const review: PanelReview = { token: "first", matches: [], copyLimit: null, panels: [linked, root], roots: [root.id], originalNames: [linked.name, root.name] };
 const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
 
@@ -67,6 +67,7 @@ it("inspects without running tiles, reconfirms a stale copy and focuses the sele
   click("Import panels");
   expect(await screen.findByRole("img", { name: /Picture of Greetings/ })).toBeVisible();
   expect(prepare).toHaveBeenCalledWith(false);
+  expect(screen.queryByRole("checkbox", { name: "Update existing panels" })).toBeNull();
   click("Tile actions for Greetings");
   expect(screen.getByText(/Good morning/)).toBeVisible();
   click("Tile actions for Start");
@@ -81,7 +82,7 @@ it("inspects without running tiles, reconfirms a stale copy and focuses the sele
   list.mockResolvedValue(updated.panels);
   click("Import copies");
   await waitFor(() => expect(button("Start 2, 1 tiles")).toHaveFocus());
-  expect(confirm).toHaveBeenLastCalledWith(updated.token);
+  expect(confirm).toHaveBeenLastCalledWith(updated.token, "copies");
 });
 
 it("drains startup and later file opens one at a time, even after an invalid file", async () => {
@@ -125,4 +126,37 @@ it("waits for the editor to close and protects unsaved changes", async () => {
   click("Save panel");
   await screen.findByRole("button", { name: "Import copies" });
   expect((await api.listPanels())[0].name).toBe("Draft");
+});
+
+it("requires explicit updates, previews replacements and resets after a stale review", async () => {
+  const saved = { ...root, id: "local" };
+  const duplicate = {
+    ...review, matches: [null, saved],
+    panels: [linked, { ...root, name: "Start (2)" }],
+  };
+  vi.spyOn(api, "listPanels").mockResolvedValue([saved]);
+  vi.spyOn(api, "reviewPanelImport").mockResolvedValue(duplicate);
+  const confirm = vi.spyOn(api, "confirmPanelImport")
+    .mockResolvedValueOnce({ ...duplicate, token: "next", copyLimit: "No space for copies." })
+    .mockResolvedValue(null);
+  await openPanels();
+  click("Import panels");
+  const update = () => screen.getByRole("checkbox", { name: "Update existing panels" });
+  expect(await screen.findByRole("button", { name: "Import copies" })).toBeEnabled();
+  expect(update()).not.toBeChecked();
+  expect(screen.getByRole("heading", { name: "Start (2)" })).toBeVisible();
+  fireEvent.click(update());
+  expect(screen.getByText(/edits to those panels will be lost/)).toBeVisible();
+  expect(screen.getByText("Replace saved panel")).toBeVisible();
+  expect(screen.getByText("Add new panel")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Start" })).toBeVisible();
+  expect(confirm).not.toHaveBeenCalled();
+  click("Confirm updates");
+  expect(await screen.findByText("No space for copies.")).toBeVisible();
+  expect(button("Import copies")).toBeDisabled();
+  expect(update()).not.toBeChecked();
+  fireEvent.click(update());
+  click("Confirm updates");
+  await waitFor(() => expect(button("Start, 1 tiles")).toHaveFocus());
+  expect(confirm).toHaveBeenLastCalledWith("next", "update");
 });
