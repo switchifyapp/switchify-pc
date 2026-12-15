@@ -71,7 +71,7 @@ For example, you can type a greeting and press Enter with one tile.
 
 Use **Action to edit** to choose a step. You can change it, move it up or down, or remove it. **Add action** puts a new step at the end. You can have up to eight actions. Each **Type text** step can contain up to 200 characters. If you enter more, shorten the text before saving. A space, tab or line break can be a step on its own.
 
-You can combine key presses, text, clicks, scrolling and most commands. Turn off **Repeat this key** before adding another action. Scanning controls, panel changes, dictation, volume up and down, shut down and restart run on their own.
+You can combine key presses, text, clicks, scrolling and most commands. Each middle-click step clicks once. Turn off **Repeat this key** before adding another action. Scanning controls, panel changes, dictation, volume up and down, shut down and restart run on their own.
 
 Switchify sends the actions in order and stops if one fails. It doesn't wait for an app to open or a page to load. Check where the next key press will go, especially if it sends a message.
 

@@ -7,8 +7,8 @@ export function canChain(action: PanelAction) {
   switch (action.type) {
     case "key": return !action.repeat;
     case "command": return !standaloneCommands.has(action.command);
+    case "click": return action.button !== "middle" || action.count === 1;
     case "text":
-    case "click":
     case "scroll": return true;
     case "sequence":
     case "setting":

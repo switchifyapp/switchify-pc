@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionProblem, canonicalKey, chordFromEvent, defaultLabel, describeAction, keyAction, keysRepeat, panelProblems, repeatProblem, searchActions } from "./actions";
+import { actionProblem, canChain, canonicalKey, chordFromEvent, defaultLabel, describeAction, keyAction, keysRepeat, panelProblems, repeatProblem, searchActions } from "./actions";
 import type { CustomPanel, PanelActionEntry } from "../types";
 
 const catalogue: PanelActionEntry[] = [
@@ -31,6 +31,13 @@ describe("panel action helpers", () => {
     expect(keyAction(["Tab"], true)).toEqual({ type: "key", keys: ["Tab"], repeat: true });
     expect(keyAction(["Tab"], false)).toEqual({ type: "key", keys: ["Tab"] });
     expect(keyAction(["Enter"], true)).toEqual({ type: "key", keys: ["Enter"] });
+  });
+
+  it("only offers chaining for a single middle click", () => {
+    for (const count of [1, 2, 3]) {
+      expect(canChain({ type: "click", button: "middle", count })).toBe(count === 1);
+      expect(canChain({ type: "click", button: "left", count })).toBe(true);
+    }
   });
 
   it("reports what stops an action from being saved", () => {

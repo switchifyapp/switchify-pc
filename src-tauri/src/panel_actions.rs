@@ -186,7 +186,14 @@ impl PanelAction {
                     match step {
                         Self::Key { repeat: false, .. }
                         | Self::Text { .. }
-                        | Self::Click { .. }
+                        | Self::Click {
+                            button: MouseButton::Left | MouseButton::Right,
+                            ..
+                        }
+                        | Self::Click {
+                            button: MouseButton::Middle,
+                            count: 1,
+                        }
                         | Self::Scroll { .. } => step.validate()?,
                         Self::Command { command }
                             if !command.repeats()
@@ -803,6 +810,26 @@ mod tests {
             valid,
         ] {
             assert!(sequence(vec![text.clone(), invalid]).validate().is_err());
+        }
+    }
+
+    #[test]
+    fn imported_sequences_only_accept_single_middle_clicks() {
+        for count in 1..=3 {
+            let action: PanelAction = serde_json::from_value(serde_json::json!({
+                "type": "sequence",
+                "steps": [
+                    {"type": "click", "button": "middle", "count": count},
+                    {"type": "command", "command": "copy"}
+                ]
+            }))
+            .unwrap();
+            assert_eq!(action.validate().is_ok(), count == 1);
+            let PanelAction::Sequence { steps } = action else {
+                unreachable!()
+            };
+            // Existing standalone tiles still load.
+            steps[0].validate().unwrap();
         }
     }
 
