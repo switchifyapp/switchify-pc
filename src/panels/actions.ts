@@ -1,5 +1,36 @@
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelChoice } from "../types";
 
+export const maxSteps = 8;
+const standaloneCommands = new Set(["volumeUp", "volumeDown", "dictation", "shutDown", "restart"]);
+
+export function canChain(action: PanelAction) {
+  switch (action.type) {
+    case "key": return !action.repeat;
+    case "command": return !standaloneCommands.has(action.command);
+    case "click": return action.button !== "middle" || action.count === 1;
+    case "text":
+    case "scroll": return true;
+    case "sequence":
+    case "setting":
+    case "openPanel":
+    case "openCustomPanel":
+    case "myPanels":
+    case "pause":
+    case "reverse":
+    case "display":
+    case "back":
+    case "close": return false;
+    default: { const unhandled: never = action; return unhandled; }
+  }
+}
+
+// Rust counts Unicode scalar values. HTML maxlength counts UTF-16 code units.
+export function limitCharacters(value: string, limit: number) {
+  return Array.from(value).slice(0, limit).join("");
+}
+
+const maxPanelNameChars = 50;
+const maxPanelDescriptionChars = 200;
 export const maxLabelChars = 40;
 export const maxTextChars = 200;
 export const maxChordKeys = 4;
@@ -93,15 +124,25 @@ export function chordFromEvent(event: { key: string; code?: string; ctrlKey: boo
 /** Why an action cannot be saved yet, or null. Mirrors the backend's rules. */
 export function actionProblem(action: PanelAction, panels: CustomPanel[], self: string): string | null {
   switch (action.type) {
+    case "sequence":
+      if (action.steps.length < 2 || action.steps.length > maxSteps) return `Choose between 2 and ${maxSteps} actions.`;
+      for (const [index, step] of action.steps.entries()) {
+        const problem = canChain(step) ? actionProblem(step, panels, self) : "This action must run on its own.";
+        if (problem) return `Action ${index + 1}: ${problem}`;
+      }
+      return null;
     case "key":
       if (action.keys.length === 0) return "Press the keys this tile should press.";
       if (action.keys.every((key) => modifierKeys.includes(key))) return "Add a key to press with the modifiers.";
       if (action.repeat && !keysRepeat(action.keys)) return repeatProblem;
       return null;
-    case "text":
-      if (action.text.trim() === "") return "Type the text this tile should type.";
-      if (action.text.length > maxTextChars) return `Text uses ${maxTextChars} characters or fewer.`;
+    case "text": {
+      if (action.text === "") return "Type the text this tile should type.";
+      const characters = Array.from(action.text);
+      if (characters.some((character) => character !== "\n" && character !== "\t" && /\p{Cc}/u.test(character))) return "Text may not contain control characters.";
+      if (characters.length > maxTextChars) return `Text uses ${maxTextChars} characters or fewer.`;
       return null;
+    }
     case "openCustomPanel":
       if (action.id === "") return "Choose the panel this tile opens.";
       if (action.id === self) return "A panel cannot open itself.";
@@ -140,8 +181,9 @@ export function openedPanelName(action: PanelAction, catalogue: PanelActionEntry
  *  since the library's names say more than fits on a tile. */
 export function defaultLabel(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string {
   switch (action.type) {
+    case "sequence": return `${action.steps.length} actions`;
     case "key": return action.keys.join("+");
-    case "text": return action.text.replace(/\s/g, " ").slice(0, 12);
+    case "text": return limitCharacters(action.text.replace(/\s/g, " "), 12);
     case "openCustomPanel":
     case "openPanel": return openedPanelName(action, catalogue, panels) ?? "Panel";
     case "close": return "Close";
@@ -161,6 +203,7 @@ export function defaultLabel(action: PanelAction, catalogue: PanelActionEntry[],
 /** What a tile does, in words, for the inspector and screen readers. */
 export function describeAction(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string {
   switch (action.type) {
+    case "sequence": return action.steps.map((step) => describeAction(step, catalogue, panels)).join(", then ");
     case "click": return `Click the ${action.button} button ${action.count === 1 ? "once" : `${action.count} times`}`;
     case "key": return action.keys.length ? `Press ${action.keys.map(friendlyKey).join(" + ")}${action.repeat ? ", repeating until a switch is pressed" : ""}` : "Press keys (none chosen yet)";
     case "text": return action.text ? `Type "${action.text}"` : "Type text (none yet)";
@@ -196,8 +239,11 @@ export function panelProblems(panel: CustomPanel, panels: CustomPanel[], builtin
   const name = panel.name.trim();
   if (extras) { /* The panel's own name stays. */ }
   else if (name === "") problems.name = "Give the panel a name.";
-  else if (name.length > 50) problems.name = "Panel names use 50 characters or fewer.";
+  else if (Array.from(name).length > maxPanelNameChars) problems.name = `Panel names use ${maxPanelNameChars} characters or fewer.`;
   else if (!builtinKind && panels.some((other) => other.id !== panel.id && other.name.trim().toLowerCase() === name.toLowerCase())) problems.name = "Panel names must be unique.";
+  if (!extras && !builtinKind && Array.from(panel.description.trim()).length > maxPanelDescriptionChars) {
+    problems.description = `Descriptions use ${maxPanelDescriptionChars} characters or fewer.`;
+  }
   if (builtinKind) {
     const actions = panel.rows.flat().map((cell) => cell.action.type);
     if (!actions.some((type) => type === "back" || type === "close")) problems.rows = "Keep a Back or Close tile so the menu can be left.";
@@ -221,6 +267,6 @@ export function panelProblems(panel: CustomPanel, panels: CustomPanel[], builtin
 export function cellProblem(cell: PanelCell, panels: CustomPanel[], self: string): string | null {
   const label = cell.label.trim();
   if (label === "") return "Give the tile a label.";
-  if (label.length > maxLabelChars) return `Labels use ${maxLabelChars} characters or fewer.`;
+  if (Array.from(label).length > maxLabelChars) return `Labels use ${maxLabelChars} characters or fewer.`;
   return actionProblem(cell.action, panels, self);
 }

@@ -154,7 +154,12 @@ function InspectPanel({ panel, theme, catalogue, panels }: { panel: CustomPanel;
     {panel.description && <p>{panel.description}</p>}
     <PanelPicture panel={panel} theme={theme} />
     <MoreOptions label="Tile actions" accessibleLabel={`Tile actions for ${panel.name}`}>
-      <ol>{panel.rows.flat().map((cell, index) => <li key={index}><strong>{cell.label}</strong>: {describeAction(cell.action, catalogue, panels)}</li>)}</ol>
+      <ol>{panel.rows.flat().map((cell, index) => <li key={index}>
+        <strong>{cell.label}</strong>{cell.action.type === "sequence"
+          ? <ol aria-label={`Actions for ${cell.label}`}>{cell.action.steps.map((step, position) =>
+              <li key={position}>{describeAction(step, catalogue, panels)}</li>)}</ol>
+          : `: ${describeAction(cell.action, catalogue, panels)}`}
+      </li>)}</ol>
     </MoreOptions>
   </>;
 }

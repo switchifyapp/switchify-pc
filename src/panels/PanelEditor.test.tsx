@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { maxLabelChars, maxTextChars } from "./actions";
 import { PanelEditor } from "./PanelEditor";
 import { api } from "../api";
 import type { CustomPanel, PanelActionEntry, PanelCell } from "../types";
@@ -69,6 +70,54 @@ describe("PanelEditor", () => {
     const saved = onSave.mock.calls[0][0];
     expect(saved.rows[0][0]).toEqual({ label: "Copy it", action: { type: "command", command: "copy" }, span: 2 });
     expect(saved.rows[1]).toHaveLength(2);
+  });
+
+  it("preserves whitespace steps when editing an imported sequence at the Unicode limit", async () => {
+    const panel = starter();
+    const text = "\u{1F33B}".repeat(maxTextChars);
+    const label = "\u{1F33B}".repeat(maxLabelChars);
+    panel.rows[0][0] = { label, span: 1, action: { type: "sequence", steps: [
+      { type: "text", text }, { type: "text", text: " " },
+      { type: "text", text: "\t" }, { type: "text", text: "\n" },
+    ] } };
+    const { onSave } = mount(panel);
+    fireEvent.click(screen.getByRole("button", { name: /Row 1, tile 1:/ }));
+    await screen.findByRole("button", { name: "Copy" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Label" }), { target: { value: "Send" } });
+    const save = screen.getByRole("button", { name: "Save panel" });
+    expect(save).toBeEnabled();
+    const field = screen.getByRole("textbox", { name: "Text to type" });
+    expect(field).not.toHaveAttribute("maxlength");
+    fireEvent.change(field, { target: { value: "x" + text } });
+    expect(field).toHaveValue("x" + text);
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: text } });
+    fireEvent.click(save);
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].rows[0][0]).toEqual({ ...panel.rows[0][0], label: "Send" });
+  });
+
+  it("adds, edits, moves and removes steps before saving one tile", async () => {
+    const { onSave } = mount();
+    const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+    click(/Row 1, tile 1: Keyboard/);
+    await screen.findByRole("button", { name: "Copy" });
+    click("Copy");
+    click("Add action");
+    expect(screen.getByRole("button", { name: "Save panel" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Open a panel" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Text to type" }), { target: { value: "Hello" } });
+    click("Move action up");
+    click("Add action");
+    click("Remove action");
+    fireEvent.change(screen.getByRole("combobox", { name: "Action to edit" }), { target: { value: "1" } });
+    click("Press keys");
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Keys" }), { key: "Enter" });
+    click("Save panel");
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].rows[0][0].action).toEqual({
+      type: "sequence", steps: [{ type: "text", text: "Hello" }, { type: "key", keys: ["Enter"] }],
+    });
   });
 
   it("offers repeating only for keys that can repeat and saves it on the tile", async () => {

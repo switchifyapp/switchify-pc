@@ -490,6 +490,33 @@ fn the_action_pages_leave_my_panels_out_until_there_is_a_panel() {
 }
 
 #[test]
+fn choosing_a_sequence_submits_one_request_and_keeps_the_panel_open() {
+    let mut panel = crate::custom_panels::sample("greetings", "Greetings");
+    panel.rows[0][0].action = PanelAction::Sequence {
+        steps: vec![
+            panel.rows[0][1].action.clone(),
+            PanelAction::Key {
+                keys: vec!["Enter".into()],
+                repeat: false,
+            },
+        ],
+    };
+    let mut s = board_session(vec![panel]);
+    s.action(Action::Select);
+    choose_in(&mut s, 3, 1);
+    s.action(Action::Select);
+    assert_eq!(
+        choose_in(&mut s, 0, 0),
+        Some(Request::Sequence(vec![
+            Request::Text("Hello there".into()),
+            Request::Press(press(&["Enter"]))
+        ]))
+    );
+    s.technique.execution_succeeded();
+    assert_eq!(s.technique.menu.kind, Kind::Custom);
+}
+
+#[test]
 fn a_users_panel_opens_from_home_runs_its_tiles_and_stays_open() {
     use crate::scan_menu::Command;
     let mut s = board_session(vec![crate::custom_panels::sample("greetings", "Greetings")]);

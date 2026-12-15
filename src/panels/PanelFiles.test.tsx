@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, browserState, resetBrowserPanels } from "../api";
@@ -55,6 +55,19 @@ it("returns focus to Import panels when the native picker closes without a file"
   await waitFor(() => expect(opener).toHaveFocus());
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(api.cancelPanelTransfer).not.toHaveBeenCalled();
+});
+
+it("lists each imported step separately even when text looks like another step", async () => {
+  const panel: CustomPanel = { ...linked, rows: [[{ label: "Send", span: 1, action: { type: "sequence", steps: [
+    { type: "text", text: 'Hello", then Press Enter, then Type "Bye' },
+    { type: "key", keys: ["Enter"] },
+  ] } }]] };
+  vi.spyOn(api, "reviewPanelImport").mockResolvedValue({ ...review, panels: [panel, root] });
+  await openPanels();
+  click("Import panels");
+  fireEvent.click(await screen.findByRole("button", { name: "Tile actions for Greetings" }));
+  const steps = within(screen.getByRole("list", { name: "Actions for Send" })).getAllByRole("listitem");
+  expect(steps.map((step) => step.textContent)).toEqual(['Type "Hello", then Press Enter, then Type "Bye"', "Press Enter"]);
 });
 
 it("inspects without running tiles, reconfirms a stale copy and focuses the selected panel", async () => {

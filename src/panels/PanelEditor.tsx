@@ -10,11 +10,8 @@ import { Toggle } from "../settings/controls";
 import { hasAWayOut } from "../scanning/useScanning";
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
-import { actionProblem, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
+import { actionProblem, canChain, maxSteps, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, limitCharacters, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
-
-export const maxPanelNameChars = 50;
-export const maxPanelDescriptionChars = 200;
 
 /** A tile in a row, or (`column` set) a tile in one of a native panel's
  *  columns, where `row` is the column's index. */
@@ -96,6 +93,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   const backRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  const descriptionRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   // Switches pause while the name or description has focus, so a switch on
   // a letter or Space types there instead of running its action.
@@ -128,7 +126,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
       const first: Selection = { row: Number(line[2]), cell: 0, ...(line[1] === "column" ? { column: true as const } : {}) };
       return { label: `${place}: ${message}`, go: () => reveal(document.getElementById(tileId(first)) ?? document.getElementById(addId(line[1] === "column", first.row)) ?? rowsRef.current) };
     }
-    const section = key === "name" ? nameRef : rowsRef;
+    const section = key === "name" ? nameRef : key === "description" ? descriptionRef : rowsRef;
     return { label: `To save: ${message}`, go: () => reveal(section.current) };
   });
 
@@ -238,7 +236,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
     // Until the library loads, a panel's default label is unknown, so the tile's label stays.
     if (catalogue.length === 0 && (opensPanel(action) || opensPanel(cell.action))) { setCell(selection, { ...cell, action }); return; }
     const own = cell.label.trim() !== "" && cell.label !== defaultLabel(cell.action, catalogue, panels);
-    const label = own ? cell.label : defaultLabel(action, catalogue, panels).slice(0, maxLabelChars);
+    const label = own ? cell.label : limitCharacters(defaultLabel(action, catalogue, panels), maxLabelChars);
     setCell(selection, { ...cell, action, label });
   };
 
@@ -341,8 +339,8 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
         <div className="panel-editor-main">
           <form ref={detailsRef} className="panel-fields" onSubmit={(event) => { event.preventDefault(); save(); }}>
             {named && <>
-              <FormField label="Panel name" error={problems.name}>{(field) => <Input {...field} ref={nameRef} value={draft.name} maxLength={maxPanelNameChars} onChange={(event) => update({ ...draft, name: event.target.value })} />}</FormField>
-              <FormField label="Description">{(field) => <Input {...field} value={draft.description} maxLength={maxPanelDescriptionChars} placeholder="What this panel is for" onChange={(event) => update({ ...draft, description: event.target.value })} />}</FormField>
+              <FormField label="Panel name" error={problems.name}>{(field) => <Input {...field} ref={nameRef} value={draft.name} onChange={(event) => update({ ...draft, name: event.target.value })} />}</FormField>
+              <FormField label="Description" error={problems.description}>{(field) => <Input {...field} ref={descriptionRef} value={draft.description} placeholder="What this panel is for" onChange={(event) => update({ ...draft, description: event.target.value })} />}</FormField>
               <TypingPauseControl typing={typingDetails} />
             </>}
           </form>
@@ -403,7 +401,7 @@ function conflictWords({ action, change }: Conflict, name: string, menu: boolean
   return { title: `${name} has changed`, description: `${who} saved a newer copy of this ${what} while you were editing it. Save your changes over it, or load the newer copy. Loading it loses your changes.`, action: "Save my changes", alternative: "Load newer copy" };
 }
 
-function TileInspector({ pick, selection, cell, catalogue, panels, self, problem, lines, lineLimit, tileLimit, onChange, onAction, onMove, onMoveTo, onRemove }: {
+function TileInspector({ pick, selection, cell, catalogue, panels, self, problem, lines, lineLimit, tileLimit, onChange, onAction: updateAction, onMove, onMoveTo, onRemove }: {
   pick: number; selection: Selection; cell: PanelCell; catalogue: PanelActionEntry[]; panels: CustomPanel[]; self: string; problem: string | null;
   /** The rows, or the columns when the tile is in one, and how many of each may exist. */
   lines: PanelCell[][]; lineLimit: number; tileLimit: number;
@@ -420,27 +418,53 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
   // it most: a key a switch uses never reaches it while switches listen.
   const inspectorRef = useRef<HTMLDivElement>(null);
   const typing = useTypingPauseField({ field: self, fieldRef: inspectorRef });
+  const [stepIndex, setStepIndex] = useState(0);
   // A newly chosen tile starts with an empty search; the inspector itself stays mounted so focus does.
-  useEffect(() => { setQuery(""); setChoosing(null); }, [pick]);
-  const results = useMemo(() => searchActions(catalogue, query), [catalogue, query]);
+  useEffect(() => { setQuery(""); setChoosing(null); setStepIndex(0); }, [pick]);
+  const steps = cell.action.type === "sequence" ? cell.action.steps : [cell.action];
+  const chained = steps.length > 1;
+  const index = Math.min(stepIndex, steps.length - 1);
+  const currentAction = steps[index];
+  const selectStep = (next: number) => {
+    setStepIndex(next);
+    setQuery("");
+  };
+  const updateSteps = (next: PanelAction[], selected: number) => {
+    updateAction(next.length === 1 ? next[0] : { type: "sequence", steps: next });
+    selectStep(selected);
+  };
+  const onAction = (action: PanelAction) => {
+    updateAction(chained ? { type: "sequence", steps: steps.map((step, i) => i === index ? action : step) } : action);
+  };
+  const moveStep = (target: number) => {
+    const next = [...steps];
+    next.splice(index, 1);
+    next.splice(target, 0, currentAction);
+    updateSteps(next, target);
+  };
+  const results = useMemo(() => {
+    const matches = searchActions(catalogue, query);
+    return chained ? matches.filter((entry) => canChain(entry.action)) : matches;
+  }, [catalogue, query, chained]);
   const grouped = useMemo(() => {
     const groups = new Map<string, PanelActionEntry[]>();
     for (const entry of results) groups.set(entry.categoryLabel, [...(groups.get(entry.categoryLabel) ?? []), entry]);
     return [...groups.entries()];
   }, [results]);
-  const chosenEntry = catalogue.find((entry) => entry.parameter?.kind === "panel" ? opensPanel(cell.action) : entry.parameter ? entry.action.type === cell.action.type : sameAction(entry.action, cell.action));
-  const parameterProblem = actionProblem(cell.action, panels, self);
-  const labelProblem = problem && !parameterProblem ? problem : null;
+  const chosenEntry = catalogue.find((entry) => entry.parameter?.kind === "panel" ? opensPanel(currentAction) : entry.parameter ? entry.action.type === currentAction.type : sameAction(entry.action, currentAction));
+  const parameterProblem = actionProblem(currentAction, panels, self);
+  const sequenceProblem = chained ? actionProblem(cell.action, panels, self) : null;
+  const labelProblem = problem && !parameterProblem && !sequenceProblem ? problem : null;
   const recordKeys = (event: React.KeyboardEvent<HTMLInputElement>) => {
     // Tab on its own still moves focus, so the field never traps a keyboard user.
     if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) return;
     event.preventDefault();
     const keys = chordFromEvent(event);
-    if (keys) onAction(keyAction(keys, cell.action.type === "key" && cell.action.repeat === true));
+    if (keys) onAction(keyAction(keys, currentAction.type === "key" && currentAction.repeat === true));
   };
   return <div ref={inspectorRef} className="tile-inspector">
     <h2>{selection.column ? "Column" : "Row"} {selection.row + 1}, tile {selection.cell + 1}</h2>
-    <label className="field"><span>Label</span><Input value={cell.label} maxLength={maxLabelChars} aria-invalid={labelProblem ? true : undefined} aria-describedby={labelProblem ? `${ids}-label-error` : undefined} onChange={(event) => onChange({ ...cell, label: event.target.value })} /></label>
+    <label className="field"><span>Label</span><Input value={cell.label} aria-invalid={labelProblem ? true : undefined} aria-describedby={labelProblem ? `${ids}-label-error` : undefined} onChange={(event) => onChange({ ...cell, label: event.target.value })} /></label>
     {labelProblem && <p id={`${ids}-label-error`} className="field-error">{labelProblem}</p>}
     <label className="field"><span>Width</span><Select value={cell.span} aria-label="Tile width" onChange={(event) => onChange({ ...cell, span: Number(event.target.value) })}>{Array.from({ length: maxSpan }, (_, index) => index + 1).map((span) => <option key={span} value={span}>{span === 1 ? "Normal" : `${span} tiles wide`}</option>)}</Select></label>
     <label className="field"><span>Colour</span><Select value={cell.color ?? ""} aria-label="Tile colour" onChange={(event) => onChange(withColor(cell, event.target.value as TileColor | ""))}><option value="">Default</option>{tileColors.map((colour) => <option key={colour.value} value={colour.value}>{colour.label}</option>)}</Select></label>
@@ -455,20 +479,34 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
     </div>
     <section className="tile-action" aria-labelledby={`${ids}-action`}>
       <h3 id={`${ids}-action`}>Action</h3>
-      <p className="tile-action-current" aria-live="polite">{describeAction(cell.action, catalogue, panels)}</p>
-      {cell.action.type === "myPanels" && <p className="capability-note">Shown once you have made a panel.</p>}
-      {cell.action.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={cell.action.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}
-      {cell.action.type === "key" && keysRepeat(cell.action.keys) && <Toggle label="Repeat this key" checked={cell.action.repeat === true} onChange={(repeat) => { if (cell.action.type === "key") onAction(keyAction(cell.action.keys, repeat)); }}
+      {chained && <label className="field"><span>Action to edit</span>
+        <Select value={index} onChange={(event) => selectStep(Number(event.target.value))}>
+          {steps.map((step, i) => <option key={i} value={i}>{i + 1}. {describeAction(step, catalogue, panels)}</option>)}
+        </Select>
+      </label>}
+      <p className="tile-action-current" aria-live="polite">{describeAction(currentAction, catalogue, panels)}</p>
+      {currentAction.type === "myPanels" && <p className="capability-note">Shown once you have made a panel.</p>}
+      {currentAction.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={currentAction.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}
+      {!chained && currentAction.type === "key" && keysRepeat(currentAction.keys) && <Toggle label="Repeat this key" checked={currentAction.repeat === true} onChange={(repeat) => { if (currentAction.type === "key") onAction(keyAction(currentAction.keys, repeat)); }}
         note={{ about: "repeating this key", summary: "Keeps pressing the key until you press a switch.", detail: "It uses the key repeat timing in Settings, Input, and the Stop repeating setting in Scanning, Mouse pointer." }} />}
-      {cell.action.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} maxLength={maxTextChars} value={cell.action.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
-      {opensPanel(cell.action) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} disabled={catalogue.length === 0} aria-label={`Panel to open: ${openedPanelName(cell.action, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(cell.action, catalogue, panels) ?? "Choose a panel"}</Button></div>}
-      {choosing && <PanelChooser choices={panelChoices(catalogue)} panels={panels} self={self} current={cell.action} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}
+      {currentAction.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} value={currentAction.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
+      {opensPanel(currentAction) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} disabled={catalogue.length === 0} aria-label={`Panel to open: ${openedPanelName(currentAction, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(currentAction, catalogue, panels) ?? "Choose a panel"}</Button></div>}
+      {choosing && <PanelChooser choices={panelChoices(catalogue)} panels={panels} self={self} current={currentAction} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}
       {parameterProblem && <p id={`${ids}-parameter-error`} className="field-error">{parameterProblem}</p>}
+      {!parameterProblem && sequenceProblem && <p className="field-error">{sequenceProblem}</p>}
+      <div className="tile-inspector-actions">
+        {canChain(currentAction) && <Button className="secondary" disabled={steps.length >= maxSteps || Boolean(parameterProblem || sequenceProblem)} onClick={() => updateSteps([...steps, { type: "text", text: "" }], steps.length)}>Add action</Button>}
+        {chained && <>
+          <IconButton label="Move action up" disabled={index === 0} onClick={() => moveStep(index - 1)}><ArrowUp size={18} /></IconButton>
+          <IconButton label="Move action down" disabled={index === steps.length - 1} onClick={() => moveStep(index + 1)}><ArrowDown size={18} /></IconButton>
+          <Button className="secondary danger" onClick={() => updateSteps(steps.filter((_, i) => index !== i), Math.max(0, index - 1))}>Remove action</Button>
+        </>}
+      </div>
       <label className="field"><span>Change action</span><Input type="search" placeholder="Search actions, for example copy or volume" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <div className="action-list" aria-label="Actions">
         {grouped.length === 0 && <p className="capability-note">{catalogue.length === 0 ? "The action library is loading." : "No actions match. Try another word."}</p>}
         {grouped.map(([category, entries]) => <div className="action-group" role="group" aria-label={category} key={category}><h4>{category}</h4>
-          {entries.map((entry) => <Button key={entry.id} className="action-option" aria-pressed={chosenEntry?.id === entry.id} onClick={(event) => { if (entry.parameter?.kind === "panel") setChoosing(event.currentTarget); else onAction(entry.parameter && entry.action.type === cell.action.type ? cell.action : entry.action); }}>{entry.name}{entry.needsPoint && <small>at the pointer</small>}</Button>)}
+          {entries.map((entry) => <Button key={entry.id} className="action-option" aria-pressed={chosenEntry?.id === entry.id} onClick={(event) => { if (entry.parameter?.kind === "panel") setChoosing(event.currentTarget); else onAction(entry.parameter && entry.action.type === currentAction.type ? currentAction : entry.action); }}>{entry.name}{entry.needsPoint && <small>at the pointer</small>}</Button>)}
         </div>)}
       </div>
     </section>

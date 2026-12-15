@@ -79,6 +79,7 @@ pub enum Request {
     Press(crate::key_press::KeyPress),
     /// Text chosen on one of the user's panels. Never logged.
     Text(String),
+    Sequence(Vec<Request>),
     DragStart(Point),
     DragMove(Point),
     DragEnd(Point),
@@ -1174,6 +1175,59 @@ impl Workflow {
             self.menu.continue_after_selection();
         }
     }
+    fn tile_input(&mut self, action: PanelAction, origin: TileOrigin) -> Option<Request> {
+        match action {
+            PanelAction::Key { keys, repeat } => {
+                // Saved tiles were checked when they loaded.
+                let press = crate::key_press::KeyPress::parse(&keys).ok()?;
+                if repeat {
+                    self.repeat_press(&press);
+                }
+                Some(Request::Press(press))
+            }
+            PanelAction::Text { text } => Some(Request::Text(text)),
+            PanelAction::Command { command } => {
+                let point = self.command_point(command)?;
+                if command.repeats() {
+                    self.repeat_request(Request::Command { command, point });
+                }
+                Some(Request::Command { command, point })
+            }
+            PanelAction::Click {
+                button: MouseButton::Middle,
+                ..
+            } => {
+                let point = self.pointer_point()?;
+                Some(Request::Command {
+                    command: crate::scan_menu::Command::MiddleClick,
+                    point,
+                })
+            }
+            PanelAction::Click { button, count } => {
+                let right = button == MouseButton::Right;
+                // The mouse panel and the keyboard have no chosen point.
+                let chosen = match origin {
+                    TileOrigin::Added(_) => None,
+                    TileOrigin::BuiltInMenu | TileOrigin::Panel => self.chosen_point(),
+                };
+                Some(match chosen {
+                    Some(point) => Request::Click {
+                        point,
+                        right,
+                        count,
+                    },
+                    None => Request::MouseClick { right, count },
+                })
+            }
+            PanelAction::Scroll { direction } => {
+                let point = self.pointer_point()?;
+                let (dx, dy) = direction.delta();
+                Some(Request::Scroll { point, dx, dy })
+            }
+            _ => None,
+        }
+    }
+
     /// A tile was chosen: on one of the user's panels, on a built-in menu
     /// built from its document, or added to the mouse panel or the keyboard.
     /// A tile does the same thing wherever it sits. Only these differences
@@ -1201,66 +1255,28 @@ impl Workflow {
     fn panel_action(&mut self, action: PanelAction, origin: TileOrigin) -> Option<Request> {
         let builtin = origin == TileOrigin::BuiltInMenu;
         match action {
-            PanelAction::Key { keys, repeat } => {
-                // Saved tiles were checked when they loaded.
-                let press = crate::key_press::KeyPress::parse(&keys).ok()?;
-                if repeat {
-                    self.repeat_press(&press);
-                }
-                self.tile_acted(origin);
-                Some(Request::Press(press))
-            }
-            PanelAction::Text { text } => {
-                self.tile_acted(origin);
-                Some(Request::Text(text))
-            }
             PanelAction::Command { command } if builtin => self.selected(Item::Command(command)),
-            PanelAction::Command { command } => {
-                let point = self.command_point(command)?;
-                if command.repeats() {
-                    self.repeat_request(Request::Command { command, point });
-                }
-                self.tile_acted(origin);
-                Some(Request::Command { command, point })
-            }
             PanelAction::Setting { setting } if builtin => self.selected(Item::Setting(setting)),
             PanelAction::Setting { setting } => {
                 self.tile_acted(origin);
                 Some(Request::Setting(setting))
             }
-            PanelAction::Click {
-                button: MouseButton::Middle,
-                ..
-            } => {
-                let point = self.pointer_point()?;
+            PanelAction::Sequence { steps } => {
+                let requests = steps
+                    .into_iter()
+                    .map(|step| self.tile_input(step, origin))
+                    .collect::<Option<Vec<_>>>()?;
                 self.tile_acted(origin);
-                Some(Request::Command {
-                    command: crate::scan_menu::Command::MiddleClick,
-                    point,
-                })
+                Some(Request::Sequence(requests))
             }
-            PanelAction::Click { button, count } => {
+            PanelAction::Key { .. }
+            | PanelAction::Text { .. }
+            | PanelAction::Click { .. }
+            | PanelAction::Scroll { .. }
+            | PanelAction::Command { .. } => {
+                let request = self.tile_input(action, origin)?;
                 self.tile_acted(origin);
-                let right = button == MouseButton::Right;
-                // The mouse panel and the keyboard have no chosen point.
-                let chosen = match origin {
-                    TileOrigin::Added(_) => None,
-                    TileOrigin::BuiltInMenu | TileOrigin::Panel => self.chosen_point(),
-                };
-                Some(match chosen {
-                    Some(point) => Request::Click {
-                        point,
-                        right,
-                        count,
-                    },
-                    None => Request::MouseClick { right, count },
-                })
-            }
-            PanelAction::Scroll { direction } => {
-                let point = self.pointer_point()?;
-                self.tile_acted(origin);
-                let (dx, dy) = direction.delta();
-                Some(Request::Scroll { point, dx, dy })
+                Some(request)
             }
             PanelAction::Display { next } if builtin => self.selected(Item::Display(next)),
             PanelAction::Display { next } => {

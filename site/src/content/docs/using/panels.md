@@ -3,7 +3,7 @@ title: Panels
 description: Make scanning panels of your own, rearrange Home and the built-in menus, add tiles around the mouse panel's and the keyboard's keys, and open your panels from Home under My panels.
 ---
 
-A panel is a page of tiles that scans like the Home menu. Each tile does one thing when you choose it: presses keys, types a phrase, runs an action such as Copy or Play, opens the keyboard, the mouse panel or a built-in menu, or opens another panel of yours. The panel stays open after each action so you can choose the next one, until you choose a tile that goes **Back** or closes it.
+A panel is a page of tiles that scans like the Home menu. Choose a tile to run one action or a sequence of actions. For example, a tile can open the keyboard, copy selected text, or type a phrase and press Enter. The panel stays open until you open another panel, go **Back** or close it.
 
 Choose the **Panels** tile at the top of the Switchify PC window to see your panels. Each one is shown as a small picture of the panel, drawn the way the scan will draw it, with its name on the bar along its top, in the light or dark panel theme you chose in Scanning settings.
 
@@ -15,6 +15,8 @@ Below them, **Built-in menus and panels** lists everything else that scans, one 
 ![The Panels page: a row of two tiles at the top showing Your panels and Built-in menus, two panels, Greetings and Writing, each drawn as a small picture of its tiles, some of them coloured, with its name underneath, a New panel button, and below them Built-in menus and panels as two lists. On Home lists Home, Mouse panel, Keyboard, Editing, Browser and, indented under it, Tabs, then Displays; After choosing a point lists More clicks, also on the mouse panel. Each menu row says Not changed.](../../../assets/screenshots/panels.png)
 
 ## Share panels
+
+Panel files can be up to 24 MiB. If you share a panel with several actions on one tile or a file larger than 8 MiB, the person opening it needs a version of Switchify PC that supports action sequences.
 
 You can send someone a `.switchifypanel` file without sharing your settings. For example, if **Greetings** has a tile that opens **Writing**, the file includes both panels. A link to the keyboard or a built-in menu opens the one on the other computer. The file does not include your changes to built-in menus or the extra tiles around the keyboard or mouse panel.
 
@@ -58,6 +60,20 @@ A dashed **+** shows each place a new tile can go: at the end of every row with 
 While you type a name, a label, text or a search here, your switches pause so a switch on Space or a letter key types instead of running its action. **Keys** pauses them only when you reach it with the keyboard. See [Typing in other fields](/get-started/add-a-switch/#typing-in-other-fields) for how to keep them on.
 
 If something stops the panel saving, such as a tile with no label or a link to a panel that no longer exists, a note under the buttons says what and where. Choose the note to go to that tile.
+
+### Run several actions with one selection
+
+For example, you can type a greeting and press Enter with one tile.
+
+1. Choose **Type text** and enter your greeting.
+2. Choose **Add action**, then **Press keys**. Select the **Keys** field and press Enter.
+3. Give the tile a label such as "Send greeting" and save the panel.
+
+Use **Action to edit** to choose a step. You can change it, move it up or down, or remove it. **Add action** puts a new step at the end. You can have up to eight actions. Each **Type text** step can contain up to 200 characters. If you enter more, shorten the text before saving. A space, tab or line break can be a step on its own.
+
+You can combine key presses, text, clicks, scrolling and most commands. Each middle-click step clicks once. Turn off **Repeat this key** before adding another action. Scanning controls, panel changes, dictation, volume up and down, shut down and restart run on their own.
+
+Switchify sends the actions in order and stops if one fails. It doesn't wait for an app to open or a page to load. Check where the next key press will go, especially if it sends a message.
 
 ## If the panel changes while you edit it
 

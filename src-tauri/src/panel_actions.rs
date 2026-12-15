@@ -7,7 +7,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Longest text a single tile may type.
+pub(crate) const MAX_STEPS: usize = 8;
+/// Longest text a single action may type.
 pub const MAX_TEXT_CHARS: usize = 200;
 /// Most keys in one chord, matching switch shortcut bindings.
 pub const MAX_CHORD_KEYS: usize = crate::key_press::MAX_KEYS;
@@ -64,6 +65,10 @@ impl ScrollDirection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PanelAction {
+    Sequence {
+        #[serde(deserialize_with = "read_steps")]
+        steps: Vec<PanelAction>,
+    },
     /// Press a key chord such as Ctrl and S. With `repeat`, a key that can
     /// repeat keeps being pressed until a switch stops it. It is left out of
     /// the saved tile when off, so tiles that do not repeat save as before.
@@ -100,10 +105,26 @@ pub enum PanelAction {
     Close,
 }
 
+// Reject nesting before recursively decoding tagged actions from imported files.
+fn read_steps<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<PanelAction>, D::Error> {
+    use serde::de::Error;
+    let steps = Vec::<serde_json::Value>::deserialize(decoder)?;
+    steps
+        .into_iter()
+        .map(|value| {
+            if value["type"] == "sequence" {
+                return Err(D::Error::custom("Action sequences cannot be nested."));
+            }
+            serde_json::from_value(value).map_err(D::Error::custom)
+        })
+        .collect()
+}
+
 impl PanelAction {
     /// Short default label for a tile, which the editor lets people change.
     pub fn label(&self) -> String {
         match self {
+            Self::Sequence { steps } => format!("{} actions", steps.len()),
             Self::Key { keys, .. } => keys.join("+"),
             Self::Text { text } => text
                 .chars()
@@ -157,6 +178,37 @@ impl PanelAction {
     /// in the error.
     pub fn validate(&self) -> Result<(), String> {
         match self {
+            Self::Sequence { steps } => {
+                if !(2..=MAX_STEPS).contains(&steps.len()) {
+                    return Err(format!("Choose between 2 and {MAX_STEPS} actions."));
+                }
+                for step in steps {
+                    match step {
+                        Self::Key { repeat: false, .. }
+                        | Self::Text { .. }
+                        | Self::Click {
+                            button: MouseButton::Left | MouseButton::Right,
+                            ..
+                        }
+                        | Self::Click {
+                            button: MouseButton::Middle,
+                            count: 1,
+                        }
+                        | Self::Scroll { .. } => step.validate()?,
+                        Self::Command { command }
+                            if !command.repeats()
+                                && !matches!(
+                                    command,
+                                    Command::Dictation | Command::ShutDown | Command::Restart
+                                ) =>
+                        {
+                            step.validate()?
+                        }
+                        _ => return Err("This action must run on its own.".into()),
+                    }
+                }
+                Ok(())
+            }
             Self::Key { keys, repeat } => {
                 let press = crate::key_press::KeyPress::parse(keys)?;
                 if *repeat && press.repeat_key().is_none() {
@@ -716,6 +768,70 @@ pub fn search(query: &str) -> Vec<CatalogueEntry> {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn sequences_keep_single_action_json_and_validate_each_step() {
+        let single = serde_json::json!({"type":"text","text":"Hello"});
+        let text: PanelAction = serde_json::from_value(single.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&text).unwrap(), single);
+        let sequence = |steps| PanelAction::Sequence { steps };
+        let valid = sequence(vec![
+            text.clone(),
+            PanelAction::Command {
+                command: Command::Copy,
+            },
+        ]);
+        valid.validate().unwrap();
+        let json = serde_json::to_value(&valid).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PanelAction>(json.clone()).unwrap(),
+            valid
+        );
+        assert!(serde_json::from_value::<PanelAction>(
+            serde_json::json!({"type":"sequence","steps":[single,json]})
+        )
+        .is_err());
+        assert!(sequence(vec![text.clone()]).validate().is_err());
+        assert!(sequence(vec![text.clone(); MAX_STEPS + 1])
+            .validate()
+            .is_err());
+        for invalid in [
+            PanelAction::Close,
+            PanelAction::Text {
+                text: String::new(),
+            },
+            PanelAction::Key {
+                keys: vec!["Tab".into()],
+                repeat: true,
+            },
+            PanelAction::Command {
+                command: Command::Restart,
+            },
+            valid,
+        ] {
+            assert!(sequence(vec![text.clone(), invalid]).validate().is_err());
+        }
+    }
+
+    #[test]
+    fn imported_sequences_only_accept_single_middle_clicks() {
+        for count in 1..=3 {
+            let action: PanelAction = serde_json::from_value(serde_json::json!({
+                "type": "sequence",
+                "steps": [
+                    {"type": "click", "button": "middle", "count": count},
+                    {"type": "command", "command": "copy"}
+                ]
+            }))
+            .unwrap();
+            assert_eq!(action.validate().is_ok(), count == 1);
+            let PanelAction::Sequence { steps } = action else {
+                unreachable!()
+            };
+            // Existing standalone tiles still load.
+            steps[0].validate().unwrap();
+        }
+    }
 
     #[test]
     fn every_entry_has_a_unique_id_and_a_valid_or_templated_action() {

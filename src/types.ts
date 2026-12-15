@@ -121,6 +121,7 @@ export type StartPanel = "mouse" | "keyboard" | { menu: StartMenu } | { custom: 
 
 /** What selecting a tile on a custom panel does. Matches `panel_actions::PanelAction`. */
 export type PanelAction =
+  | { type: "sequence"; steps: PanelAction[] }
   | { type: "key"; keys: string[]; repeat?: boolean }
   | { type: "text"; text: string }
   | { type: "command"; command: string }

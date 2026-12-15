@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionProblem, canonicalKey, chordFromEvent, defaultLabel, describeAction, keyAction, keysRepeat, panelProblems, repeatProblem, searchActions } from "./actions";
+import { actionProblem, canChain, canonicalKey, chordFromEvent, defaultLabel, describeAction, keyAction, keysRepeat, panelProblems, repeatProblem, searchActions } from "./actions";
 import type { CustomPanel, PanelActionEntry } from "../types";
 
 const catalogue: PanelActionEntry[] = [
@@ -33,6 +33,13 @@ describe("panel action helpers", () => {
     expect(keyAction(["Enter"], true)).toEqual({ type: "key", keys: ["Enter"] });
   });
 
+  it("only offers chaining for a single middle click", () => {
+    for (const count of [1, 2, 3]) {
+      expect(canChain({ type: "click", button: "middle", count })).toBe(count === 1);
+      expect(canChain({ type: "click", button: "left", count })).toBe(true);
+    }
+  });
+
   it("reports what stops an action from being saved", () => {
     const panels = [panel("a", "A"), panel("b", "B")];
     expect(actionProblem({ type: "key", keys: [] }, panels, "a")).toMatch(/Press the keys/);
@@ -40,7 +47,8 @@ describe("panel action helpers", () => {
     expect(actionProblem({ type: "key", keys: ["Ctrl", "S"] }, panels, "a")).toBeNull();
     expect(actionProblem({ type: "key", keys: ["Ctrl", "S"], repeat: true }, panels, "a")).toBe(repeatProblem);
     expect(actionProblem({ type: "key", keys: ["Tab"], repeat: true }, panels, "a")).toBeNull();
-    expect(actionProblem({ type: "text", text: "  " }, panels, "a")).toMatch(/Type the text/);
+    expect(actionProblem({ type: "text", text: "" }, panels, "a")).toMatch(/Type the text/);
+    expect(actionProblem({ type: "text", text: "\u0000" }, panels, "a")).toMatch(/control characters/);
     expect(actionProblem({ type: "text", text: "x".repeat(201) }, panels, "a")).toMatch(/200 characters/);
     expect(actionProblem({ type: "openCustomPanel", id: "" }, panels, "a")).toMatch(/Choose the panel/);
     expect(actionProblem({ type: "openCustomPanel", id: "a" }, panels, "a")).toMatch(/cannot open itself/);
