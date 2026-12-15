@@ -612,7 +612,10 @@ export function App() {
             <p className="licence-banner-message">{state.licence.message}</p>
             <p className="licence-banner-hint">Open Settings for licence options.</p>
           </div>
-          {state.licence.status !== "licensed" && <BuyLicence />}
+          {state.licence.status !== "licensed" && <div className="licence-actions">
+            <Button className="primary" onClick={() => jump({ page: "settings", section: "licence" })}>Use a licence key</Button>
+            <BuyLicence />
+          </div>}
         </div>
       </div>}
       {error && <FeedbackMessage variant="banner" className="error-banner"><span>{error}</span><Button onClick={() => setError(null)}>Dismiss</Button></FeedbackMessage>}

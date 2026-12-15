@@ -320,12 +320,12 @@ main { min-width: 0; flex: 1; background: var(--paper-depth); }
 .licence-banner-hint { margin-top: 4px; color: var(--muted); }
 .licence-banner[data-locked="true"] { border-left: 3px solid var(--status-attention); }
 .licence-banner[data-locked="true"] > svg { color: var(--status-attention); }
-.licence-banner > .licence-buy { margin-left: auto; }
+.licence-banner > .licence-actions { margin-left: auto; }
 .licence-buy { display: grid; justify-items: start; gap: 4px; }
 .licence-buy > .licence-supporting { font-size: 14px; }
 @media (max-width: 1000px) {
   .licence-banner { flex-wrap: wrap; }
-  .licence-banner > .licence-buy { flex-basis: 100%; margin-left: 40px; }
+  .licence-banner > .licence-actions { flex-basis: 100%; margin-left: 40px; }
 }
 .view { width: min(100%, 1440px); margin: 0 auto; padding: 32px 28px 48px; display: flex; flex-direction: column; gap: 28px; container: page / inline-size; }
 .page-header, .section-header { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; }

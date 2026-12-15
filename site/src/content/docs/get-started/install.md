@@ -36,8 +36,11 @@ computer. If you upgrade from an earlier free release, your trial starts when
 you first open the licensing-enabled app. You can see the days remaining in
 the **Licence** section under **Settings**, **Account and licence**.
 
-To continue after the trial, import your purchase email's licence attachment
-or paste its key in that section. First activation needs an internet connection;
+Already bought from [AT Superstore or another reseller](/licence/#bought-from-a-reseller)?
+Copy your order key and choose **Paste and activate** in the Licence section.
+You do not need to buy again. If you bought directly from Switchify, you can
+also import the licence attachment from your purchase email.
+First activation needs an internet connection and
 a Switchify account is not required. Each successful licence check then allows
 up to 30 days offline. If that allowance ends, reconnect and choose **Check
 licence now**. Settings and licence entry stay available when control is locked.

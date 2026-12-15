@@ -531,6 +531,10 @@ describe("Switchify PC shell", () => {
     const notice = screen.getByRole("status", { name: "Licence" });
     expect(notice).toHaveTextContent("12 days left in your full trial.");
     expect(notice).toHaveTextContent("Open Settings for licence options.");
+    fireEvent.click(screen.getByRole("button", { name: "Use a licence key" }));
+    expect(await screen.findByRole("textbox", { name: "Licence key" })).toBeVisible();
+    expect(screen.getByText(/Already bought from a reseller/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Paste and activate" })).toBeEnabled();
     delete browserState.licence;
   });
 
@@ -541,6 +545,7 @@ describe("Switchify PC shell", () => {
       await screen.findByRole("heading", { name: "Switchify PC" });
       expect(screen.getByRole("status", { name: "Licence" })).toHaveTextContent("Connect within 3 days.");
       expect(screen.queryByRole("button", { name: "Buy licence" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Use a licence key" })).not.toBeInTheDocument();
     } finally { delete browserState.licence; }
   });
 

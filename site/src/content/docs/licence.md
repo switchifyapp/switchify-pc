@@ -23,11 +23,29 @@ It also points to Settings for licence options. The notice
 disappears once this computer is licensed, and returns when 7 days or fewer
 remain in its offline allowance.
 
+## Bought from a reseller?
+
+If you bought Switchify PC from AT Superstore or another reseller, use the key
+from your order. You do not need to buy again or wait for a Switchify email.
+
+1. Connect to the internet and copy the whole key from your order.
+2. Choose **Use a licence key** in the trial notice or open the **Licence** section in Settings.
+3. Choose **Paste and activate**. If you entered the key by hand, choose **Activate key** instead.
+4. Check that the status shows this computer is licensed.
+
+If your key is missing, contact the seller with your order number. If you still
+need help, email info@theswitchify.app with the seller's name and order number.
+Keep the key private. Do not send it or a screenshot of it to support.
+
+## Buying directly from Switchify
+
 **Buy licence** opens checkout in your default browser. It appears in the
 trial notice and in the **Licence** section when this computer is not licensed.
 It opens Stripe checkout for a one-time purchase covering one computer.
 An internet connection is needed to open checkout. Your purchase email includes
 your key and a **Switchify-PC.licence** attachment that you can save and import.
+
+## Activation and offline access
 
 Open the **Licence** section to paste a key, choose **Paste and activate**, or
 choose **Import licence file** to open a saved text licence file. Your trial
@@ -79,7 +97,7 @@ If the trial or offline allowance has ended, the Licence section automatically m
 buttons every 1.5 seconds. Any configured local switch selects the focused
 button. Copy your key first, then choose **Paste and activate**. This recovery
 mode controls only this section; it does not type or move the pointer in other
-applications. For help or a lost key, contact info@theswitchify.app.
+applications. For help with a direct purchase, contact info@theswitchify.app.
 
 Using the mouse, pressing Tab, or typing in the key field pauses automatic
 button scanning in the Licence section. Choose **Resume automatic button
