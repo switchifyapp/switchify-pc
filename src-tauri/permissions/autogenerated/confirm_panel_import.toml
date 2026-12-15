@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirm-panel-import"
+description = "Enables the confirm_panel_import command without any pre-configured scope."
+commands.allow = ["confirm_panel_import"]
+
+[[permission]]
+identifier = "deny-confirm-panel-import"
+description = "Denies the confirm_panel_import command without any pre-configured scope."
+commands.deny = ["confirm_panel_import"]

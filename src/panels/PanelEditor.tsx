@@ -61,7 +61,8 @@ const sameContent = (a: CustomPanel, b: CustomPanel) => JSON.stringify([a.name, 
  *  Delete. */
 export type ExtrasEditing = { revision?: string; target: string; title: string; fixed: PictureCell[][]; columns: PanelCell[][]; hasTiles: boolean };
 
-export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin, extras, onClose, onSave, onSaveExtras, onDelete, onLoad, onTry, onDirtyChange, onClearError }: {
+export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin, extras, onClose, onSave, onSaveExtras, onDelete, onLoad, onTry, onExport, onDirtyChange, onClearError }: {
+  onExport?: () => void;
   panel: CustomPanel; panels: CustomPanel[]; theme?: PanelTheme;
   /** The colour a built-in panel shows on its band, when built-in colours are on. */
   accent?: TileColor | null; busy: boolean; error: string | null; builtin?: BuiltinEditing; extras?: ExtrasEditing;
@@ -326,7 +327,9 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
       busy={busy} error={error} onCancel={() => keepDraft(conflict)} onConfirm={() => confirmGoAhead(conflict)} />}
     <div inert={confirmation !== null || conflict !== null || undefined}>
       <PageHeader title={panel.name} before={<Button ref={backRef} className="text-button panel-back" onClick={requestClose}><ChevronLeft size={18} aria-hidden="true" />All panels</Button>} description={<>{extras ? "Add rows of your own above the last row of keys, or columns beside them. The keys stay as they are; your tiles scan with them." : builtin ? (builtin.kind === "home" ? "Rearrange Home. Keep a Close tile, which ends scanning." : "Rearrange this built-in menu. Keep a Back or Close tile so it can be left.") : "Choose a tile to change what it says and does. Rows share their width between their tiles."}</>} action={
-        <div className="panel-header-actions">{onTry && <Button className="secondary" disabled={busy || dirty} title={dirty ? "Save first, then try" : "Open this panel in the scanner"} onClick={() => { onClearError?.(); void onTry(); }}><Play size={16} aria-hidden="true" />Try it</Button>}{extras
+        <div className="panel-header-actions">
+          {onExport && <Button className="secondary" disabled={busy || dirty} onClick={onExport}>{dirty ? "Save before exporting" : "Export panel"}</Button>}
+          {onTry && <Button className="secondary" disabled={busy || dirty} title={dirty ? "Save first, then try" : "Open this panel in the scanner"} onClick={() => { onClearError?.(); void onTry(); }}><Play size={16} aria-hidden="true" />Try it</Button>}{extras
           ? <Button ref={deleteRef} className="secondary danger" disabled={busy || !extras.hasTiles} title={extras.hasTiles ? undefined : "No tiles added yet"} onClick={requestDelete}><Trash2 size={16} aria-hidden="true" />Remove tiles</Button>
           : builtin
           ? <Button ref={deleteRef} className="secondary" disabled={busy || !rearranged} title={rearranged ? undefined : "Not changed yet"} onClick={requestDelete}><RotateCcw size={16} aria-hidden="true" />Reset to default</Button>

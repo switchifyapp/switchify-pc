@@ -90,6 +90,14 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
   const [extra, setExtra] = useState<ExtrasEditing | null>(null);
   // The card or row that opened the editor, found again by id once the list is back.
   const openerRef = useRef<string | null>(null);
+  const importedCard = useRef<HTMLButtonElement>(null);
+  const { imported, setImported, setTransfer } = controller;
+  useEffect(() => {
+    if (imported && importedCard.current) {
+      importedCard.current.focus();
+      setImported(null);
+    }
+  }, [imported, panels, setImported]);
   // Leaving the page by any route lets sync refresh the list again.
   useEffect(() => () => setEditing(false), [setEditing]);
   const openPanel = (panel: CustomPanel, opener: string | null) => { openerRef.current = opener; clearError(); setEditing(true); setBuiltin(null); setExtra(null); setOpen(panel); };
@@ -143,6 +151,7 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
     onSave={(panel, expected) => (expected === null ? create(panel) : save(panel, expected)).then(settle(panelNow(panel.id)), failed)}
     onDelete={(expected) => remove(open.id, expected).then(settle(panelNow(open.id)), failed)}
     onLoad={(copy) => setOpen(copy.panel)}
+    onExport={() => setTransfer({ kind: "export", ids: [open.id] })}
     onTry={() => tryPanel({ kind: "panel", id: open.id }).then(() => undefined, () => undefined)} />;
   // The built-in menus and panels are a list, one row each, under the menu that opens them.
   const menu = (kind: string) => builtins.find((candidate) => candidate.kind === kind);
@@ -167,12 +176,16 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
     {strip}
     {error && <FeedbackMessage>{error}</FeedbackMessage>}
     <section className="panel-group panel-group-yours" data-section="yours" data-setting="your-panels" aria-label="Your panels">
+    <div className="panel-header-actions">
+      <Button className="secondary" disabled={busy} onClick={() => setTransfer({ kind: "import", queued: false })}>Import panels</Button>
+      {panels && panels.length > 0 && <Button className="secondary" disabled={busy} onClick={() => setTransfer({ kind: "export", ids: [] })}>Export panels</Button>}
+    </div>
     {panels === null ? <p className="capability-note">Loading your panels...</p>
       : panels.length === 0 ? <section className="empty-state" aria-label="No panels yet"><PageIcon page="panels" size={32} /><h2>Your first panel starts here</h2><p>Put the actions you use together on one panel. Start with Keyboard, Mouse, Back and Close, then make it your own.</p><Button className="primary" disabled={busy} onClick={() => void createPanel()}>Create your first panel</Button></section>
       : <ul className="panel-grid" aria-label="Your panels">{panels.map((panel) => {
         const changed = outside.panels[panel.id] === undefined ? null : sentence(changedByAnotherApp(outside.panels[panel.id]));
         return <li key={panel.id}>
-          <Button className="panel-card" data-opener={panel.id} onClick={() => openPanel(panel, panel.id)} aria-label={`${panel.name}, ${tileCount(panel)} tiles${changed ? `, ${changed}` : ""}`}>
+          <Button className="panel-card" ref={panel.id === imported ? importedCard : undefined} data-opener={panel.id} onClick={() => openPanel(panel, panel.id)} aria-label={`${panel.name}, ${tileCount(panel)} tiles${changed ? `, ${changed}` : ""}`}>
             <PanelPicture panel={panel} theme={theme} />
             <span className="panel-card-text"><strong>{panel.name}</strong><small>{panel.description.trim() || `${tileCount(panel)} ${tileCount(panel) === 1 ? "tile" : "tiles"}`}</small>{changed && <small className="panel-card-changed">{changed}</small>}</span>
           </Button>

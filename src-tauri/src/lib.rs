@@ -19,6 +19,7 @@ mod licensing;
 mod outside_changes;
 mod panel_cli;
 mod panel_extras;
+mod panel_files;
 use licensing::{
     check_licence, paste_licence, redeem_licence, remove_licence, set_licence_recovery,
     transfer_licence,
@@ -42,6 +43,11 @@ mod overlay;
 mod panel_actions;
 mod panel_position;
 mod panel_theme;
+mod panel_transfer;
+use panel_transfer::{
+    cancel_panel_transfer, confirm_panel_import, panel_file_pending, review_panel_export,
+    review_panel_import, save_panel_export,
+};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod phone_messages;
 mod point_scan;
@@ -2436,13 +2442,10 @@ pub fn run() {
     let overlay_shared = shared.clone();
     let modifier_overlay_shared = shared.clone();
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if has_start_hidden_argument(&args) {
-                return;
-            }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
+        .manage(panel_files::Queue::startup())
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if panel_files::forward(app, &args, &cwd) || !has_start_hidden_argument(&args) {
+                show_main_window(app, None);
             }
         }))
         .plugin(
@@ -2458,6 +2461,7 @@ pub fn run() {
                 .build(),
         )
         .manage(model)
+        .manage(panel_transfer::Transfers::default())
         .manage(UpdateManager::<tauri_plugin_updater::Update>::default())
         .manage(PendingProfileExit::default())
         .manage(PendingNavigation::default())
@@ -2554,7 +2558,9 @@ pub fn run() {
                     }
                 });
             }
-            if has_start_hidden_argument(&std::env::args().collect::<Vec<_>>()) {
+            if !panel_files::pending(app.handle())
+                && std::env::args_os().any(|arg| arg == "--start-hidden")
+            {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
@@ -2628,6 +2634,12 @@ pub fn run() {
             get_panel_actions,
             check_panel_action,
             list_custom_panels,
+            review_panel_export,
+            save_panel_export,
+            review_panel_import,
+            confirm_panel_import,
+            cancel_panel_transfer,
+            panel_file_pending,
             save_custom_panel,
             delete_custom_panel,
             list_outside_changes,
@@ -2660,8 +2672,9 @@ pub fn run() {
             sync_settings_now,
             resolve_settings_sync
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Switchify PC");
+        .build(tauri::generate_context!())
+        .expect("error while building Switchify PC")
+        .run(panel_files::on_event);
 }
 
 fn has_start_hidden_argument(args: &[String]) -> bool {

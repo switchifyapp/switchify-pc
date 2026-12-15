@@ -14,6 +14,24 @@ Below them, **Built-in menus and panels** lists everything else that scans, one 
 
 ![The Panels page: a row of two tiles at the top showing Your panels and Built-in menus, two panels, Greetings and Writing, each drawn as a small picture of its tiles, some of them coloured, with its name underneath, a New panel button, and below them Built-in menus and panels as two lists. On Home lists Home, Mouse panel, Keyboard, Editing, Browser and, indented under it, Tabs, then Displays; After choosing a point lists More clicks, also on the mouse panel. Each menu row says Not changed.](../../../assets/screenshots/panels.png)
 
+## Share panels
+
+You can send someone a `.switchifypanel` file without sharing your settings. For example, if **Greetings** has a tile that opens **Writing**, the file includes both panels. A link to the keyboard or a built-in menu opens the one on the other computer. The file does not include your changes to built-in menus or the extra tiles around the keyboard or mouse panel.
+
+1. Save your changes. In the editor, choose **Export panel**. To send several panels together, go to **Panels**, choose **Export panels**, tick the ones you want or choose **Select all**, then choose **Review export**.
+2. Expand **Tile actions** to check exactly what you're sharing, including panels marked **Included by a link**. The file is not encrypted. Anyone with it can read your phrases and key combinations. If a link is broken, fix the tile shown in the message and try again.
+3. Choose **Save as...**, pick a folder and save the file. You can now send it as an attachment.
+
+## Import a panel file
+
+1. Choose **Panels**, then **Import panels** and select the file. You can also open it in File Explorer or Finder. If you're editing a panel, return to **All panels** to review the file.
+2. Check the pictures and expand **Tile actions** to see what the tiles do. A label can say something different from the action. Opening the file does not run any actions. Choose **Cancel** to leave your panels unchanged.
+3. Choose **Import copies** to add the whole set to **Your panels**. If you're signed in, the copies can sync to your other computers with your settings.
+
+If you already have **Writing**, the new copy becomes **Writing (2)**. The imported **Greetings** opens the new copy. Your original stays as it was. If your saved panels change during review, check the updated names and confirm again.
+
+You can have up to 32 custom panels. If there isn't room, ask the sender for a smaller set or make space before trying again. If the file uses a newer format, check for a Switchify PC update. For a damaged file, ask the sender to export it again.
+
 ## Make a panel
 
 Choose **New panel**. Switchify PC makes a starter panel with four tiles: Keyboard, Mouse, Back and Close, and opens it in the editor. Give it a name and, if you like, a description. Names must be different from each other.

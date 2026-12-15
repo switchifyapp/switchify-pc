@@ -443,7 +443,13 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
    Each card is a tile showing the panel as the scan draws it, with the name
    below. Pictures use the native panels' own colours, not the app's. */
 .panel-group { display: flex; flex-direction: column; }
-.panel-group-yours:empty { display: none; }
+.panel-group-yours { gap: 16px; }
+.panel-files { width: min(660px, 100%); display: grid; gap: 16px; overflow-wrap: anywhere; }
+.panel-files > section { display: grid; gap: 8px; min-width: 0; border-top: 1px solid var(--border-strong); padding-top: 16px; }
+.panel-files > header { justify-content: space-between; align-items: center; }
+.panel-files fieldset { min-width: 0; }
+.panel-files label { display: flex; align-items: center; gap: 12px; min-height: 64px; cursor: pointer; }
+.panel-files li { white-space: pre-wrap; }
 /* The built-in menus and panels: a list per opener, one row each, side by side when there is room. */
 .menu-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px 32px; align-items: start; }
 .menu-lists h3 { font-size: 16px; color: var(--muted); }

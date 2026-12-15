@@ -5,9 +5,14 @@ import type { BuiltinPanelView, CustomPanel, EditorOutcome, OutsideChanges, Pane
 /** Publishes the list an editor change brought back, whatever it came to. */
 const listOf = <T,>(publish: (list: T) => void) => (result: EditorOutcome<T>) => publish(result.list);
 
+type TransferRequest = { kind: "import"; queued: boolean } | { kind: "export"; ids: string[] };
+
 /** The user's panels, kept current while settings sync changes them. A
  *  refresh never lands while an edit is open, which it would discard. */
 export function usePanels() {
+  const [transfer, setTransfer] = useState<TransferRequest | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [imported, setImported] = useState<string | null>(null);
   const [panels, setPanels] = useState<CustomPanel[] | null>(null);
   const [builtins, setBuiltins] = useState<BuiltinPanelView[]>([]);
   const [extras, setExtras] = useState<PanelExtrasView[]>([]);
@@ -48,7 +53,7 @@ export function usePanels() {
     return () => { void stop.then((unlisten) => unlisten()); void stopMarks.then((unlisten) => unlisten()); };
   }, [load, loadMarks]);
   // Stable, so the page's unmount cleanup runs once rather than on every render.
-  const setEditing = useCallback((open: boolean) => { editing.current = open; if (!open) void load(); }, [load]);
+  const setEditing = useCallback((open: boolean) => { editing.current = open; setEditorOpen(open); if (!open) void load(); }, [load]);
   const run = async <T,>(operation: () => Promise<T>, publish: (result: T) => void) => {
     setBusy(true); setError(null);
     generation.current++;
@@ -66,6 +71,8 @@ export function usePanels() {
     error,
     clearError: () => setError(null),
     setEditing,
+    editorOpen, transfer, setTransfer, imported, setImported,
+    refresh: load,
     // The panel and menu changes pass the version the editor opened. Either
     // way the list comes back as it stands, so the page shows it.
     create: (panel: CustomPanel) => run(() => api.createPanel(panel), listOf(setPanels)),
