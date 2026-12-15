@@ -26,7 +26,7 @@ You can send someone a `.switchifypanel` file without sharing your settings. For
 
 1. Choose **Panels**, then **Import panels** and select the file. You can also open it in File Explorer or Finder. If you're editing a panel, return to **All panels** to review the file.
 2. Check the pictures and expand **Tile actions** to see what the tiles do. A label can say something different from the action. Opening the file does not run any actions. Choose **Cancel** to leave your panels unchanged.
-3. Leave **Update existing panels** off and choose **Import copies** to keep your saved panels. If you already have **Writing**, the new copy becomes **Writing (2)**. The imported **Greetings** opens the new copy. If you import both again, the next copies are **Writing (3)** and **Writing (4)**.
+3. Leave **Update existing panels** off and choose **Import copies** to keep your saved panels. Suppose you have **Writing** and import a file containing **Greetings** and **Writing**. The imported **Greetings** opens **Writing (2)**. Import the same file again and **Greetings (2)** opens **Writing (3)**.
 
 ### Update panels you already have
 

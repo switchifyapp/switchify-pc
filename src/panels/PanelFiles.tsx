@@ -106,9 +106,9 @@ function TransferDialog({ request, controller, theme, onImported }: FileProps & 
       setTransfer(null);
     });
   };
-  const preview = step.kind === "review" ? step.review : null;
-  const displayed = preview?.panels.map((panel, index) => updating
-    ? { ...panel, name: preview.matches[index]?.name ?? preview.originalNames[index] }
+  const currentReview = step.kind === "review" ? step.review : null;
+  const displayed = currentReview?.panels.map((panel, index) => updating
+    ? { ...panel, name: currentReview.matches[index]?.name ?? currentReview.originalNames[index] }
     : panel) ?? [];
   return <Dialog className="panel-files" aria-labelledby="panel-file-title" initialFocus={cancel} onEscape={dismiss}>
     <header className="panel-header-actions">

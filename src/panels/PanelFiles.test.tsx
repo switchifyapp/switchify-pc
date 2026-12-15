@@ -128,7 +128,7 @@ it("waits for the editor to close and protects unsaved changes", async () => {
   expect((await api.listPanels())[0].name).toBe("Draft");
 });
 
-it("requires explicit updates, previews replacements and resets after a stale review", async () => {
+it("requires explicit updates, shows replacements and resets after a stale review", async () => {
   const saved = { ...root, id: "local" };
   const duplicate = {
     ...review, matches: [null, saved],
