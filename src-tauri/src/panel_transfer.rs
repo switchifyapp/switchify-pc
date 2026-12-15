@@ -13,9 +13,14 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use uuid::Uuid;
 
 pub(crate) const EXTENSION: &str = "switchifypanel";
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
+// A full set of panels with eight maximum-length UTF-8 steps per tile
+// takes just over 20 MiB in compact JSON.
+const MAX_MIB: u64 = 24;
+const MAX_BYTES: u64 = MAX_MIB * 1024 * 1024;
 const EXPIRED: &str = "This review is no longer available. Open it again.";
-const TOO_LARGE: &str = "Choose a panel file no larger than 8 MB.";
+fn too_large() -> String {
+    format!("Choose a panel file no larger than {MAX_MIB} MiB.")
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,7 +167,7 @@ fn load(path: &Path) -> Result<Bundle, String> {
         return Err(FAILED.into());
     }
     if metadata.len() > MAX_BYTES {
-        return Err(TOO_LARGE.into());
+        return Err(too_large());
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
@@ -171,7 +176,7 @@ fn load(path: &Path) -> Result<Bundle, String> {
         .read_to_end(&mut bytes)
         .map_err(|_| FAILED)?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(TOO_LARGE.into());
+        return Err(too_large());
     }
     Bundle::decode(&bytes)
 }
@@ -185,7 +190,7 @@ fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
         return Err(format!("Save the file with the .{EXTENSION} extension."));
     }
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(TOO_LARGE.into());
+        return Err(too_large());
     }
     let mut file =
         tempfile::NamedTempFile::new_in(path.parent().ok_or(FAILED)?).map_err(|_| FAILED)?;

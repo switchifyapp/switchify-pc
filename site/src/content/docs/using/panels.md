@@ -16,6 +16,8 @@ Below them, **Built-in menus and panels** lists everything else that scans, one 
 
 ## Share panels
 
+Panel files can be up to 24 MiB. If you share a panel with several actions on one tile or a file larger than 8 MiB, the person opening it needs a version of Switchify PC that supports action sequences.
+
 You can send someone a `.switchifypanel` file without sharing your settings. For example, if **Greetings** has a tile that opens **Writing**, the file includes both panels. A link to the keyboard or a built-in menu opens the one on the other computer. The file does not include your changes to built-in menus or the extra tiles around the keyboard or mouse panel.
 
 1. Save your changes. In the editor, choose **Export panel**. To send several panels together, go to **Panels**, choose **Export panels**, tick the ones you want or choose **Select all**, then choose **Review export**.

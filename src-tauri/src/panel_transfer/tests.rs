@@ -1,6 +1,6 @@
 use super::*;
 use crate::custom_panels::{sample, MAX_CELLS_PER_ROW, MAX_LABEL_CHARS, MAX_ROWS};
-use crate::panel_actions::{PanelAction, MAX_TEXT_CHARS};
+use crate::panel_actions::{PanelAction, MAX_STEPS, MAX_TEXT_CHARS};
 use serde_json::{json, Value};
 
 const EXAMPLE: &[u8] = include_bytes!("../../../docs/Greetings.switchifypanel");
@@ -105,8 +105,11 @@ fn invalid_files_and_missing_links_are_rejected_without_echoing_text() {
 fn largest_grid_fits_and_capacity_is_checked_before_import() {
     let mut cell = sample("a", "A").rows[0][0].clone();
     cell.label = "🌻".repeat(MAX_LABEL_CHARS);
-    cell.action = PanelAction::Text {
-        text: "🌻".repeat(MAX_TEXT_CHARS),
+    let text = PanelAction::Text {
+        text: char::MAX.to_string().repeat(MAX_TEXT_CHARS),
+    };
+    cell.action = PanelAction::Sequence {
+        steps: vec![text; MAX_STEPS],
     };
     let panels: Vec<_> = (0..MAX_PANELS)
         .map(|index| {
@@ -117,7 +120,7 @@ fn largest_grid_fits_and_capacity_is_checked_before_import() {
         .collect();
     let roots = panels.iter().map(|panel| panel.id.clone()).collect();
     let bytes = Bundle { panels, roots }.encode().unwrap();
-    assert!(bytes.len() as u64 <= MAX_BYTES);
+    assert!(bytes.len() as u64 <= MAX_BYTES, "{} bytes", bytes.len());
     let bundle = Bundle::decode(&bytes).unwrap();
     assert!(Transfers::default()
         .stage(
@@ -146,7 +149,7 @@ fn size_and_write_failures_leave_destination_intact() {
         .unwrap()
         .set_len(MAX_BYTES + 1)
         .unwrap();
-    assert!(matches!(load(&path), Err(message) if message == TOO_LARGE));
+    assert!(matches!(load(&path), Err(message) if message == too_large()));
 }
 
 #[test]
