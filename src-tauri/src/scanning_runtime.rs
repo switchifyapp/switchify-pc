@@ -1070,6 +1070,14 @@ fn clear_cached_visual<H, C: Default>(state: &mut (H, C), hide: impl FnOnce(&mut
     state.1 = C::default();
 }
 
+fn hide_tiles(state: &mut (TileHosts, TileCache)) {
+    clear_cached_visual(state, |hosts| {
+        for host in hosts.iter_mut() {
+            host.hide();
+        }
+    });
+}
+
 fn hide_scan_visuals() {
     for slot in [&HOST, &PROMPT, &LABEL] {
         slot.with(|host| {
@@ -1078,23 +1086,14 @@ fn hide_scan_visuals() {
             }
         });
     }
-    TILES.with(|slot| {
-        clear_cached_visual(&mut slot.borrow_mut(), |hosts| {
-            for host in hosts.iter_mut() {
-                host.hide();
-            }
-        })
-    });
+    TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
     COUNTDOWN.with(hide_picture);
     BEAM.with(hide_picture);
     SKETCH.with(|slot| clear_cached_visual(&mut slot.borrow_mut(), SketchHosts::hide_all));
 }
 #[cfg_attr(
     target_os = "macos",
-    allow(
-        dead_code,
-        reason = "macOS renders scan tiles through its own render_tiles"
-    )
+    allow(dead_code, reason = "macOS renders the whole panel through TilePanel")
 )]
 fn update_tiles(
     previous: &[crate::scanning::FrameTile],
@@ -1118,37 +1117,31 @@ fn update_tiles(
 fn render_tiles(tiles: &[crate::scanning::FrameTile], opacity: u8) -> Result<(), String> {
     TILES.with(|slot| {
         let mut slot = slot.borrow_mut();
-        let (hosts, previous) = &mut *slot;
-        if previous.tiles == tiles && (tiles.is_empty() || previous.opacity == opacity) {
+        if slot.1.tiles == tiles && (tiles.is_empty() || slot.1.opacity == opacity) {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
         {
-            if hosts.is_none() {
-                *hosts = Some(crate::scan_host::TilePanel::new()?);
+            if slot.0.is_none() {
+                slot.0 = Some(crate::scan_host::TilePanel::new()?);
             }
-            if let Some(panel) = hosts {
+            if let Some(panel) = &mut slot.0 {
                 panel.present(tiles, opacity)?;
             }
         }
         #[cfg(not(target_os = "macos"))]
         {
-            if previous.opacity != opacity {
-                for host in hosts.iter_mut() {
-                    host.hide();
-                }
-                *previous = TileCache::default();
+            if slot.1.opacity != opacity {
+                hide_tiles(&mut slot);
             }
+            let (hosts, previous) = &mut *slot;
             if let Err(error) = present_tiles(hosts, previous, tiles, opacity) {
-                for host in hosts.iter_mut() {
-                    host.hide();
-                }
-                *previous = TileCache::default();
+                hide_tiles(&mut slot);
                 return Err(error);
             }
         }
-        previous.tiles = tiles.to_vec();
-        previous.opacity = opacity;
+        slot.1.tiles = tiles.to_vec();
+        slot.1.opacity = opacity;
         Ok(())
     })
 }
