@@ -86,6 +86,7 @@ export function LicenceSection({ state }: { state: AppState }) {
         {view.status !== "licensed" && <div className="licence-activation">
           <div>
             <h3>Activate your licence</h3>
+            <p className="licence-supporting">Already bought from a reseller? Copy the key from your order and choose Paste and activate. If you lost the key, contact the seller with your order number. You do not need to buy again.</p>
             <p className="licence-supporting">Activate one computer online, without a Switchify account. Each successful check allows up to 30 days offline.</p>
           </div>
           <div className="licence-key-field">
