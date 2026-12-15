@@ -2,6 +2,69 @@
 use crate::scanning::FrameTile;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
+pub(crate) const HUD_FONT_SIZE: f64 = 18.0;
+pub(crate) const HUD_PADDING: f64 = 12.0;
+
+/// The native text sits over the same card on both platforms. Keep the
+/// interval track in the lower padding so it never moves the label.
+pub(crate) fn hud_bitmap(
+    width: u32,
+    height: u32,
+    scale: f64,
+    progress: Option<f64>,
+) -> Result<Pixmap, String> {
+    let mut image = Pixmap::new(width, height).ok_or("Cannot allocate scan prompt")?;
+    let (width, height, scale) = (width as f32, height as f32, scale as f32);
+    let mut paint = Paint::default();
+    let accent = Color::from_rgba8(93, 231, 211, 255);
+    let border = (2.0 * scale).min(width.min(height) / 4.0);
+    for (inset, color) in [(0.0, accent), (border, Color::from_rgba8(16, 29, 46, 255))] {
+        paint.set_color(color);
+        image.fill_path(
+            &key_outline(width, height, inset, 14.0 * scale - inset),
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    if let Some(progress) = progress {
+        let margin = 16.0 * scale;
+        for (fraction, color) in [
+            (1.0, Color::from_rgba8(79, 99, 120, 255)),
+            (progress as f32, accent),
+        ] {
+            if let Some(bar) = tiny_skia::Rect::from_xywh(
+                margin,
+                height - 10.0 * scale,
+                (width - 2.0 * margin) * fraction,
+                6.0 * scale,
+            ) {
+                paint.set_color(color);
+                image.fill_rect(bar, &paint, Transform::identity(), None);
+            }
+        }
+    }
+    Ok(image)
+}
+
+#[cfg(test)]
+#[test]
+fn hold_track_fills_left_to_right_and_disappears_on_the_last_action() {
+    for scale in [1, 2] {
+        let draw =
+            |progress| hud_bitmap(360 * scale, 100 * scale, f64::from(scale), progress).unwrap();
+        let plain = draw(None);
+        let empty = draw(Some(0.0));
+        let half = draw(Some(0.5));
+        let at = |image: &Pixmap, x| image.pixel(x * scale, 93 * scale).unwrap();
+        assert_ne!(at(&plain, 240), at(&empty, 240));
+        assert_eq!(at(&half, 240), at(&empty, 240));
+        assert_ne!(at(&half, 100), at(&empty, 100));
+        assert_eq!(half.pixel(0, 0).unwrap().alpha(), 0);
+    }
+}
+
 /// The colour of a tile's label, for the platform text painters.
 pub fn text_rgb(tile: &FrameTile) -> [u8; 3] {
     tile.appearance.palette().text

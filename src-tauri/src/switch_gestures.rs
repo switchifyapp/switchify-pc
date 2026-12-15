@@ -10,6 +10,15 @@ use std::collections::HashSet;
 pub struct Prompt {
     pub switch_name: String,
     pub action: Action,
+    pub position: usize,
+    pub total: usize,
+    pub upcoming: Option<Upcoming>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Upcoming {
+    pub action: Action,
+    pub progress: f64,
 }
 struct Press {
     binding: Binding,
@@ -62,38 +71,40 @@ impl Gestures {
             });
         }
     }
-    fn candidate(&self, now: u64) -> Option<Action> {
-        let p = self.press.as_ref()?;
-        // Hold actions count from when the press counts, so the press action
-        // always has a full interval of its own.
-        let held = now.saturating_sub(p.started).checked_sub(self.accept_ms)?;
-        if held < self.interval_ms || p.binding.hold_actions.is_empty() {
-            return None;
-        }
-        let index =
-            (held / self.interval_ms - 1).min(p.binding.hold_actions.len() as u64 - 1) as usize;
-        Some(p.binding.hold_actions[index].clone())
-    }
     pub fn prompt(&self, now: u64) -> Option<Prompt> {
+        let press = self.press.as_ref()?;
+        let actions = &press.binding.hold_actions;
+        // The press action has a full interval after the acceptance delay.
+        let held = now
+            .saturating_sub(press.started)
+            .checked_sub(self.accept_ms)?;
+        let position = held
+            .checked_div(self.interval_ms)?
+            .min(actions.len() as u64) as usize;
+        let action = actions.get(position.checked_sub(1)?)?;
         Some(Prompt {
-            switch_name: self.press.as_ref()?.binding.name.clone(),
-            action: self.candidate(now)?,
+            switch_name: press.binding.name.clone(),
+            action: action.clone(),
+            position,
+            total: actions.len(),
+            upcoming: actions.get(position).map(|next| Upcoming {
+                action: next.clone(),
+                progress: (held % self.interval_ms) as f64 / self.interval_ms as f64,
+            }),
         })
     }
     pub fn released(&mut self, id: &str, now: u64) -> Option<Action> {
         if !self.held.remove(id) || self.press.as_ref().is_none_or(|p| p.binding.id != id) {
             return None;
         }
-        let action = self
-            .candidate(now)
-            .unwrap_or_else(|| self.press.as_ref().unwrap().binding.press_action.clone());
-        let started = self.press.take().unwrap().started;
+        let prompt = self.prompt(now);
+        let Press { binding, started } = self.press.take()?;
         // Too short to count, such as a tremor or a bump.
         if now.saturating_sub(started) < self.accept_ms {
             return None;
         }
         self.last_counted = Some(now);
-        Some(action)
+        Some(prompt.map_or(binding.press_action, |p| p.action))
     }
     pub fn held(&self) -> bool {
         !self.held.is_empty()
@@ -242,6 +253,33 @@ mod tests {
             assert_eq!(g.released("one", duration), None);
         }
     }
+    #[test]
+    fn hold_preview_tracks_release_across_intervals_after_acceptance() {
+        let mut settings = settings();
+        settings.accept_ms = 300;
+        settings.bindings[0].hold_actions.push(Action::Back);
+        for (elapsed, position, action, upcoming) in [
+            (1300, 1, Action::Next, Some((Action::Stop, 0.0))),
+            (2050, 1, Action::Next, Some((Action::Stop, 0.75))),
+            (2300, 2, Action::Stop, Some((Action::Back, 0.0))),
+            (3300, 3, Action::Back, None),
+            (3900, 3, Action::Back, None),
+        ] {
+            let mut gestures = Gestures::default();
+            gestures.pressed("one", 100, &settings);
+            let now = 100 + elapsed;
+            let prompt = gestures.prompt(now).unwrap();
+            assert_eq!((prompt.position, prompt.total), (position, 3));
+            assert_eq!(
+                prompt.upcoming.map(|next| (next.action, next.progress)),
+                upcoming
+            );
+            assert_eq!(prompt.action, action);
+            assert_eq!(gestures.released("one", now), Some(action));
+            assert!(gestures.prompt(now).is_none());
+        }
+    }
+
     #[test]
     fn cancellation_discards_hold_and_release() {
         let mut g = Gestures::default();

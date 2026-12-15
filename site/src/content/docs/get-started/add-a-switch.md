@@ -87,6 +87,12 @@ To change a saved switch later, choose **Edit** next to it on the Switches page.
 
 A switch can also have an ordered list of **hold actions**. Keep the switch down and each action is offered in turn on screen, one per interval. Release while an action is offered to run it. The interval is 1 second by default. Set it under **More options** on the Switches page, in **Hold timing**, with **Hold action interval**: use **−** and **+** to set it from 0.25 to 5 seconds, 0.05 seconds at a time. Holding on its own never runs anything; only the release does.
 
+When the first hold action is ready, a dark box with a green outline appears near the top of the screen. **Release for** tells you what you can choose now. **Keep holding for** shows what comes next. The bar fills until the next action takes over. The switch name and **Hold 1 of 3**, for example, tell you which switch you are holding and where you are in its list.
+
+On the last choice, **Last action** replaces the next action and the bar disappears. Release to choose it. If you keep holding for an emergency stop, the action is cancelled.
+
+Scanning instructions and messages use the same outline. They have no hold bar. If a hold covers a scanning instruction, releasing the switch clears the hold message.
+
 To open a panel with a hold, add a hold and pick the panel under **Open a panel**, **Open a menu** or **My panels**. Create and save custom panels on the **Panels** page first. Opening a menu or custom panel starts its scan, including when scanning was waiting or paused. Back returns to Home. If a custom panel is deleted, replace its unavailable assignment in the switch editor.
 
 In the switch editor, hold actions are tiles under **Hold**, in the order holding reaches them. Each tile shows how long to hold and the action, such as *Hold 1 s, Open keyboard*. The last tile, **Add a hold for…**, adds another and opens it ready to change.

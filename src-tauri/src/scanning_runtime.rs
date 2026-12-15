@@ -1682,14 +1682,26 @@ fn show_prompt(
         hide_hold_prompt();
         return Ok(());
     };
-    let action_label = match &prompt.action {
-        Action::OpenCustomPanel(id) => crate::custom_panels::list(app)
+    let panels = std::cell::LazyCell::new(|| crate::custom_panels::list(app));
+    let label = |action: &Action| match action {
+        Action::OpenCustomPanel(id) => panels
             .iter()
             .find(|panel| panel.id == *id)
             .map(|panel| format!("Open {}", panel.name))
             .unwrap_or_else(|| "Custom panel unavailable".into()),
         action => action.label().to_string(),
     };
+    let next = prompt.upcoming.as_ref().map_or_else(
+        || "Last action".to_owned(),
+        |next| format!("Keep holding for {}", label(&next.action)),
+    );
+    let text = format!(
+        "Release for {}\n{next}\n{}  |  Hold {} of {}",
+        label(&prompt.action),
+        prompt.switch_name,
+        prompt.position,
+        prompt.total
+    );
     let (cursor, displays) = crate::display_navigation::displays(app).map_err(|e| e.message)?;
     let display = crate::display_navigation::current_display(cursor, &displays)
         .ok_or("No display for the switch prompt.")?;
@@ -1705,26 +1717,25 @@ fn show_prompt(
         x: f64::from(display.x) + (f64::from(display.width) - width) / 2.0,
         y: f64::from(display.y) + 20.0 * scale,
         width,
-        height: 64.0 * scale,
+        height: (112.0 * scale).min(f64::from(display.height)),
     };
     PROMPT.with(|p| {
         let mut p = p.borrow_mut();
-        if p.is_none() {
-            *p = Some(Host::new()?);
-        }
-        p.as_mut().unwrap().hud_prompt(
-            &format!("Release {} for {}", prompt.switch_name, action_label),
+        let host = match &mut *p {
+            Some(host) => host,
+            empty => empty.insert(Host::new()?),
+        };
+        host.text_panel(
+            &text,
             rect,
             scale,
-            crate::scanning::HudPresentation {
-                screen: crate::scanning::Rect {
-                    x: f64::from(display.x),
-                    y: f64::from(display.y),
-                    width: f64::from(display.width),
-                    height: f64::from(display.height),
-                },
-                scale,
-            },
+            Some(crate::scanning::Rect {
+                x: f64::from(display.x),
+                y: f64::from(display.y),
+                width: f64::from(display.width),
+                height: f64::from(display.height),
+            }),
+            prompt.upcoming.as_ref().map(|next| next.progress),
         )
     })
 }
