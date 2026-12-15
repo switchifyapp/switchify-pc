@@ -10,7 +10,17 @@ export function canChain(action: PanelAction) {
     case "text":
     case "click":
     case "scroll": return true;
-    default: return false;
+    case "sequence":
+    case "setting":
+    case "openPanel":
+    case "openCustomPanel":
+    case "myPanels":
+    case "pause":
+    case "reverse":
+    case "display":
+    case "back":
+    case "close": return false;
+    default: { const unhandled: never = action; return unhandled; }
   }
 }
 

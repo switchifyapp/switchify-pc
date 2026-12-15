@@ -3,7 +3,7 @@ title: Panels
 description: Make scanning panels of your own, rearrange Home and the built-in menus, add tiles around the mouse panel's and the keyboard's keys, and open your panels from Home under My panels.
 ---
 
-A panel is a page of tiles that scans like the Home menu. Each tile does one thing when you choose it: presses keys, types a phrase, runs an action such as Copy or Play, opens the keyboard, the mouse panel or a built-in menu, or opens another panel of yours. The panel stays open after each action so you can choose the next one, until you choose a tile that goes **Back** or closes it.
+A panel is a page of tiles that scans like the Home menu. Choose a tile to run one action or a sequence of actions. For example, a tile can open the keyboard, copy selected text, or type a phrase and press Enter. The panel stays open until you open another panel, go **Back** or close it.
 
 Choose the **Panels** tile at the top of the Switchify PC window to see your panels. Each one is shown as a small picture of the panel, drawn the way the scan will draw it, with its name on the bar along its top, in the light or dark panel theme you chose in Scanning settings.
 
