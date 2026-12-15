@@ -1,7 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PanelReview, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PanelImportMode, PanelReview, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 /** Whether this window runs in the app. A plain browser build has no backend. */
 export const hasBackend = () => "__TAURI_INTERNALS__" in window;
@@ -239,7 +239,7 @@ export const api = {
   reviewPanelExport: (ids: string[]) => panelFileCommand<PanelReview>("review_panel_export", { ids }),
   savePanelExport: (token: string) => panelFileCommand<boolean>("save_panel_export", { token }),
   reviewPanelImport: (queued: boolean) => panelFileCommand<PanelReview | null>("review_panel_import", { queued }),
-  confirmPanelImport: (token: string) => panelFileCommand<PanelReview | null>("confirm_panel_import", { token }),
+  confirmPanelImport: (token: string, mode: PanelImportMode) => panelFileCommand<PanelReview | null>("confirm_panel_import", { token, mode }),
   cancelPanelTransfer: (token: string) => panelFileCommand<void>("cancel_panel_transfer", { token }),
   panelFilePending: () => hasBackend() ? call<boolean>("panel_file_pending") : Promise.resolve(false),
   onPanelFileOpen: (handler: () => void) => subscribe("panel-file-open", handler),

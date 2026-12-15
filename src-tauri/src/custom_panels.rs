@@ -102,6 +102,20 @@ impl CustomPanel {
                 .flatten()
                 .any(|cell| cell.action == PanelAction::Close)
     }
+
+    fn advance_version(&mut self, existing: &Self) {
+        let version = if existing.same_content(self) {
+            existing.version
+        } else {
+            existing.version.saturating_add(1)
+        };
+        self.version = self.version.max(version);
+    }
+
+    pub(crate) fn name_key(&self) -> String {
+        self.name.trim().to_lowercase()
+    }
+
     /// Everything except the version, which the store owns.
     pub fn same_content(&self, other: &Self) -> bool {
         self.name == other.name && self.description == other.description && self.rows == other.rows
@@ -179,7 +193,7 @@ pub fn validate_set(panels: &[CustomPanel]) -> Result<(), String> {
         if !ids.insert(panel.id.as_str()) {
             return Err("Panel identity is invalid.".into());
         }
-        if !names.insert(panel.name.trim().to_lowercase()) {
+        if !names.insert(panel.name_key()) {
             return Err("Panel names must be unique.".into());
         }
     }
@@ -939,31 +953,41 @@ pub fn replace(app: &AppHandle, panels: Vec<CustomPanel>) -> Result<(), String> 
     store(app, current, next).map(|_| ())
 }
 
-pub(crate) fn append_import(
+pub(crate) fn apply_import(
     app: &AppHandle,
     expected: &[CustomPanel],
-    additions: &[CustomPanel],
+    imported: &[CustomPanel],
 ) -> Result<bool, String> {
-    append_import_in(&folder(app)?, lock(app), expected, additions, || {
+    apply_import_in(&folder(app)?, lock(app), expected, imported, || {
         notify_local_change(app)
     })
 }
 
-fn append_import_in(
+fn apply_import_in(
     folder: &Path,
     current: std::sync::MutexGuard<'_, Contents>,
     expected: &[CustomPanel],
-    additions: &[CustomPanel],
+    imported: &[CustomPanel],
     on_saved: impl FnOnce(),
 ) -> Result<bool, String> {
     if current.panels != expected {
         return Ok(false);
     }
     let mut panels = current.panels.clone();
-    panels.extend_from_slice(additions);
+    for incoming in imported {
+        if let Some(saved) = panels.iter_mut().find(|panel| panel.id == incoming.id) {
+            let mut updated = incoming.clone();
+            updated.advance_version(saved);
+            *saved = updated;
+        } else {
+            panels.push(incoming.clone());
+        }
+    }
     validate_set(&panels)?;
     let next = current.replacing_panels(panels);
-    store_in(folder, current, next, on_saved)
+    store_in(folder, current, next, on_saved)?;
+    // An identical update also completes the review.
+    Ok(true)
 }
 
 /// Saves a rearranged built-in menu if it is still at `expected` (see
@@ -1130,11 +1154,7 @@ pub fn plan_replacement(
     validate_set(&incoming)?;
     for panel in &mut incoming {
         if let Some(existing) = local.iter().find(|candidate| candidate.id == panel.id) {
-            panel.version = if existing.same_content(panel) {
-                existing.version.max(panel.version)
-            } else {
-                panel.version.max(existing.version.saturating_add(1))
-            };
+            panel.advance_version(existing);
         }
     }
     if local.len() == incoming.len() && local.iter().zip(&incoming).all(|(a, b)| a == b) {
@@ -1192,13 +1212,22 @@ pub fn merge(
 }
 
 pub(crate) fn resolve_names(existing: &[CustomPanel], additions: &mut [CustomPanel]) {
-    let mut seen: HashSet<_> = existing
-        .iter()
-        .map(|panel| panel.name.trim().to_lowercase())
-        .collect();
+    let mut seen: HashSet<_> = existing.iter().map(|panel| panel.name_key()).collect();
     for panel in additions {
-        if !seen.insert(panel.name.trim().to_lowercase()) {
-            let base: String = panel.name.chars().take(MAX_NAME_CHARS - 6).collect();
+        if !seen.insert(panel.name_key()) {
+            let mut stem = panel.name.as_str();
+            while let Some((base, suffix)) = stem.rsplit_once(" (") {
+                if base.trim().is_empty()
+                    || !suffix
+                        .strip_suffix(')')
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .is_some_and(|n| n >= 2 && n <= MAX_PANELS as u32)
+                {
+                    break;
+                }
+                stem = base;
+            }
+            let base: String = stem.chars().take(MAX_NAME_CHARS - 6).collect();
             let name = (2..)
                 .map(|n| format!("{base} ({n})"))
                 .find(|candidate| !seen.contains(&candidate.trim().to_lowercase()))
@@ -2112,6 +2141,41 @@ mod tests {
     }
 
     #[test]
+    fn copy_numbers_do_not_stack_or_strip_unrelated_suffixes() {
+        let saved = [
+            sample("a", "One"),
+            sample("b", "One (2)"),
+            sample("c", "Week (2026)"),
+        ];
+        let mut copies = saved.clone();
+        resolve_names(&saved, &mut copies);
+        assert_eq!(
+            copies.map(|panel| panel.name),
+            ["One (3)", "One (4)", "Week (2026) (2)"]
+        );
+    }
+
+    #[test]
+    fn updating_imports_keeps_order_and_advances_only_changed_versions() {
+        let folder = test_folder();
+        let start = Contents::with_panels(vec![at("a", 4), at("b", 3)]);
+        let current = Mutex::new(start.clone());
+        let mut changed = at("a", 1);
+        changed.description = "Revised".into();
+        let incoming = [at("b", 1), changed.clone(), at("c", 1)];
+        let apply = |expected: &[CustomPanel]| {
+            apply_import_in(&folder, current.lock().unwrap(), expected, &incoming, || {})
+        };
+        assert!(apply(&start.panels).unwrap());
+        changed.version = 5;
+        let saved = read_folder(&folder).panels;
+        assert_eq!(saved, [changed, at("b", 3), at("c", 1)]);
+        assert!(!apply(&start.panels).unwrap());
+        assert!(apply(&saved).unwrap());
+        assert_eq!(read_folder(&folder).panels, saved);
+    }
+
+    #[test]
     fn import_notifies_only_after_saving_the_whole_set_against_the_reviewed_state() {
         let folder = test_folder();
         let start = Contents::with_panels(vec![at("a", 2)]);
@@ -2120,7 +2184,7 @@ mod tests {
         let notifications = std::cell::Cell::new(0);
         let additions = [at("b", 1), at("c", 1)];
         let import = |expected: &[CustomPanel]| {
-            append_import_in(
+            apply_import_in(
                 &folder,
                 current.lock().unwrap(),
                 expected,

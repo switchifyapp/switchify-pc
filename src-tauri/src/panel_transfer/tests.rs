@@ -148,3 +148,53 @@ fn size_and_write_failures_leave_destination_intact() {
         .unwrap();
     assert!(matches!(load(&path), Err(message) if message == TOO_LARGE));
 }
+
+#[test]
+fn updating_by_name_preserves_local_identity_and_remaps_new_and_existing_links() {
+    let source = [linked("start", "end"), linked("end", "start")];
+    let bundle = Bundle::select(&source, vec!["start".into()]).unwrap();
+    let review = Transfers::default()
+        .stage(
+            bundle,
+            Direction::Import {
+                existing: vec![sample("saved", "END")],
+            },
+        )
+        .unwrap();
+    let copies = review.import_panels(ImportMode::Copies).unwrap();
+    assert_eq!(copies[1].name, "end (2)");
+    assert_eq!(copies[0].rows, source[0].rows);
+    let updated = review.import_panels(ImportMode::Update).unwrap();
+    assert_eq!(updated[1].id, "saved");
+    assert_eq!(updated[1].name, "END");
+    assert_eq!(updated[0].rows, linked("start", "saved").rows);
+    assert_eq!(updated[1].rows, source[1].rows);
+}
+
+#[test]
+fn a_full_store_allows_only_explicit_updates_and_rejects_unmatched_files() {
+    let mut existing: Vec<_> = (0..MAX_PANELS)
+        .map(|i| sample(&format!("id{i}"), &format!("Panel {i}")))
+        .collect();
+    existing[0].name = "Greetings".into();
+    let stage = |existing| {
+        Transfers::default().stage(
+            Bundle::decode(EXAMPLE).unwrap(),
+            Direction::Import { existing },
+        )
+    };
+    assert!(stage(existing.clone()).is_err());
+    existing[1].name = "Names".into();
+    let review = stage(existing).unwrap();
+    assert!(review.import_panels(ImportMode::Copies).is_err());
+    let updated = review.import_panels(ImportMode::Update).unwrap();
+    assert_eq!(updated[0].id, "id0");
+    assert_eq!(
+        updated[0].rows[0][0].action,
+        PanelAction::OpenCustomPanel { id: "id1".into() }
+    );
+    assert!(stage(vec![])
+        .unwrap()
+        .import_panels(ImportMode::Update)
+        .is_err());
+}

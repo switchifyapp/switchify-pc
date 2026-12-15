@@ -5,7 +5,7 @@ mod tests;
 use self::format::Bundle;
 use crate::custom_panels::{self, CustomPanel, MAX_PANELS};
 use crate::{panel_files, require_main};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Mutex;
@@ -17,6 +17,19 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const EXPIRED: &str = "This review is no longer available. Open it again.";
 const TOO_LARGE: &str = "Choose a panel file no larger than 8 MB.";
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ImportMode {
+    Copies,
+    Update,
+}
+
+#[derive(Clone, Serialize)]
+struct Match {
+    id: String,
+    name: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Review {
@@ -24,6 +37,49 @@ pub(crate) struct Review {
     panels: Vec<CustomPanel>,
     roots: Vec<String>,
     original_names: Vec<String>,
+    matches: Vec<Option<Match>>,
+    copy_limit: Option<String>,
+}
+
+impl Review {
+    fn import_panels(&self, mode: ImportMode) -> Result<Vec<CustomPanel>, String> {
+        match mode {
+            ImportMode::Copies => {
+                if let Some(message) = &self.copy_limit {
+                    return Err(message.clone());
+                }
+                Ok(self.panels.clone())
+            }
+            ImportMode::Update => {
+                if !self.matches.iter().any(Option::is_some) {
+                    return Err(EXPIRED.into());
+                }
+                let bundle = self.original_bundle();
+                let mut mapped = bundle.remap(|index, panel| {
+                    self.matches[index]
+                        .as_ref()
+                        .map_or_else(|| panel.id.clone(), |saved| saved.id.clone())
+                })?;
+                for (panel, target) in mapped.panels.iter_mut().zip(&self.matches) {
+                    if let Some(saved) = target {
+                        panel.name.clone_from(&saved.name);
+                    }
+                }
+                Ok(mapped.panels)
+            }
+        }
+    }
+
+    fn original_bundle(&self) -> Bundle {
+        let mut panels = self.panels.clone();
+        for (panel, name) in panels.iter_mut().zip(&self.original_names) {
+            panel.name.clone_from(name);
+        }
+        Bundle {
+            panels,
+            roots: self.roots.clone(),
+        }
+    }
 }
 
 enum Direction {
@@ -41,10 +97,33 @@ impl Transfers {
             .iter()
             .map(|panel| panel.name.clone())
             .collect();
+        let mut matches = Vec::new();
+        let mut copy_limit = None;
         if let Direction::Import { existing } = &direction {
+            matches = bundle
+                .panels
+                .iter()
+                .map(|panel| {
+                    let key = panel.name_key();
+                    existing
+                        .iter()
+                        .find(|saved| saved.name_key() == key)
+                        .map(|saved| Match {
+                            id: saved.id.clone(),
+                            name: saved.name.clone(),
+                        })
+                })
+                .collect();
             let available = MAX_PANELS.saturating_sub(existing.len());
+            let needed = matches.iter().filter(|target| target.is_none()).count();
+            if needed > available {
+                return Err(format!("This file needs at least {needed} new panel spaces. You have {available} left out of {MAX_PANELS}."));
+            }
             if bundle.panels.len() > available {
-                return Err(format!("This file needs {} panel spaces. You have {available} left out of {MAX_PANELS}.", bundle.panels.len()));
+                copy_limit = Some(format!(
+                    "There is room for {available} more panels. Importing copies needs {} spaces.",
+                    bundle.panels.len()
+                ));
             }
             custom_panels::resolve_names(existing, &mut bundle.panels);
         }
@@ -53,6 +132,8 @@ impl Transfers {
             panels: bundle.panels,
             roots: bundle.roots,
             original_names,
+            matches,
+            copy_limit,
         };
         *self.0.lock().unwrap_or_else(|error| error.into_inner()) =
             Some((review.clone(), direction));
@@ -212,6 +293,7 @@ pub(crate) async fn review_panel_import(
 
 #[tauri::command]
 pub(crate) async fn confirm_panel_import(
+    mode: ImportMode,
     window: WebviewWindow,
     app: AppHandle,
     token: String,
@@ -219,22 +301,16 @@ pub(crate) async fn confirm_panel_import(
     require_main(&window)?;
     blocking(move || {
         let transfers = app.state::<Transfers>();
-        let (mut review, Direction::Import { existing }) = transfers.take(&token)? else {
+        let (review, Direction::Import { existing }) = transfers.take(&token)? else {
             return Err(EXPIRED.into());
         };
-        if custom_panels::append_import(&app, &existing, &review.panels)? {
+        let panels = review.import_panels(mode)?;
+        if custom_panels::apply_import(&app, &existing, &panels)? {
             return Ok(None);
         }
-        for (panel, name) in review.panels.iter_mut().zip(review.original_names) {
-            panel.name = name;
-        }
-        let bundle = Bundle {
-            panels: review.panels,
-            roots: review.roots,
-        };
         transfers
             .stage(
-                bundle,
+                review.original_bundle(),
                 Direction::Import {
                     existing: custom_panels::list(&app),
                 },

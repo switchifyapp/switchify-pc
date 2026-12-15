@@ -173,11 +173,15 @@ export type PanelCell = {
 /** The colours a tile can be given. Each has a shade for dark panels and one for light panels. */
 export type TileColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "pink" | "grey";
 
+export type PanelImportMode = "copies" | "update";
+
 export type PanelReview = {
   token: string;
   panels: CustomPanel[];
   roots: string[];
   originalNames: string[];
+  matches: (Pick<CustomPanel, "id" | "name"> | null)[];
+  copyLimit: string | null;
 };
 
 /** A user-built panel. The backend owns `version`. */
