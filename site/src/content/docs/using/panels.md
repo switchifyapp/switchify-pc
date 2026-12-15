@@ -69,7 +69,7 @@ For example, you can type a greeting and press Enter with one tile.
 2. Choose **Add action**, then **Press keys**. Select the **Keys** field and press Enter.
 3. Give the tile a label such as "Send greeting" and save the panel.
 
-Use **Action to edit** to choose a step. You can change it, move it up or down, or remove it. **Add action** puts a new step at the end. You can have up to eight actions. Each **Type text** step can contain up to 200 characters. If you enter more, shorten the text before saving.
+Use **Action to edit** to choose a step. You can change it, move it up or down, or remove it. **Add action** puts a new step at the end. You can have up to eight actions. Each **Type text** step can contain up to 200 characters. If you enter more, shorten the text before saving. A space, tab or line break can be a step on its own.
 
 You can combine key presses, text, clicks, scrolling and most commands. Turn off **Repeat this key** before adding another action. Scanning controls, panel changes, dictation, volume up and down, shut down and restart run on their own.
 

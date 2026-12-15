@@ -72,12 +72,13 @@ describe("PanelEditor", () => {
     expect(saved.rows[1]).toHaveLength(2);
   });
 
-  it("edits an imported sequence at the Unicode character limit", async () => {
+  it("preserves whitespace steps when editing an imported sequence at the Unicode limit", async () => {
     const panel = starter();
     const text = "\u{1F33B}".repeat(maxTextChars);
     const label = "\u{1F33B}".repeat(maxLabelChars);
     panel.rows[0][0] = { label, span: 1, action: { type: "sequence", steps: [
-      { type: "text", text }, { type: "key", keys: ["Enter"] },
+      { type: "text", text }, { type: "text", text: " " },
+      { type: "text", text: "\t" }, { type: "text", text: "\n" },
     ] } };
     const { onSave } = mount(panel);
     fireEvent.click(screen.getByRole("button", { name: /Row 1, tile 1:/ }));

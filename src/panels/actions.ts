@@ -136,10 +136,13 @@ export function actionProblem(action: PanelAction, panels: CustomPanel[], self: 
       if (action.keys.every((key) => modifierKeys.includes(key))) return "Add a key to press with the modifiers.";
       if (action.repeat && !keysRepeat(action.keys)) return repeatProblem;
       return null;
-    case "text":
-      if (action.text.trim() === "") return "Type the text this tile should type.";
-      if (Array.from(action.text).length > maxTextChars) return `Text uses ${maxTextChars} characters or fewer.`;
+    case "text": {
+      if (action.text === "") return "Type the text this tile should type.";
+      const characters = Array.from(action.text);
+      if (characters.some((character) => character !== "\n" && character !== "\t" && /\p{Cc}/u.test(character))) return "Text may not contain control characters.";
+      if (characters.length > maxTextChars) return `Text uses ${maxTextChars} characters or fewer.`;
       return null;
+    }
     case "openCustomPanel":
       if (action.id === "") return "Choose the panel this tile opens.";
       if (action.id === self) return "A panel cannot open itself.";

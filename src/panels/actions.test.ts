@@ -40,7 +40,8 @@ describe("panel action helpers", () => {
     expect(actionProblem({ type: "key", keys: ["Ctrl", "S"] }, panels, "a")).toBeNull();
     expect(actionProblem({ type: "key", keys: ["Ctrl", "S"], repeat: true }, panels, "a")).toBe(repeatProblem);
     expect(actionProblem({ type: "key", keys: ["Tab"], repeat: true }, panels, "a")).toBeNull();
-    expect(actionProblem({ type: "text", text: "  " }, panels, "a")).toMatch(/Type the text/);
+    expect(actionProblem({ type: "text", text: "" }, panels, "a")).toMatch(/Type the text/);
+    expect(actionProblem({ type: "text", text: "\u0000" }, panels, "a")).toMatch(/control characters/);
     expect(actionProblem({ type: "text", text: "x".repeat(201) }, panels, "a")).toMatch(/200 characters/);
     expect(actionProblem({ type: "openCustomPanel", id: "" }, panels, "a")).toMatch(/Choose the panel/);
     expect(actionProblem({ type: "openCustomPanel", id: "a" }, panels, "a")).toMatch(/cannot open itself/);
