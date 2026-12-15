@@ -71,6 +71,29 @@ describe("PanelEditor", () => {
     expect(saved.rows[1]).toHaveLength(2);
   });
 
+  it("adds, edits, moves and removes steps before saving one tile", async () => {
+    const { onSave } = mount();
+    const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+    click(/Row 1, tile 1: Keyboard/);
+    await screen.findByRole("button", { name: "Copy" });
+    click("Copy");
+    click("Add action");
+    expect(screen.getByRole("button", { name: "Save panel" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Open a panel" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Text to type" }), { target: { value: "Hello" } });
+    click("Move action up");
+    click("Add action");
+    click("Remove action");
+    fireEvent.change(screen.getByRole("combobox", { name: "Action to edit" }), { target: { value: "1" } });
+    click("Press keys");
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Keys" }), { key: "Enter" });
+    click("Save panel");
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].rows[0][0].action).toEqual({
+      type: "sequence", steps: [{ type: "text", text: "Hello" }, { type: "key", keys: ["Enter"] }],
+    });
+  });
+
   it("offers repeating only for keys that can repeat and saves it on the tile", async () => {
     const { onSave } = mount();
     fireEvent.click(screen.getByRole("button", { name: /Row 2, tile 2: Close/ }));

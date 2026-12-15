@@ -16,6 +16,12 @@ pub fn execute<I: InputInjector>(
         );
     }
     match request {
+        Request::Sequence(steps) => {
+            for step in steps {
+                execute(input, step, modifiers_released)?;
+            }
+            Ok(())
+        }
         Request::Prediction { .. } | Request::PredictionRetry => {
             Err("Prediction requires the scan controller.".into())
         }
@@ -1080,6 +1086,30 @@ mod tests {
         };
         assert_eq!(input.injector.events, expected);
     }
+    #[test]
+    fn a_sequence_stops_at_the_first_failed_input() {
+        let mut input = DesktopInput::new(Fake::default());
+        let sequence = || {
+            Request::Sequence(vec![
+                Request::Press(crate::key_press::KeyPress::parse(&["A"]).unwrap()),
+                Request::Text("one".into()),
+                Request::Text("two".into()),
+            ])
+        };
+        execute(&mut input, sequence(), true).unwrap();
+        assert_eq!(
+            input.injector.events,
+            ["key A true", "key A false", "text one", "text two"]
+        );
+        input.injector.events.clear();
+        input.injector.fail_text = true;
+        assert!(execute(&mut input, sequence(), true).is_err());
+        assert_eq!(
+            input.injector.events,
+            ["key A true", "key A false", "text one"]
+        );
+    }
+
     #[test]
     fn panel_chords_and_text_use_fake_input_and_wait_for_a_drag_to_end() {
         let mut input = DesktopInput::new(Fake::default());

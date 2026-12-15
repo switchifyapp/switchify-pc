@@ -1,5 +1,19 @@
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelChoice } from "../types";
 
+export const maxSteps = 8;
+const standaloneCommands = new Set(["volumeUp", "volumeDown", "dictation", "shutDown", "restart"]);
+
+export function canChain(action: PanelAction) {
+  switch (action.type) {
+    case "key": return !action.repeat;
+    case "command": return !standaloneCommands.has(action.command);
+    case "text":
+    case "click":
+    case "scroll": return true;
+    default: return false;
+  }
+}
+
 export const maxLabelChars = 40;
 export const maxTextChars = 200;
 export const maxChordKeys = 4;
@@ -93,6 +107,13 @@ export function chordFromEvent(event: { key: string; code?: string; ctrlKey: boo
 /** Why an action cannot be saved yet, or null. Mirrors the backend's rules. */
 export function actionProblem(action: PanelAction, panels: CustomPanel[], self: string): string | null {
   switch (action.type) {
+    case "sequence":
+      if (action.steps.length < 2 || action.steps.length > maxSteps) return `Choose between 2 and ${maxSteps} actions.`;
+      for (const [index, step] of action.steps.entries()) {
+        const problem = canChain(step) ? actionProblem(step, panels, self) : "This action must run on its own.";
+        if (problem) return `Action ${index + 1}: ${problem}`;
+      }
+      return null;
     case "key":
       if (action.keys.length === 0) return "Press the keys this tile should press.";
       if (action.keys.every((key) => modifierKeys.includes(key))) return "Add a key to press with the modifiers.";
@@ -140,6 +161,7 @@ export function openedPanelName(action: PanelAction, catalogue: PanelActionEntry
  *  since the library's names say more than fits on a tile. */
 export function defaultLabel(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string {
   switch (action.type) {
+    case "sequence": return `${action.steps.length} actions`;
     case "key": return action.keys.join("+");
     case "text": return action.text.replace(/\s/g, " ").slice(0, 12);
     case "openCustomPanel":
@@ -161,6 +183,7 @@ export function defaultLabel(action: PanelAction, catalogue: PanelActionEntry[],
 /** What a tile does, in words, for the inspector and screen readers. */
 export function describeAction(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string {
   switch (action.type) {
+    case "sequence": return action.steps.map((step) => describeAction(step, catalogue, panels)).join(", then ");
     case "click": return `Click the ${action.button} button ${action.count === 1 ? "once" : `${action.count} times`}`;
     case "key": return action.keys.length ? `Press ${action.keys.map(friendlyKey).join(" + ")}${action.repeat ? ", repeating until a switch is pressed" : ""}` : "Press keys (none chosen yet)";
     case "text": return action.text ? `Type "${action.text}"` : "Type text (none yet)";

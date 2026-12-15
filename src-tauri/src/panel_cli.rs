@@ -632,6 +632,7 @@ pub(crate) fn reference() -> Value {
         "descriptionChars": custom_panels::MAX_DESCRIPTION_CHARS,
         "labelChars": custom_panels::MAX_LABEL_CHARS,
         "tileWidth": custom_panels::MAX_SPAN,
+        "actionsPerSequence": panel_actions::MAX_STEPS,
         "textChars": panel_actions::MAX_TEXT_CHARS,
         "keysPerPress": panel_actions::MAX_CHORD_KEYS,
     });
@@ -641,7 +642,7 @@ pub(crate) fn reference() -> Value {
         "additionalProperties": false,
         "properties": {
             "label": { "type": "string", "maxLength": custom_panels::MAX_LABEL_CHARS, "description": "What the tile says. Left out, the action's usual label." },
-            "action": { "type": "object", "required": ["type"], "description": "One of the actions under actions, with its parameter filled in." },
+            "action": { "type": "object", "required": ["type"], "description": "Choose an entry under actions and fill in its parameter, or use a sequence." },
             "span": { "type": "integer", "minimum": 1, "maximum": custom_panels::MAX_SPAN, "description": "Width in normal tiles. Left out, 1." },
             "color": { "enum": colors, "description": "Left out, the panel's usual colour." },
         },
@@ -681,6 +682,10 @@ pub(crate) fn reference() -> Value {
                     "columns": { "type": "array", "maxItems": panel_extras::MAX_COLUMNS, "items": { "type": "array", "minItems": 1, "maxItems": panel_extras::MAX_COLUMN_CELLS, "items": cell } }
                 }
             }
+        },
+        "sequence": {
+            "example": {"type":"sequence","steps":[{"type":"command","command":"copy"},{"type":"key","keys":["Enter"]}]},
+            "description": "Use two or more single actions in order. Keys without repeat, text, click, scroll and commands are allowed. Volume up and down, dictation, shut down and restart must run alone."
         },
         "actions": panel_actions::search(""),
         "openablePanels": panel_actions::openable_panels(),

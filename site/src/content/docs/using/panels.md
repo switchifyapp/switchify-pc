@@ -59,6 +59,20 @@ While you type a name, a label, text or a search here, your switches pause so a 
 
 If something stops the panel saving, such as a tile with no label or a link to a panel that no longer exists, a note under the buttons says what and where. Choose the note to go to that tile.
 
+### Run several actions with one selection
+
+For example, you can type a greeting and press Enter with one tile.
+
+1. Choose **Type text** and enter your greeting.
+2. Choose **Add action**, then **Press keys**. Select the **Keys** field and press Enter.
+3. Give the tile a label such as "Send greeting" and save the panel.
+
+Use **Action to edit** to choose a step. You can change it, move it up or down, or remove it. **Add action** puts a new step at the end. You can have up to eight actions.
+
+You can combine key presses, text, clicks, scrolling and most commands. Turn off **Repeat this key** before adding another action. Scanning controls, panel changes, dictation, volume up and down, shut down and restart run on their own.
+
+Switchify sends the actions in order and stops if one fails. It doesn't wait for an app to open or a page to load. Check where the next key press will go, especially if it sends a message.
+
 ## If the panel changes while you edit it
 
 Another app, or settings sync from one of your other computers, can change or delete a panel while you have it open in the editor. Switchify PC checks for this when you save, delete or reset, and asks before replacing a change you have not seen. The prompt has three buttons. **Keep editing** is focused first and changes nothing.
