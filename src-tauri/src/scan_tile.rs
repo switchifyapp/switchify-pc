@@ -48,23 +48,6 @@ pub(crate) fn hud_bitmap(
     Ok(image)
 }
 
-#[cfg(test)]
-#[test]
-fn hold_track_fills_left_to_right_and_disappears_on_the_last_action() {
-    for scale in [1, 2] {
-        let draw =
-            |progress| hud_bitmap(360 * scale, 100 * scale, f64::from(scale), progress).unwrap();
-        let plain = draw(None);
-        let empty = draw(Some(0.0));
-        let half = draw(Some(0.5));
-        let at = |image: &Pixmap, x| image.pixel(x * scale, 93 * scale).unwrap();
-        assert_ne!(at(&plain, 240), at(&empty, 240));
-        assert_eq!(at(&half, 240), at(&empty, 240));
-        assert_ne!(at(&half, 100), at(&empty, 100));
-        assert_eq!(half.pixel(0, 0).unwrap().alpha(), 0);
-    }
-}
-
 /// The colour of a tile's label, for the platform text painters.
 pub fn text_rgb(tile: &FrameTile) -> [u8; 3] {
     tile.appearance.palette().text
@@ -396,6 +379,23 @@ fn joined_outline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hold_track_fills_left_to_right_and_disappears_on_the_last_action() {
+        for scale in [1, 2] {
+            let draw = |progress| {
+                hud_bitmap(360 * scale, 100 * scale, f64::from(scale), progress).unwrap()
+            };
+            let plain = draw(None);
+            let empty = draw(Some(0.0));
+            let half = draw(Some(0.5));
+            let at = |image: &Pixmap, x| image.pixel(x * scale, 93 * scale).unwrap();
+            assert_ne!(at(&plain, 240), at(&empty, 240));
+            assert_eq!(at(&half, 240), at(&empty, 240));
+            assert_ne!(at(&half, 100), at(&empty, 100));
+            assert_eq!(half.pixel(0, 0).unwrap().alpha(), 0);
+        }
+    }
+
     #[test]
     fn single_glyph_utility_keys_use_the_letter_font_size() {
         use crate::scanning::{Rect, ScannerColor, TileRole, TileStyle};

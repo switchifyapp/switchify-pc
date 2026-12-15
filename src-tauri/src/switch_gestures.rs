@@ -254,7 +254,7 @@ mod tests {
         }
     }
     #[test]
-    fn hold_preview_tracks_release_across_intervals_after_acceptance() {
+    fn hold_prompt_tracks_release_across_intervals_after_acceptance() {
         let mut settings = settings();
         settings.accept_ms = 300;
         settings.bindings[0].hold_actions.push(Action::Back);
