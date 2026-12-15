@@ -316,6 +316,15 @@ impl Surface {
     /// Moves `window` to `(x, y)`, gives it this bitmap with per-pixel alpha
     /// and shows it without activating it.
     pub(crate) fn present(&self, window: HWND, x: i32, y: i32) -> Result<(), String> {
+        self.present_with_opacity(window, x, y, 100)
+    }
+    pub(crate) fn present_with_opacity(
+        &self,
+        window: HWND,
+        x: i32,
+        y: i32,
+        opacity: u8,
+    ) -> Result<(), String> {
         let destination = POINT { x, y };
         let size = SIZE {
             cx: self.width,
@@ -325,7 +334,7 @@ impl Surface {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: ((u16::from(opacity) * 255 + 50) / 100) as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         // SAFETY: `window` is a window handle that UpdateLayeredWindow checks, and the

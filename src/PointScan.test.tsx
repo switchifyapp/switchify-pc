@@ -811,14 +811,20 @@ it("defaults old settings to Match system and saves one shared panel theme", asy
   expect(screen.queryByText("Panel theme")).not.toBeInTheDocument();
 });
 
-it("shows built-in panel colours on for older settings and saves turning them off", async () => {
-  const oldPreferences = { ...defaultScanPreferences, panelColors: undefined };
+it("defaults older panels to solid and coloured and saves appearance changes", async () => {
+  const oldPreferences = { ...defaultScanPreferences, panelColors: undefined, panelOpacity: undefined };
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan"
     ? { ...initial, config: { ...initial.config, scanPreferences: oldPreferences } }
     : { ...initial, ...args });
   render(<PointScan />);
   await screen.findByText(initial.message);
   more();
+  const opacity = within(screen.getByRole("group", { name: "Panel opacity" }));
+  expect(opacity.getByRole("button", { name: "100%" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(opacity.getByRole("button", { name: "70%" }));
+  await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
+    config: expect.objectContaining({ scanPreferences: expect.objectContaining({ panelOpacity: 70 }) })
+  }));
   const toggle = screen.getByRole("checkbox", { name: "Colour the built-in panels" });
   expect(toggle).toBeChecked();
   fireEvent.click(toggle);

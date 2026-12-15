@@ -769,7 +769,7 @@ describe("Switchify PC settings", () => {
     expect(screen.getByRole("group", { name: /Pointer speed/ })).toHaveTextContent("Level 5.0 of 10");
     expect(screen.getByText("Slow")).toBeInTheDocument();
     expect(screen.getByText("Fast")).toBeInTheDocument();
-    expect(screen.queryByText(/100%/)).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: /Pointer speed/ })).not.toHaveTextContent("100%");
     const disclosure = screen.getByRole("button", { name: "Fine tune speed" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(disclosure);

@@ -107,6 +107,7 @@ pub struct Preferences {
     /// Whether built-in panels wear their own colour: on the band along
     /// their top, and on Home's tiles as shipped. Shared by every panel.
     pub panel_colors: bool,
+    pub panel_opacity: u8,
     pub direction: Direction,
     pub pass_limit: usize,
     pub pattern: Pattern,
@@ -137,6 +138,7 @@ impl Default for Preferences {
             panel_size: PanelSize::Medium,
             panel_theme: PanelTheme::System,
             panel_colors: true,
+            panel_opacity: 100,
             direction: Direction::Forward,
             pass_limit: 3,
             pattern: Pattern::Grouped,
@@ -274,6 +276,9 @@ pub fn deserialize_preferences<'de, D: serde::Deserializer<'de>>(
         }
     }
     let mut preferences: Preferences = read_field_by_field(value);
+    if !matches!(preferences.panel_opacity, 50 | 60 | 70 | 80 | 90 | 100) {
+        preferences.panel_opacity = Preferences::default().panel_opacity;
+    }
     if !valid_passes(preferences.pass_limit) {
         preferences.pass_limit = 3;
     }
@@ -327,6 +332,14 @@ mod tests {
     use super::*;
     fn read(value: serde_json::Value) -> Preferences {
         deserialize_preferences(value).unwrap()
+    }
+    #[test]
+    fn invalid_panel_opacity_keeps_the_panel_visible_and_other_choices_intact() {
+        for opacity in [0, 49, 55, 101, 300] {
+            let prefs = read(serde_json::json!({"panelOpacity":opacity,"direction":"reverse"}));
+            assert_eq!(prefs.panel_opacity, 100);
+            assert_eq!(prefs.direction, Direction::Reverse);
+        }
     }
     #[test]
     fn shared_panel_size_defaults_round_trips_and_ignores_local_overrides() {
@@ -491,6 +504,7 @@ mod tests {
         let chosen = Preferences {
             panel_size: PanelSize::Large,
             panel_theme: PanelTheme::Dark,
+            panel_opacity: 70,
             panel_colors: false,
             direction: Direction::Reverse,
             pass_limit: 5,

@@ -61,6 +61,9 @@ pub trait Adapter: Send + Sync + 'static {
     fn scan_sound(_config: &Self::Config) -> bool {
         false
     }
+    fn panel_opacity(_config: &Self::Config) -> u8 {
+        100
+    }
     fn cleanup(app: &AppHandle) -> Result<(), String>;
     fn validate(config: &Self::Config) -> Result<(), String>;
     fn switches(config: &Self::Config) -> SwitchSettings;
@@ -100,10 +103,20 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 
-thread_local! {static COUNTDOWN: RefCell<(Option<Host>, Option<crate::scanning::Countdown>)> = const { RefCell::new((None, None)) }; static HOST:RefCell<Option<Host>>=const{RefCell::new(None)}; static PROMPT:RefCell<Option<Host>>=const{RefCell::new(None)}; static LABEL:RefCell<Option<Host>>=const{RefCell::new(None)}; static TILES:RefCell<(TileHosts,Vec<crate::scanning::FrameTile>)>=const{RefCell::new((NO_TILE_HOSTS,vec![]))}; static SKETCH: RefCell<(SketchHosts, Option<crate::scan_sketch::Sketch>)> = const { RefCell::new((SketchHosts::new(), None)) };}
+thread_local! {static COUNTDOWN: RefCell<(Option<Host>, Option<crate::scanning::Countdown>)> = const { RefCell::new((None, None)) }; static HOST:RefCell<Option<Host>>=const{RefCell::new(None)}; static PROMPT:RefCell<Option<Host>>=const{RefCell::new(None)}; static LABEL:RefCell<Option<Host>>=const{RefCell::new(None)}; static SKETCH: RefCell<(SketchHosts, Option<crate::scan_sketch::Sketch>)> = const { RefCell::new((SketchHosts::new(), None)) };}
+thread_local! {
+    static TILES: RefCell<(TileHosts, TileCache)> = RefCell::new((NO_TILE_HOSTS, TileCache::default()));
+}
+#[derive(Default)]
+struct TileCache {
+    tiles: Vec<crate::scanning::FrameTile>,
+    opacity: u8,
+    #[cfg(target_os = "windows")]
+    pixels: Vec<tiny_skia::Pixmap>,
+}
 // macOS shows every tile in one panel, so each frame reaches the screen at
-// once rather than one key window at a time. Other platforms give each tile
-// its own window.
+// once. Windows uses one window per tile for solid panels and composites
+// translucent panels into a single bitmap with a separate Settings hit area.
 #[cfg(target_os = "macos")]
 type TileHosts = Option<crate::scan_host::TilePanel>;
 #[cfg(target_os = "macos")]
@@ -1057,6 +1070,14 @@ fn clear_cached_visual<H, C: Default>(state: &mut (H, C), hide: impl FnOnce(&mut
     state.1 = C::default();
 }
 
+fn hide_tiles(state: &mut (TileHosts, TileCache)) {
+    clear_cached_visual(state, |hosts| {
+        for host in hosts.iter_mut() {
+            host.hide();
+        }
+    });
+}
+
 fn hide_scan_visuals() {
     for slot in [&HOST, &PROMPT, &LABEL] {
         slot.with(|host| {
@@ -1065,23 +1086,14 @@ fn hide_scan_visuals() {
             }
         });
     }
-    TILES.with(|slot| {
-        clear_cached_visual(&mut slot.borrow_mut(), |hosts| {
-            for host in hosts.iter_mut() {
-                host.hide();
-            }
-        })
-    });
+    TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
     COUNTDOWN.with(hide_picture);
     BEAM.with(hide_picture);
     SKETCH.with(|slot| clear_cached_visual(&mut slot.borrow_mut(), SketchHosts::hide_all));
 }
 #[cfg_attr(
     target_os = "macos",
-    allow(
-        dead_code,
-        reason = "macOS renders scan tiles through its own render_tiles"
-    )
+    allow(dead_code, reason = "macOS renders the whole panel through TilePanel")
 )]
 fn update_tiles(
     previous: &[crate::scanning::FrameTile],
@@ -1102,42 +1114,69 @@ fn update_tiles(
     }
     Ok(())
 }
-#[cfg(target_os = "macos")]
-fn render_tiles(tiles: &[crate::scanning::FrameTile]) -> Result<(), String> {
+fn render_tiles(tiles: &[crate::scanning::FrameTile], opacity: u8) -> Result<(), String> {
     TILES.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if slot.1 == tiles {
+        if slot.1.tiles == tiles && (tiles.is_empty() || slot.1.opacity == opacity) {
             return Ok(());
         }
-        if slot.0.is_none() {
-            slot.0 = Some(crate::scan_host::TilePanel::new()?);
+        #[cfg(target_os = "macos")]
+        {
+            if slot.0.is_none() {
+                slot.0 = Some(crate::scan_host::TilePanel::new()?);
+            }
+            if let Some(panel) = &mut slot.0 {
+                panel.present(tiles, opacity)?;
+            }
         }
-        slot.0.as_mut().unwrap().present(tiles)?;
-        slot.1 = tiles.to_vec();
+        #[cfg(not(target_os = "macos"))]
+        {
+            if slot.1.opacity != opacity {
+                hide_tiles(&mut slot);
+            }
+            let (hosts, previous) = &mut *slot;
+            if let Err(error) = present_tiles(hosts, previous, tiles, opacity) {
+                hide_tiles(&mut slot);
+                return Err(error);
+            }
+        }
+        slot.1.tiles = tiles.to_vec();
+        slot.1.opacity = opacity;
         Ok(())
     })
 }
 #[cfg(not(target_os = "macos"))]
-fn render_tiles(tiles: &[crate::scanning::FrameTile]) -> Result<(), String> {
-    TILES.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        if slot.1 == tiles {
-            return Ok(());
+fn present_tiles(
+    hosts: &mut Vec<Host>,
+    previous: &mut TileCache,
+    tiles: &[crate::scanning::FrameTile],
+    _opacity: u8,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    if _opacity < 100 && !tiles.is_empty() {
+        while hosts.len() < 2 {
+            hosts.push(Host::new()?);
         }
-        while slot.0.len() < tiles.len() {
-            slot.0.push(Host::new()?);
+        return crate::scan_host::present_translucent(
+            hosts,
+            tiles,
+            _opacity,
+            &previous.tiles,
+            &mut previous.pixels,
+        );
+    }
+    #[cfg(target_os = "windows")]
+    previous.pixels.clear();
+    while hosts.len() < tiles.len() {
+        hosts.push(Host::new()?);
+    }
+    update_tiles(&previous.tiles, tiles, hosts.len(), |index, tile| {
+        if let Some(tile) = tile {
+            hosts[index].tile(tile)
+        } else {
+            hosts[index].hide();
+            Ok(())
         }
-        let (hosts, previous) = &mut *slot;
-        update_tiles(previous, tiles, hosts.len(), |index, tile| {
-            if let Some(tile) = tile {
-                hosts[index].tile(tile)
-            } else {
-                hosts[index].hide();
-                Ok(())
-            }
-        })?;
-        slot.1 = tiles.to_vec();
-        Ok(())
     })
 }
 fn render<A: Adapter>(
@@ -1207,7 +1246,7 @@ fn render<A: Adapter>(
             Ok(())
         }
     })?;
-    render_tiles(&frame.tiles)?;
+    render_tiles(&frame.tiles, A::panel_opacity(&d.config))?;
     render_sketch(frame.sketch.as_ref(), &rectangles)?;
     BEAM.with(|slot| {
         render_picture(slot, frame.beam.as_ref(), |host, beam| {

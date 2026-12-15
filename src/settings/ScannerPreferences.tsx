@@ -308,6 +308,12 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       onChange={panelTheme => update('scanPreferences', { ...settings, panelTheme })}
       note={{ about: 'panel theme', summary: 'Colours the keyboard, the mouse panel, Home and the action menus.', detail: 'Match system follows your computer\'s light or dark setting. On light panels the scanner colour is a deeper shade so it stays easy to see.' }}
     />}
+    {area === 'shared' && <OptionGroup<number>
+      setting="panel-opacity" legend="Panel opacity" columns="three" disabled={disabled} value={resolved.panelOpacity}
+      options={[100, 90, 80, 70, 60, 50].map(value => ({ value, label: value + '%' }))}
+      onChange={panelOpacity => update('scanPreferences', { ...settings, panelOpacity })}
+      note={{ about: 'panel opacity', summary: 'Lower the percentage to see through the whole panel.', detail: 'At 100% the panel is solid. Lower values also fade the keys, labels and scan highlight.' }}
+    />}
     {area === 'shared' && <div className="scanner-preference" data-setting="panel-colours">
       <Toggle label="Colour the built-in panels" checked={resolved.panelColors} disabled={disabled} onChange={panelColors => update('scanPreferences', { ...settings, panelColors })} />
     </div>}

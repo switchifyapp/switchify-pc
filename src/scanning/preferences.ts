@@ -16,13 +16,13 @@ export function itemScanning(options: Pick<ScanOptions, 'pattern' | 'rowGroups'>
 export type ResolvedScanPreferences = Required<Omit<ScanPreferences, ScanArea>> & Record<ScanArea, Partial<ScanOptions>>;
 /** What each missing shared choice means. The backend's defaults; a test checks them against `settingsContract.json`. */
 export const scanPreferenceDefaults: ResolvedScanPreferences = {
-  panelSize: 'medium', panelTheme: 'system', panelColors: true, direction: 'forward', passLimit: 3, pattern: 'grouped', rowGroups: false, thickness: 'standard',
+  panelSize: 'medium', panelTheme: 'system', panelColors: true, panelOpacity: 100, direction: 'forward', passLimit: 3, pattern: 'grouped', rowGroups: false, thickness: 'standard',
   nextScan: 'standard', startFrom: 'standard', firstItemMs: 0, groupRatePercent: 100, scanSound: false,
   point: {}, menu: {}, keyboard: {}, mouse: {},
 };
 /** Saved when nothing has been saved yet. */
 export const defaultScanPreferences: ScanPreferences = {
-  panelSize: scanPreferenceDefaults.panelSize, panelTheme: scanPreferenceDefaults.panelTheme, panelColors: scanPreferenceDefaults.panelColors,
+  panelSize: scanPreferenceDefaults.panelSize, panelTheme: scanPreferenceDefaults.panelTheme, panelColors: scanPreferenceDefaults.panelColors, panelOpacity: scanPreferenceDefaults.panelOpacity,
   direction: scanPreferenceDefaults.direction, passLimit: scanPreferenceDefaults.passLimit, pattern: scanPreferenceDefaults.pattern, thickness: scanPreferenceDefaults.thickness,
   point: {}, menu: {}, keyboard: {}, mouse: {},
 };

@@ -184,6 +184,8 @@ const catalogue = [
     value: (c) => c.config ? cap(resolveScanPreferences(c.config).panelSize) : null, related: ["panel-theme", "thickness", "your-panels", "text-size"] },
   { id: "panel-theme", label: "Panel theme", words: ["light", "dark", "dark mode", "light mode", "match system", "contrast", "colours"], page: "scanning", section: "appearance",
     value: (c) => c.config ? ({ system: "Match system", light: "Light", dark: "Dark" })[resolveScanPreferences(c.config).panelTheme] : null, related: ["panel-size", "colour", "panel-colours"] },
+  { id: "panel-opacity", label: "Panel opacity", words: ["opaque", "transparency", "transparent", "see through", "solid", "fade", "keyboard opacity"], page: "scanning", section: "appearance",
+    value: (c) => c.config ? resolveScanPreferences(c.config).panelOpacity + "%" : null, related: ["panel-theme", "panel-colours"] },
   { id: "panel-colours", label: "Colour the built-in panels", words: ["panel colours", "colour coded", "tell panels apart", "which panel", "band", "home tiles", "color"], page: "scanning", section: "appearance",
     value: (c) => c.config ? (resolveScanPreferences(c.config).panelColors ? "On" : "Off") : null, related: ["panel-theme", "your-panels"] },
   { id: "keyboard-layout", label: "Keyboard layout", words: ["qwerty", "letters", "typing", "simple", "common letters first", "on-screen keyboard", "layout"], page: "scanning", section: "areas", area: "keyboard",

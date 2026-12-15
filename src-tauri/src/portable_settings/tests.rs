@@ -737,6 +737,7 @@ fn synced_scan_preferences_are_deliberate() {
             "mouse",
             "nextScan",
             "panelColors",
+            "panelOpacity",
             "panelSize",
             "panelTheme",
             "passLimit",
@@ -1663,6 +1664,32 @@ fn version_twenty_five_documents_climb_unchanged_and_repeating_keys_sync_as_newe
         parse(json!({ "schemaVersion": SCHEMA_VERSION }), 25),
         Err(ParseError::Invalid(_))
     ));
+}
+
+#[test]
+fn older_panels_are_solid_and_current_opacity_round_trips() {
+    let mut local = local();
+    local.point_scan.scan_preferences.panel_opacity = 70;
+    let current = serde_json::to_value(local.document()).unwrap();
+    let mut old = written_by(current.clone(), 28);
+    assert_eq!(
+        parse(old.clone(), 28)
+            .unwrap()
+            .point_scan
+            .scan_preferences
+            .panel_opacity,
+        100
+    );
+    old["pointScan"]["scanPreferences"]["panelOpacity"] = json!(70);
+    assert!(matches!(parse(old, 28), Err(ParseError::Invalid(_))));
+    assert_eq!(
+        parse(current, SCHEMA_VERSION)
+            .unwrap()
+            .point_scan
+            .scan_preferences
+            .panel_opacity,
+        70
+    );
 }
 
 #[test]
