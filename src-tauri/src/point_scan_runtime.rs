@@ -173,6 +173,9 @@ impl Adapter for PointScan {
     type Environment = Environment;
     const EVENT: &'static str = "point-scan-changed";
     const FILE: &'static str = "point-scan.json";
+    fn panel_opacity(config: &Config) -> u8 {
+        config.scan_preferences.panel_opacity
+    }
     fn scan_sound(config: &Config) -> bool {
         config.scan_preferences.scan_sound
     }

@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 28;
+pub const SCHEMA_VERSION: u32 = 29;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -265,13 +265,44 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             18 => upgrade_v18(value)?,
             19 => upgrade_v19(value)?,
             20 => upgrade_v20(value)?,
-            21 => upgrade_v21(value)?,
+            21 => add_setting(
+                value,
+                version,
+                "/pointScan/scanPreferences",
+                "panelColors",
+                Value::Bool(true),
+            )?,
             22 => upgrade_v22(value)?,
             23 => upgrade_v23(value)?,
-            24 => upgrade_v24(value)?,
+            24 => add_setting(
+                value,
+                version,
+                "/pointScan/scanPreferences",
+                "scanSound",
+                Value::Bool(false),
+            )?,
             25 => upgrade_v25(value)?,
-            26 => add_point_setting(value, version, "startPanel", "mouse")?,
-            _ => add_point_setting(value, version, "radarStart", "area")?,
+            26 => add_setting(
+                value,
+                version,
+                "/pointScan",
+                "startPanel",
+                Value::from("mouse"),
+            )?,
+            27 => add_setting(
+                value,
+                version,
+                "/pointScan",
+                "radarStart",
+                Value::from("area"),
+            )?,
+            _ => add_setting(
+                value,
+                version,
+                "/pointScan/scanPreferences",
+                "panelOpacity",
+                Value::from(100),
+            )?,
         };
     }
     let document: Document = serde_json::from_value(value.clone())
@@ -674,19 +705,25 @@ fn upgrade_v20(mut value: Value) -> Result<Value, ParseError> {
     Ok(value)
 }
 
-/// Version 21 had no choice about built-in panel colours. Version 22 adds
-/// it, on, as a new install has it.
-fn upgrade_v21(mut value: Value) -> Result<Value, ParseError> {
-    if value.get("schemaVersion") != Some(&Value::from(21)) {
+fn add_setting(
+    mut value: Value,
+    version: u32,
+    path: &str,
+    key: &str,
+    default: Value,
+) -> Result<Value, ParseError> {
+    if value.get("schemaVersion") != Some(&Value::from(version)) {
         return Err(ParseError::Invalid("version mismatch".into()));
     }
     value
-        .pointer_mut("/pointScan/scanPreferences")
+        .pointer_mut(path)
         .and_then(Value::as_object_mut)
-        .filter(|preferences| !preferences.contains_key("panelColors"))
-        .ok_or_else(|| ParseError::Invalid("it does not match version 21 settings".into()))?
-        .insert("panelColors".into(), Value::Bool(true));
-    value["schemaVersion"] = Value::from(22);
+        .filter(|preferences| !preferences.contains_key(key))
+        .ok_or_else(|| {
+            ParseError::Invalid(format!("it does not match version {version} settings"))
+        })?
+        .insert(key.into(), default);
+    value["schemaVersion"] = Value::from(version + 1);
     Ok(value)
 }
 
@@ -714,22 +751,6 @@ fn upgrade_v23(mut value: Value) -> Result<Value, ParseError> {
     Ok(value)
 }
 
-/// Version 24 had no sound while scanning. Version 25 adds it, off, as a
-/// new install has it.
-fn upgrade_v24(mut value: Value) -> Result<Value, ParseError> {
-    if value.get("schemaVersion") != Some(&Value::from(24)) {
-        return Err(ParseError::Invalid("version mismatch".into()));
-    }
-    value
-        .pointer_mut("/pointScan/scanPreferences")
-        .and_then(Value::as_object_mut)
-        .filter(|preferences| !preferences.contains_key("scanSound"))
-        .ok_or_else(|| ParseError::Invalid("it does not match version 24 settings".into()))?
-        .insert("scanSound".into(), Value::Bool(false));
-    value["schemaVersion"] = Value::from(25);
-    Ok(value)
-}
-
 /// Version 25 documents have the same shape, but a version 25 install
 /// rejects a key tile set to repeat on panels and rearranged menus. The bump
 /// makes such an install report that it must update instead of refusing the
@@ -739,27 +760,6 @@ fn upgrade_v25(mut value: Value) -> Result<Value, ParseError> {
         return Err(ParseError::Invalid("version mismatch".into()));
     }
     value["schemaVersion"] = Value::from(26);
-    Ok(value)
-}
-
-fn add_point_setting(
-    mut value: Value,
-    version: u32,
-    key: &str,
-    default: &str,
-) -> Result<Value, ParseError> {
-    if value.get("schemaVersion") != Some(&Value::from(version)) {
-        return Err(ParseError::Invalid("version mismatch".into()));
-    }
-    value
-        .get_mut("pointScan")
-        .and_then(Value::as_object_mut)
-        .filter(|point_scan| !point_scan.contains_key(key))
-        .ok_or_else(|| {
-            ParseError::Invalid(format!("it does not match version {version} settings"))
-        })?
-        .insert(key.into(), Value::from(default));
-    value["schemaVersion"] = Value::from(version + 1);
     Ok(value)
 }
 
@@ -998,6 +998,12 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 29 {
+        value["pointScan"]["scanPreferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("panelOpacity");
+    }
     if version < 28 {
         value["pointScan"]
             .as_object_mut()

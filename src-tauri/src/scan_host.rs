@@ -80,6 +80,47 @@ mod platform {
             },
         },
     };
+    pub fn present_translucent(
+        hosts: &mut [Host],
+        tiles: &[crate::scanning::FrameTile],
+        opacity: u8,
+        previous: &[crate::scanning::FrameTile],
+        cache: &mut Vec<tiny_skia::Pixmap>,
+    ) -> Result<(), String> {
+        let pixels =
+            crate::modifier_overlay::windows_backend::panel_bitmap(tiles, previous, cache)?;
+        let panel = &mut hosts[0];
+        panel.ensure_windows(1)?;
+        panel.set_clickable(false);
+        let rect = tiles[0].rect;
+        let mut surface =
+            crate::layered_window::Surface::new(pixels.width() as i32, pixels.height() as i32)?;
+        crate::layered_window::copy_premultiplied_rgba_to_bgra(pixels.data(), surface.pixels())?;
+        surface.present_with_opacity(
+            panel.windows[0],
+            rect.x.round() as i32,
+            rect.y.round() as i32,
+            opacity,
+        )?;
+        let bar = &mut hosts[1];
+        if let Some(tile) = tiles.iter().find(|tile| tile.is_menu_bar()) {
+            // A fully transparent pixel passes clicks through on Windows.
+            bar.ensure_windows(1)?;
+            bar.set_clickable(true);
+            bar.picture(tile.rect, |_| {
+                let mut hit = tiny_skia::Pixmap::new(
+                    tile.rect.width.round().max(1.0) as u32,
+                    tile.rect.height.round().max(1.0) as u32,
+                )
+                .ok_or("Cannot allocate Settings hit area")?;
+                hit.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 1));
+                Ok(hit)
+            })?;
+        } else {
+            bar.hide();
+        }
+        Ok(())
+    }
     /// Sent once after `TrackMouseEvent` when the pointer leaves the window.
     const WM_MOUSELEAVE: u32 = 0x02A3;
     /// Only a menu bar host receives mouse messages; every other host is
@@ -170,7 +211,7 @@ mod platform {
             if self.clickable == clickable {
                 return;
             }
-            // SAFETY: the only caller, `tile`, runs `ensure_windows(1)` first,
+            // SAFETY: callers run `ensure_windows(1)` first,
             // so `windows[0]` is a window this host created and has not
             // destroyed (only Drop destroys them). Reading and writing
             // GWL_EXSTYLE passes no pointers.
@@ -771,7 +812,7 @@ mod platform {
         views: Vec<TileView>,
         /// The menu bar in a panel of its own: it takes mouse clicks while the
         /// tile panel passes them through.
-        menu_bar: Option<(Retained<NSPanel>, TileView)>,
+        menu_bar: Option<Retained<NSPanel>>,
     }
     objc2::define_class!(
         /// The content of the menu bar panel. Releasing the mouse over it
@@ -870,7 +911,7 @@ mod platform {
                 menu_bar: None,
             })
         }
-        /// Shows the frame's menu bar, if any, in its own clickable panel over
+        /// Positions the clickable area of the menu bar over
         /// the tile panel, at the tile's place on screen.
         fn update_menu_bar(
             &mut self,
@@ -879,19 +920,27 @@ mod platform {
             top: f64,
         ) -> Result<(), String> {
             let Some(tile) = tiles.iter().find(|tile| tile.is_menu_bar()) else {
-                if let Some((panel, _)) = &self.menu_bar {
+                if let Some(panel) = &self.menu_bar {
                     panel.orderOut(None);
                     crate::scan_menu_bar::cancelled();
                 }
                 return Ok(());
             };
-            let (panel, view) = self.menu_bar.get_or_insert_with(|| {
+            let panel = self.menu_bar.get_or_insert_with(|| {
                 let panel = crate::overlay::platform::make_panel(mtm);
                 panel.setIgnoresMouseEvents(false);
                 let content = MenuBarView::new(mtm);
                 content.setWantsLayer(true);
                 panel.setContentView(Some(&content));
-                (panel, tile_view(mtm, &content))
+                // Draw Settings with the other tiles so the whole panel fades
+                // once. Only this nearly clear hit target receives clicks.
+                panel.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0 / 255.0,
+                )));
+                panel
             });
             let frame = Rect {
                 x: 0.0,
@@ -899,15 +948,6 @@ mod platform {
                 width: tile.rect.width.round().max(1.0),
                 height: tile.rect.height.round().max(1.0),
             };
-            if view.shown.as_ref() != Some(tile) {
-                view.shown = None;
-                view.container.setFrame(NSRect::new(
-                    NSPoint::new(0.0, 0.0),
-                    NSSize::new(frame.width, frame.height),
-                ));
-                show_tile(view, tile, &frame)?;
-                view.shown = Some(tile.clone());
-            }
             panel.setFrame_display(
                 NSRect::new(
                     NSPoint::new(
@@ -925,7 +965,11 @@ mod platform {
             }
             Ok(())
         }
-        pub fn present(&mut self, tiles: &[crate::scanning::FrameTile]) -> Result<(), String> {
+        pub fn present(
+            &mut self,
+            tiles: &[crate::scanning::FrameTile],
+            opacity: u8,
+        ) -> Result<(), String> {
             use objc2_quartz_core::CATransaction;
             let mtm =
                 MainThreadMarker::new().ok_or("Scan tiles require the AppKit main thread.")?;
@@ -945,6 +989,7 @@ mod platform {
                 .update_views(mtm, tiles, &frames)
                 .and_then(|()| self.update_menu_bar(mtm, tiles, top));
             if result.is_ok() {
+                self.panel.setAlphaValue(f64::from(opacity) / 100.0);
                 let visible = self.panel.isVisible();
                 // The views are already in place, so a visible panel redraws
                 // at its new size in the same pass instead of stretching.
@@ -969,7 +1014,7 @@ mod platform {
             CATransaction::flush();
             self.panel.orderFrontRegardless();
             // The bar is ordered after the tiles so it is in front of them.
-            if let Some((bar, _)) = self
+            if let Some(bar) = self
                 .menu_bar
                 .as_ref()
                 .filter(|_| tiles.iter().any(|tile| tile.is_menu_bar()))
@@ -992,8 +1037,6 @@ mod platform {
             }
             for (index, view) in self.views.iter_mut().enumerate() {
                 match tiles.get(index).zip(frames.get(index)) {
-                    // The menu bar is drawn by its own clickable panel instead.
-                    Some((tile, _)) if tile.is_menu_bar() => view.container.setHidden(true),
                     Some((tile, frame)) => {
                         view.container.setFrame(NSRect::new(
                             NSPoint::new(frame.x, frame.y),
@@ -1015,7 +1058,7 @@ mod platform {
         }
         pub fn hide(&mut self) {
             self.panel.orderOut(None);
-            if let Some((bar, _)) = &self.menu_bar {
+            if let Some(bar) = &self.menu_bar {
                 bar.orderOut(None);
                 crate::scan_menu_bar::cancelled();
             }
@@ -1130,6 +1173,8 @@ mod platform {
         pub fn hide(&mut self) {}
     }
 }
+#[cfg(target_os = "windows")]
+pub use platform::present_translucent;
 pub use platform::Host;
 #[cfg(target_os = "macos")]
 pub use platform::TilePanel;

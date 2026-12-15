@@ -341,7 +341,7 @@ export type ScanOptions = {
 };
 
 export type ScanPreferences = Pick<ScanOptions, "direction" | "passLimit" | "pattern" | "thickness">
-  & { panelSize?: PanelSize; panelTheme?: PanelTheme;
+  & { panelSize?: PanelSize; panelOpacity?: number; panelTheme?: PanelTheme;
     /** Built-in panels wear their own colour on their band and on Home's tiles as shipped. Missing means on. */
     panelColors?: boolean;
     /** Extra time on the first item after scanning starts or enters a group. Shared by every scanner; missing means off. */

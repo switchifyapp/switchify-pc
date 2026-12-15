@@ -348,15 +348,15 @@ fn present(window: HWND, labels: &[String], layout: &Layout) -> Result<(), Strin
             None,
         );
     }
-    present_pixmap_with_text(
-        window,
+    surface_with_text(
         labels,
         layout,
         pixmap.data(),
         labels.iter().any(|label| label.contains('\n')),
         false,
         [255, 255, 255],
-    )
+    )?
+    .present(window, layout.x, layout.y)
 }
 
 fn rounded_rect(rect: Rect, radius: f32) -> Result<tiny_skia::Path, String> {
@@ -405,21 +405,14 @@ fn rounded_rect(rect: Rect, radius: f32) -> Result<tiny_skia::Path, String> {
         .ok_or_else(|| "the modifier overlay chip path is invalid".into())
 }
 
-// Captures only synthetic fixtures on the exporting test's thread, never desktop pixels.
-#[cfg(test)]
-thread_local! {
-    static PANEL_FIXTURE: std::cell::RefCell<Option<Pixmap>> = const { std::cell::RefCell::new(None) };
-}
-
-fn present_pixmap_with_text(
-    window: HWND,
+fn surface_with_text(
     labels: &[String],
     layout: &Layout,
     rgba: &[u8],
     wrap: bool,
     center_wrapped: bool,
     text_rgb: [u8; 3],
-) -> Result<(), String> {
+) -> Result<Surface, String> {
     validate_pixel_buffer(layout.width, layout.height, rgba.len())?;
     let mut surface = Surface::new(layout.width, layout.height)?;
     copy_premultiplied_rgba_to_bgra(rgba, surface.pixels())?;
@@ -540,36 +533,19 @@ fn present_pixmap_with_text(
         {
             pixel[3] = source[3];
         }
-
-        #[cfg(test)]
-        if PANEL_FIXTURE.with(|fixture| fixture.borrow().is_some()) {
-            let mut pixels = vec![0; output.len()];
-            copy_premultiplied_rgba_to_bgra(output, &mut pixels)?;
-            let tile = Pixmap::from_vec(
-                pixels,
-                tiny_skia::IntSize::from_wh(layout.width as u32, layout.height as u32).unwrap(),
-            )
-            .unwrap();
-            PANEL_FIXTURE.with(|fixture| {
-                fixture.borrow_mut().as_mut().unwrap().draw_pixmap(
-                    layout.x,
-                    layout.y,
-                    tile.as_ref(),
-                    &Default::default(),
-                    Transform::identity(),
-                    None,
-                )
-            });
-            return Ok(());
-        }
     }
-    surface.present(window, layout.x, layout.y)
+    Ok(surface)
 }
 
 pub(crate) fn present_scan_tile(
     window: HWND,
     tile: &crate::scanning::FrameTile,
 ) -> Result<(), String> {
+    let (layout, surface) = tile_surface(tile)?;
+    surface.present(window, layout.x, layout.y)
+}
+
+fn tile_surface(tile: &crate::scanning::FrameTile) -> Result<(Layout, Surface), String> {
     let pixmap = crate::scan_tile::bitmap(tile)?;
     let paint = tile.paint_rect();
     let label_left = (tile.rect.x.round() - paint.x.round()) as i32;
@@ -593,15 +569,54 @@ pub(crate) fn present_scan_tile(
             bottom: height - vertical_padding,
         }],
     };
-    present_pixmap_with_text(
-        window,
+    let surface = surface_with_text(
         std::slice::from_ref(&tile.text),
         &layout,
         pixmap.data(),
         true,
         true,
         crate::scan_tile::text_rgb(tile),
-    )
+    )?;
+    Ok((layout, surface))
+}
+
+/// Composite before fading. Separate translucent windows would show the
+/// background through each key and make the keys more opaque than the gaps.
+pub(crate) fn panel_bitmap(
+    tiles: &[crate::scanning::FrameTile],
+    previous: &[crate::scanning::FrameTile],
+    cache: &mut Vec<Pixmap>,
+) -> Result<Pixmap, String> {
+    let background = tiles
+        .first()
+        .filter(|tile| tile.is_panel_background())
+        .ok_or("Missing panel background")?;
+    let mut panel = crate::scan_tile::bitmap(background)?;
+    cache.truncate(tiles.len() - 1);
+    for (index, tile) in tiles[1..].iter().enumerate() {
+        if previous.get(index + 1) != Some(tile) || index >= cache.len() {
+            let (layout, mut surface) = tile_surface(tile)?;
+            let mut pixels = Pixmap::new(layout.width as u32, layout.height as u32)
+                .ok_or("Cannot allocate panel key")?;
+            // Swapping red and blue also converts the GDI buffer back to RGBA.
+            copy_premultiplied_rgba_to_bgra(surface.pixels(), pixels.data_mut())?;
+            if index == cache.len() {
+                cache.push(pixels);
+            } else {
+                cache[index] = pixels;
+            }
+        }
+        let rect = tile.paint_rect();
+        panel.draw_pixmap(
+            (rect.x.round() - background.rect.x.round()) as i32,
+            (rect.y.round() - background.rect.y.round()) as i32,
+            cache[index].as_ref(),
+            &Default::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+    Ok(panel)
 }
 
 pub(crate) fn present_scan_prompt(
@@ -649,8 +664,7 @@ mod tests {
         };
         let pixels = vec![255; 100 * 50 * 4];
         for wrapped in [false, true] {
-            let result = super::present_pixmap_with_text(
-                windows::Win32::Foundation::HWND::default(),
+            let result = super::surface_with_text(
                 &[String::new()],
                 &layout,
                 &pixels,
@@ -658,7 +672,9 @@ mod tests {
                 wrapped,
                 [255, 255, 255],
             );
-            assert!(result.is_err());
+            assert!(result
+                .and_then(|surface| surface.present(HWND::default(), 0, 0))
+                .is_err());
         }
     }
     use super::*;
@@ -965,37 +981,20 @@ mod tests {
                 ("keyboard-symbols", symbols_frame),
                 ("keyboard-position", keyboard.frame(screen, 1.0)),
             ] {
-                let bounds = frame.tiles[0].rect;
-                super::PANEL_FIXTURE.with(|fixture| {
-                    *fixture.borrow_mut() = tiny_skia::Pixmap::new(
-                        bounds.width.ceil() as u32,
-                        bounds.height.ceil() as u32,
-                    )
-                });
-                for tile in &frame.tiles {
-                    super::present_scan_tile(windows::Win32::Foundation::HWND::default(), tile)
-                        .unwrap();
-                }
-                super::PANEL_FIXTURE.with(|fixture| {
-                    fixture
-                        .borrow_mut()
-                        .take()
-                        .unwrap()
-                        .save_png(std::path::Path::new(&directory).join(match theme {
-                            PanelTheme::Light => format!("{name}-{size:?}-light.png"),
-                            _ => format!("{name}-{size:?}.png"),
-                        }))
-                        .unwrap()
-                });
+                panel_bitmap(&frame.tiles, &[], &mut Vec::new())
+                    .unwrap()
+                    .save_png(std::path::Path::new(&directory).join(match theme {
+                        PanelTheme::Light => format!("{name}-{size:?}-light.png"),
+                        _ => format!("{name}-{size:?}.png"),
+                    }))
+                    .unwrap();
             }
         }
     }
 
-    #[test]
-    fn native_window_render_smoke_becomes_visible_and_hides() {
-        let mut host = NativeHost::new().unwrap();
+    fn keyboard_frame() -> crate::scanning::Frame {
         let keyboard = crate::scan_keyboard::Keyboard::new(false);
-        let frame = keyboard.frame(
+        keyboard.frame(
             crate::scanning::Rect {
                 x: 0.0,
                 y: 0.0,
@@ -1003,7 +1002,29 @@ mod tests {
                 height: 720.0,
             },
             1.0,
-        );
+        )
+    }
+
+    #[test]
+    fn composed_panel_refreshes_changed_keys_on_a_negative_display() {
+        let mut tiles = keyboard_frame().tiles;
+        for tile in &mut tiles {
+            tile.rect.x -= 1280.0;
+        }
+        let mut cache = Vec::new();
+        let original = panel_bitmap(&tiles, &[], &mut cache).unwrap();
+        let mut changed = tiles.clone();
+        changed[1].text = "Changed".into();
+        let updated = panel_bitmap(&changed, &tiles, &mut cache).unwrap();
+        assert_ne!(original.data(), updated.data());
+        let fresh = panel_bitmap(&changed, &[], &mut Vec::new()).unwrap();
+        assert_eq!(updated.data(), fresh.data());
+    }
+
+    #[test]
+    fn native_window_render_smoke_becomes_visible_and_hides() {
+        let mut host = NativeHost::new().unwrap();
+        let frame = keyboard_frame();
         for tile in &frame.tiles {
             super::present_scan_tile(host.window, tile).unwrap();
             // SAFETY: `host.window` is the live overlay window this test created on this thread.

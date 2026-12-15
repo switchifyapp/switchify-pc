@@ -129,6 +129,7 @@
     "groupRatePercent": 100,
     "nextScan": "standard",
     "panelColors": true,
+    "panelOpacity": 100,
     "panelSize": "medium",
     "panelTheme": "system",
     "passLimit": 3,
