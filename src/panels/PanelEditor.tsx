@@ -10,11 +10,8 @@ import { Toggle } from "../settings/controls";
 import { hasAWayOut } from "../scanning/useScanning";
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
-import { actionProblem, canChain, maxSteps, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTextChars, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
+import { actionProblem, canChain, maxSteps, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, limitCharacters, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
-
-export const maxPanelNameChars = 50;
-export const maxPanelDescriptionChars = 200;
 
 /** A tile in a row, or (`column` set) a tile in one of a native panel's
  *  columns, where `row` is the column's index. */
@@ -96,6 +93,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   const backRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  const descriptionRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   // Switches pause while the name or description has focus, so a switch on
   // a letter or Space types there instead of running its action.
@@ -128,7 +126,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
       const first: Selection = { row: Number(line[2]), cell: 0, ...(line[1] === "column" ? { column: true as const } : {}) };
       return { label: `${place}: ${message}`, go: () => reveal(document.getElementById(tileId(first)) ?? document.getElementById(addId(line[1] === "column", first.row)) ?? rowsRef.current) };
     }
-    const section = key === "name" ? nameRef : rowsRef;
+    const section = key === "name" ? nameRef : key === "description" ? descriptionRef : rowsRef;
     return { label: `To save: ${message}`, go: () => reveal(section.current) };
   });
 
@@ -238,7 +236,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
     // Until the library loads, a panel's default label is unknown, so the tile's label stays.
     if (catalogue.length === 0 && (opensPanel(action) || opensPanel(cell.action))) { setCell(selection, { ...cell, action }); return; }
     const own = cell.label.trim() !== "" && cell.label !== defaultLabel(cell.action, catalogue, panels);
-    const label = own ? cell.label : defaultLabel(action, catalogue, panels).slice(0, maxLabelChars);
+    const label = own ? cell.label : limitCharacters(defaultLabel(action, catalogue, panels), maxLabelChars);
     setCell(selection, { ...cell, action, label });
   };
 
@@ -341,8 +339,8 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
         <div className="panel-editor-main">
           <form ref={detailsRef} className="panel-fields" onSubmit={(event) => { event.preventDefault(); save(); }}>
             {named && <>
-              <FormField label="Panel name" error={problems.name}>{(field) => <Input {...field} ref={nameRef} value={draft.name} maxLength={maxPanelNameChars} onChange={(event) => update({ ...draft, name: event.target.value })} />}</FormField>
-              <FormField label="Description">{(field) => <Input {...field} value={draft.description} maxLength={maxPanelDescriptionChars} placeholder="What this panel is for" onChange={(event) => update({ ...draft, description: event.target.value })} />}</FormField>
+              <FormField label="Panel name" error={problems.name}>{(field) => <Input {...field} ref={nameRef} value={draft.name} onChange={(event) => update({ ...draft, name: event.target.value })} />}</FormField>
+              <FormField label="Description" error={problems.description}>{(field) => <Input {...field} ref={descriptionRef} value={draft.description} placeholder="What this panel is for" onChange={(event) => update({ ...draft, description: event.target.value })} />}</FormField>
               <TypingPauseControl typing={typingDetails} />
             </>}
           </form>
@@ -466,7 +464,7 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
   };
   return <div ref={inspectorRef} className="tile-inspector">
     <h2>{selection.column ? "Column" : "Row"} {selection.row + 1}, tile {selection.cell + 1}</h2>
-    <label className="field"><span>Label</span><Input value={cell.label} maxLength={maxLabelChars} aria-invalid={labelProblem ? true : undefined} aria-describedby={labelProblem ? `${ids}-label-error` : undefined} onChange={(event) => onChange({ ...cell, label: event.target.value })} /></label>
+    <label className="field"><span>Label</span><Input value={cell.label} aria-invalid={labelProblem ? true : undefined} aria-describedby={labelProblem ? `${ids}-label-error` : undefined} onChange={(event) => onChange({ ...cell, label: event.target.value })} /></label>
     {labelProblem && <p id={`${ids}-label-error`} className="field-error">{labelProblem}</p>}
     <label className="field"><span>Width</span><Select value={cell.span} aria-label="Tile width" onChange={(event) => onChange({ ...cell, span: Number(event.target.value) })}>{Array.from({ length: maxSpan }, (_, index) => index + 1).map((span) => <option key={span} value={span}>{span === 1 ? "Normal" : `${span} tiles wide`}</option>)}</Select></label>
     <label className="field"><span>Colour</span><Select value={cell.color ?? ""} aria-label="Tile colour" onChange={(event) => onChange(withColor(cell, event.target.value as TileColor | ""))}><option value="">Default</option>{tileColors.map((colour) => <option key={colour.value} value={colour.value}>{colour.label}</option>)}</Select></label>
@@ -491,7 +489,7 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
       {currentAction.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={currentAction.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}
       {!chained && currentAction.type === "key" && keysRepeat(currentAction.keys) && <Toggle label="Repeat this key" checked={currentAction.repeat === true} onChange={(repeat) => { if (currentAction.type === "key") onAction(keyAction(currentAction.keys, repeat)); }}
         note={{ about: "repeating this key", summary: "Keeps pressing the key until you press a switch.", detail: "It uses the key repeat timing in Settings, Input, and the Stop repeating setting in Scanning, Mouse pointer." }} />}
-      {currentAction.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} maxLength={maxTextChars} value={currentAction.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
+      {currentAction.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} value={currentAction.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
       {opensPanel(currentAction) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} disabled={catalogue.length === 0} aria-label={`Panel to open: ${openedPanelName(currentAction, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(currentAction, catalogue, panels) ?? "Choose a panel"}</Button></div>}
       {choosing && <PanelChooser choices={panelChoices(catalogue)} panels={panels} self={self} current={currentAction} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}
       {parameterProblem && <p id={`${ids}-parameter-error`} className="field-error">{parameterProblem}</p>}
