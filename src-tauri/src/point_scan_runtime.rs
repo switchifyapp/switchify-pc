@@ -662,7 +662,8 @@ fn new_engine(app: &AppHandle, config: Config) -> Result<(Workflow, Environment)
             .map_or_else(Default::default, |path| crate::panel_position::load(&path)),
     );
     if crate::remote_scan::active(app) {
-        e = e.with_remote_scanning();
+        let state = app.state::<crate::state::AppModel>().snapshot();
+        e = e.with_remote_scanning(state.connected_device_name.as_deref());
     }
     e.set_panels(crate::custom_panels::list(app));
     e.set_menu_overrides(crate::builtin_panels::by_kind(

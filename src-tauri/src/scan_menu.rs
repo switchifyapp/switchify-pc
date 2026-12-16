@@ -174,6 +174,7 @@ pub struct Menu {
     pub custom_id: Option<String>,
     /// The open custom panel's name, for its band.
     title: Option<String>,
+    disconnect_label: Option<String>,
     rows: Vec<Vec<Item>>,
     /// The open custom panel's tiles, indexed by `Item::Custom`.
     cells: Vec<CustomCell>,
@@ -232,6 +233,7 @@ impl Menu {
             kind,
             custom_id: None,
             title: None,
+            disconnect_label: None,
             rows,
             cells: Vec::new(),
             names: Vec::new(),
@@ -246,9 +248,14 @@ impl Menu {
         kind: Kind,
         document: &CustomPanel,
         options: crate::scan_preferences::Resolved,
-        extra: Option<Item>,
+        disconnect_label: Option<&str>,
     ) -> Self {
-        let mut menu = Self::from_document(document, options, extra);
+        let mut menu = Self::from_document(
+            document,
+            options,
+            disconnect_label.map(|_| Item::Disconnect),
+        );
+        menu.disconnect_label = disconnect_label.map(str::to_owned);
         menu.kind = kind;
         menu.custom_id = None;
         menu.title = None;
@@ -340,6 +347,7 @@ impl Menu {
         match item {
             Item::Custom(index) => self.cells.get(index).map(|cell| cell.label.clone()),
             Item::OpenCustom(index) => self.names.get(index).cloned(),
+            Item::Disconnect => self.disconnect_label.clone(),
             _ => None,
         }
         .unwrap_or_else(|| item.label().into())

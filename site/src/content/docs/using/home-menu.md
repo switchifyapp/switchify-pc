@@ -20,7 +20,7 @@ Press and release **Select** to open Home. Home is the one menu that leads to ev
 | **Scanning** | **Open Switchify** to show the Switchify PC window, then pause, reverse direction, change the scan speed and line speed, and switch between line-only and grid-then-line point scanning. Home stays open; the next point scan uses the method you chose. |
 | **My panels** | Shown once you have made panels of your own. Opens a list of them; choose one to open it. A panel stays open after each action, so you can choose the next one, until you choose a tile that goes Back or closes it. |
 | **Close menu** | Close Home and stop scanning. **Close menu** does the same on every menu. |
-| **Disconnect** | Appears at the end of Home when you use remote switches. Select it to stop remote scanning and disconnect your mobile device. You can reconnect without pairing again. |
+| **Disconnect** | When you use remote switches, this button appears at the end of Home. It includes the device name when available, for example **Disconnect Pixel 9**. Select it to stop remote scanning and disconnect your mobile device. You can reconnect without pairing again. |
 
 Home and the menus it opens can be rearranged in the [Panels](/using/panels/) section of the Switchify PC window, and put back the way they came. The table above describes them before any change.
 

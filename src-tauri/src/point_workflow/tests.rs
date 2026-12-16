@@ -264,9 +264,26 @@ fn board_session(panels: Vec<CustomPanel>) -> Session<Workflow> {
 }
 
 #[test]
+fn remote_home_uses_plain_disconnect_without_a_device_name() {
+    for name in [
+        None,
+        Some("  "),
+        Some(crate::phone_messages::CONNECTED_DEVICE_PLACEHOLDER),
+    ] {
+        let mut session = home_session();
+        session.technique = session.technique.with_remote_scanning(name);
+        session.action(Action::Select);
+        assert_eq!(
+            session.technique.menu.frame_labels().last().unwrap(),
+            &["Disconnect"]
+        );
+    }
+}
+
+#[test]
 fn remote_home_can_disconnect_even_after_rearranging_it() {
     let mut session = home_session();
-    session.technique = session.technique.with_remote_scanning();
+    session.technique = session.technique.with_remote_scanning(Some("Pixel 9"));
     let mut home = crate::builtin_panels::default_document(Kind::Home);
     home.rows.swap(0, 1);
     session
@@ -274,7 +291,7 @@ fn remote_home_can_disconnect_even_after_rearranging_it() {
         .set_menu_overrides([(Kind::Home, home)].into());
     session.action(Action::Select);
     let rows = session.technique.menu.frame_labels();
-    assert_eq!(rows.last().unwrap(), &["Disconnect"]);
+    assert_eq!(rows.last().unwrap(), &["Disconnect Pixel 9"]);
     for _ in 1..rows.len() {
         session.action(Action::Next);
     }
@@ -288,7 +305,7 @@ fn remote_home_can_disconnect_even_after_rearranging_it() {
         .frame_labels()
         .iter()
         .flatten()
-        .any(|label| label == "Disconnect"));
+        .any(|label| label.starts_with("Disconnect")));
 }
 
 #[test]
