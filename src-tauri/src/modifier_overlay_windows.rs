@@ -356,6 +356,7 @@ fn present(window: HWND, labels: &[String], layout: &Layout) -> Result<(), Strin
         false,
         [255, 255, 255],
     )?
+    .0
     .present(window, layout.x, layout.y)
 }
 
@@ -412,7 +413,8 @@ fn surface_with_text(
     wrap: bool,
     center_wrapped: bool,
     text_rgb: [u8; 3],
-) -> Result<Surface, String> {
+) -> Result<(Surface, i32), String> {
+    let mut measured_height = 0;
     validate_pixel_buffer(layout.width, layout.height, rgba.len())?;
     let mut surface = Surface::new(layout.width, layout.height)?;
     copy_premultiplied_rgba_to_bgra(rgba, surface.pixels())?;
@@ -502,6 +504,7 @@ fn surface_with_text(
                     &mut measured,
                     DT_CENTER | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX,
                 );
+                measured_height = measured_height.max(height);
                 let vertical_padding = text_rect.top.min((layout.height - height).max(0) / 2);
                 text_rect.top = vertical_padding;
                 text_rect.bottom = layout.height - vertical_padding;
@@ -534,7 +537,7 @@ fn surface_with_text(
             pixel[3] = source[3];
         }
     }
-    Ok(surface)
+    Ok((surface, measured_height))
 }
 
 pub(crate) fn present_scan_tile(
@@ -569,7 +572,7 @@ fn tile_surface(tile: &crate::scanning::FrameTile) -> Result<(Layout, Surface), 
             bottom: height - vertical_padding,
         }],
     };
-    let surface = surface_with_text(
+    let (surface, _) = surface_with_text(
         std::slice::from_ref(&tile.text),
         &layout,
         pixmap.data(),
@@ -622,27 +625,48 @@ pub(crate) fn panel_bitmap(
 pub(crate) fn present_scan_prompt(
     window: HWND,
     text: &str,
-    x: i32,
-    y: i32,
-    width: i32,
+    rect: crate::scanning::Rect,
     scale: f64,
+    screen: Option<crate::scanning::Rect>,
+    style: crate::scan_tile::HudStyle,
 ) -> Result<(), String> {
-    let padding = (12.0 * scale).round() as i32;
-    let height = (if text.contains('\n') { 154.0 } else { 64.0 } * scale).round() as i32;
-    let layout = Layout {
-        x,
-        y,
-        width,
-        height,
-        scale,
-        chips: vec![RECT {
-            left: padding,
-            top: padding,
-            right: width - padding,
-            bottom: height - padding,
-        }],
+    let labels = [text.to_owned()];
+    let draw = |rect: crate::scanning::Rect| {
+        use crate::scan_tile::{hud_bitmap, HUD_FONT_SIZE, HUD_PADDING};
+        let width = rect.width.round().max(1.0) as i32;
+        let height = rect.height.round().max(1.0) as i32;
+        let padding = (HUD_PADDING * scale).round() as i32;
+        let layout = Layout {
+            x: rect.x.round() as i32,
+            y: rect.y.round() as i32,
+            width,
+            height,
+            scale: scale * HUD_FONT_SIZE / FONT_SIZE,
+            chips: vec![RECT {
+                left: padding.min(width / 2),
+                top: padding.min(height / 2),
+                right: (width - padding).max(width / 2 + 1),
+                bottom: (height - padding).max(height / 2 + 1),
+            }],
+        };
+        let bitmap = hud_bitmap(width as u32, height as u32, scale, style)?;
+        surface_with_text(
+            &labels,
+            &layout,
+            bitmap.data(),
+            true,
+            true,
+            style.appearance.palette().text,
+        )
     };
-    present(window, &[text.to_string()], &layout)
+    let (mut surface, height) = draw(rect)?;
+    let fitted = screen.map_or(rect, |screen| {
+        crate::scan_host::hud_rect(rect, screen, f64::from(height), scale)
+    });
+    if fitted.height != rect.height || fitted.width != rect.width {
+        surface = draw(fitted)?.0;
+    }
+    surface.present(window, fitted.x.round() as i32, fitted.y.round() as i32)
 }
 
 #[cfg(test)]
@@ -673,7 +697,7 @@ mod tests {
                 [255, 255, 255],
             );
             assert!(result
-                .and_then(|surface| surface.present(HWND::default(), 0, 0))
+                .and_then(|(surface, _)| surface.present(HWND::default(), 0, 0))
                 .is_err());
         }
     }

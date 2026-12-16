@@ -1,6 +1,6 @@
 //! Light and dark colours for the native panels: the keyboard, the mouse
-//! panel, Home and the action menus. Point scanning lines, pointer markers
-//! and the floating prompt keep their own colours.
+//! panel, Home, action menus and floating prompts. Point scanning lines
+//! and pointer markers keep their own colours.
 use crate::scanning::ScannerColor;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};

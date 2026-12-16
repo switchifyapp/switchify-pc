@@ -61,6 +61,10 @@ pub trait Adapter: Send + Sync + 'static {
     fn scan_sound(_config: &Self::Config) -> bool {
         false
     }
+    fn hud_style(
+        config: &Self::Config,
+        active_color: Option<crate::scanning::ScannerColor>,
+    ) -> crate::scan_tile::HudStyle;
     fn panel_opacity(_config: &Self::Config) -> u8 {
         100
     }
@@ -1186,7 +1190,8 @@ fn render<A: Adapter>(
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     let cursor = app.state::<crate::overlay::CursorOverlay>();
-    let active = d.engine.as_ref().is_some_and(Session::active) || prompt.is_some();
+    let scanning = d.engine.as_ref().is_some_and(Session::active);
+    let active = scanning || prompt.is_some();
     if !active {
         hide_scan_visuals();
         d.sound.clear();
@@ -1254,8 +1259,13 @@ fn render<A: Adapter>(
         })
     })?;
     COUNTDOWN.with(|slot| render_picture(slot, frame.countdown.as_ref(), Host::countdown))?;
-    render_label(frame.label_for_prompt(prompt.is_some()))?;
-    show_prompt(app, prompt)?;
+    let style = A::hud_style(&d.config, scanning.then_some(frame.color));
+    render_label(
+        frame
+            .label_for_prompt(prompt.is_some())
+            .map(|label| (label, style)),
+    )?;
+    show_prompt(app, prompt, style)?;
     Ok(())
 }
 fn tick<A: Adapter>(app: &AppHandle) {
@@ -1648,14 +1658,17 @@ pub fn install<A: Adapter>(app: &AppHandle) {
     });
 }
 
-fn render_label(label: Option<&crate::scanning::FrameLabel>) -> Result<(), String> {
+fn render_label(
+    label: Option<(&crate::scanning::FrameLabel, crate::scan_tile::HudStyle)>,
+) -> Result<(), String> {
     LABEL.with(|slot| {
         let mut host = slot.borrow_mut();
-        if let Some(label) = label {
-            if host.is_none() {
-                *host = Some(Host::new()?);
-            }
-            host.as_mut().unwrap().label(label)?;
+        if let Some((label, style)) = label {
+            let host = match &mut *host {
+                Some(host) => host,
+                empty => empty.insert(Host::new()?),
+            };
+            host.label(label, style)?;
         } else if let Some(host) = host.as_mut() {
             host.hide();
         }
@@ -1677,19 +1690,32 @@ fn hide_hold_prompt() {
 fn show_prompt(
     app: &AppHandle,
     prompt: Option<&crate::switch_gestures::Prompt>,
+    style: crate::scan_tile::HudStyle,
 ) -> Result<(), String> {
     let Some(prompt) = prompt else {
         hide_hold_prompt();
         return Ok(());
     };
-    let action_label = match &prompt.action {
-        Action::OpenCustomPanel(id) => crate::custom_panels::list(app)
+    let panels = std::cell::LazyCell::new(|| crate::custom_panels::list(app));
+    let label = |action: &Action| match action {
+        Action::OpenCustomPanel(id) => panels
             .iter()
             .find(|panel| panel.id == *id)
             .map(|panel| format!("Open {}", panel.name))
             .unwrap_or_else(|| "Custom panel unavailable".into()),
         action => action.label().to_string(),
     };
+    let next = prompt.upcoming.as_ref().map_or_else(
+        || "Last action".to_owned(),
+        |next| format!("Keep holding for {}", label(&next.action)),
+    );
+    let text = format!(
+        "Release for {}\n{next}\n{}  |  Hold {} of {}",
+        label(&prompt.action),
+        prompt.switch_name,
+        prompt.position,
+        prompt.total
+    );
     let (cursor, displays) = crate::display_navigation::displays(app).map_err(|e| e.message)?;
     let display = crate::display_navigation::current_display(cursor, &displays)
         .ok_or("No display for the switch prompt.")?;
@@ -1705,25 +1731,27 @@ fn show_prompt(
         x: f64::from(display.x) + (f64::from(display.width) - width) / 2.0,
         y: f64::from(display.y) + 20.0 * scale,
         width,
-        height: 64.0 * scale,
+        height: (112.0 * scale).min(f64::from(display.height)),
     };
     PROMPT.with(|p| {
         let mut p = p.borrow_mut();
-        if p.is_none() {
-            *p = Some(Host::new()?);
-        }
-        p.as_mut().unwrap().hud_prompt(
-            &format!("Release {} for {}", prompt.switch_name, action_label),
+        let host = match &mut *p {
+            Some(host) => host,
+            empty => empty.insert(Host::new()?),
+        };
+        host.text_panel(
+            &text,
             rect,
             scale,
-            crate::scanning::HudPresentation {
-                screen: crate::scanning::Rect {
-                    x: f64::from(display.x),
-                    y: f64::from(display.y),
-                    width: f64::from(display.width),
-                    height: f64::from(display.height),
-                },
-                scale,
+            Some(crate::scanning::Rect {
+                x: f64::from(display.x),
+                y: f64::from(display.y),
+                width: f64::from(display.width),
+                height: f64::from(display.height),
+            }),
+            crate::scan_tile::HudStyle {
+                progress: prompt.upcoming.as_ref().map(|next| next.progress),
+                ..style
             },
         )
     })

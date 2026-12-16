@@ -173,6 +173,16 @@ impl Adapter for PointScan {
     type Environment = Environment;
     const EVENT: &'static str = "point-scan-changed";
     const FILE: &'static str = "point-scan.json";
+    fn hud_style(
+        config: &Config,
+        active_color: Option<crate::scanning::ScannerColor>,
+    ) -> crate::scan_tile::HudStyle {
+        crate::scan_tile::HudStyle {
+            appearance: config.scan_preferences.panel_theme.appearance(),
+            color: active_color.unwrap_or(config.scanner_color),
+            progress: None,
+        }
+    }
     fn panel_opacity(config: &Config) -> u8 {
         config.scan_preferences.panel_opacity
     }
@@ -789,6 +799,24 @@ mod tests {
             })
         );
     }
+    #[test]
+    fn hold_hud_follows_the_panel_theme_even_before_scanning_starts() {
+        use crate::panel_theme::{Appearance, PanelTheme};
+        use crate::scanning::ScannerColor;
+        let mut config = Config {
+            scanner_color: ScannerColor::Yellow,
+            ..Default::default()
+        };
+        config.scan_preferences.panel_theme = PanelTheme::Light;
+        let idle = PointScan::hud_style(&config, None);
+        assert_eq!(idle.appearance, Appearance::Light);
+        assert_eq!(idle.color, ScannerColor::Yellow);
+        config.scan_preferences.panel_theme = PanelTheme::Dark;
+        let active = PointScan::hud_style(&config, Some(ScannerColor::Green));
+        assert_eq!(active.appearance, Appearance::Dark);
+        assert_eq!(active.color, ScannerColor::Green);
+    }
+
     #[test]
     fn settings_saves_keep_the_runtime_mode() {
         let current = Config {
