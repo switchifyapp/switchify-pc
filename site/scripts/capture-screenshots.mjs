@@ -320,7 +320,7 @@ for (const platform of ["windows", "macos"]) {
   await click(page, "Panels");
   await page.waitForSelector('#builtin-heading');
   await shot(page, "panels", "main");
-  await page.setViewport({ width: 1280, height: 1150, deviceScaleFactor: 2 });
+  await page.setViewport({ width: 1440, height: 1350, deviceScaleFactor: 2 });
   await click(page, "Greetings, 8 tiles");
   await click(page, "Row 1, tile 1: Hello, Type \"Hello, how are you?\", blue");
   await shot(page, "panel-editor", "main");
@@ -330,14 +330,14 @@ for (const platform of ["windows", "macos"]) {
   await page.close();
 }
 {
-  const page = await open("windows", { width: 1280, height: 1000 });
+  const page = await open("windows", { width: 1500, height: 1000 });
   await click(page, "Panels");
   await click(page, "Home, not changed");
   await shot(page, "builtin-menu-editor", "main");
   await page.close();
 }
 {
-  const page = await open("windows", { width: 1280, height: 1100 });
+  const page = await open("windows", { width: 1600, height: 1100 });
   await click(page, "Panels");
   await click(page, "Keyboard, 1 extra row and 1 column");
   await shot(page, "panel-extras-editor", "main");
@@ -346,9 +346,10 @@ for (const platform of ["windows", "macos"]) {
 
 // Home and pairing
 {
-  const page = await open("windows");
+  const page = await open("windows", { height: 1025 });
   await fake(page, (s) => { window.__fake.switches.settings.bindings = [s]; window.__fake.app.setup.completed = true; window.__fake.pushSwitches(); window.__fake.pushApp(); }, headSwitch);
   await shot(page, "home");
+  await page.setViewport({ width: 1100, height: 760, deviceScaleFactor: 2 });
   await page.type('input[aria-label="Find a setting"]', "speed");
   await shot(page, "find");
   await click(page, "Clear search");
@@ -363,7 +364,7 @@ for (const platform of ["windows", "macos"]) {
 }
 
 if (keep.has("settings-categories")) {
-  const page = await open("windows", { width: 1280, height: 900 });
+  const page = await open("windows", { width: 1280, height: 960 });
   await click(page, "Settings");
   await shot(page, "settings-categories");
   await page.close();
