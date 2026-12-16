@@ -12,7 +12,7 @@ Below them, **Built-in menus and panels** lists everything else that scans, one 
 - **On Home**: the Home menu, then the mouse panel, the keyboard and the menus Home opens: Navigation, Apps and windows with Move window under it, Editing, Browser with Tabs under it, Media, Zoom, Displays and Scanning.
 - **After choosing a point**: **More clicks**, the middle, triple and modified clicks offered on the page that opens after you choose a point. The mouse panel's Speed and more page opens it too, and the row says so.
 
-![The Panels page: a row of two tiles at the top showing Your panels and Built-in menus, two panels, Greetings and Writing, each drawn as a small picture of its tiles, some of them coloured, with its name underneath, a New panel button, and below them Built-in menus and panels as two lists. On Home lists Home, Mouse panel, Keyboard, Editing, Browser and, indented under it, Tabs, then Displays; After choosing a point lists More clicks, also on the mouse panel. Each menu row says Not changed.](../../../assets/screenshots/panels.png)
+![The Panels page shows the tiles in Greetings and Writing, buttons to create, import or export panels, and built-in menus grouped by where they open.](../../../assets/screenshots/panels.png)
 
 ## Share panels
 
@@ -102,7 +102,7 @@ If the newer copy has exactly the same tiles, name and description as the one yo
 
 **Try it** opens the panel in the scanner straight away, as it would open from Home, so you can see and use it without leaving the editor. The Switchify PC window goes out of the way first, because the tiles act on whatever window is in front. Save first: Try it uses the panel as it was last saved, so it is off while there are unsaved changes. To come back to the editor, choose **Switchify** on Home (Back takes you there from a panel), or Switchify PC on the taskbar or in the Dock. Built-in menus, the mouse panel and the keyboard can be tried the same way. If the panel is open in the scanner when you save, it changes there and then, scanning again from the top. The mouse panel and the keyboard take new tiles the same way, unless the pointer is being moved or scrolled at that moment; then they change when the panel is next opened. A panel you delete closes, and the page it opened from is shown instead: Home, when you were trying it.
 
-![The editor for the Greetings panel: the panel drawn as it will scan, each row ending in a dashed plus button with its tools beside it, a dashed Add row button under the last row, Hello and Thank you coloured blue, Yes green and No red, the Hello tile chosen, and on the right its label, width, colour set to Blue, row, action "Type Hello, how are you?" and the searchable list of actions.](../../../assets/screenshots/panel-editor.png)
+![The Greetings panel with Hello selected in the top row. The editor on the right shows the tile’s blue colour and the text it types, “Hello, how are you?”](../../../assets/screenshots/panel-editor.png)
 
 ## What a tile can do
 
@@ -116,7 +116,7 @@ If the newer copy has exactly the same tiles, name and description as the one yo
 - **Scanning**: pause, reverse direction, faster or slower scanning, point scanning mode, keyboard layout, next or previous display.
 - **Power**: shut down or restart the computer. A power tile acts as soon as it is chosen, so give it a row of its own or put it behind a link; open apps may still ask you to save.
 
-![The Open a panel window: under Built in, a grid of buttons for Keyboard, Mouse, Point, Switchify and the built-in menus from Home to Power; under My panels, Writing, marked as the current choice; and a Cancel button.](../../../assets/screenshots/panel-chooser.png)
+![Open a panel lists built-in panels and menus above My panels. Writing is selected under My panels.](../../../assets/screenshots/panel-chooser.png)
 
 Actions act on the window in front, as Home does. A tile that opens a panel you have since deleted says so when chosen.
 
@@ -136,7 +136,7 @@ If you rearranged Home in an earlier version, it gains a row with **Displays** a
 
 The Power, Shut down and Restart pages, the page of clicks that appears after you choose a point, and the mouse panel's own pages cannot be changed. More clicks, reached from that page of clicks, can.
 
-![The editor open on the built-in Home menu: a bar named Home, then its four rows of tiles drawn as they scan, each tile that opens a panel in that panel's colour, each ending in a dashed plus button with tools beside it, a dashed Add row button under them, a Reset to default button beside Save changes, and no name field.](../../../assets/screenshots/builtin-menu-editor.png)
+![The Home menu editor shows four rows of tiles, with controls to add tiles, move rows or reset the menu to its default layout.](../../../assets/screenshots/builtin-menu-editor.png)
 
 Rearranged menus are saved on this computer and, if you sign in to your account, go to your other computers with your settings.
 
@@ -150,7 +150,7 @@ The rows appear on the mouse panel's Movement page and on every keyboard page, j
 
 **Remove tiles** takes the panel back to its keys alone. Switchify PC asks first.
 
-![The editor open on the Keyboard: a blue bar named Keyboard, then its keys drawn faintly with a row of two added tiles, Hello and My panels, above the last row of keys and a column of two tiles, Hi and Pause, beside them. Dashed plus buttons end the row and the column, another beside the first row of keys adds a column, and a dashed Add row button sits above the last row of keys. Column tools are under the picture, and a Remove tiles button beside Save changes.](../../../assets/screenshots/panel-extras-editor.png)
+![The Keyboard editor shows Hello and My panels in an extra row above the bottom keys, with Hi and Pause in a column on the right.](../../../assets/screenshots/panel-extras-editor.png)
 
 Added tiles are saved on this computer and, if you sign in to your account, go to your other computers with your settings.
 

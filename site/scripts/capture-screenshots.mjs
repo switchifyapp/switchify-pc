@@ -214,9 +214,11 @@ const browser = await puppeteer.launch({
   args: ["--hide-scrollbars", "--font-render-hinting=none"],
 });
 
-async function open(platform, { width = 1100, height = 760 } = {}) {
+const defaultViewport = { width: 1100, height: 760, deviceScaleFactor: 2 };
+
+async function open(platform, viewport = {}) {
   const page = await browser.newPage();
-  await page.setViewport({ width, height, deviceScaleFactor: 2 });
+  await page.setViewport({ ...defaultViewport, ...viewport });
   await page.emulateMediaFeatures([
     { name: "prefers-color-scheme", value: "light" },
     { name: "prefers-reduced-motion", value: "reduce" },
@@ -293,9 +295,9 @@ for (const platform of ["windows", "macos"]) {
   await click(page, "Switches");
   await shot(page, "switches-empty", "main");
   await click(page, "Add switch");
-  await page.setViewport({ width: 1100, height: 760, deviceScaleFactor: 2 });
+  await page.setViewport(defaultViewport);
   await shot(page, "add-switch-waiting");
-  await page.setViewport({ width: 1100, height: 1600, deviceScaleFactor: 2 });
+  await page.setViewport({ ...defaultViewport, height: 1600 });
   await fake(page, () => { window.__fake.switches.capture = { active: false, key: "Space", error: null }; window.__fake.pushSwitches(); });
   await page.type('input[aria-label="New switch name"]', "Head switch");
   await shot(page, "add-switch-learned", ".switch-row[data-open]");
@@ -320,7 +322,7 @@ for (const platform of ["windows", "macos"]) {
   await click(page, "Panels");
   await page.waitForSelector('#builtin-heading');
   await shot(page, "panels", "main");
-  await page.setViewport({ width: 1280, height: 1150, deviceScaleFactor: 2 });
+  await page.setViewport({ ...defaultViewport, width: 1440, height: 1350 });
   await click(page, "Greetings, 8 tiles");
   await click(page, "Row 1, tile 1: Hello, Type \"Hello, how are you?\", blue");
   await shot(page, "panel-editor", "main");
@@ -330,14 +332,14 @@ for (const platform of ["windows", "macos"]) {
   await page.close();
 }
 {
-  const page = await open("windows", { width: 1280, height: 1000 });
+  const page = await open("windows", { width: 1500, height: 1000 });
   await click(page, "Panels");
   await click(page, "Home, not changed");
   await shot(page, "builtin-menu-editor", "main");
   await page.close();
 }
 {
-  const page = await open("windows", { width: 1280, height: 1100 });
+  const page = await open("windows", { width: 1600, height: 1100 });
   await click(page, "Panels");
   await click(page, "Keyboard, 1 extra row and 1 column");
   await shot(page, "panel-extras-editor", "main");
@@ -346,9 +348,10 @@ for (const platform of ["windows", "macos"]) {
 
 // Home and pairing
 {
-  const page = await open("windows");
+  const page = await open("windows", { height: 1025 });
   await fake(page, (s) => { window.__fake.switches.settings.bindings = [s]; window.__fake.app.setup.completed = true; window.__fake.pushSwitches(); window.__fake.pushApp(); }, headSwitch);
   await shot(page, "home");
+  await page.setViewport(defaultViewport);
   await page.type('input[aria-label="Find a setting"]', "speed");
   await shot(page, "find");
   await click(page, "Clear search");
@@ -363,14 +366,14 @@ for (const platform of ["windows", "macos"]) {
 }
 
 if (keep.has("settings-categories")) {
-  const page = await open("windows", { width: 1280, height: 900 });
+  const page = await open("windows", { width: 1280, height: 960 });
   await click(page, "Settings");
   await shot(page, "settings-categories");
   await page.close();
 }
 
 if (keep.has("other-apps")) {
-  const page = await open("windows", { width: 1100, height: 1600 });
+  const page = await open("windows", { height: 1600 });
   await click(page, "Settings");
   await click(page, "Other apps");
   await click(page, "Let other apps edit my panels", "label");
