@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { api, browserState, resetBrowserPanels } from "./api";
+import { externalUrls } from "./externalUrls";
 import type { AccountView, BluetoothState, SwitchProfile, SwitchSettings } from "./types";
 
 import * as switchHooks from "./scanning/useSwitches";
@@ -363,6 +364,7 @@ describe("Switchify PC shell", () => {
 
     await screen.findByRole("heading", { name: "Switchify PC" });
     expect(screen.getByText("Control your computer with switches.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Documentation" })).toHaveAttribute("href", externalUrls.onlineGuide);
     expect(screen.queryByText("Recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("Internal runtime activity")).not.toBeInTheDocument();
 
