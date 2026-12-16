@@ -263,10 +263,43 @@ fn board_session(panels: Vec<CustomPanel>) -> Session<Workflow> {
     session
 }
 
+fn paired_phone(id: &str, name: &str) -> crate::state::PairedDeviceView {
+    crate::state::PairedDeviceView {
+        device_id: id.into(),
+        device_name: name.into(),
+        paired_at: 1,
+        last_seen_at: None,
+    }
+}
+
+#[test]
+fn remote_home_uses_plain_disconnect_without_a_device_name() {
+    for name in [
+        None,
+        Some("  "),
+        Some(crate::phone_messages::CONNECTED_DEVICE_PLACEHOLDER),
+    ] {
+        let mut session = home_session();
+        let phone = name.map(|name| paired_phone("remote", name));
+        session.technique = session
+            .technique
+            .with_remote_scanning("remote", phone.as_slice());
+        session.action(Action::Select);
+        assert_eq!(
+            session.technique.menu.frame_labels().last().unwrap(),
+            &["Disconnect"]
+        );
+    }
+}
+
 #[test]
 fn remote_home_can_disconnect_even_after_rearranging_it() {
     let mut session = home_session();
-    session.technique = session.technique.with_remote_scanning();
+    let devices = [
+        paired_phone("other", "Other phone"),
+        paired_phone("remote", "Pixel 9"),
+    ];
+    session.technique = session.technique.with_remote_scanning("remote", &devices);
     let mut home = crate::builtin_panels::default_document(Kind::Home);
     home.rows.swap(0, 1);
     session
@@ -274,7 +307,7 @@ fn remote_home_can_disconnect_even_after_rearranging_it() {
         .set_menu_overrides([(Kind::Home, home)].into());
     session.action(Action::Select);
     let rows = session.technique.menu.frame_labels();
-    assert_eq!(rows.last().unwrap(), &["Disconnect"]);
+    assert_eq!(rows.last().unwrap(), &["Disconnect Pixel 9"]);
     for _ in 1..rows.len() {
         session.action(Action::Next);
     }
@@ -288,7 +321,7 @@ fn remote_home_can_disconnect_even_after_rearranging_it() {
         .frame_labels()
         .iter()
         .flatten()
-        .any(|label| label == "Disconnect"));
+        .any(|label| label.starts_with("Disconnect")));
 }
 
 #[test]

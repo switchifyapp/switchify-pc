@@ -256,7 +256,7 @@ pub struct Workflow {
     point: Engine,
     stage: Stage,
     menu: Menu,
-    remote_scanning: bool,
+    disconnect_label: Option<String>,
     /// The menus Back leads through, outermost first. Only their identity is
     /// kept: Back rebuilds the parent so it scans from the top like any other
     /// freshly opened menu.
@@ -322,7 +322,7 @@ impl Workflow {
             parent_menu: vec![],
             panels: vec![],
             menu_overrides: Default::default(),
-            remote_scanning: false,
+            disconnect_label: None,
             panel_extras: Default::default(),
             source: (0, 0),
             destination: (0, 0),
@@ -1017,8 +1017,23 @@ impl Workflow {
             crate::scan_panel::menu_bar(&frame),
         )
     }
-    pub fn with_remote_scanning(mut self) -> Self {
-        self.remote_scanning = true;
+    pub fn with_remote_scanning(
+        mut self,
+        device_id: &str,
+        devices: &[crate::state::PairedDeviceView],
+    ) -> Self {
+        let device_name = devices
+            .iter()
+            .find(|device| device.device_id == device_id)
+            .map(|device| device.device_name.as_str());
+        let action = Item::Disconnect.label();
+        self.disconnect_label = Some(match device_name.map(str::trim) {
+            None | Some("" | crate::phone_messages::CONNECTED_DEVICE_PLACEHOLDER) => action.into(),
+            Some(name) => crate::scan_panel::shortened(
+                &format!("{action} {name}"),
+                crate::custom_panels::MAX_LABEL_CHARS as f64,
+            ),
+        });
         self
     }
 
@@ -1038,7 +1053,10 @@ impl Workflow {
                 document.rows.retain(|row| !row.is_empty());
             }
             // Session actions stay out of saved layouts, even on a rearranged Home.
-            let extra = (kind == Kind::Home && self.remote_scanning).then_some(Item::Disconnect);
+            let extra = self
+                .disconnect_label
+                .as_deref()
+                .filter(|_| kind == Kind::Home);
             return Menu::builtin(kind, &document, options, extra);
         }
         match kind {
