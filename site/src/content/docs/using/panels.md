@@ -12,7 +12,7 @@ Below them, **Built-in menus and panels** lists everything else that scans, one 
 - **On Home**: the Home menu, then the mouse panel, the keyboard and the menus Home opens: Navigation, Apps and windows with Move window under it, Editing, Browser with Tabs under it, Media, Zoom, Displays and Scanning.
 - **After choosing a point**: **More clicks**, the middle, triple and modified clicks offered on the page that opens after you choose a point. The mouse panel's Speed and more page opens it too, and the row says so.
 
-![The Panels page shows previews of Greetings and Writing, buttons to create, import or export panels, and lists of built-in menus grouped by where they open.](../../../assets/screenshots/panels.png)
+![The Panels page shows the tiles in Greetings and Writing, buttons to create, import or export panels, and built-in menus grouped by where they open.](../../../assets/screenshots/panels.png)
 
 ## Share panels
 
