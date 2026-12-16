@@ -373,13 +373,15 @@ pub fn cancel(app: &AppHandle) {
     }
 }
 pub fn active(app: &AppHandle) -> bool {
-    app.try_state::<Controller>().is_some_and(|c| {
-        c.data
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .session
-            .is_some()
-    })
+    with_session(app, |_| ()).is_some()
+}
+pub fn active_device_id(app: &AppHandle) -> Option<String> {
+    with_session(app, |session| session.device.clone())
+}
+fn with_session<T>(app: &AppHandle, read: impl FnOnce(&Session) -> T) -> Option<T> {
+    let controller = app.try_state::<Controller>()?;
+    let data = controller.data.lock().unwrap_or_else(|p| p.into_inner());
+    data.session.as_ref().map(read)
 }
 pub fn input_available(session_active: bool, cleanup_required: bool) -> bool {
     !session_active && !cleanup_required

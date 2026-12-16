@@ -1017,7 +1017,15 @@ impl Workflow {
             crate::scan_panel::menu_bar(&frame),
         )
     }
-    pub fn with_remote_scanning(mut self, device_name: Option<&str>) -> Self {
+    pub fn with_remote_scanning(
+        mut self,
+        device_id: &str,
+        devices: &[crate::state::PairedDeviceView],
+    ) -> Self {
+        let device_name = devices
+            .iter()
+            .find(|device| device.device_id == device_id)
+            .map(|device| device.device_name.as_str());
         let action = Item::Disconnect.label();
         self.disconnect_label = Some(match device_name.map(str::trim) {
             None | Some("" | crate::phone_messages::CONNECTED_DEVICE_PLACEHOLDER) => action.into(),
