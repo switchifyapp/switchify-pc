@@ -556,20 +556,26 @@ mod tests {
         };
         let editing = default_document(Kind::Editing);
         assert_eq!(
-            band(crate::scan_menu::Menu::builtin(Kind::Editing, &editing, on)),
+            band(crate::scan_menu::Menu::builtin(
+                Kind::Editing,
+                &editing,
+                on,
+                None
+            )),
             ("Editing".to_string(), Some(TileColor::Orange))
         );
         assert_eq!(
             band(crate::scan_menu::Menu::builtin(
                 Kind::Editing,
                 &editing,
-                off
+                off,
+                None
             )),
             ("Editing".to_string(), None)
         );
         let home = default_document(Kind::Home);
         assert_eq!(
-            band(crate::scan_menu::Menu::builtin(Kind::Home, &home, on)),
+            band(crate::scan_menu::Menu::builtin(Kind::Home, &home, on, None)),
             ("Home".to_string(), None)
         );
         // One of the user's panels shows its own name and no colour.

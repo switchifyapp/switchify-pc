@@ -326,6 +326,10 @@ impl Adapter for PointScan {
                 crate::prediction::close();
                 crate::scan_executor::activate(request)
             }
+            Request::Disconnect => {
+                crate::disconnect_all_inner(app)?;
+                return Ok(None);
+            }
             Request::OpenSwitchify => {
                 crate::prediction::close();
                 crate::scan_executor::activate(request)?;
@@ -657,6 +661,9 @@ fn new_engine(app: &AppHandle, config: Config) -> Result<(Workflow, Environment)
         crate::panel_position::path(app)
             .map_or_else(Default::default, |path| crate::panel_position::load(&path)),
     );
+    if crate::remote_scan::active(app) {
+        e = e.with_remote_scanning();
+    }
     e.set_panels(crate::custom_panels::list(app));
     e.set_menu_overrides(crate::builtin_panels::by_kind(
         &crate::custom_panels::overrides(app),

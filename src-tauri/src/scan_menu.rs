@@ -12,6 +12,7 @@ pub enum Item {
     Home,
     PointScan,
     Switchify,
+    Disconnect,
     Keyboard,
     MousePanel,
     Group(Kind),
@@ -55,6 +56,7 @@ impl Item {
             Self::Home => "Home",
             Self::PointScan => "Point",
             Self::Switchify => "Open Switchify",
+            Self::Disconnect => "Disconnect",
             Self::Keyboard => "Keyboard",
             Self::MousePanel => "Mouse",
             Self::Group(kind) => kind.label(),
@@ -244,8 +246,9 @@ impl Menu {
         kind: Kind,
         document: &CustomPanel,
         options: crate::scan_preferences::Resolved,
+        extra: Option<Item>,
     ) -> Self {
-        let mut menu = Self::custom(document, options);
+        let mut menu = Self::from_document(document, options, extra);
         menu.kind = kind;
         menu.custom_id = None;
         menu.title = None;
@@ -263,6 +266,14 @@ impl Menu {
     }
     /// One of the user's panels, tile for tile.
     pub fn custom(panel: &CustomPanel, options: crate::scan_preferences::Resolved) -> Self {
+        Self::from_document(panel, options, None)
+    }
+
+    fn from_document(
+        panel: &CustomPanel,
+        options: crate::scan_preferences::Resolved,
+        extra: Option<Item>,
+    ) -> Self {
         let mut cells = Vec::new();
         let mut rows: Vec<Vec<Item>> = panel
             .rows
@@ -292,6 +303,9 @@ impl Menu {
                 color: None,
             });
             rows.push(vec![Item::Custom(cells.len() - 1)]);
+        }
+        if let Some(item) = extra {
+            rows.push(vec![item]);
         }
         let mut menu = Self::with_rows(Kind::Custom, rows, options);
         menu.custom_id = Some(panel.id.clone());
