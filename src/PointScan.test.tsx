@@ -51,6 +51,7 @@ beforeEach(() => {
     );
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
 });
 
@@ -792,6 +793,7 @@ it("defaults old settings to Medium and saves one shared panel size", async () =
 });
 
 it("defaults old settings to Match system and saves one shared panel theme", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-color-scheme: dark)" }));
   const oldPreferences = { ...defaultScanPreferences, panelTheme: undefined };
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan"
     ? { ...initial, config: { ...initial.config, scanPreferences: oldPreferences } }
