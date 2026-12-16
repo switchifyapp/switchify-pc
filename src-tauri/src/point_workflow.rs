@@ -29,6 +29,7 @@ pub enum Request {
     OpenKeyboard,
     /// Shows the Switchify window. Scanning has ended.
     OpenSwitchify,
+    Disconnect,
     /// Scanning has ended from a panel that may hold input, such as a drag.
     Close,
     OpenMouse,
@@ -255,6 +256,7 @@ pub struct Workflow {
     point: Engine,
     stage: Stage,
     menu: Menu,
+    remote_scanning: bool,
     /// The menus Back leads through, outermost first. Only their identity is
     /// kept: Back rebuilds the parent so it scans from the top like any other
     /// freshly opened menu.
@@ -320,6 +322,7 @@ impl Workflow {
             parent_menu: vec![],
             panels: vec![],
             menu_overrides: Default::default(),
+            remote_scanning: false,
             panel_extras: Default::default(),
             source: (0, 0),
             destination: (0, 0),
@@ -1014,6 +1017,11 @@ impl Workflow {
             crate::scan_panel::menu_bar(&frame),
         )
     }
+    pub fn with_remote_scanning(mut self) -> Self {
+        self.remote_scanning = true;
+        self
+    }
+
     /// A page as it should open now: the editable menus from their document
     /// (as shipped or rearranged), the panel list from the user's panels,
     /// every other page from its fixed rows.
@@ -1029,7 +1037,9 @@ impl Workflow {
                 }
                 document.rows.retain(|row| !row.is_empty());
             }
-            return Menu::builtin(kind, &document, options);
+            // Session actions stay out of saved layouts, even on a rearranged Home.
+            let extra = (kind == Kind::Home && self.remote_scanning).then_some(Item::Disconnect);
+            return Menu::builtin(kind, &document, options, extra);
         }
         match kind {
             Kind::Panels => Menu::panel_list(&self.panels, options),
@@ -1847,10 +1857,14 @@ impl Workflow {
                 self.leaving_home = true;
                 return request;
             }
-            Item::Switchify => {
+            Item::Switchify | Item::Disconnect => {
                 self.reset();
                 self.leaving_home = true;
-                return Some(Request::OpenSwitchify);
+                return Some(if item == Item::Disconnect {
+                    Request::Disconnect
+                } else {
+                    Request::OpenSwitchify
+                });
             }
             Item::Keyboard => {
                 self.returns_to = if self.mouse_open() {

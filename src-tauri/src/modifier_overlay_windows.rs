@@ -987,6 +987,7 @@ mod tests {
                         panel_theme: theme,
                         ..Default::default()
                     },
+                    None,
                 )
                 .frame(screen, 1.0, mouse.dock, false)
             };

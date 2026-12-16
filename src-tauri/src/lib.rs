@@ -636,14 +636,10 @@ async fn disconnect_all_on_main_thread(app: AppHandle) -> Result<AppState, Strin
     Ok(finish_disconnect(&app, &model, &overlay, &modifier_overlay))
 }
 
-fn disconnect_all_inner(
-    app: &AppHandle,
-    model: &AppModel,
-    overlay: &overlay::CursorOverlay,
-    modifier_overlay: &modifier_overlay::ModifierOverlay,
-) -> Result<AppState, String> {
+fn disconnect_all_inner(app: &AppHandle) -> Result<AppState, String> {
+    let model = app.state::<AppModel>();
     platform_disconnect_all(app, &model.shared)?;
-    Ok(finish_disconnect(app, model, overlay, modifier_overlay))
+    Ok(finish_disconnect(app, &model, &app.state(), &app.state()))
 }
 
 fn finish_disconnect(
@@ -2147,10 +2143,8 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
         "settings" => show_main_window(app, Some("settings")),
         "profiles" => show_main_window(app, Some("profiles")),
         "disconnect" => {
-            let model = app.state::<AppModel>();
-            let overlay = app.state::<overlay::CursorOverlay>();
-            let modifier_overlay = app.state::<modifier_overlay::ModifierOverlay>();
-            if let Err(error) = disconnect_all_inner(app, &model, &overlay, &modifier_overlay) {
+            if let Err(error) = disconnect_all_inner(app) {
+                let model = app.state::<AppModel>();
                 state::set_activity(
                     &model.shared,
                     ActivityKind::Error,

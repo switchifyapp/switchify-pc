@@ -264,6 +264,34 @@ fn board_session(panels: Vec<CustomPanel>) -> Session<Workflow> {
 }
 
 #[test]
+fn remote_home_can_disconnect_even_after_rearranging_it() {
+    let mut session = home_session();
+    session.technique = session.technique.with_remote_scanning();
+    let mut home = crate::builtin_panels::default_document(Kind::Home);
+    home.rows.swap(0, 1);
+    session
+        .technique
+        .set_menu_overrides([(Kind::Home, home)].into());
+    session.action(Action::Select);
+    let rows = session.technique.menu.frame_labels();
+    assert_eq!(rows.last().unwrap(), &["Disconnect"]);
+    for _ in 1..rows.len() {
+        session.action(Action::Next);
+    }
+    assert_eq!(session.action(Action::Select), Some(Request::Disconnect));
+    assert!(!session.active());
+    let mut local = next_session(&session);
+    local.action(Action::Select);
+    assert!(!local
+        .technique
+        .menu
+        .frame_labels()
+        .iter()
+        .flatten()
+        .any(|label| label == "Disconnect"));
+}
+
+#[test]
 fn home_lists_the_users_panels_only_once_there_are_some() {
     let mut s = home_session();
     s.action(Action::Select);
