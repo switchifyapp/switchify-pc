@@ -19,6 +19,7 @@ pub(crate) mod platform;
 const FOLLOW_INTERVAL: Duration = Duration::from_millis(75);
 const DEFAULT_DURATION: Duration = Duration::from_millis(900);
 const LANDING_DURATION: Duration = Duration::from_millis(300);
+const SECOND_RING_DELAY: Duration = Duration::from_millis(150);
 const DOUBLE_CLICK_DURATION: Duration = Duration::from_millis(550);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -245,6 +246,7 @@ pub(crate) struct Frame {
     pub logical_size: u32,
     pub color: [u8; 3],
     pub crosshairs: bool,
+    click_elapsed: Duration,
 }
 
 pub(crate) enum Update {
@@ -359,7 +361,7 @@ impl OverlayEngine {
                 self.feedback = Some(feedback);
                 self.next_follow = now + FOLLOW_INTERVAL;
                 self.visible = true;
-                Update::Render(self.frame(feedback))
+                Update::Render(self.frame(feedback, now))
             }
             Command::MarkControlActive(settings) => {
                 self.settings = settings;
@@ -376,7 +378,7 @@ impl OverlayEngine {
                     self.feedback = Some(PointerFeedback::Move);
                     self.next_follow = now + FOLLOW_INTERVAL;
                     self.visible = true;
-                    return Update::Render(self.frame(PointerFeedback::Move));
+                    return Update::Render(self.frame(PointerFeedback::Move, now));
                 }
                 Update::None
             }
@@ -390,9 +392,11 @@ impl OverlayEngine {
                 }
                 if self.visible || self.repeat_generation.is_some() {
                     let feedback = self.feedback.unwrap_or(PointerFeedback::Move);
-                    self.deadline = deadline_for(feedback, self.persistent(), now);
+                    if !matches!(feedback, PointerFeedback::Click { .. }) {
+                        self.deadline = deadline_for(feedback, self.persistent(), now);
+                    }
                     self.visible = true;
-                    return Update::Render(self.frame(feedback));
+                    return Update::Render(self.frame(feedback, now));
                 }
                 Update::None
             }
@@ -413,7 +417,7 @@ impl OverlayEngine {
                 self.deadline = None;
                 self.next_follow = now + FOLLOW_INTERVAL;
                 self.visible = true;
-                Update::Render(self.frame(feedback))
+                Update::Render(self.frame(feedback, now))
             }
             Command::EndDwell => {
                 if !self.dwell_active {
@@ -442,7 +446,7 @@ impl OverlayEngine {
                     self.feedback = Some(feedback);
                     self.next_follow = now + FOLLOW_INTERVAL;
                     self.visible = true;
-                    Update::Render(self.frame(feedback))
+                    Update::Render(self.frame(feedback, now))
                 } else {
                     self.feedback = None;
                     self.hide()
@@ -474,7 +478,7 @@ impl OverlayEngine {
                 self.deadline = None;
                 self.next_follow = now + FOLLOW_INTERVAL;
                 self.visible = true;
-                Update::Render(self.frame(feedback))
+                Update::Render(self.frame(feedback, now))
             }
             Command::EndRepeat(generation) => {
                 if self.repeat_generation != Some(generation) {
@@ -498,7 +502,7 @@ impl OverlayEngine {
                     self.feedback = Some(feedback);
                     self.next_follow = now + FOLLOW_INTERVAL;
                     self.visible = true;
-                    Update::Render(self.frame(feedback))
+                    Update::Render(self.frame(feedback, now))
                 } else {
                     self.feedback = None;
                     self.hide()
@@ -529,14 +533,18 @@ impl OverlayEngine {
                 }
             }
         }
-        if self.visible && self.persistent() && now >= self.next_follow {
-            self.next_follow = now + FOLLOW_INTERVAL;
+        // Clicks animate on each worker tick, including in on-input mode.
+        let clicking = matches!(self.feedback, Some(PointerFeedback::Click { .. }));
+        if self.visible && (clicking || (self.persistent() && now >= self.next_follow)) {
+            if !clicking {
+                self.next_follow = now + FOLLOW_INTERVAL;
+            }
             let feedback = if self.drag_active && self.repeat_generation.is_none() {
                 PointerFeedback::Drag
             } else {
                 self.feedback.unwrap_or(PointerFeedback::Move)
             };
-            return Update::Render(self.frame(feedback));
+            return Update::Render(self.frame(feedback, now));
         }
         Update::None
     }
@@ -549,7 +557,7 @@ impl OverlayEngine {
                 && self.settings.cursor_overlay_visibility == "whileControlling")
     }
 
-    fn frame(&self, feedback: PointerFeedback) -> Frame {
+    fn frame(&self, feedback: PointerFeedback, now: Instant) -> Frame {
         Frame {
             feedback,
             logical_size: match self.settings.cursor_overlay_size.as_str() {
@@ -559,6 +567,9 @@ impl OverlayEngine {
             },
             color: color_for(&self.settings.cursor_overlay_color),
             crosshairs: self.settings.cursor_crosshairs,
+            click_elapsed: self.deadline.map_or(Duration::ZERO, |deadline| {
+                duration_for(feedback).saturating_sub(deadline.saturating_duration_since(now))
+            }),
         }
     }
 
@@ -614,7 +625,7 @@ pub(crate) fn render_marker(frame: &Frame, scale: f64) -> Pixmap {
         PointerFeedback::DwellProgress { permille } => {
             draw_dwell_progress(&mut pixmap, center, unit, frame.color, permille)
         }
-        PointerFeedback::Click { .. } => draw_landing(&mut pixmap, center, unit, frame.color),
+        PointerFeedback::Click { .. } => draw_landing(&mut pixmap, center, unit, frame),
         PointerFeedback::Scroll { dx, dy } => {
             draw_ring(&mut pixmap, center, tokens, frame.color, false);
             draw_scroll(&mut pixmap, center, unit, frame.color, dx, dy);
@@ -819,13 +830,25 @@ fn draw_ring(
     }
 }
 
-fn draw_landing(pixmap: &mut Pixmap, center: f32, unit: f32, color: [u8; 3]) {
+fn draw_landing(pixmap: &mut Pixmap, center: f32, unit: f32, frame: &Frame) {
+    let color = frame.color;
     let core = unit * 0.2625;
     let start = unit * 0.375 / 2.0;
     let stroke = (unit * 0.0234375).max(2.0);
-    let max = (unit * 0.6875 - stroke) / 2.0;
-    let halo = start + (max - start) * 0.7;
-    circle(pixmap, center, center, halo, color, 180, Some(stroke));
+    let max = (unit * 0.875 - stroke) / 2.0;
+    // Both rings travel at the same speed so they stay distinct until dismissal.
+    let expansion = duration_for(frame.feedback);
+    let mut draw_ripple = |age: Duration| {
+        let progress = age.div_duration_f32(expansion).min(1.0);
+        let radius = start + (max - start) * progress;
+        circle(pixmap, center, center, radius, color, 230, Some(stroke));
+    };
+    draw_ripple(frame.click_elapsed);
+    if matches!(frame.feedback, PointerFeedback::Click { count: 2, .. }) {
+        if let Some(age) = frame.click_elapsed.checked_sub(SECOND_RING_DELAY) {
+            draw_ripple(age);
+        }
+    }
     circle(
         pixmap,
         center + (2.0_f32).max(unit / 64.0),
@@ -1285,6 +1308,7 @@ mod tests {
             logical_size: 128,
             color: [211, 47, 47],
             crosshairs: false,
+            click_elapsed: Duration::ZERO,
         }
     }
 
@@ -1416,6 +1440,7 @@ mod tests {
                     logical_size,
                     color: [211, 47, 47],
                     crosshairs: false,
+                    click_elapsed: Duration::ZERO,
                 };
                 let pixmap = render_marker(&frame, scale);
                 let samples = repeat_ring_samples(&pixmap, logical_size, scale);
@@ -1551,6 +1576,50 @@ mod tests {
             panic!("expected the persistent pointer overlay to return");
         };
         assert_eq!(restored.feedback, PointerFeedback::Move);
+    }
+
+    #[test]
+    fn click_rings_expand_and_overlap_in_both_visibility_modes() {
+        for visibility in ["onInput", "whileControlling"] {
+            for count in [1, 2] {
+                let now = Instant::now();
+                let mut engine = OverlayEngine::new(now);
+                let settings = AppSettings {
+                    cursor_overlay_visibility: visibility.into(),
+                    ..AppSettings::default()
+                };
+                let click = PointerFeedback::Click {
+                    button: crate::protocol::MouseButton::Left,
+                    count,
+                };
+                let samples = |update| {
+                    let Update::Render(frame) = update else {
+                        panic!("expected click frame")
+                    };
+                    let pixmap = render_marker(&frame, 1.0);
+                    let center = pixmap.width() / 2;
+                    (center + center / 3..pixmap.width())
+                        .map(|x| alpha_at(&pixmap, x, center))
+                        .collect::<Vec<_>>()
+                };
+                let first = samples(engine.handle(Command::Show(click, settings), now));
+                let later = samples(engine.tick(now + Duration::from_millis(225)));
+                assert_eq!(high_alpha_runs(&first), 1);
+                assert_eq!(high_alpha_runs(&later), usize::from(count));
+                let last =
+                    samples(engine.tick(now + duration_for(click) - Duration::from_millis(1)));
+                assert_eq!(high_alpha_runs(&last), usize::from(count));
+                assert!(
+                    later.iter().rposition(|a| *a > 140) > first.iter().rposition(|a| *a > 140)
+                );
+                if visibility == "onInput" {
+                    assert!(matches!(
+                        engine.tick(now + duration_for(click)),
+                        Update::Hide
+                    ));
+                }
+            }
+        }
     }
 
     #[test]
@@ -1857,6 +1926,7 @@ mod tests {
             logical_size: 128,
             color: [211, 47, 47],
             crosshairs: true,
+            click_elapsed: Duration::ZERO,
         };
         let pixmap = render_marker(&frame, 1.5);
         assert_eq!((pixmap.width(), pixmap.height()), (192, 192));
