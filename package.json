@@ -22,7 +22,7 @@
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
-    "lucide-react": "^1.91.0",
+    "lucide-react": "^1.94.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
@@ -32,15 +32,15 @@
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.1.0",
     "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.1",
     "fflate": "0.8.4",
     "jsdom": "^31.3.0",
-    "rolldown": "~1.5.0",
+    "rolldown": "~1.5.1",
     "tailwindcss": "^4.3.5",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.2",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }
