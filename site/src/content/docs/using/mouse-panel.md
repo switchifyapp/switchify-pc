@@ -42,7 +42,7 @@ The panel can move itself out of the way when the pointer approaches it.
 
 ## Clicking
 
-**Left click**, **Right click** and **Double click** click wherever the pointer is. The panel stays on screen while it clicks. Clicks pass through the panel, so a click with the pointer over the panel reaches the window behind it. The [Settings bar](#settings-bar) is the exception: with the pointer over the bar, the panel is hidden for a moment while it clicks, so the click reaches the window behind the bar rather than opening Settings.
+**Left click**, **Right click** and **Double click** click wherever the pointer is. The pointer marker shows one expanding ring for a single click. For a double click, a second ring appears while the first is still expanding. The panel stays on screen while it clicks. Clicks pass through the panel, so a click with the pointer over the panel reaches the window behind it. The [Settings bar](#settings-bar) is the exception: with the pointer over the bar, the panel is hidden for a moment while it clicks, so the click reaches the window behind the bar rather than opening Settings.
 
 To left click without scanning to the Left click tile, give a switch the **Left click at the pointer** action, under **Mouse** in the switch action list. It clicks wherever the pointer is, with the panel open or not. It's handy with [Move in blocks](#move-in-blocks): hop the pointer onto the target, then press the click switch.
 
