@@ -1427,11 +1427,13 @@ async fn sign_in_with_google(
     account: State<'_, account::Account>,
 ) -> Result<account::AccountView, String> {
     use tauri_plugin_opener::OpenerExt;
+    let browser_app = app.clone();
     let result = account
         .sign_in_with_google(
             |view| account::emit(&app, view),
-            |url| {
-                app.opener()
+            move |url| {
+                browser_app
+                    .opener()
                     .open_url(url, None::<&str>)
                     .map_err(|_| "Could not open your browser.".to_string())
             },

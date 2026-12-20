@@ -175,6 +175,7 @@ struct Session {
 struct Data {
     session: Option<Session>,
     pending_email: Option<String>,
+    google_error: Option<String>,
     google_cancel: Option<tokio::sync::oneshot::Sender<()>>,
     /// False while the keychain could not be read (e.g. locked at login);
     /// reading is retried on the next account call.
@@ -189,6 +190,8 @@ pub struct AccountView {
     pub signed_in: bool,
     pub email: Option<String>,
     pub google_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub google_error: Option<String>,
     pub pending_email: Option<String>,
     /// The saved sign-in could not be read from the keychain yet.
     pub keychain_unavailable: bool,
@@ -279,6 +282,7 @@ impl Account {
             available: self.config.is_some(),
             signed_in: data.session.is_some(),
             email: data.session.as_ref().map(|s| s.stored.email.clone()),
+            google_error: data.google_error.clone(),
             google_pending: data.google_cancel.is_some(),
             pending_email: data.pending_email.clone(),
             keychain_unavailable: self.config.is_some() && !data.loaded,
@@ -291,6 +295,7 @@ impl Account {
     /// sign-out or account deletion, but if that call failed too (offline)
     /// the next launch can restore the session. Both failing is rare.
     fn forget(&self, data: &mut Data) {
+        data.google_error = None;
         data.google_cancel = None;
         data.session = None;
         data.pending_email = None;
@@ -329,6 +334,7 @@ impl Account {
         let config = self.config()?;
         let email = normalize_email(email)?;
         let mut data = self.signed_out().await?;
+        data.google_error = None;
         let response = self
             .transport
             .post(
@@ -387,6 +393,7 @@ impl Account {
 
     pub async fn cancel_sign_in(&self) -> AccountView {
         let mut data = self.lock(false).await;
+        data.google_error = None;
         data.google_cancel = None;
         data.pending_email = None;
         self.view_of(&data)
@@ -795,6 +802,7 @@ mod tests {
                 available: true,
                 signed_in: true,
                 email: Some("me@example.com".into()),
+                google_error: None,
                 google_pending: false,
                 pending_email: None,
                 keychain_unavailable: false,
@@ -892,7 +900,16 @@ mod tests {
             .sign_in_with_google(|_| {}, |_| Err("Browser unavailable".into()))
             .await
             .is_err());
-        assert!(!account.view().await.google_pending);
+        let view = account.view().await;
+        assert!(!view.google_pending);
+        assert_eq!(view.google_error.as_deref(), Some("Browser unavailable"));
+        transport.respond(200, json!({}));
+        assert!(account
+            .request_code("me@example.com")
+            .await
+            .unwrap()
+            .google_error
+            .is_none());
     }
 
     #[tokio::test]

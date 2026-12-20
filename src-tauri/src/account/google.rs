@@ -15,7 +15,7 @@ impl Account {
     pub(crate) async fn sign_in_with_google(
         &self,
         notify: impl FnOnce(&AccountView),
-        open: impl FnOnce(String) -> Result<(), String>,
+        open: impl FnOnce(String) -> Result<(), String> + Send + 'static,
     ) -> Result<AccountView, String> {
         let config = self.config()?;
         let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
@@ -24,6 +24,7 @@ impl Account {
             if data.pending_email.is_some() {
                 return Err("Finish or cancel email sign-in first.".into());
             }
+            data.google_error = None;
             data.google_cancel = Some(cancel);
             self.view_of(&data)
         };
@@ -40,17 +41,21 @@ impl Account {
             return Ok(self.view_of(&data));
         }
         data.google_cancel = None;
-        let response = result?;
-        if !(200..300).contains(&response.status) {
-            return Err(FAILED.into());
-        }
-        self.save_sign_in(&mut data, &response.body)
+        let outcome = result.and_then(|response| {
+            if !(200..300).contains(&response.status) {
+                return Err(FAILED.into());
+            }
+            self.save_sign_in(&mut data, &response.body)
+        });
+        // The initiating Account page may have unmounted while the browser was open.
+        data.google_error = outcome.as_ref().err().cloned();
+        outcome
     }
 
     async fn google_exchange(
         &self,
         config: &Config,
-        open: impl FnOnce(String) -> Result<(), String>,
+        open: impl FnOnce(String) -> Result<(), String> + Send + 'static,
     ) -> Result<Response, String> {
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -67,7 +72,9 @@ impl Account {
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "s256")
             .append_pair("prompt", "select_account");
-        open(url.into())?;
+        tokio::task::spawn_blocking(move || open(url.into()))
+            .await
+            .map_err(|_| FAILED)??;
         let code = wait_for_code(listener, &path).await?;
         self.transport
             .post(

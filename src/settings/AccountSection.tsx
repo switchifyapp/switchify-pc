@@ -14,7 +14,7 @@ import { TypingPauseControl } from "../scanning/TypingPauseControl";
 const syncedWithSwitches = ["Settings", "Switches", "Panels"];
 const syncedWithoutSwitches = ["Settings", "Panels"];
 
-type FocusTarget = "google" | "email" | "code" | "signOut" | "deleteAccount" | "keepAccount";
+type FocusTarget = "email" | "code" | "signOut" | "deleteAccount" | "keepAccount";
 type Screen = "loading" | "unavailable" | "keychain" | "signedIn" | "google" | "pending" | "signedOut";
 
 function screenOf(account: AccountView | null): Screen {
@@ -74,7 +74,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   // Where an error is shown: beside the control that failed, so it is seen
   // by whoever pressed it, not off screen at the bottom of the page.
   type ErrorPlace = "google" | "form" | "signOut" | "delete";
-  const [error, setError] = useState<{ text: string; id: number; place: ErrorPlace } | null>(null);
+  const [actionError, setError] = useState<{ text: string; id: number; place: ErrorPlace } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Set only by the user's own actions, so opening the page never moves focus.
@@ -88,7 +88,6 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   const keepRef = useRef<HTMLButtonElement>(null);
   const removeHeadingId = useId();
   const targets: Record<FocusTarget, () => HTMLElement | null> = {
-    google: () => googleRef.current,
     email: () => emailRef.current,
     code: () => codeRef.current,
     signOut: () => signOutRef.current,
@@ -173,6 +172,9 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
 
   if (!account) return <p className="setting-note">Loading…</p>;
 
+  const error = actionError ?? (account.googleError && !busy
+    ? { place: "google", text: account.googleError, id: "google" }
+    : null);
   // Keyed by occurrence so the same message is announced again.
   // Off the signed-in screen (e.g. a session rejected mid-delete) the
   // failed control is gone, so the error joins the form that replaced it.
@@ -253,7 +255,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   return <div className="account-page">
     <Band icon={<CircleUserRound size={26} />} title="Sign in to sync your settings"
       action={<Button ref={googleRef} className="secondary" aria-disabled={busy}
-        onClick={() => void run(api.signInWithGoogle, (view) => view.signedIn ? "signOut" : "google", "google")}>Sign in with Google</Button>}>
+        onClick={() => void run(api.signInWithGoogle, () => null, "google")}>Sign in with Google</Button>}>
       <p>Use Google in your browser or get a code by email.</p>
       {errorAt("google")}
     </Band>
