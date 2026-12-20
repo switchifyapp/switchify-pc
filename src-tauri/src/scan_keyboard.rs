@@ -1311,7 +1311,7 @@ impl Keyboard {
             hidden: matches!(key, Key::Prediction(_)) && self.label(key).is_empty(),
         };
         if repeating == Some(key) {
-            tile.repeating(Repeat::Typing)
+            tile.repeating(Repeat::for_key(self.cell(key).map(|cell| &cell.action)))
         } else {
             tile
         }

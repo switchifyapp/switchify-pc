@@ -117,19 +117,34 @@ struct FakeInjector {
     shortcut_shift_held: Vec<bool>,
     #[cfg(target_os = "windows")]
     layout: Option<fn(u16) -> i16>,
+    mac_keycode: Option<u16>,
 }
 impl InputInjector for FakeInjector {
-    #[cfg(target_os = "windows")]
     fn chord_keys(&mut self, keys: &[&str]) -> Result<Vec<ChordKey>, String> {
-        match self.layout {
-            Some(layout) => windows_chord_keys(keys, layout),
-            None => Ok(keys
-                .iter()
-                .map(|key| ChordKey::Named((*key).into()))
-                .collect()),
+        if let Some(code) = self.mac_keycode {
+            return macos_chord_keys(keys, |character| {
+                mac_keycode(character, |candidate, shift| {
+                    if !shift {
+                        None
+                    } else if candidate == code {
+                        Some('W')
+                    } else if candidate == 0 {
+                        Some('A')
+                    } else {
+                        None
+                    }
+                })
+            });
         }
+        #[cfg(target_os = "windows")]
+        if let Some(layout) = self.layout {
+            return windows_chord_keys(keys, layout);
+        }
+        Ok(keys
+            .iter()
+            .map(|key| ChordKey::Named((*key).into()))
+            .collect())
     }
-    #[cfg(target_os = "windows")]
     fn set_chord_key(&mut self, key: &ChordKey, down: bool) -> Result<(), String> {
         match key {
             ChordKey::Named(name) => self.set_key(name, down),
@@ -408,6 +423,45 @@ fn windows_shortcut_symbols_resolve_once_and_add_shift_only_when_missing() {
     assert!(chord(&["ñ"]).is_err());
     assert!(chord(&["Ctrl", "€"]).is_err());
     assert!(chord(&["Ctrl", "ñ"]).is_err());
+}
+
+fn fake_mac_input() -> DesktopInput<FakeInjector> {
+    DesktopInput::new(FakeInjector {
+        mac_keycode: Some(0x0d),
+        ..FakeInjector::default()
+    })
+}
+
+#[test]
+fn a_missing_mac_key_never_falls_back_to_virtual_code_zero() {
+    let mut input = fake_mac_input();
+    assert!(input.hold_scan_keys(&["Z"]).is_err());
+    assert!(input.injector.keys.is_empty());
+    input.hold_scan_keys(&["A"]).unwrap();
+    input.release_all().unwrap();
+    assert_eq!(
+        input.injector.keys,
+        [("vk 0".into(), true), ("vk 0".into(), false)]
+    );
+}
+
+#[test]
+fn a_mac_hold_releases_the_original_key_after_a_layout_change() {
+    let mut input = fake_mac_input();
+    input.hold_scan_keys(&["W"]).unwrap();
+    input.injector.mac_keycode = Some(0x06);
+    input.injector.fail_key_up = Some("vk d".into());
+    assert!(input.release_scan_keys().is_err());
+    input.injector.fail_key_up = None;
+    input.release_all().unwrap();
+    assert_eq!(
+        input.injector.keys,
+        [
+            ("vk d".into(), true),
+            ("vk d".into(), false),
+            ("vk d".into(), false)
+        ]
+    );
 }
 
 #[cfg(target_os = "windows")]

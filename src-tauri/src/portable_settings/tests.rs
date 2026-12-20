@@ -1642,22 +1642,23 @@ fn version_twenty_six_documents_read_with_panels_starting_on_the_mouse_panel() {
 }
 
 #[test]
-fn version_twenty_five_documents_climb_unchanged_and_repeating_keys_sync_as_newer() {
+fn old_key_tiles_upgrade_unchanged_and_held_and_repeating_keys_sync() {
     let cloud = local();
-    let version_twenty_five = written_by(serde_json::to_value(cloud.document()).unwrap(), 25);
-    let parsed = parse(version_twenty_five.clone(), 25).unwrap();
-    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
-    assert_eq!(parsed.switches, cloud.switches);
-    assert!(matches!(
-        parse(version_twenty_five, SCHEMA_VERSION),
-        Err(ParseError::Invalid(_))
-    ));
-    // A key tile set to repeat syncs in the current version, which a
-    // version 25 install reads as newer rather than invalid.
     let mut value = serde_json::to_value(cloud.document()).unwrap();
+    for version in [25, 30] {
+        let old = written_by(value.clone(), version);
+        let parsed = parse(old.clone(), version).unwrap();
+        assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+        assert_eq!(parsed.switches, cloud.switches);
+        assert!(matches!(
+            parse(old, SCHEMA_VERSION),
+            Err(ParseError::Invalid(_))
+        ));
+    }
     value["panels"] = json!([{
         "id": "p1", "version": 1, "name": "Keys", "description": "",
-        "rows": [[{ "label": "Down", "action": { "type": "key", "keys": ["ArrowDown"], "repeat": true }, "span": 1 },
+        "rows": [[{ "label": "Walk", "action": { "type": "key", "keys": ["W"], "hold": true }, "span": 1 },
+                  { "label": "Down", "action": { "type": "key", "keys": ["ArrowDown"], "repeat": true }, "span": 1 },
                   { "label": "Close", "action": { "type": "close" }, "span": 1 }]]
     }]);
     assert!(parse(value, SCHEMA_VERSION).is_ok());

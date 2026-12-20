@@ -69,13 +69,14 @@ pub enum PanelAction {
         #[serde(deserialize_with = "read_steps")]
         steps: Vec<PanelAction>,
     },
-    /// Press a key chord such as Ctrl and S. With `repeat`, a key that can
-    /// repeat keeps being pressed until a switch stops it. It is left out of
-    /// the saved tile when off, so tiles that do not repeat save as before.
+    /// Hold keeps one key down. Repeat sends separate presses. Omitting both
+    /// keeps existing single presses and shortcuts unchanged.
     Key {
         keys: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         repeat: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hold: bool,
     },
     /// Type text. Never logged.
     Text { text: String },
@@ -184,7 +185,11 @@ impl PanelAction {
                 }
                 for step in steps {
                     match step {
-                        Self::Key { repeat: false, .. }
+                        Self::Key {
+                            repeat: false,
+                            hold: false,
+                            ..
+                        }
                         | Self::Text { .. }
                         | Self::Click {
                             button: MouseButton::Left | MouseButton::Right,
@@ -209,8 +214,11 @@ impl PanelAction {
                 }
                 Ok(())
             }
-            Self::Key { keys, repeat } => {
+            Self::Key { keys, repeat, hold } => {
                 let press = crate::key_press::KeyPress::parse(keys)?;
+                if *hold && (*repeat || keys.len() != 1) {
+                    return Err("Hold one key on its own with Repeat turned off.".into());
+                }
                 if *repeat && press.repeat_key().is_none() {
                     return Err(REPEAT_PROBLEM.into());
                 }
@@ -496,6 +504,7 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
                 PanelAction::Key {
                     keys: vec![],
                     repeat: false,
+                    hold: false,
                 },
             )
         },
@@ -538,6 +547,7 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
             PanelAction::Key {
                 keys: vec![keys.into()],
                 repeat: false,
+                hold: false,
             },
         ));
     }
@@ -803,6 +813,7 @@ mod tests {
             PanelAction::Key {
                 keys: vec!["Tab".into()],
                 repeat: true,
+                hold: false,
             },
             PanelAction::Command {
                 command: Command::Restart,
@@ -904,6 +915,7 @@ mod tests {
         let action = PanelAction::Key {
             keys: vec!["Ctrl".into(), "S".into()],
             repeat: false,
+            hold: false,
         };
         let json = serde_json::to_string(&action).unwrap();
         assert_eq!(json, r#"{"type":"key","keys":["Ctrl","S"]}"#);
@@ -942,6 +954,7 @@ mod tests {
         let key = |keys: &[&str]| PanelAction::Key {
             keys: keys.iter().map(|k| k.to_string()).collect(),
             repeat: false,
+            hold: false,
         };
         assert!(key(&[]).validate().is_err());
         assert!(key(&["Ctrl", "Shift"]).validate().is_err());
@@ -1030,10 +1043,37 @@ mod tests {
     }
 
     #[test]
+    fn hold_round_trips_only_for_a_single_key_outside_a_sequence() {
+        let saved = serde_json::json!({"type":"key","keys":["W"],"hold":true});
+        let action: PanelAction = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(action.validate(), Ok(()));
+        assert_eq!(serde_json::to_value(&action).unwrap(), saved);
+        assert!(PanelAction::Sequence {
+            steps: vec![action.clone(), action]
+        }
+        .validate()
+        .is_err());
+        for (keys, repeat) in [
+            (vec!["Shift", "W"], false),
+            (vec!["Tab"], true),
+            (vec!["Ctrl"], false),
+        ] {
+            assert!(PanelAction::Key {
+                keys: keys.into_iter().map(String::from).collect(),
+                repeat,
+                hold: true
+            }
+            .validate()
+            .is_err());
+        }
+    }
+
+    #[test]
     fn a_key_tile_saves_repeat_only_when_it_is_on_and_only_for_keys_that_repeat() {
         let tile = |keys: &[&str], repeat| PanelAction::Key {
             keys: keys.iter().map(|key| (*key).into()).collect(),
             repeat,
+            hold: false,
         };
         // A tile that does not repeat saves exactly as before.
         let once = serde_json::json!({ "type": "key", "keys": ["Ctrl", "S"] });
@@ -1072,6 +1112,7 @@ mod tests {
             PanelAction::Key {
                 keys: vec!["Ctrl".into(), "S".into()],
                 repeat: false,
+                hold: false,
             }
             .label(),
             "Ctrl+S"

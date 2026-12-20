@@ -56,6 +56,7 @@ impl PanelKey {
 pub enum Repeat {
     /// A keyboard key typing again and again.
     Typing,
+    Holding,
     /// A mouse arrow moving the pointer.
     Moving,
     /// A mouse scroll key scrolling.
@@ -63,9 +64,16 @@ pub enum Repeat {
 }
 
 impl Repeat {
+    pub(crate) fn for_key(action: Option<&crate::panel_actions::PanelAction>) -> Self {
+        match action {
+            Some(crate::panel_actions::PanelAction::Key { hold: true, .. }) => Self::Holding,
+            _ => Self::Typing,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Typing => "Repeating",
+            Self::Holding => "Holding",
             Self::Moving => "Moving",
             Self::Scrolling => "Scrolling",
         }

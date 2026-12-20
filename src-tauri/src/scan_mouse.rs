@@ -160,12 +160,14 @@ impl MousePanel {
     }
     /// What a key says while it keeps acting: an arrow moves the pointer
     /// and a scroll key scrolls until a switch stops it.
-    fn repeat_mark(key: Key) -> Option<Repeat> {
+    fn repeat_mark(&self, key: Key) -> Option<Repeat> {
         match key {
             Key::Move(..) => Some(Repeat::Moving),
             Key::Scroll(..) => Some(Repeat::Scrolling),
             // A tile the user added, pressing a key that repeats.
-            Key::Extra(..) | Key::Column(..) => Some(Repeat::Typing),
+            Key::Extra(..) | Key::Column(..) => {
+                Some(Repeat::for_key(self.cell(key).map(|cell| &cell.action)))
+            }
             _ => None,
         }
     }
@@ -191,7 +193,7 @@ impl MousePanel {
             blank: false,
             hidden: false,
         };
-        match Self::repeat_mark(key) {
+        match self.repeat_mark(key) {
             Some(mark) if repeating == Some(key) => tile.repeating(mark),
             _ => tile,
         }
@@ -442,7 +444,7 @@ impl MousePanel {
         let scanning = !repeating && !self.scan.suspended;
         let repeating = self
             .chosen
-            .filter(|&key| repeating && Self::repeat_mark(key).is_some());
+            .filter(|&key| repeating && self.repeat_mark(key).is_some());
         Panel {
             key_width: KEY_WIDTH,
             rows: self

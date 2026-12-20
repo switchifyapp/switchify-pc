@@ -131,7 +131,11 @@ describe("PanelEditor", () => {
     fireEvent.keyDown(recorder, { key: "ArrowDown" });
     const repeat = screen.getByRole("checkbox", { name: "Repeat this key" });
     expect(repeat).not.toBeChecked();
+    const hold = screen.getByRole("checkbox", { name: "Hold this key" });
+    fireEvent.click(hold);
+    expect(hold).toBeChecked();
     fireEvent.click(repeat);
+    expect(hold).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Repeat this key" })).toBeChecked();
     expect(screen.getByText("Press Down Arrow, repeating until a switch is pressed")).toBeInTheDocument();
     // Recording another key that can repeat keeps the choice.
@@ -144,6 +148,14 @@ describe("PanelEditor", () => {
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Keys" }), { key: "Enter" });
     expect(screen.queryByRole("checkbox", { name: "Repeat this key" })).not.toBeInTheDocument();
     expect(screen.getByText("Press Enter")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hold this key" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Keys" }), { key: "w" });
+    expect(screen.getByText("Hold W until a switch stops it")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save panel" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+    expect(onSave.mock.calls[1][0].rows[1][1].action).toEqual({ type: "key", keys: ["W"], hold: true });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Keys" }), { key: "w", shiftKey: true });
+    expect(screen.queryByRole("checkbox", { name: "Hold this key" })).not.toBeInTheDocument();
   });
 
   it("fills in key, text and panel parameters and blocks saving until they are complete", async () => {

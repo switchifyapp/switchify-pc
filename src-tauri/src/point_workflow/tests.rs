@@ -622,6 +622,7 @@ fn choosing_a_sequence_submits_one_request_and_keeps_the_panel_open() {
             PanelAction::Key {
                 keys: vec!["Enter".into()],
                 repeat: false,
+                hold: false,
             },
         ],
     };
@@ -713,6 +714,7 @@ fn panel_tiles_press_keys_click_scroll_link_and_close() {
                         PanelAction::Key {
                             keys: vec!["Ctrl".into(), "S".into()],
                             repeat: false,
+                            hold: false,
                         },
                     ),
                     (
@@ -1426,8 +1428,8 @@ fn navigation_arrows_and_tab_repeat_until_a_switch_stops_them_but_enter_does_not
 }
 
 #[test]
-fn a_repeat_ends_when_its_page_is_changed_or_deleted() {
-    let panels = || {
+fn a_repeat_or_hold_ends_when_its_page_is_changed_or_deleted() {
+    let panels = |hold: bool| {
         vec![
             board(
                 "keys",
@@ -1438,7 +1440,8 @@ fn a_repeat_ends_when_its_page_is_changed_or_deleted() {
                             "Next",
                             PanelAction::Key {
                                 keys: vec!["Tab".into()],
-                                repeat: true,
+                                repeat: !hold,
+                                hold,
                             },
                         ),
                         ("End", PanelAction::Back),
@@ -1450,28 +1453,34 @@ fn a_repeat_ends_when_its_page_is_changed_or_deleted() {
             board("other", "Other", vec![vec![("Back", PanelAction::Back)]]),
         ]
     };
-    let tab = Some(Request::Press(press(&["Tab"])));
-    for deleted in [false, true] {
-        let mut s = board_session(panels());
-        s.action(Action::Select);
-        assert_eq!(choose_in(&mut s, 3, 1), None);
-        assert_eq!(choose_in(&mut s, 0, 0), None);
-        assert_eq!(choose_in(&mut s, 0, 0), tab);
-        s.technique.execution_succeeded();
-        assert!(s.technique.mouse_repeating());
-        // The panel saved with its tiles moved, or deleted.
-        let mut saved = panels();
-        if deleted {
-            saved.remove(0);
-        } else {
-            saved[0].rows[0].swap(0, 1);
-        }
-        s.technique.set_panels(saved);
-        assert!(!s.technique.mouse_repeating(), "deleted: {deleted}");
-        assert!(repeating_tiles(&s).is_empty(), "deleted: {deleted}");
-        for _ in 0..4 {
-            s.tick(250, false);
-            assert_ne!(s.take_selection(), tab, "deleted: {deleted}");
+    for (hold, request) in [
+        (true, Request::Hold(crate::key_press::Key::Named("Tab"))),
+        (false, Request::Press(press(&["Tab"]))),
+    ] {
+        let tab = Some(request);
+        for deleted in [false, true] {
+            let mut s = board_session(panels(hold));
+            s.action(Action::Select);
+            assert_eq!(choose_in(&mut s, 3, 1), None);
+            assert_eq!(choose_in(&mut s, 0, 0), None);
+            assert_eq!(choose_in(&mut s, 0, 0), tab);
+            s.technique.execution_succeeded();
+            assert!(s.technique.mouse_repeating());
+            assert_eq!(s.technique.holding_key(), hold);
+            // The panel saved with its tiles moved, or deleted.
+            let mut saved = panels(hold);
+            if deleted {
+                saved.remove(0);
+            } else {
+                saved[0].rows[0].swap(0, 1);
+            }
+            s.technique.set_panels(saved);
+            assert!(!s.technique.mouse_repeating(), "deleted: {deleted}");
+            assert!(repeating_tiles(&s).is_empty(), "deleted: {deleted}");
+            for _ in 0..4 {
+                s.tick(250, false);
+                assert_ne!(s.take_selection(), tab, "deleted: {deleted}");
+            }
         }
     }
 }
@@ -1584,6 +1593,7 @@ fn a_panel_key_tile_repeats_only_when_set_to_and_ends_with_its_page() {
             PanelAction::Key {
                 keys: keys.iter().map(|key| (*key).into()).collect(),
                 repeat,
+                hold: false,
             },
         )
     };
@@ -1595,7 +1605,14 @@ fn a_panel_key_tile_repeats_only_when_set_to_and_ends_with_its_page() {
                 vec![
                     tile("Next", &["Tab"], true),
                     tile("Once", &["Tab"], false),
-                    tile("End", &["End"], false),
+                    (
+                        "Forward",
+                        PanelAction::Key {
+                            keys: vec!["W".into()],
+                            repeat: false,
+                            hold: true,
+                        },
+                    ),
                 ],
                 vec![
                     tile("Up", &["ArrowUp"], false),
@@ -1612,6 +1629,24 @@ fn a_panel_key_tile_repeats_only_when_set_to_and_ends_with_its_page() {
     assert_eq!(choose_in(&mut s, 3, 1), None);
     assert_eq!(choose_in(&mut s, 0, 0), None);
     assert_eq!(s.technique.menu.custom_id.as_deref(), Some("keys"));
+    assert_eq!(
+        choose_in(&mut s, 0, 2),
+        Some(Request::Hold(crate::key_press::Key::Character('W')))
+    );
+    assert!(!s.technique.holding_key());
+    s.technique.execution_succeeded();
+    assert!(s.technique.holding_key());
+    assert!(s
+        .frame()
+        .tiles
+        .iter()
+        .any(|tile| tile.text == "Forward\nHolding"));
+    for _ in 0..8 {
+        s.tick(250, false);
+        assert_eq!(s.take_selection(), None);
+    }
+    assert!(s.technique.stop_mouse_repeat());
+    assert!(!s.technique.holding_key());
     let tab = Some(Request::Press(press(&["Tab"])));
     assert_eq!(choose_in(&mut s, 0, 0), tab);
     s.technique.execution_succeeded();

@@ -5,7 +5,7 @@ const standaloneCommands = new Set(["volumeUp", "volumeDown", "dictation", "shut
 
 export function canChain(action: PanelAction) {
   switch (action.type) {
-    case "key": return !action.repeat;
+    case "key": return !action.repeat && !action.hold;
     case "command": return !standaloneCommands.has(action.command);
     case "click": return action.button !== "middle" || action.count === 1;
     case "text":
@@ -75,10 +75,15 @@ export function keysRepeat(keys: string[]) {
   return pressed.length === 1 && repeatingKeys.includes(pressed[0]);
 }
 
-/** A key action for `keys`, keeping `repeat` only while the keys can repeat.
- *  A tile that does not repeat leaves the field out, as the backend saves it. */
-export function keyAction(keys: string[], repeat: boolean): PanelAction {
-  return repeat && keysRepeat(keys) ? { type: "key", keys, repeat: true } : { type: "key", keys };
+export function canHoldKey(keys: readonly string[]) {
+  return keys.length === 1 && !modifierKeys.includes(keys[0]);
+}
+
+/** Omit inactive options so plain key tiles still save as before. */
+export function keyAction(keys: string[], mode: "once" | "repeat" | "hold"): PanelAction {
+  if (mode === "hold" && canHoldKey(keys)) return { type: "key", keys, hold: true };
+  if (mode === "repeat" && keysRepeat(keys)) return { type: "key", keys, repeat: true };
+  return { type: "key", keys };
 }
 const namedKeys = new Set([...textEditingKeys, "Escape", "PageUp", "PageDown", ...modifierKeys, ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`)]);
 /** Whether the backend knows a key by this name, other than a letter or digit. */
@@ -134,6 +139,7 @@ export function actionProblem(action: PanelAction, panels: CustomPanel[], self: 
     case "key":
       if (action.keys.length === 0) return "Press the keys this tile should press.";
       if (action.keys.every((key) => modifierKeys.includes(key))) return "Add a key to press with the modifiers.";
+      if (action.hold && (action.repeat || !canHoldKey(action.keys))) return "Hold one key on its own with Repeat turned off.";
       if (action.repeat && !keysRepeat(action.keys)) return repeatProblem;
       return null;
     case "text": {
@@ -205,7 +211,9 @@ export function describeAction(action: PanelAction, catalogue: PanelActionEntry[
   switch (action.type) {
     case "sequence": return action.steps.map((step) => describeAction(step, catalogue, panels)).join(", then ");
     case "click": return `Click the ${action.button} button ${action.count === 1 ? "once" : `${action.count} times`}`;
-    case "key": return action.keys.length ? `Press ${action.keys.map(friendlyKey).join(" + ")}${action.repeat ? ", repeating until a switch is pressed" : ""}` : "Press keys (none chosen yet)";
+    case "key":
+      if (action.hold && action.keys.length) return "Hold " + friendlyKey(action.keys[0]) + " until a switch stops it";
+      return action.keys.length ? `Press ${action.keys.map(friendlyKey).join(" + ")}${action.repeat ? ", repeating until a switch is pressed" : ""}` : "Press keys (none chosen yet)";
     case "text": return action.text ? `Type "${action.text}"` : "Type text (none yet)";
     case "openCustomPanel":
     case "openPanel": {

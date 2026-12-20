@@ -457,7 +457,13 @@ impl Menu {
                                 hidden: false,
                             };
                             if repeating == Some((r, c)) {
-                                key.repeating(crate::scan_panel::Repeat::Typing)
+                                let action = match item {
+                                    Item::Custom(index) => {
+                                        self.cell(*index).map(|cell| &cell.action)
+                                    }
+                                    _ => None,
+                                };
+                                key.repeating(crate::scan_panel::Repeat::for_key(action))
                             } else {
                                 key
                             }

@@ -79,6 +79,7 @@ fn cell(item: Item) -> Option<Cell> {
         Item::Key { keys, repeat, .. } => PanelAction::Key {
             keys: keys.iter().map(|key| (*key).into()).collect(),
             repeat,
+            hold: false,
         },
         Item::Display(next) => PanelAction::Display { next },
         Item::Pause => PanelAction::Pause,
@@ -304,6 +305,7 @@ mod tests {
         let press = |keys: &[&str], repeat| PanelAction::Key {
             keys: keys.iter().map(|key| (*key).into()).collect(),
             repeat,
+            hold: false,
         };
         // Enter and Escape press once; moving keys repeat.
         let key = |keys: &[&str]| press(keys, false);

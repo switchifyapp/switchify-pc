@@ -29,7 +29,7 @@ function PointerSettings({ settings, onSettingsChange, scanning, feedback }: { s
     <OptionGroup legend="Stop repeating" value={scanning.config.mouseRepeatStopEdge ?? "release"} disabled={!scanning.state?.supported || !!scanning.pending}
       options={[{ value: "press" as const, label: "On switch press" }, { value: "release" as const, label: "On switch release" }]}
       onChange={value => scanning.update("mouseRepeatStopEdge", value)}
-      note={{ about: "stopping repeats", summary: "Applies to mouse movement, scrolling and repeating keys.", detail: "Including keys forwarded by Remote. On switch release keeps repeating while you hold the switch. Stopping does not run the switch's own action." }} />
+      note={{ about: "stopping repeats", summary: "Applies to mouse movement, scrolling, repeating keys and held keys.", detail: "Including keys forwarded by Remote. On switch release keeps repeating while you hold the switch. Stopping does not run the switch's own action." }} />
     {feedback}
   </PointerSection>;
 }

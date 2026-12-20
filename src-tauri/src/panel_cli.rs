@@ -685,7 +685,7 @@ pub(crate) fn reference() -> Value {
         },
         "sequence": {
             "example": {"type":"sequence","steps":[{"type":"command","command":"copy"},{"type":"key","keys":["Enter"]}]},
-            "description": "Use two or more single actions in order. Keys without repeat, text, click, scroll and commands are allowed. Volume up and down, dictation, shut down and restart must run alone."
+            "description": "Use two or more single actions in order. Keys without repeat or hold, text, click, scroll and commands are allowed. Volume up and down, dictation, shut down and restart must run alone."
         },
         "actions": panel_actions::search(""),
         "openablePanels": panel_actions::openable_panels(),
@@ -696,6 +696,7 @@ pub(crate) fn reference() -> Value {
             "Every panel needs a way out: a Back or Close tile. A rearranged menu must keep one too, and Home must keep Close and Scanning.",
             "Tiles in a row share the row's width by their span.",
             "Open custom panel tiles name another panel by its id, as panels create or panels list returned it; the id panels validate shows is only a placeholder. Create the panel being opened first. Selecting a tile whose panel was deleted shows that the panel is missing.",
+            "Set hold to true on a single key to hold it down until a switch stops it. Leave repeat off.",
             "A key press lists its keys in order, modifiers first, such as {\"type\": \"key\", \"keys\": [\"Ctrl\", \"Enter\"]}.",
             "To rearrange a menu, edit the panel that menus get returns and send it to menus set with --if-version set to the outer version, 0 while the menu is as shipped.",
         ],

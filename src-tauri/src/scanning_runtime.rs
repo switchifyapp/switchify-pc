@@ -68,6 +68,8 @@ pub trait Adapter: Send + Sync + 'static {
     fn panel_opacity(_config: &Self::Config) -> u8 {
         100
     }
+    fn holding_key(technique: &Self::Technique) -> bool;
+    fn release_scan_keys() -> Result<(), String>;
     fn cleanup(app: &AppHandle) -> Result<(), String>;
     fn validate(config: &Self::Config) -> Result<(), String>;
     fn switches(config: &Self::Config) -> SwitchSettings;
@@ -1279,6 +1281,24 @@ fn render<A: Adapter>(
     Ok(())
 }
 fn tick<A: Adapter>(app: &AppHandle) {
+    scan_tick::<A>(app);
+    // Reconcile after every exit, including a stopped repeat, panel replacement or pause.
+    // Only release scan keys here so an unrelated mouse drag survives.
+    let controller = app.state::<Controller<A>>();
+    let holding = controller
+        .data
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .engine
+        .as_ref()
+        .is_some_and(|engine| engine.active() && A::holding_key(&engine.technique));
+    if !holding {
+        if let Err(error) = A::release_scan_keys() {
+            disable::<A>(app, &error);
+        }
+    }
+}
+fn scan_tick<A: Adapter>(app: &AppHandle) {
     if !crate::licensing::allowed(app) {
         let enabled = app.state::<Controller<A>>().enabled.load(Ordering::SeqCst);
         if enabled {

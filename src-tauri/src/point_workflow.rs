@@ -78,6 +78,7 @@ pub enum Request {
     Display(bool),
     /// Keys pressed from a panel tile or a built-in menu.
     Press(crate::key_press::KeyPress),
+    Hold(crate::key_press::Key),
     /// Text chosen on one of the user's panels. Never logged.
     Text(String),
     Sequence(Vec<Request>),
@@ -171,10 +172,7 @@ enum Saved {
     Menus,
     Extras,
 }
-/// A key that keeps being pressed: a navigation key chosen on the scanned
-/// keyboard, or a key tile set to repeat. It repeats once the first press has
-/// succeeded, until a switch stops it, and only while what it was chosen on
-/// stays open.
+/// A repeat or hold starts after successful input and ends on a switch or page change.
 struct KeyRepeat {
     request: Request,
     stage: Stage,
@@ -796,6 +794,13 @@ impl Workflow {
             self.end_key_repeat();
         }
     }
+    pub(crate) fn holding_key(&self) -> bool {
+        self.key_repeating()
+            && self
+                .key_repeat
+                .as_ref()
+                .is_some_and(|repeat| matches!(repeat.request, Request::Hold(_)))
+    }
     fn key_repeating(&self) -> bool {
         self.key_repeat
             .as_ref()
@@ -808,8 +813,7 @@ impl Workflow {
             _ => RepeatMark::None,
         }
     }
-    /// Ends a key repeat, returning whether one was running. Each press was
-    /// released as it was typed, so nothing is left held down.
+    /// The controller releases a held key once the workflow stops holding it.
     fn end_key_repeat(&mut self) -> bool {
         let running = self.key_repeating();
         self.key_repeat = None;
@@ -1219,8 +1223,13 @@ impl Workflow {
     }
     fn tile_input(&mut self, action: PanelAction, origin: TileOrigin) -> Option<Request> {
         match action {
-            PanelAction::Key { keys, repeat } => {
+            PanelAction::Key { keys, repeat, hold } => {
                 // Saved tiles were checked when they loaded.
+                if hold {
+                    let request = Request::Hold(crate::key_press::Key::parse(keys.first()?)?);
+                    self.repeat_request(request.clone());
+                    return Some(request);
+                }
                 let press = crate::key_press::KeyPress::parse(&keys).ok()?;
                 if repeat {
                     self.repeat_press(&press);
@@ -2384,7 +2393,9 @@ impl Technique for Workflow {
                 self.key_repeat_interval_ms,
             );
             if let Some(repeat) = self.key_repeat.as_mut() {
-                if repeat.timer.advance(ms, delay, interval) {
+                if !matches!(repeat.request, Request::Hold(_))
+                    && repeat.timer.advance(ms, delay, interval)
+                {
                     self.pending = Some(repeat.request.clone());
                 }
             }
