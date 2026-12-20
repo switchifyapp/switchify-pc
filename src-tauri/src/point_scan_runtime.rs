@@ -345,16 +345,11 @@ impl Adapter for PointScan {
                 crate::prediction::close();
                 crate::scan_executor::activate(request)
             }
-            Request::Close => {
-                crate::prediction::stop();
-                crate::scan_executor::activate(request)
-            }
             Request::Disconnect => {
                 crate::disconnect_all_inner(app)?;
                 return Ok(None);
             }
             Request::OpenSwitchify => {
-                crate::prediction::stop();
                 crate::scan_executor::activate(request)?;
                 crate::show_main_window(app, None);
                 return Ok(None);

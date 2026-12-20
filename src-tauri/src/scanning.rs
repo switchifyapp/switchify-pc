@@ -494,6 +494,8 @@ pub trait Technique {
     fn complete_on_selection(&self) -> bool {
         true
     }
+    /// Called once when an active session ends, even without a selection.
+    fn session_ended(&mut self) {}
     fn finished(&self) -> bool {
         false
     }
@@ -584,8 +586,7 @@ impl<T: Technique> Session<T> {
         if selection.is_some() && self.technique.complete_on_selection() {
             self.reset();
         } else if self.technique.finished() {
-            self.active = false;
-            self.paused = false;
+            self.deactivate();
         }
         selection
     }
@@ -609,14 +610,19 @@ impl<T: Technique> Session<T> {
     pub fn take_selection(&mut self) -> Option<T::Selection> {
         let selection = self.technique.take_selection();
         if self.technique.finished() {
-            self.active = false;
-            self.paused = false;
+            self.deactivate();
         }
         selection
     }
+    fn deactivate(&mut self) {
+        if self.active {
+            self.active = false;
+            self.paused = false;
+            self.technique.session_ended();
+        }
+    }
     pub fn reset(&mut self) {
-        self.active = false;
-        self.paused = false;
+        self.deactivate();
         self.technique.reset();
     }
     pub fn frame(&self) -> Frame {

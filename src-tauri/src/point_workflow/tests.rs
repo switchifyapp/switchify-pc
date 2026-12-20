@@ -240,7 +240,9 @@ fn home_commands_return_to_home_and_close_or_switchify_end_scanning() {
     assert!(s.active());
 
     // Close menu shares Home's last row with Scanning.
-    assert_eq!(choose_in(&mut s, 3, 1), None);
+    crate::prediction::assert_ends_prediction(|| {
+        assert_eq!(choose_in(&mut s, 3, 1), None);
+    });
     assert!(!s.active());
 
     // Open Switchify is the first item in Scanning.
@@ -3968,7 +3970,9 @@ fn back_and_close_tiles_leave_the_panel_they_are_on() {
         vec![vec![("Close", PanelAction::Close)]],
     )]);
     open_only_panel(&mut s);
-    assert_eq!(s.action(Action::Select), None);
+    crate::prediction::assert_ends_prediction(|| {
+        assert_eq!(s.action(Action::Select), None);
+    });
     assert!(!s.active());
 }
 

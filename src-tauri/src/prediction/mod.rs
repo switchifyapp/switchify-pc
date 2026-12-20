@@ -1230,8 +1230,32 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ign
 }
 
 #[cfg(test)]
+pub(crate) use tests::assert_ends_prediction;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn worker_with_unfinished_word() -> u32 {
+        let worker = sleeper();
+        let held = worker.child.id();
+        SERVICE.with(|slot| {
+            *slot.borrow_mut() = Service {
+                client: Some(worker),
+                ..service("hel")
+            };
+        });
+        held
+    }
+
+    pub(crate) fn assert_ends_prediction(end_session: impl FnOnce()) {
+        let held = worker_with_unfinished_word();
+        close();
+        assert!(alive(held));
+        end_session();
+        assert!(!alive(held));
+        SERVICE.with(|slot| assert!(slot.borrow().edit.is_empty()));
+    }
 
     #[test]
     fn retry_discards_failed_worker_state_and_private_edits() {
@@ -1988,14 +2012,9 @@ mod tests {
     }
     #[test]
     fn closing_keeps_the_worker_and_unfinished_word_until_enter() {
-        let worker = sleeper();
-        let held = worker.child.id();
+        let held = worker_with_unfinished_word();
         SERVICE.with(|slot| {
-            *slot.borrow_mut() = Service {
-                client: Some(worker),
-                accept: Some((1, 0)),
-                ..service("hel")
-            };
+            slot.borrow_mut().accept = Some((1, 0));
             slot.borrow_mut().sync_keyboard(&mut Keyboard::new(false));
             slot.borrow_mut().outstanding = Some(Instant::now() - Duration::from_secs(5));
         });
