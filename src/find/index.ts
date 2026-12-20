@@ -15,7 +15,7 @@ import { needsInputAccess } from "../inputAccess";
 
 /** The pages of the app. Mouse pointer settings live on Scanning, and the account and mobile connection on Settings. */
 export type Page = "home" | "switches" | "scanning" | "keyboard" | "panels" | "settings" | "support";
-export const pageLabels: Record<Page, string> = { home: "Home", switches: "Switches", scanning: "Scanning", keyboard: "Keyboard", panels: "Panels", settings: "Settings", support: "Help" };
+export const pageLabels: Record<Page, string> = { home: "Home", switches: "Switches", scanning: "Scanning", keyboard: scannerCardNames.keyboard, panels: "Panels", settings: "Settings", support: "Help" };
 
 /** Somewhere to go: a page, a section on it, and optionally one setting and the scanning area it is inside. */
 export type Target = { page: Page; section: string; setting?: string; area?: ScanArea };
