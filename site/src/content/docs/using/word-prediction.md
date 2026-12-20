@@ -11,6 +11,8 @@ The suggestion is typed one character at a time, with a very short gap between c
 
 ## The suggestion row
 
+Close the keyboard and reopen it in the same place to carry on with the word or sentence you were typing. Press **Enter** to start fresh. Stopping scanning also clears the text used for suggestions.
+
 Before you type anything, the row offers words that often begin a sentence, such as *I*, *the* and *you*, so you can start with one. They come back after a full stop, with a capital, and after Enter. If you click somewhere, switch windows, use the arrow keys, or use a shortcut such as Ctrl+V, Switchify PC cannot tell what is next to the cursor, so they wait until you type. Switchify PC cannot see text that was already there: if the cursor is right after a word when the keyboard opens, or after Enter in a box that keeps its text, a word you choose joins onto it, so type a space first. Once you type a letter, suggestions follow what you type, and continue after a space as suggestions for the next word. Most complete the word you are typing, so they start with the letters you have typed so far.
 
 A slot with no suggestion shows a faint dashed outline instead of a word. The outline keeps the slot's place, so the other suggestions stay where they were, and the scan skips it.
@@ -27,7 +29,7 @@ On Windows and Mac, Switchify PC also includes a larger word model that takes ac
 
 For example, after *I'm hungry. Can I have something to*, the larger model can offer *eat*, because it reads the first sentence too.
 
-The larger model takes a little longer to load than the smaller one, usually under half a minute. Until it is ready, suggestions come from the smaller model. It loads again each time the keyboard closes, so if you open the keyboard again straight away, the first suggestions come from the smaller model. If the computer cannot keep up with it, Switchify PC uses the smaller model instead and tries the larger one again the next day. The larger model needs about 2 GB of memory, so it is not used on computers with less than 6 GB.
+The larger model takes a little longer to load than the smaller one, usually under half a minute. Until it is ready, suggestions come from the smaller model. The model stays loaded when you close the keyboard. If the computer cannot keep up with it, Switchify PC uses the smaller model instead and tries the larger one again the next day. The larger model needs about 2 GB of memory, so it is not used on computers with less than 6 GB.
 
 On a Mac, the larger model needs macOS 14 or later. On macOS 13, suggestions always come from the smaller model. On Windows on Arm, they also always come from the smaller model, because the larger one would be too slow there.
 

@@ -283,6 +283,24 @@ impl Adapter for PointScan {
     }
     fn activate(app: &AppHandle, request: Request) -> Result<Option<Environment>, String> {
         crate::point_scan_ready(app)?;
+        // The activity observer ignores our own input. Panel actions can
+        // move the caret even in the same window while the keyboard is away.
+        if matches!(
+            request,
+            Request::MouseClick { .. }
+                | Request::PointerClick
+                | Request::MouseDrag
+                | Request::Click { .. }
+                | Request::DragStart(_)
+                | Request::DragEnd(_)
+                | Request::Text(_)
+                | Request::Sequence(_)
+                | Request::Press(_)
+                | Request::Hold(_)
+                | Request::Command { .. }
+        ) {
+            crate::prediction::reset();
+        }
         match request {
             Request::Prediction { token, index } => {
                 return crate::prediction::select(token, index).map(|()| None)
@@ -323,7 +341,7 @@ impl Adapter for PointScan {
                 );
                 return result.map(|()| None);
             }
-            Request::OpenKeyboard | Request::OpenMouse | Request::OpenPoint | Request::Close => {
+            Request::OpenKeyboard | Request::OpenMouse | Request::OpenPoint => {
                 crate::prediction::close();
                 crate::scan_executor::activate(request)
             }
@@ -332,7 +350,6 @@ impl Adapter for PointScan {
                 return Ok(None);
             }
             Request::OpenSwitchify => {
-                crate::prediction::close();
                 crate::scan_executor::activate(request)?;
                 crate::show_main_window(app, None);
                 return Ok(None);

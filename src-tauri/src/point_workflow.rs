@@ -2200,6 +2200,9 @@ impl Technique for Workflow {
         self.destination = (0, 0);
         self.point.reset();
     }
+    fn session_ended(&mut self) {
+        crate::prediction::stop();
+    }
     fn finished(&self) -> bool {
         self.stage == Stage::Idle
     }
