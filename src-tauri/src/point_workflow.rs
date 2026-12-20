@@ -2490,6 +2490,15 @@ impl Technique for Workflow {
             }),
         }
     }
+    fn add_progress(&self, frame: &mut Frame) {
+        let preferences = self.active_preferences();
+        if preferences.scan_progress && preferences.automatic {
+            if let Some(remaining) = self.remaining(preferences.interval_ms) {
+                frame.show_remaining(remaining, self.point.units_per_logical_pixel);
+            }
+        }
+    }
+
     fn frame(&self) -> Frame {
         let panel_area = match self.stage {
             Stage::Keyboard => self.keyboard_area,
@@ -2597,11 +2606,6 @@ impl Technique for Workflow {
             (Stage::MouseRadar, Some(color)) => color,
             _ => preferences.color,
         };
-        if preferences.scan_progress && preferences.automatic {
-            if let Some(remaining) = self.remaining(preferences.interval_ms) {
-                frame.show_remaining(remaining, self.point.units_per_logical_pixel);
-            }
-        }
         for tile in &mut frame.tiles {
             tile.color = frame.color;
             tile.thickness = preferences.thickness;

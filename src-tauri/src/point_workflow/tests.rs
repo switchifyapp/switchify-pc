@@ -147,6 +147,11 @@ fn remaining_time_tracks_the_highlight_and_freezes_while_held() {
         assert!((bar(&session) - full / 2.0).abs() < 0.01);
         session.tick(250, true);
         assert!((bar(&session) - full / 2.0).abs() < 0.01);
+        session.action(Action::Pause);
+        session.tick(250, false);
+        assert!(session.frame().foreground.is_none());
+        session.action(Action::Pause);
+        assert!((bar(&session) - full / 2.0).abs() < 0.01);
         session.tick(250, false);
         assert!((bar(&session) - full).abs() < 0.01);
         session.reset();

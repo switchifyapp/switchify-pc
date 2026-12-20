@@ -484,6 +484,7 @@ pub trait Technique {
     fn handle(&mut self, action: Action) -> Option<Self::Selection>;
     fn reset(&mut self);
     fn frame(&self) -> Frame;
+    fn add_progress(&self, _frame: &mut Frame) {}
     fn phase(&self) -> Self::Phase;
     /// True once automatic movement has completed the configured number of passes
     /// without a selection; the session then resets and waits for Select.
@@ -620,7 +621,11 @@ impl<T: Technique> Session<T> {
     }
     pub fn frame(&self) -> Frame {
         if self.active {
-            self.technique.frame()
+            let mut frame = self.technique.frame();
+            if !self.paused {
+                self.technique.add_progress(&mut frame);
+            }
+            frame
         } else {
             Frame::default()
         }

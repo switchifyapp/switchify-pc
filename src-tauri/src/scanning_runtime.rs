@@ -1258,7 +1258,15 @@ fn render<A: Adapter>(
             host.picture(foreground.bounds, |ratio| {
                 foreground.draw(foreground.bounds, ratio)
             })
-        })
+        })?;
+        // A grid, panel or Radar outline can come to the front even when
+        // the foreground picture stays at the same bounds or is cached.
+        if frame.foreground.is_some() {
+            if let Some(host) = &slot.borrow().0 {
+                host.raise();
+            }
+        }
+        Ok::<(), String>(())
     })?;
     COUNTDOWN.with(|slot| render_picture(slot, frame.countdown.as_ref(), Host::countdown))?;
     let style = A::hud_style(&d.config, scanning.then_some(frame.color));
