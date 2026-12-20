@@ -518,7 +518,9 @@ struct Service {
         bool,
         crate::point_scan::KeyboardLayout,
     )>,
-    tracking: bool,
+    /// A worker starts its observer only once. Replace it on close if it
+    /// reported lost tracking, but allow a first query to finish.
+    lost_tracking: bool,
 }
 /// How an accepted suggestion that was not fully typed left the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -784,13 +786,11 @@ impl Service {
             return;
         }
         self.acknowledged_revision = revision;
+        self.lost_tracking = !tracking;
         if generation == self.generation && revision == self.edit_revision {
             self.suggestions(keyboard, batch, tracking, status);
-        } else {
-            self.tracking = tracking;
-            if !tracking {
-                self.forget();
-            }
+        } else if !tracking {
+            self.forget();
         }
     }
     fn suggestions(
@@ -800,7 +800,6 @@ impl Service {
         tracking: bool,
         status: database::Status,
     ) {
-        self.tracking = tracking;
         if !tracking {
             self.edit.clear();
             self.known = 0;
@@ -843,7 +842,7 @@ impl Service {
     /// Kills and reaps the worker and fails an acceptance waiting on it.
     fn discard(&mut self, keyboard: &mut Keyboard, failed: bool) {
         self.client = None;
-        self.tracking = false;
+        self.lost_tracking = false;
         self.edit.clear();
         self.outstanding = None;
         keyboard.predictions(None, failed);
@@ -912,7 +911,8 @@ pub fn stop() {
 pub fn close() {
     SERVICE.with(|slot| {
         let mut service = slot.borrow_mut();
-        if service.failed || service.accepting || service.client.is_none() {
+        if service.failed || service.accepting || service.lost_tracking || service.client.is_none()
+        {
             *service = Service::default();
             return;
         }
@@ -1314,26 +1314,40 @@ mod tests {
         stop();
     }
     #[test]
-    fn reopening_discards_failed_workers_and_pending_acceptance() {
-        for failed in [false, true] {
+    fn closing_discards_workers_with_lost_tracking_or_an_acceptance_in_flight() {
+        for (tracking, accepting) in [(false, false), (true, true), (true, false)] {
+            let worker = sleeper();
+            let held = worker.child.id();
             SERVICE.with(|slot| {
-                *slot.borrow_mut() = Service {
-                    failed,
-                    outstanding: Some(Instant::now()),
-                    accepting: true,
-                    accept: Some((1, 0)),
+                let mut s = slot.borrow_mut();
+                *s = Service {
+                    client: Some(worker),
                     ..Default::default()
                 };
+                s.received_suggestions(
+                    &mut Keyboard::new(false),
+                    0,
+                    0,
+                    None,
+                    tracking,
+                    database::Status::Ready,
+                );
+                if accepting {
+                    s.accepting = true;
+                    s.outstanding = Some(Instant::now());
+                }
             });
+            assert!(alive(held));
             close();
+            let retained = tracking && !accepting;
+            assert_eq!(alive(held), retained);
             SERVICE.with(|slot| {
                 let s = slot.borrow();
-                assert!(!s.failed);
-                assert!(!s.accepting);
-                assert!(s.accept.is_none());
+                assert!(!s.failed && !s.accepting && !s.lost_tracking);
                 assert!(s.outstanding.is_none());
-                assert!(s.client.is_none());
+                assert_eq!(s.client.is_some(), retained);
             });
+            stop();
         }
     }
     #[test]
@@ -1417,7 +1431,7 @@ mod tests {
             true,
             database::Status::Ready,
         );
-        assert!(service.tracking && !keyboard.prediction_loading);
+        assert!(!service.lost_tracking && !keyboard.prediction_loading);
         service.client = Some(sleeper());
         let held = service.client.as_ref().unwrap().child.id();
         service.timed_out(&mut keyboard, now + RECOVERY - Duration::from_secs(1));
