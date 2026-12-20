@@ -1484,6 +1484,7 @@ fn synced_point_scan_fields_are_deliberate() {
             "nextKey",
             "panelAvoidsPointer",
             "pauseKey",
+            "predictionPosition",
             "radarSpeed",
             "radarStart",
             "scanPreferences",
@@ -1666,6 +1667,26 @@ fn old_key_tiles_upgrade_unchanged_and_held_and_repeating_keys_sync() {
         parse(json!({ "schemaVersion": SCHEMA_VERSION }), 25),
         Err(ParseError::Invalid(_))
     ));
+}
+
+#[test]
+fn existing_keyboards_keep_predictions_above_and_left_round_trips() {
+    use crate::point_scan::PredictionPosition;
+    let mut local = local();
+    local.point_scan.prediction_position = PredictionPosition::Left;
+    let current = serde_json::to_value(local.document()).unwrap();
+    let old = written_by(current.clone(), 31);
+    assert_eq!(
+        parse(old, 31).unwrap().point_scan.prediction_position,
+        PredictionPosition::Above
+    );
+    assert_eq!(
+        parse(current, SCHEMA_VERSION)
+            .unwrap()
+            .point_scan
+            .prediction_position,
+        PredictionPosition::Left
+    );
 }
 
 #[test]

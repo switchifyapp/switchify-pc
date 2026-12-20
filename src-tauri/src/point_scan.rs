@@ -59,6 +59,14 @@ impl StartPanel {
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum PredictionPosition {
+    #[default]
+    Above,
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum KeyboardLayout {
     #[default]
     Qwerty,
@@ -92,6 +100,7 @@ pub struct Config {
     #[serde(deserialize_with = "crate::scan_preferences::deserialize_preferences")]
     pub scan_preferences: crate::scan_preferences::Preferences,
     pub word_prediction: bool,
+    pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
     pub keyboard_wait_after_typing: bool,
     /// Moves the keyboard or mouse panel away while the pointer is over it.
@@ -123,6 +132,7 @@ impl Default for Config {
             mouse_repeat_stop_edge: MouseRepeatStopEdge::Release,
             scan_preferences: Default::default(),
             word_prediction: true,
+            prediction_position: PredictionPosition::default(),
             keyboard_layout: KeyboardLayout::Qwerty,
             keyboard_wait_after_typing: false,
             panel_avoids_pointer: false,
@@ -200,6 +210,7 @@ impl Config {
             keyboard_scan: self.resolved(crate::scan_preferences::Area::Keyboard),
             mouse_scan: self.resolved(crate::scan_preferences::Area::Mouse),
             word_prediction: self.word_prediction,
+            prediction_position: self.prediction_position,
             keyboard_layout: self.keyboard_layout,
             panel_avoids_pointer: self.panel_avoids_pointer,
             scanner_color: self.resolved(crate::scan_preferences::Area::Point).color,
@@ -232,6 +243,7 @@ pub struct PointSettings {
     pub keyboard_scan: crate::scan_preferences::Resolved,
     pub mouse_scan: crate::scan_preferences::Resolved,
     pub word_prediction: bool,
+    pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
     pub panel_avoids_pointer: bool,
     pub scanner_color: crate::scanning::ScannerColor,
@@ -668,6 +680,7 @@ mod tests {
         )
         .unwrap();
         assert!(!legacy.word_prediction);
+        assert_eq!(legacy.prediction_position, PredictionPosition::Above);
         assert_eq!(legacy.keyboard_layout, KeyboardLayout::CommonLetters);
         let saved = serde_json::to_value(&legacy).unwrap();
         for retired in [
@@ -1311,6 +1324,7 @@ mod tests {
         json["startPanel"] = serde_json::json!("mouse");
         json["mouseRepeatStopEdge"] = serde_json::json!("release");
         json["wordPrediction"] = serde_json::json!(true);
+        json["predictionPosition"] = serde_json::json!("above");
         json["keyboardLayout"] = serde_json::json!("qwerty");
         json["keyboardWaitAfterTyping"] = serde_json::json!(false);
         json["panelAvoidsPointer"] = serde_json::json!(false);

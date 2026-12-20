@@ -366,6 +366,7 @@ export type PointScanConfig = {
   mouseRepeatStopEdge: "press" | "release";
   scanPreferences?: ScanPreferences;
   wordPrediction: boolean;
+  predictionPosition: "above" | "left";
   keyboardLayout: KeyboardLayout;
   keyboardWaitAfterTyping: boolean;
   panelAvoidsPointer: boolean;

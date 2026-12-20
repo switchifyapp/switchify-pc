@@ -1,27 +1,31 @@
 ---
 title: Word prediction
-description: Five word suggestions above the keyboard, from a word model that runs on the computer. Nothing you type is sent anywhere.
+description: Show up to five word suggestions above the keys or to their left. Nothing you type is sent anywhere.
 ---
 
-When you open the scanning [keyboard](/using/keyboard/), and while you type on it, a row of up to five word suggestions appears above it. Select one to insert it and a space.
+The Letters page of the scanning [keyboard](/using/keyboard/) shows up to five word suggestions. Select one to insert it and a space.
 
-Suggestions come from [TextSlinger](https://github.com/kdv123/textslinger) word models, which are included with Switchify PC and run on your computer. They start loading when scanning starts, so suggestions are usually ready by the time you open the keyboard. If they are still loading, the row stays empty for a moment; you can type as normal.
+Suggestions come from [TextSlinger](https://github.com/kdv123/textslinger) word models, which are included with Switchify PC and run on your computer. They start loading when scanning starts, so suggestions are usually ready by the time you open the keyboard. If they are still loading, the slots stay empty for a moment. You can still type.
 
 The suggestion is typed one character at a time, with a very short gap between characters. This gives slower apps, such as Notepad, time to keep up. A normal word still appears almost at once.
 
-## The suggestion row
+## Choose where suggestions appear
+
+Go to **Settings > Scanning > Keyboard > Suggestions**. Under **Prediction position**, choose **Above the keys** (the default) or **Left of the keys**. On the left, the words form a column. The scan still treats them as one group when you use row scanning.
+
+## Choosing a word
 
 Close the keyboard and reopen it in the same place to carry on with the word or sentence you were typing. Press **Enter** to start fresh. Stopping scanning also clears the text used for suggestions.
 
-Before you type anything, the row offers words that often begin a sentence, such as *I*, *the* and *you*, so you can start with one. They come back after a full stop, with a capital, and after Enter. If you click somewhere, switch windows, use the arrow keys, or use a shortcut such as Ctrl+V, Switchify PC cannot tell what is next to the cursor, so they wait until you type. Switchify PC cannot see text that was already there: if the cursor is right after a word when the keyboard opens, or after Enter in a box that keeps its text, a word you choose joins onto it, so type a space first. Once you type a letter, suggestions follow what you type, and continue after a space as suggestions for the next word. Most complete the word you are typing, so they start with the letters you have typed so far.
+Before you type anything, the keyboard offers words that often begin a sentence, such as *I*, *the* and *you*, so you can start with one. They come back after a full stop, with a capital, and after Enter. If you click somewhere, switch windows, use the arrow keys, or use a shortcut such as Ctrl+V, Switchify PC cannot tell what is next to the cursor, so they wait until you type. Switchify PC cannot see text that was already there: if the cursor is right after a word when the keyboard opens, or after Enter in a box that keeps its text, a word you choose joins onto it, so type a space first. Once you type a letter, suggestions follow what you type, and continue after a space as suggestions for the next word. Most complete the word you are typing, so they start with the letters you have typed so far.
 
 A slot with no suggestion shows a faint dashed outline instead of a word. The outline keeps the slot's place, so the other suggestions stay where they were, and the scan skips it.
 
-When there are no suggestions at all, the row shows five empty outlines and the scan skips the row. Nothing is written across the keyboard. If suggestions stop working, a **Retry predictions** key appears on the keyboard; typing still works.
+When there are no suggestions at all, you see five empty outlines and the scan skips them. Nothing is written across the keyboard. If suggestions stop working, a **Retry predictions** key appears on the keyboard; typing still works.
 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 
-Switchify PC shows the first suggestions without waiting for the model that reads earlier sentences. That model may update the list while you type. Once the scan highlights the suggestion row, the words stay in place until the scan leaves the row.
+Switchify PC shows the first suggestions without waiting for the model that reads earlier sentences. That model may update the list while you type. Once the scan highlights the suggestions, the words stay in place until the scan moves on.
 
 ## Earlier sentences
 
@@ -41,7 +45,7 @@ Choosing a suggestion like this deletes the letters you typed and types the whol
 
 ## What it suggests
 
-The word model is English. It suggests words made of the letters a to z and apostrophes, such as *can't*. While you are typing a number, an accented letter or another character, the row stays empty until you start a new word.
+The word model is English. It suggests words made of the letters a to z and apostrophes, such as *can't*. While you are typing a number, an accented letter or another character, the slots stay empty until you start a new word.
 
 Suggestions come from the model alone. It does not learn from your typing. It can sometimes suggest something that is not a real word, or the word you have already typed.
 
@@ -61,4 +65,4 @@ Words that are written with a capital come with it, such as *I*, *London* and *M
 
 ## Turning it off
 
-In **Settings > Scanning**, choose the **Keyboard** card under **Settings for each part**. Under **Suggestions**, turn off **Word prediction** to hide the row.
+In **Settings > Scanning**, choose the **Keyboard** card under **Settings for each part**. Under **Suggestions**, turn off **Word prediction** to hide the suggestions.

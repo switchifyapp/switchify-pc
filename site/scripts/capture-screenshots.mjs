@@ -43,7 +43,7 @@ const bridge = (platform) => {
     escapeHoldMs: 4000, resumeHoldMs: 3000, unavailableKeys: [],
   };
   const scanConfig = {
-    controlMode: "point", startWith: "home", mouseRepeatStopEdge: "release", wordPrediction: true,
+    controlMode: "point", startWith: "home", mouseRepeatStopEdge: "release", wordPrediction: true, predictionPosition: "above",
     keyboardLayout: "qwerty", enhancedWordPrediction: false, keyboardWaitAfterTyping: false,
     panelAvoidsPointer: false, scannerColor: "blue", mode: "line", automatic: true, speed: 2, radarSpeed: null,
     gridSize: 4, blockIntervalMs: 1000, autoSelectEnabled: false, autoSelectDelayMs: 1000,
