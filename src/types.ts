@@ -122,7 +122,7 @@ export type StartPanel = "mouse" | "keyboard" | { menu: StartMenu } | { custom: 
 /** What selecting a tile on a custom panel does. Matches `panel_actions::PanelAction`. */
 export type PanelAction =
   | { type: "sequence"; steps: PanelAction[] }
-  | { type: "key"; keys: string[]; repeat?: boolean }
+  | { type: "key"; keys: string[]; repeat?: boolean; hold?: boolean }
   | { type: "text"; text: string }
   | { type: "command"; command: string }
   | { type: "setting"; setting: string | { keyboardLayout: "qwerty" | "simpleQwerty" | "commonLetters" } }

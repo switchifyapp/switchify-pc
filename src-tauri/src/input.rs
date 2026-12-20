@@ -1487,12 +1487,8 @@ impl<I: InputInjector> DesktopInput<I> {
         keys: &[&str],
         click: Option<((i32, i32), MouseButton, u8)>,
     ) -> Result<(), String> {
-        self.release_scan_keys()?;
         let result = (|| {
-            for key in self.injector.chord_keys(keys)? {
-                self.scan_keys.push(key.clone());
-                self.injector.set_chord_key(&key, true)?;
-            }
+            self.hold_scan_keys(keys)?;
             if let Some((point, button, count)) = click {
                 self.click_pointer_at(point, button, count, keys)?;
             }
@@ -1501,7 +1497,15 @@ impl<I: InputInjector> DesktopInput<I> {
         let released = self.release_scan_keys();
         result.and(released)
     }
-    fn release_scan_keys(&mut self) -> Result<(), String> {
+    pub(crate) fn hold_scan_keys(&mut self, keys: &[&str]) -> Result<(), String> {
+        self.release_scan_keys()?;
+        for key in self.injector.chord_keys(keys)? {
+            self.scan_keys.push(key.clone());
+            self.injector.set_chord_key(&key, true)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn release_scan_keys(&mut self) -> Result<(), String> {
         let mut error = None;
         for index in (0..self.scan_keys.len()).rev() {
             match self.injector.set_chord_key(&self.scan_keys[index], false) {

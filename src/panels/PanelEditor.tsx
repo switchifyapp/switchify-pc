@@ -10,7 +10,7 @@ import { Toggle } from "../settings/controls";
 import { hasAWayOut } from "../scanning/useScanning";
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
-import { actionProblem, canChain, maxSteps, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, limitCharacters, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
+import { actionProblem, canChain, canHoldKey, maxSteps, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, limitCharacters, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
 
 /** A tile in a row, or (`column` set) a tile in one of a native panel's
@@ -460,7 +460,7 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
     if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) return;
     event.preventDefault();
     const keys = chordFromEvent(event);
-    if (keys) onAction(keyAction(keys, currentAction.type === "key" && currentAction.repeat === true));
+    if (keys && currentAction.type === "key") onAction(keyAction(keys, currentAction.hold ? "hold" : currentAction.repeat ? "repeat" : "once"));
   };
   return <div ref={inspectorRef} className="tile-inspector">
     <h2>{selection.column ? "Column" : "Row"} {selection.row + 1}, tile {selection.cell + 1}</h2>
@@ -487,8 +487,10 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
       <p className="tile-action-current" aria-live="polite">{describeAction(currentAction, catalogue, panels)}</p>
       {currentAction.type === "myPanels" && <p className="capability-note">Shown once you have made a panel.</p>}
       {currentAction.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={currentAction.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}
-      {!chained && currentAction.type === "key" && keysRepeat(currentAction.keys) && <Toggle label="Repeat this key" checked={currentAction.repeat === true} onChange={(repeat) => { if (currentAction.type === "key") onAction(keyAction(currentAction.keys, repeat)); }}
+      {!chained && currentAction.type === "key" && keysRepeat(currentAction.keys) && <Toggle label="Repeat this key" checked={currentAction.repeat === true} onChange={(repeat) => { if (currentAction.type === "key") onAction(keyAction(currentAction.keys, repeat ? "repeat" : "once")); }}
         note={{ about: "repeating this key", summary: "Keeps pressing the key until you press a switch.", detail: "It uses the key repeat timing in Settings, Input, and the Stop repeating setting in Scanning, Mouse pointer." }} />}
+      {!chained && currentAction.type === "key" && canHoldKey(currentAction.keys) && <Toggle label="Hold this key" checked={currentAction.hold === true} onChange={(hold) => { if (currentAction.type === "key") onAction(keyAction(currentAction.keys, hold ? "hold" : "once")); }}
+        note={{ about: "holding this key", summary: "Holds the key down until you use a switch.", detail: "For example, hold W to walk forward in a game. Scanning waits until you stop. Choose whether to stop on switch press or release under Scanning, Mouse pointer, Stop repeating." }} />}
       {currentAction.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} value={currentAction.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
       {opensPanel(currentAction) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} disabled={catalogue.length === 0} aria-label={`Panel to open: ${openedPanelName(currentAction, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(currentAction, catalogue, panels) ?? "Choose a panel"}</Button></div>}
       {choosing && <PanelChooser choices={panelChoices(catalogue)} panels={panels} self={self} current={currentAction} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}

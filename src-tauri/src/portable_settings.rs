@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 30;
+pub const SCHEMA_VERSION: u32 = 31;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -272,8 +272,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 "panelColors",
                 Value::Bool(true),
             )?,
-            22 => upgrade_v22(value)?,
-            23 => upgrade_v23(value)?,
+            22 | 23 | 25 | 30 => upgrade_panel_actions(value, version)?,
             24 | 29 => add_setting(
                 value,
                 version,
@@ -285,7 +284,6 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 },
                 Value::Bool(false),
             )?,
-            25 => upgrade_v25(value)?,
             26 => add_setting(
                 value,
                 version,
@@ -731,39 +729,14 @@ fn add_setting(
     Ok(value)
 }
 
-/// Version 22 documents have the same shape, but a version 22 install
-/// rejects the Move window and Power menus and the window placing commands
-/// on panels, rearranged menus and switches. The bump makes such an install
-/// report that it must update instead of refusing the synced settings.
-fn upgrade_v22(mut value: Value) -> Result<Value, ParseError> {
-    if value.get("schemaVersion") != Some(&Value::from(22)) {
+/// New panel actions need a version bump so older desktops ask for an
+/// update. Existing tiles keep their meaning. Versions 23 and 24 added
+/// menus and commands, 26 added repeat and 31 added hold.
+fn upgrade_panel_actions(mut value: Value, version: u32) -> Result<Value, ParseError> {
+    if value.get("schemaVersion") != Some(&Value::from(version)) {
         return Err(ParseError::Invalid("version mismatch".into()));
     }
-    value["schemaVersion"] = Value::from(23);
-    Ok(value)
-}
-
-/// Version 23 documents have the same shape, but a version 23 install
-/// rejects the Navigation menu and the Start command on panels, rearranged
-/// menus and switches. The bump makes such an install report that it must
-/// update instead of refusing the synced settings.
-fn upgrade_v23(mut value: Value) -> Result<Value, ParseError> {
-    if value.get("schemaVersion") != Some(&Value::from(23)) {
-        return Err(ParseError::Invalid("version mismatch".into()));
-    }
-    value["schemaVersion"] = Value::from(24);
-    Ok(value)
-}
-
-/// Version 25 documents have the same shape, but a version 25 install
-/// rejects a key tile set to repeat on panels and rearranged menus. The bump
-/// makes such an install report that it must update instead of refusing the
-/// synced settings.
-fn upgrade_v25(mut value: Value) -> Result<Value, ParseError> {
-    if value.get("schemaVersion") != Some(&Value::from(25)) {
-        return Err(ParseError::Invalid("version mismatch".into()));
-    }
-    value["schemaVersion"] = Value::from(26);
+    value["schemaVersion"] = Value::from(version + 1);
     Ok(value)
 }
 

@@ -46,6 +46,7 @@ fn scanning_in(mode: ControlMode, start_with: StartWith) -> Workflow {
             PanelAction::Key {
                 keys: vec!["Primary".into(), "C".into()],
                 repeat: false,
+                hold: false,
             },
         )
     };

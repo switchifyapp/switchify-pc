@@ -71,7 +71,7 @@ For example, you can type a greeting and press Enter with one tile.
 
 Use **Action to edit** to choose a step. You can change it, move it up or down, or remove it. **Add action** puts a new step at the end. You can have up to eight actions. Each **Type text** step can contain up to 200 characters. If you enter more, shorten the text before saving. A space, tab or line break can be a step on its own.
 
-You can combine key presses, text, clicks, scrolling and most commands. Each middle-click step clicks once. Turn off **Repeat this key** before adding another action. Scanning controls, panel changes, dictation, volume up and down, shut down and restart run on their own.
+You can combine key presses, text, clicks, scrolling and most commands. Each middle-click step clicks once. Turn off **Repeat this key** or **Hold this key** before adding another action. Scanning controls, panel changes, dictation, volume up and down, shut down and restart run on their own.
 
 Switchify sends the actions in order and stops if one fails. It doesn't wait for an app to open or a page to load. Check where the next key press will go, especially if it sends a message.
 
@@ -120,9 +120,19 @@ If the newer copy has exactly the same tiles, name and description as the one yo
 
 Actions act on the window in front, as Home does. A tile that opens a panel you have since deleted says so when chosen.
 
+### Hold a key for a game
+
+If a game uses **W** to walk forward, make a tile called **Walk**. Choose **Press keys**, record **W** on its own, turn on **Hold this key** and save the panel.
+
+Choose **Walk** with the game in front. Switchify presses W once and keeps it down. The tile shows **Holding** and scanning waits. Use a switch to release W and resume scanning. That switch won't run its usual action. Under **Scanning**, **Mouse pointer**, **Stop repeating**, choose whether to stop when you press the switch or when you release it.
+
+You can hold one key at a time. Choosing **Hold this key** turns off **Repeat this key**, and vice versa. Some games ignore simulated keys.
+
+### Repeat a key
+
 A tile that presses an arrow, Tab, Backspace, Delete, Page Up or Page Down, on its own or with Shift or Ctrl, has a **Repeat this key** switch. Turn it on and the key keeps pressing after the tile is chosen, until you press a switch. The tile shows **Repeating** while it does. It uses the key repeat timing in **Settings**, **Input**, **More options**, and the **Stop repeating** choice under **Scanning**, **Mouse pointer**.
 
-Your panels are saved on this computer. If you sign in to your account, they go to your other computers with your settings. Keep Switchify PC up to date on all of them. A computer on a version from before tile colours stops syncing settings until you update it.
+Your panels are saved on this computer. If you sign in to your account, they go to your other computers with your settings. Keep Switchify PC up to date on all of them. Older versions that don't support holding a key stop syncing settings until you update them.
 
 ## Rearrange the built-in menus
 

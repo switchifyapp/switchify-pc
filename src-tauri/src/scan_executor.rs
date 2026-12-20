@@ -84,10 +84,14 @@ pub fn execute<I: InputInjector>(
             }
             input.type_text(&format!("{} ", punctuation.mark))
         }
+        Request::Press(_) | Request::Hold(_) if input.has_active_drag() => {
+            Err("End the active drag before pressing keys.".into())
+        }
+        Request::Hold(key) => {
+            input.release_all()?;
+            input.hold_scan_keys(&[&key.name()])
+        }
         Request::Press(press) => {
-            if input.has_active_drag() {
-                return Err("End the active drag before pressing keys.".into());
-            }
             input.release_all()?;
             press_keys(input, &press)
         }
@@ -353,12 +357,16 @@ fn replace_text<T: crate::input::InputInjector>(
     }
     Ok(())
 }
+pub(crate) fn release_scan_keys() -> Result<(), String> {
+    with_input_cleanup(DesktopInput::release_scan_keys)
+}
 pub fn cleanup() -> Result<(), String> {
-    INPUT.with(|slot| {
-        slot.borrow_mut()
-            .as_mut()
-            .map_or(Ok(()), DesktopInput::release_all)
-    })
+    with_input_cleanup(DesktopInput::release_all)
+}
+fn with_input_cleanup(
+    release: fn(&mut DesktopInput<enigo::Enigo>) -> Result<(), String>,
+) -> Result<(), String> {
+    INPUT.with(|slot| slot.borrow_mut().as_mut().map_or(Ok(()), release))
 }
 
 fn execute_command<I: InputInjector>(
@@ -1109,6 +1117,22 @@ mod tests {
             input.injector.events,
             ["key A true", "key A false", "text one"]
         );
+    }
+
+    #[test]
+    fn holding_sends_one_down_and_retries_a_failed_release() {
+        let mut input = DesktopInput::new(Fake::default());
+        let hold = Request::Hold(crate::key_press::Key::Character('W'));
+        execute(&mut input, hold, true).unwrap();
+        assert_eq!(input.injector.events, ["key W true"]);
+        input.injector.fail_release = true;
+        assert!(input.release_scan_keys().is_err());
+        input.injector.fail_release = false;
+        input.release_all().unwrap();
+        let released = input.injector.events.clone();
+        assert_eq!(released.last().unwrap(), "key W false");
+        input.release_scan_keys().unwrap();
+        assert_eq!(input.injector.events, released);
     }
 
     #[test]

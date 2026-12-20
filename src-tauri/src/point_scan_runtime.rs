@@ -154,6 +154,7 @@ fn keeps_visuals(request: &Request, over_menu_bar: bool) -> bool {
             request,
             Request::Keyboard(_)
                 | Request::Press(_)
+                | Request::Hold(_)
                 | Request::Prediction { .. }
                 | Request::PredictionRetry
                 | Request::MouseMove { .. }
@@ -419,8 +420,15 @@ impl Adapter for PointScan {
                 .then(|| display_navigation::pointer(app).ok())
                 .flatten()
             };
+            // Panels can follow focus, but a held key belongs to the original window.
+            if technique.mouse_open() || technique.follows_foreground() {
+                let foreground = crate::scan_host::foreground().ok();
+                if technique.holding_key() && environment.foreground != foreground {
+                    crate::scanning::Technique::stop_mouse_repeat(technique);
+                }
+                environment.foreground = foreground;
+            }
             if technique.mouse_open() {
-                environment.foreground = crate::scan_host::foreground().ok();
                 environment.panel = true;
                 environment.keyboard_placed = false;
                 environment.keyboard_open = false;
@@ -476,7 +484,6 @@ impl Adapter for PointScan {
                     &settings.cursor_overlay_color,
                 ));
             } else if technique.follows_foreground() {
-                environment.foreground = crate::scan_host::foreground().ok();
                 environment.panel = false;
                 environment.following = true;
                 environment.keyboard_placed = false;
@@ -641,6 +648,12 @@ impl Adapter for PointScan {
         }
         let enabled = technique.prediction_enabled();
         crate::prediction::poll(app, technique.prediction_keyboard(), enabled, captured_keys);
+    }
+    fn holding_key(technique: &Workflow) -> bool {
+        technique.holding_key()
+    }
+    fn release_scan_keys() -> Result<(), String> {
+        crate::scan_executor::release_scan_keys()
     }
     fn cleanup(_app: &AppHandle) -> Result<(), String> {
         crate::prediction::stop();

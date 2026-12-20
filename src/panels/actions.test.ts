@@ -28,9 +28,9 @@ describe("panel action helpers", () => {
   it("lets only a lone navigation key repeat, as the backend does", () => {
     for (const keys of [["Tab"], ["Shift", "Tab"], ["Ctrl", "Backspace"], ["ArrowDown"], ["PageUp"]]) expect(keysRepeat(keys)).toBe(true);
     for (const keys of [["Enter"], ["Space"], ["A"], ["Alt", "Tab"], ["Meta", "ArrowLeft"], ["ArrowUp", "ArrowDown"]]) expect(keysRepeat(keys)).toBe(false);
-    expect(keyAction(["Tab"], true)).toEqual({ type: "key", keys: ["Tab"], repeat: true });
-    expect(keyAction(["Tab"], false)).toEqual({ type: "key", keys: ["Tab"] });
-    expect(keyAction(["Enter"], true)).toEqual({ type: "key", keys: ["Enter"] });
+    expect(keyAction(["Tab"], "repeat")).toEqual({ type: "key", keys: ["Tab"], repeat: true });
+    expect(keyAction(["Tab"], "once")).toEqual({ type: "key", keys: ["Tab"] });
+    expect(keyAction(["Enter"], "repeat")).toEqual({ type: "key", keys: ["Enter"] });
   });
 
   it("only offers chaining for a single middle click", () => {
