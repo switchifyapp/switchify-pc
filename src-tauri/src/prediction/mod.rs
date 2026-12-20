@@ -492,9 +492,6 @@ struct Service {
     epoch: Option<u64>,
     /// Characters the worker has had since its context was last cleared.
     known: usize,
-    /// What the worker was started with, to start its replacement.
-    runtime: Option<PathBuf>,
-    ignored: Vec<u32>,
     failed: bool,
     generation: u64,
     refinement_pending: bool,
@@ -1076,12 +1073,9 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ign
         }
         if s.client.is_none() {
             let ignored = ignored_keys(ignored);
-            let runtime = runtime_folder(app).ok();
             s.client = SPARE
                 .with(|spare| adopt(&mut spare.borrow_mut(), &ignored))
-                .or_else(|| Client::start(runtime.as_deref()?, ignored.clone()).ok());
-            s.runtime = runtime;
-            s.ignored = ignored;
+                .or_else(|| Client::start(&runtime_folder(app).ok()?, ignored).ok());
             if s.client.is_none() {
                 s.failed = true;
                 keyboard.predictions(None, true);
@@ -2030,7 +2024,6 @@ mod tests {
         SERVICE.with(|slot| {
             *slot.borrow_mut() = Service {
                 failed: true,
-                runtime: Some(PathBuf::from("unused")),
                 generation: 4,
                 ..Default::default()
             };
