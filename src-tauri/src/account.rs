@@ -1,8 +1,10 @@
-//! Switchify account sign-in with an emailed code, shared with the Android
+//! Switchify account sign-in with Google or an emailed code, shared with the Android
 //! app's Supabase project. Requests go from Rust so the webview's content
 //! security policy stays closed. The refresh token lives in the OS keychain;
 //! access tokens stay in memory. Neither, nor the code, is ever logged or
 //! sent to the webview.
+
+mod google;
 
 use crate::protocol::PairingIntent;
 use serde::{Deserialize, Serialize};
@@ -12,6 +14,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 const KEYRING_SERVICE: &str = "com.enaboapps.switchify.pc.account";
 const KEYRING_USER: &str = "session";
@@ -164,6 +167,12 @@ struct StoredSession {
     refresh_token: String,
 }
 
+enum SessionSource {
+    Google,
+    Email,
+    Refresh,
+}
+
 struct Session {
     stored: StoredSession,
     access: Option<(String, Instant)>,
@@ -173,6 +182,8 @@ struct Session {
 struct Data {
     session: Option<Session>,
     pending_email: Option<String>,
+    google_error: Option<String>,
+    google_cancel: Option<tokio::sync::oneshot::Sender<()>>,
     /// False while the keychain could not be read (e.g. locked at login);
     /// reading is retried on the next account call.
     loaded: bool,
@@ -185,6 +196,9 @@ pub struct AccountView {
     pub available: bool,
     pub signed_in: bool,
     pub email: Option<String>,
+    pub google_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub google_error: Option<String>,
     pub pending_email: Option<String>,
     /// The saved sign-in could not be read from the keychain yet.
     pub keychain_unavailable: bool,
@@ -203,7 +217,7 @@ pub struct Account {
     store: Arc<dyn SessionStore>,
     // Async so a refresh holds the lock: refresh tokens rotate, and two
     // concurrent refreshes would revoke the session.
-    data: tokio::sync::Mutex<Data>,
+    data: Arc<Mutex<Data>>,
 }
 
 impl Account {
@@ -224,7 +238,7 @@ impl Account {
             config,
             transport,
             store,
-            data: tokio::sync::Mutex::new(Data::default()),
+            data: Arc::default(),
         };
         account.load(account.data.try_lock().as_deref_mut().expect("new lock"));
         account
@@ -250,8 +264,8 @@ impl Account {
 
     /// `retry_keychain` re-reads a keychain that was unreadable. Only user
     /// actions retry, so background calls never trigger keychain prompts.
-    async fn lock(&self, retry_keychain: bool) -> tokio::sync::MutexGuard<'_, Data> {
-        let mut data = self.data.lock().await;
+    async fn lock(&self, retry_keychain: bool) -> OwnedMutexGuard<Data> {
+        let mut data = self.data.clone().lock_owned().await;
         if retry_keychain {
             self.load(&mut data);
         }
@@ -275,6 +289,8 @@ impl Account {
             available: self.config.is_some(),
             signed_in: data.session.is_some(),
             email: data.session.as_ref().map(|s| s.stored.email.clone()),
+            google_error: data.google_error.clone(),
+            google_pending: data.google_cancel.is_some(),
             pending_email: data.pending_email.clone(),
             keychain_unavailable: self.config.is_some() && !data.loaded,
         }
@@ -286,6 +302,8 @@ impl Account {
     /// sign-out or account deletion, but if that call failed too (offline)
     /// the next launch can restore the session. Both failing is rare.
     fn forget(&self, data: &mut Data) {
+        data.google_error = None;
+        data.google_cancel = None;
         data.session = None;
         data.pending_email = None;
         let _ = self.store.delete();
@@ -305,16 +323,25 @@ impl Account {
             .ok_or_else(|| "Accounts are unavailable in this build.".to_string())
     }
 
-    pub async fn request_code(&self, email: &str) -> Result<AccountView, String> {
-        let config = self.config()?;
-        let email = normalize_email(email)?;
-        let mut data = self.lock(true).await;
+    async fn signed_out(&self) -> Result<OwnedMutexGuard<Data>, String> {
+        let data = self.lock(true).await;
         if !data.loaded {
             return Err(KEYCHAIN_UNAVAILABLE.into());
         }
         if data.session.is_some() {
             return Err("Sign out before signing in with another email.".into());
         }
+        if data.google_cancel.is_some() {
+            return Err("Finish or cancel Google sign-in first.".into());
+        }
+        Ok(data)
+    }
+
+    pub async fn request_code(&self, email: &str) -> Result<AccountView, String> {
+        let config = self.config()?;
+        let email = normalize_email(email)?;
+        let mut data = self.signed_out().await?;
+        data.google_error = None;
         let response = self
             .transport
             .post(
@@ -340,7 +367,7 @@ impl Account {
         if !(6..=10).contains(&code.len()) || !code.chars().all(|c| c.is_ascii_digit()) {
             return Err("Enter the code from the email.".into());
         }
-        let mut data = self.lock(false).await;
+        let data = self.lock(false).await;
         let email = data
             .pending_email
             .clone()
@@ -360,15 +387,29 @@ impl Account {
             400..=499 => return Err("That code is wrong or has expired.".into()),
             _ => return Err("Could not sign in. Try again.".into()),
         }
-        let session = parse_session(&response.body, None)?;
-        self.persist(&session.stored)?;
-        data.session = Some(session);
-        data.pending_email = None;
-        Ok(self.view_of(&data))
+        self.save_sign_in(data, &response.body, SessionSource::Email)
+            .await
     }
 
-    pub async fn cancel_code(&self) -> AccountView {
+    async fn save_sign_in(
+        &self,
+        mut data: OwnedMutexGuard<Data>,
+        body: &Value,
+        source: SessionSource,
+    ) -> Result<AccountView, String> {
+        let session = parse_session(body, None).inspect_err(|error| {
+            if matches!(source, SessionSource::Google) {
+                data.google_error = Some(error.clone());
+            }
+        })?;
+        let saved = self.persist(data, session, source).await?;
+        Ok(self.view_of(&saved))
+    }
+
+    pub async fn cancel_sign_in(&self) -> AccountView {
         let mut data = self.lock(false).await;
+        data.google_error = None;
+        data.google_cancel = None;
         data.pending_email = None;
         self.view_of(&data)
     }
@@ -410,7 +451,6 @@ impl Account {
         // must be kept in memory even if the keychain write fails; reusing the
         // old one later would revoke the session. Only a restart before the
         // next successful save falls back to the old token.
-        let _ = self.persist(&refreshed.stored);
         let authorized = Authorized {
             user_id: refreshed.stored.user_id.clone(),
             access_token: refreshed
@@ -419,7 +459,10 @@ impl Account {
                 .map(|(token, _)| token.clone())
                 .unwrap_or_default(),
         };
-        data.session = Some(refreshed);
+        drop(
+            self.persist(data, refreshed, SessionSource::Refresh)
+                .await?,
+        );
         Ok(authorized)
     }
 
@@ -521,11 +564,36 @@ impl Account {
         false
     }
 
-    fn persist(&self, stored: &StoredSession) -> Result<(), String> {
-        let value = serde_json::to_string(stored).map_err(|error| error.to_string())?;
-        self.store
-            .save(&value)
-            .map_err(|_| "Could not save the sign-in to this computer's keychain.".to_string())
+    // The blocking worker owns the session until it commits. Even if the caller
+    // goes away, a later sign-out cannot race ahead of the keychain write.
+    async fn persist(
+        &self,
+        mut data: OwnedMutexGuard<Data>,
+        session: Session,
+        source: SessionSource,
+    ) -> Result<OwnedMutexGuard<Data>, String> {
+        const FAILED: &str = "Could not save the sign-in to this computer's keychain.";
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            let saved = serde_json::to_string(&session.stored)
+                .map_err(|_| FAILED)
+                .and_then(|value| store.save(&value).map_err(|_| FAILED));
+            if let Err(error) = saved {
+                match source {
+                    SessionSource::Google => {
+                        data.google_error = Some(error.into());
+                        return Err(error.into());
+                    }
+                    SessionSource::Email => return Err(error.into()),
+                    SessionSource::Refresh => {} // Keep the rotated token in memory.
+                }
+            }
+            data.session = Some(session);
+            data.pending_email = None;
+            Ok(data)
+        })
+        .await
+        .map_err(|_| FAILED)?
     }
 }
 
@@ -642,9 +710,15 @@ mod tests {
         }
     }
 
+    struct SaveGate {
+        started: tokio::sync::oneshot::Sender<()>,
+        resume: std::sync::mpsc::Receiver<()>,
+    }
+
     #[derive(Default)]
     struct MemoryStore {
         value: Mutex<Option<String>>,
+        save_gate: Mutex<Option<SaveGate>>,
         fail_load: AtomicBool,
         fail_save: AtomicBool,
         fail_delete: AtomicBool,
@@ -664,6 +738,10 @@ mod tests {
             Ok(self.stored())
         }
         fn save(&self, value: &str) -> Result<(), String> {
+            if let Some(SaveGate { started, resume }) = self.save_gate.lock().unwrap().take() {
+                started.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
             if self.fail_save.load(Ordering::SeqCst) {
                 return Err("locked".into());
             }
@@ -776,6 +854,8 @@ mod tests {
                 available: true,
                 signed_in: true,
                 email: Some("me@example.com".into()),
+                google_error: None,
+                google_pending: false,
                 pending_email: None,
                 keychain_unavailable: false,
             }
@@ -795,6 +875,117 @@ mod tests {
         assert!(stored.contains("refresh-1") && !stored.contains("access-1"));
         let view_json = serde_json::to_string(&view).unwrap();
         assert!(!view_json.contains("refresh") && !view_json.contains("access-1"));
+    }
+
+    #[tokio::test]
+    async fn google_sign_in_exchanges_only_the_expected_callback() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+
+        let store = Arc::new(MemoryStore::default());
+        let (account, transport) = account(store.clone());
+        transport.respond(200, session_body("access-1", "refresh-1", 3600));
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let login = account.sign_in_with_google(
+            |view| assert!(view.google_pending),
+            |url| {
+                send.send(url).unwrap();
+                Ok(())
+            },
+        );
+        let browser = async {
+            let url = reqwest::Url::parse(&receive.await.unwrap()).unwrap();
+            let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+            assert_eq!(query["provider"], "google");
+            assert_eq!(query["code_challenge_method"], "s256");
+            let mut redirect = reqwest::Url::parse(&query["redirect_to"]).unwrap();
+            assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap();
+            let wrong = redirect.join("/wrong?code=unexpected").unwrap();
+            assert!(client.get(wrong).send().await.is_err());
+            redirect.set_query(Some("code=expected"));
+            let response = client.get(redirect).send().await.unwrap();
+            assert!(response.status().is_success());
+            query["code_challenge"].to_string()
+        };
+        let (view, challenge) = tokio::join!(login, browser);
+        assert!(view.unwrap().signed_in);
+        let requests = transport.requests();
+        assert_eq!(requests.len(), 1);
+        let (path, _, body) = &requests[0];
+        assert_eq!(path, "/auth/v1/token?grant_type=pkce");
+        assert_eq!(body["auth_code"], "expected");
+        let verifier = body["code_verifier"].as_str().unwrap();
+        assert_eq!(
+            challenge,
+            URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+        );
+        let saved = store.stored().unwrap();
+        assert!(saved.contains("refresh-1"));
+        assert!(!saved.contains("access-1"));
+    }
+
+    #[tokio::test]
+    async fn cancelling_google_releases_the_account_without_a_session() {
+        let (account, transport) = account(Arc::new(MemoryStore::default()));
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let login = account.sign_in_with_google(
+            |_| {},
+            |_| {
+                send.send(()).unwrap();
+                Ok(())
+            },
+        );
+        let cancel = async {
+            receive.await.unwrap();
+            assert!(account.request_code("me@example.com").await.is_err());
+            assert!(!account.cancel_sign_in().await.google_pending);
+        };
+        let (view, ()) = tokio::join!(login, cancel);
+        assert!(!view.unwrap().signed_in);
+        assert!(transport.requests().is_empty());
+        assert!(account
+            .sign_in_with_google(|_| {}, |_| Err("Browser unavailable".into()))
+            .await
+            .is_err());
+        let view = account.view().await;
+        assert!(!view.google_pending);
+        assert_eq!(view.google_error.as_deref(), Some("Browser unavailable"));
+        transport.respond(200, json!({}));
+        assert!(account
+            .request_code("me@example.com")
+            .await
+            .unwrap()
+            .google_error
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn dropped_sign_in_cannot_write_after_sign_out() {
+        let store = Arc::new(MemoryStore::default());
+        let (account, transport) = account(store.clone());
+        let (started, writing) = tokio::sync::oneshot::channel();
+        let (resume, gate) = std::sync::mpsc::channel();
+        *store.save_gate.lock().unwrap() = Some(SaveGate {
+            started,
+            resume: gate,
+        });
+        transport.respond(200, json!({}));
+        account.request_code("me@example.com").await.unwrap();
+        transport.respond(200, session_body("access", "refresh", 3600));
+        tokio::select! {
+            result = account.verify_code("123456") => panic!("write finished before release: {result:?}"),
+            signal = writing => signal.unwrap(),
+        }
+        assert!(account.data.try_lock().is_err());
+        transport.respond(204, Value::Null);
+        resume.send(()).unwrap();
+        assert!(!account.sign_out().await.unwrap().signed_in);
+        assert!(store.stored().is_none());
     }
 
     #[tokio::test]

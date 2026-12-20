@@ -88,6 +88,7 @@
     "allow-get-account-status",
     "allow-request-sign-in-code",
     "allow-verify-sign-in-code",
+    "allow-sign-in-with-google",
     "allow-cancel-sign-in",
     "allow-sign-out",
     "allow-delete-account",

@@ -1,13 +1,17 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, browserState } from "../api";
-import { captureHandler } from "../test-utils";
+import { captureHandler, signedIn, signedOut } from "../test-utils";
 import type { AccountView, SyncView } from "../types";
 import { AccountSection } from "./AccountSection";
 
-const signedOut: AccountView = { available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false };
 const pending: AccountView = { ...signedOut, pendingEmail: "me@example.com" };
-const signedIn: AccountView = { ...signedOut, signedIn: true, email: "me@example.com" };
+
+function pendingAccountAction() {
+  let finish: (view: AccountView) => void = () => undefined;
+  const promise = new Promise<AccountView>((resolve) => { finish = resolve; });
+  return { promise, finish };
+}
 
 function start(view: AccountView, sync: SyncView = { status: "upToDate", lastSyncedAt: null, message: null }) {
   vi.spyOn(api, "account").mockResolvedValue(view);
@@ -24,6 +28,38 @@ function syncedKinds() {
 
 describe("AccountSection", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("signs in with Google and focuses sign out", async () => {
+    start(signedOut);
+    vi.spyOn(api, "signInWithGoogle").mockResolvedValue(signedIn);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with Google" }));
+    expect(await screen.findByRole("button", { name: "Sign out" })).toHaveFocus();
+  });
+
+  it("shows a Google timeout after returning to Account during sign-in", async () => {
+    vi.spyOn(api, "account").mockResolvedValue({ ...signedOut, googlePending: true });
+    const receive = captureHandler("onAccount");
+    render(<AccountSection />);
+    await screen.findByRole("button", { name: "Cancel sign-in" });
+    receive({ ...signedOut, googleError: "Google sign-in timed out." });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Google sign-in timed out.");
+  });
+
+  it("can cancel a browser sign-in after reopening Account", async () => {
+    start({ ...signedOut, googlePending: true });
+    const cancel = vi.spyOn(api, "cancelSignIn").mockResolvedValue(signedOut);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel sign-in" }));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await screen.findByLabelText("Email")).toBeEnabled();
+  });
+
+  it("keeps email sign-in available when the browser cannot open", async () => {
+    start(signedOut);
+    vi.spyOn(api, "signInWithGoogle").mockRejectedValue("Could not open your browser.");
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with Google" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open your browser.");
+    expect(screen.getByLabelText("Email")).toBeEnabled();
+  });
 
   describe("settings sync", () => {
     it("shows when settings last synced and can sync now", async () => {
@@ -188,8 +224,8 @@ describe("AccountSection", () => {
 
   it("ignores repeat presses and keeps focus while a request is running", async () => {
     start(signedOut);
-    let finish: (view: AccountView) => void = () => undefined;
-    const request = vi.spyOn(api, "requestSignInCode").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const { promise, finish } = pendingAccountAction();
+    const request = vi.spyOn(api, "requestSignInCode").mockReturnValue(promise);
     const field = await screen.findByLabelText("Email");
     fireEvent.change(field, { target: { value: "me@example.com" } });
     field.focus();
@@ -237,7 +273,7 @@ describe("AccountSection", () => {
     await waitFor(() => expect(screen.getByText(/keychain is locked or unavailable/)).toHaveFocus());
   });
 
-  it("leaves focus alone when the backend changes screens while focus is elsewhere", async () => {
+  it.each(["event", "Google"])("preserves focus elsewhere on sign-in by %s", async (source) => {
     vi.spyOn(api, "account").mockResolvedValue(signedOut);
     const receive = captureHandler("onAccount");
     vi.spyOn(api, "settingsSync").mockResolvedValue({ status: "upToDate", lastSyncedAt: null, message: null });
@@ -245,8 +281,16 @@ describe("AccountSection", () => {
     render(<><button>Elsewhere</button><AccountSection /></>);
     await screen.findByLabelText("Email");
     const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    const completion = pendingAccountAction();
+    if (source === "Google") {
+      vi.spyOn(api, "signInWithGoogle").mockReturnValue(completion.promise);
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+      receive({ ...signedOut, googlePending: true });
+      await screen.findByRole("button", { name: "Cancel sign-in" });
+    }
     elsewhere.focus();
-    receive(signedIn);
+    if (source === "Google") completion.finish(signedIn);
+    else receive(signedIn);
     await screen.findByRole("button", { name: "Sign out" });
     expect(elsewhere).toHaveFocus();
   });

@@ -82,7 +82,7 @@ Anonymous diagnostic telemetry is disabled until the user explicitly opts in, an
 
 ## Accounts and settings sync
 
-Signing in on the Account page (the account entry at the bottom of the sidebar) brings a user's settings to their other computers. It uses the same Supabase accounts as Switchify on Android: the user enters their email and the 6-digit code it receives; there is no password. The schema, migrations, and database tests live in the private `switchifyapp/switchify-supabase` repository.
+Signing in on the Account page (the account entry at the bottom of the sidebar) brings a user's settings to their other computers. It uses the same Supabase accounts as Switchify on Android. Users can sign in with Google or an emailed code. The schema, migrations, and database tests live in the private `switchifyapp/switchify-supabase` repository.
 
 - **What syncs:** pointer, repeat, dwell and cursor settings; custom switch profiles; switch bindings including their keys; point scan and scan preferences; keyboard layout; and remote switch slots. The document is versioned and parsed strictly; a copy written by a newer Switchify PC is never overwritten, and this install asks to be updated instead.
 - **What never syncs:** the BLE desktop ID, paired devices and pairing tokens, telemetry consent and install ID, setup progress, and start with system.
@@ -98,7 +98,9 @@ Accounts are compiled in from two build-time variables, which release builds req
 
 Both are public values (the Android app embeds them too) and are set as repository variables. Builds without them, including ordinary development builds, have no Account page and show the version in the sidebar instead. To try accounts locally, export both variables before `npm run tauri dev`; note that a dev build signs in against whichever project they name.
 
-Automated tests use fake transports and never touch the network or the keychain. Two ignored tests run end to end against a local stack from `switchify-supabase` (`supabase start`). The account test reads its sign-in code from the stack's Mailpit inbox (`SWITCHIFY_LOCAL_MAILPIT_URL`, default `http://127.0.0.1:54324`); the sync test signs up test users with a password:
+For Google sign-in, enable Google in Supabase Auth and register the project's `/auth/v1/callback` URL with Google. Allow `http://127.0.0.1:*/switchify/*` in Supabase Auth redirect URLs. Rust opens the system browser with a PKCE challenge and listens on a temporary loopback port with a random path for up to five minutes. Keep the Google client secret in Supabase.
+
+Automated account tests use fake transports and a local loopback listener. They do not contact Google, Supabase or the keychain. Two ignored tests run end to end against a local stack from `switchify-supabase` (`supabase start`). The account test reads its sign-in code from the stack's Mailpit inbox (`SWITCHIFY_LOCAL_MAILPIT_URL`, default `http://127.0.0.1:54324`); the sync test signs up test users with a password:
 
 ```bash
 SWITCHIFY_LOCAL_SUPABASE_URL=http://127.0.0.1:54321 \

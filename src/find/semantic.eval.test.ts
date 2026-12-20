@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { signedIn } from "../test-utils";
 import { browserState } from "../api";
 import { defaultPointScanConfig } from "../scanning/useScanning";
 import { embed, similarity, packModel, unpackModel, type StaticModel } from "./semantic";
@@ -48,7 +49,7 @@ function loadModel(dir: string): StaticModel {
 
 function context(): FindContext {
   const state = structuredClone(browserState);
-  return { state, settings: state.settings, config: structuredClone(defaultPointScanConfig), scan: null, bindings: [{ id: "space", name: "Space switch", key: "Space", pressAction: "select", holdActions: [] }], holdIntervalMs: 1000, panels: [], builtins: [{ kind: "home", name: "Home", default: { id: "home", version: 1, name: "Home", description: "", rows: [] }, override: null }], profiles: [], account: { available: true, signedIn: true, email: "me@example.com", pendingEmail: null, keychainUnavailable: false } };
+  return { state, settings: state.settings, config: structuredClone(defaultPointScanConfig), scan: null, bindings: [{ id: "space", name: "Space switch", key: "Space", pressAction: "select", holdActions: [] }], holdIntervalMs: 1000, panels: [], builtins: [{ kind: "home", name: "Home", default: { id: "home", version: 1, name: "Home", description: "", rows: [] }, override: null }], profiles: [], account: signedIn };
 }
 
 describe.skipIf(!root)("semantic matching", () => {

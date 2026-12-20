@@ -77,6 +77,7 @@ fn main() {
         "get_account_status",
         "request_sign_in_code",
         "verify_sign_in_code",
+        "sign_in_with_google",
         "cancel_sign_in",
         "sign_out",
         "delete_account",
