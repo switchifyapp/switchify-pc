@@ -1,13 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, browserState } from "../api";
-import { captureHandler } from "../test-utils";
+import { captureHandler, signedIn, signedOut } from "../test-utils";
 import type { AccountView, SyncView } from "../types";
 import { AccountSection } from "./AccountSection";
 
-const signedOut: AccountView = { available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false };
 const pending: AccountView = { ...signedOut, pendingEmail: "me@example.com" };
-const signedIn: AccountView = { ...signedOut, signedIn: true, email: "me@example.com" };
 
 function pendingAccountAction() {
   let finish: (view: AccountView) => void = () => undefined;

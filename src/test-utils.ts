@@ -2,7 +2,10 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { api } from "./api";
-import type { SwitchSettings, SwitchState } from "./types";
+import type { AccountView, SwitchSettings, SwitchState } from "./types";
+
+export const signedOut: AccountView = { available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false };
+export const signedIn: AccountView = { ...signedOut, signedIn: true, email: "me@example.com" };
 
 type Api = typeof api;
 type Subscription = { [K in keyof Api]: K extends `on${string}` ? K : never }[keyof Api];

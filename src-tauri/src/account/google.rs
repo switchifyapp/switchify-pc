@@ -1,4 +1,4 @@
-use super::{Account, AccountView, Config, Response};
+use super::{Account, AccountView, Config, Response, SessionSource};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::Url;
 use serde_json::json;
@@ -41,15 +41,18 @@ impl Account {
             return Ok(self.view_of(&data));
         }
         data.google_cancel = None;
-        let outcome = result.and_then(|response| {
-            if !(200..300).contains(&response.status) {
-                return Err(FAILED.into());
+        let error = match result {
+            Ok(response) if (200..300).contains(&response.status) => {
+                return self
+                    .save_sign_in(data, &response.body, SessionSource::Google)
+                    .await;
             }
-            self.save_sign_in(&mut data, &response.body)
-        });
+            Ok(_) => FAILED.into(),
+            Err(error) => error,
+        };
         // The initiating Account page may have unmounted while the browser was open.
-        data.google_error = outcome.as_ref().err().cloned();
-        outcome
+        data.google_error = Some(error.clone());
+        Err(error)
     }
 
     async fn google_exchange(

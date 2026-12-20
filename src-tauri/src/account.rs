@@ -14,6 +14,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 const KEYRING_SERVICE: &str = "com.enaboapps.switchify.pc.account";
 const KEYRING_USER: &str = "session";
@@ -166,6 +167,12 @@ struct StoredSession {
     refresh_token: String,
 }
 
+enum SessionSource {
+    Google,
+    Email,
+    Refresh,
+}
+
 struct Session {
     stored: StoredSession,
     access: Option<(String, Instant)>,
@@ -210,7 +217,7 @@ pub struct Account {
     store: Arc<dyn SessionStore>,
     // Async so a refresh holds the lock: refresh tokens rotate, and two
     // concurrent refreshes would revoke the session.
-    data: tokio::sync::Mutex<Data>,
+    data: Arc<Mutex<Data>>,
 }
 
 impl Account {
@@ -231,7 +238,7 @@ impl Account {
             config,
             transport,
             store,
-            data: tokio::sync::Mutex::new(Data::default()),
+            data: Arc::default(),
         };
         account.load(account.data.try_lock().as_deref_mut().expect("new lock"));
         account
@@ -257,8 +264,8 @@ impl Account {
 
     /// `retry_keychain` re-reads a keychain that was unreadable. Only user
     /// actions retry, so background calls never trigger keychain prompts.
-    async fn lock(&self, retry_keychain: bool) -> tokio::sync::MutexGuard<'_, Data> {
-        let mut data = self.data.lock().await;
+    async fn lock(&self, retry_keychain: bool) -> OwnedMutexGuard<Data> {
+        let mut data = self.data.clone().lock_owned().await;
         if retry_keychain {
             self.load(&mut data);
         }
@@ -316,7 +323,7 @@ impl Account {
             .ok_or_else(|| "Accounts are unavailable in this build.".to_string())
     }
 
-    async fn signed_out(&self) -> Result<tokio::sync::MutexGuard<'_, Data>, String> {
+    async fn signed_out(&self) -> Result<OwnedMutexGuard<Data>, String> {
         let data = self.lock(true).await;
         if !data.loaded {
             return Err(KEYCHAIN_UNAVAILABLE.into());
@@ -360,7 +367,7 @@ impl Account {
         if !(6..=10).contains(&code.len()) || !code.chars().all(|c| c.is_ascii_digit()) {
             return Err("Enter the code from the email.".into());
         }
-        let mut data = self.lock(false).await;
+        let data = self.lock(false).await;
         let email = data
             .pending_email
             .clone()
@@ -380,15 +387,23 @@ impl Account {
             400..=499 => return Err("That code is wrong or has expired.".into()),
             _ => return Err("Could not sign in. Try again.".into()),
         }
-        self.save_sign_in(&mut data, &response.body)
+        self.save_sign_in(data, &response.body, SessionSource::Email)
+            .await
     }
 
-    fn save_sign_in(&self, data: &mut Data, body: &Value) -> Result<AccountView, String> {
-        let session = parse_session(body, None)?;
-        self.persist(&session.stored)?;
-        data.session = Some(session);
-        data.pending_email = None;
-        Ok(self.view_of(data))
+    async fn save_sign_in(
+        &self,
+        mut data: OwnedMutexGuard<Data>,
+        body: &Value,
+        source: SessionSource,
+    ) -> Result<AccountView, String> {
+        let session = parse_session(body, None).inspect_err(|error| {
+            if matches!(source, SessionSource::Google) {
+                data.google_error = Some(error.clone());
+            }
+        })?;
+        let saved = self.persist(data, session, source).await?;
+        Ok(self.view_of(&saved))
     }
 
     pub async fn cancel_sign_in(&self) -> AccountView {
@@ -436,7 +451,6 @@ impl Account {
         // must be kept in memory even if the keychain write fails; reusing the
         // old one later would revoke the session. Only a restart before the
         // next successful save falls back to the old token.
-        let _ = self.persist(&refreshed.stored);
         let authorized = Authorized {
             user_id: refreshed.stored.user_id.clone(),
             access_token: refreshed
@@ -445,7 +459,10 @@ impl Account {
                 .map(|(token, _)| token.clone())
                 .unwrap_or_default(),
         };
-        data.session = Some(refreshed);
+        drop(
+            self.persist(data, refreshed, SessionSource::Refresh)
+                .await?,
+        );
         Ok(authorized)
     }
 
@@ -547,11 +564,36 @@ impl Account {
         false
     }
 
-    fn persist(&self, stored: &StoredSession) -> Result<(), String> {
-        let value = serde_json::to_string(stored).map_err(|error| error.to_string())?;
-        self.store
-            .save(&value)
-            .map_err(|_| "Could not save the sign-in to this computer's keychain.".to_string())
+    // The blocking worker owns the session until it commits. Even if the caller
+    // goes away, a later sign-out cannot race ahead of the keychain write.
+    async fn persist(
+        &self,
+        mut data: OwnedMutexGuard<Data>,
+        session: Session,
+        source: SessionSource,
+    ) -> Result<OwnedMutexGuard<Data>, String> {
+        const FAILED: &str = "Could not save the sign-in to this computer's keychain.";
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            let saved = serde_json::to_string(&session.stored)
+                .map_err(|_| FAILED)
+                .and_then(|value| store.save(&value).map_err(|_| FAILED));
+            if let Err(error) = saved {
+                match source {
+                    SessionSource::Google => {
+                        data.google_error = Some(error.into());
+                        return Err(error.into());
+                    }
+                    SessionSource::Email => return Err(error.into()),
+                    SessionSource::Refresh => {} // Keep the rotated token in memory.
+                }
+            }
+            data.session = Some(session);
+            data.pending_email = None;
+            Ok(data)
+        })
+        .await
+        .map_err(|_| FAILED)?
     }
 }
 
@@ -668,9 +710,15 @@ mod tests {
         }
     }
 
+    struct SaveGate {
+        started: tokio::sync::oneshot::Sender<()>,
+        resume: std::sync::mpsc::Receiver<()>,
+    }
+
     #[derive(Default)]
     struct MemoryStore {
         value: Mutex<Option<String>>,
+        save_gate: Mutex<Option<SaveGate>>,
         fail_load: AtomicBool,
         fail_save: AtomicBool,
         fail_delete: AtomicBool,
@@ -690,6 +738,10 @@ mod tests {
             Ok(self.stored())
         }
         fn save(&self, value: &str) -> Result<(), String> {
+            if let Some(SaveGate { started, resume }) = self.save_gate.lock().unwrap().take() {
+                started.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
             if self.fail_save.load(Ordering::SeqCst) {
                 return Err("locked".into());
             }
@@ -910,6 +962,30 @@ mod tests {
             .unwrap()
             .google_error
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn dropped_sign_in_cannot_write_after_sign_out() {
+        let store = Arc::new(MemoryStore::default());
+        let (account, transport) = account(store.clone());
+        let (started, writing) = tokio::sync::oneshot::channel();
+        let (resume, gate) = std::sync::mpsc::channel();
+        *store.save_gate.lock().unwrap() = Some(SaveGate {
+            started,
+            resume: gate,
+        });
+        transport.respond(200, json!({}));
+        account.request_code("me@example.com").await.unwrap();
+        transport.respond(200, session_body("access", "refresh", 3600));
+        tokio::select! {
+            result = account.verify_code("123456") => panic!("write finished before release: {result:?}"),
+            signal = writing => signal.unwrap(),
+        }
+        assert!(account.data.try_lock().is_err());
+        transport.respond(204, Value::Null);
+        resume.send(()).unwrap();
+        assert!(!account.sign_out().await.unwrap().signed_in);
+        assert!(store.stored().is_none());
     }
 
     #[tokio::test]

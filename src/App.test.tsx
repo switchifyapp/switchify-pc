@@ -9,7 +9,7 @@ import * as switchHooks from "./scanning/useSwitches";
 import * as scanHooks from "./scanning/useScanning";
 import * as practiceModule from "./scanning/SwitchPractice";
 import { defaultScanPreferences } from "./scanning/preferences";
-import { captureHandler, openSettingsCategory, showNoteDetail } from "./test-utils";
+import { captureHandler, openSettingsCategory, showNoteDetail, signedIn, signedOut } from "./test-utils";
 
 const defaultBrowserState = structuredClone(browserState);
 /** Checks the sidebar ends with these entries, in order, found by their accessible names. */
@@ -1696,8 +1696,6 @@ describe("Switchify PC shell", () => {
   });
 
   describe("account on Settings", () => {
-    const signedIn: AccountView = { available: true, signedIn: true, email: "me@example.com", googlePending: false, pendingEmail: null, keychainUnavailable: false };
-    const signedOut: AccountView = { ...signedIn, signedIn: false, email: null };
     let lastStatus: ReturnType<typeof vi.spyOn> | undefined;
     const mockAccount = (view: AccountView) => {
       const status = vi.spyOn(api, "accountStatus").mockResolvedValue(view);
