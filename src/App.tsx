@@ -72,7 +72,7 @@ function NavTile(props: NavTileProps) {
 }
 
 /** The main pages, in sidebar order. Help sits in the bottom segmented control with Account. */
-const pages: Exclude<Page, "support">[] = ["home", "switches", "scanning", "panels", "settings"];
+const pages: Exclude<Page, "support">[] = ["home", "switches", "scanning", "keyboard", "panels", "settings"];
 
 const brandIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDisconnect, onAccessibility, onReleaseSwitchKeys }: { state: AppState; switches: SwitchController; scanning: ScanningController; navigate: (view: View) => void; ctx: FindContext; jump: Jump; recent: string[]; onDisconnect: () => void; onAccessibility: () => void; onReleaseSwitchKeys: (released: boolean) => void }) {
@@ -625,7 +625,13 @@ export function App() {
       {query ? <FindResults query={query} ctx={current} jump={jump} /> : <>
       {view === "home" && <HomeView state={state} switches={switches} scanning={scanning} navigate={selectView} ctx={current} jump={jump} recent={recent} onDisconnect={disconnect} onAccessibility={() => void perform(() => api.checkAccessibility(true))} onReleaseSwitchKeys={(released) => void perform(() => api.setSwitchKeysReleased(released))} />}
       {view === "switches" && <div className="view"><PageHead title="Switches" blurb="The switches you use to control this computer." /><SectionStrip page="switches" ctx={current} jump={jump} /><SwitchesSection mobileConnected={state.bluetooth === "connected"} platform={state.capabilities.platform} controller={switches} suspended={pairingOpen || setupOpen} /><AlsoSee page="switches" ctx={current} jump={jump} /></div>}
-      {view === "scanning" && <div className="view"><PageHead title="Scanning" blurb="How the highlight moves and looks, and the pointer it drives." /><SectionStrip page="scanning" ctx={current} jump={jump} /><ScanningSection controller={scanning} panels={customPanels.panels} builtins={customPanels.builtins} settings={settings ?? undefined} onSettingsChange={changeSettings} requestedArea={requestedArea} onAreaOpened={() => setRequestedArea(null)} /><AlsoSee page="scanning" ctx={current} jump={jump} /></div>}
+      {(view === "scanning" || view === "keyboard") && <div className="view" key={view}>
+        <PageHead title={pageLabels[view]} blurb={view === "keyboard" ? "Choose the layout, word suggestions and how the keyboard scans." : "How the highlight moves and looks, and the pointer it drives."} />
+        <SectionStrip page={view} ctx={current} jump={jump} />
+        <ScanningSection controller={scanning} keyboardPage={view === "keyboard"} onOpenKeyboard={() => jump({ page: "keyboard", section: "layout" })}
+          panels={customPanels.panels} builtins={customPanels.builtins} settings={settings ?? undefined} onSettingsChange={changeSettings} requestedArea={requestedArea} onAreaOpened={() => setRequestedArea(null)} />
+        <AlsoSee page={view} ctx={current} jump={jump} />
+      </div>}
       {view === "panels" && <PanelsView controller={customPanels} theme={resolveScanPreferences(scanning.config).panelTheme} panelColors={resolveScanPreferences(scanning.config).panelColors} onDirtyChange={(dirty) => { panelEditorDirty.current = dirty; }} strip={<SectionStrip page="panels" ctx={current} jump={jump} />} alsoSee={<AlsoSee page="panels" ctx={current} jump={jump} />} />}
       {view === "settings" && <SettingsView section={settingsSection} onSectionChange={(next) => afterDiscard(() => showSettingsSection(next))} arriving={arrival?.page === "settings"} state={state} updater={liveUpdater ?? state.updater} settings={settings} onChange={changeSettings} chooseTelemetry={(enabled) => void perform(() => api.setTelemetryConsent(enabled))} updateAction={(action) => void runUpdate(action)} cancelUpdate={() => void cancelUpdate()} busy={busy} focusUpdates={focusUpdates} onUpdatesFocused={() => setFocusUpdates(false)} onUpdatesShown={setUpdatesShown} ctx={current} jump={jump} mobile={mobileControls} />}
       {view === "support" && <SupportView state={state} switches={switches} busy={busy} perform={(operation) => void perform(operation)} openSetup={openSetup} openUpdates={openUpdates} ctx={current} jump={jump} />}

@@ -21,7 +21,7 @@ describe("the settings index", () => {
     const ids = (query: string) => search(query, context()).map(entry => entry.id);
     expect(ids("keyboard")).toContain("panel-position");
     expect(ids("point scanning")).toContain("auto-select");
-    expect(entryLocation(entry("word-prediction"))).toBe("Settings for each part, Keyboard");
+    expect(entryLocation(entry("word-prediction"))).toBe("Suggestions");
   });
   it("names the Settings category a setting is inside as the menu names it", () => {
     expect(entryLocation(entry("profiles"))).toBe("Mobile, Switch Forwarding");

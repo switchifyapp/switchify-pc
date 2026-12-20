@@ -9,7 +9,7 @@ Open it from [Home](/using/home-menu/), from the point scan action menu, from th
 
 ## Typing
 
-Rows highlight in turn. Press Select on a row, then on a key. The escape slot at the end of a row returns to the rows. After a key, scanning starts again from the first row, or from the key you just typed if you set **Start again from** to *where I selected* in Settings.
+Rows highlight in turn. Press Select on a row, then on a key. The escape slot at the end of a row returns to the rows. After a key, scanning starts again from the first row, or from the key you just typed if you set **Start again from** to *where I selected* under **Keyboard > After a selection**.
 
 The keyboard stays open after Space, Backspace, Enter and Tab, so you can keep writing. The Close key takes you back to wherever you opened the keyboard from: the mouse panel, Home, the panel Panel scanning starts on (also when you opened the keyboard from a page you reached from it), or the scan you were in. It says where it goes: **Close to Home**, **Close to Mouse** (the mouse panel), **Close to Point** (point scanning), or **Close to** and the name of the panel chosen under [Panel scanning starts on](/using/scanning-settings/#starting), such as **Close to Media**.
 
@@ -17,7 +17,7 @@ Rows of your own tiles can sit just above the bottom row on every page, and colu
 
 ## Layouts
 
-Choose under **Keyboard** on the Scanning page (open the **Keyboard** card under **Settings for each part**) or from the keyboard's footer:
+Open **Keyboard** in the sidebar and choose **Layout**. You can also change the layout from the keyboard footer.
 
 - **QWERTY**, the full layout.
 - **Simple QWERTY**, fewer keys per row, with Ctrl, Alt, Space, Windows (Option and Command on a Mac) and Dictation on a row of their own below the letters.

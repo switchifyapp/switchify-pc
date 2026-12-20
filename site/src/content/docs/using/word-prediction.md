@@ -11,7 +11,7 @@ The suggestion is typed one character at a time, with a very short gap between c
 
 ## Choose where suggestions appear
 
-Go to **Settings > Scanning > Keyboard > Suggestions**. Under **Prediction position**, choose **Above the keys** (the default) or **Left of the keys**. On the left, the words form a column. The scan still treats them as one group when you use row scanning.
+Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction position**, choose **Above the keys** (the default) or **Left of the keys**. On the left, the words form a column. The scan still treats them as one group when you use row scanning.
 
 ## Choosing a word
 
@@ -65,4 +65,4 @@ Words that are written with a capital come with it, such as *I*, *London* and *M
 
 ## Turning it off
 
-In **Settings > Scanning**, choose the **Keyboard** card under **Settings for each part**. Under **Suggestions**, turn off **Word prediction** to hide the suggestions.
+Open **Keyboard** in the sidebar. Under **Suggestions**, turn off **Word prediction** to hide the suggestions.
