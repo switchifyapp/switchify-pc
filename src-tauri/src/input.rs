@@ -309,20 +309,36 @@ fn windows_chord_keys(keys: &[&str], scan: impl Fn(u16) -> i16) -> Result<Vec<Ch
     Ok(chord)
 }
 
+#[cfg(target_os = "macos")]
+mod mac_key_layout;
+
+/// Virtual code zero is a real key. Only accept codes that translate to
+/// the requested character on the current layout.
+#[cfg(any(target_os = "macos", test))]
+fn mac_keycode(character: char, translate: impl Fn(u16, bool) -> Option<char>) -> Option<u16> {
+    (0..128).find(|&code| {
+        [false, true]
+            .into_iter()
+            .any(|shift| translate(code, shift) == Some(character))
+    })
+}
+
 /// Enigo looks up Unicode keys on every event. Keep the original macOS
 /// virtual code across layout changes, including retries after a failed up.
 #[cfg(any(target_os = "macos", test))]
 fn macos_chord_keys(
     keys: &[&str],
-    resolve: impl Fn(char) -> Result<u16, ()>,
+    resolve: impl Fn(char) -> Option<u16>,
 ) -> Result<Vec<ChordKey>, String> {
     keys.iter()
         .map(|name| {
             let mut chars = name.chars();
             match (chars.next(), chars.next()) {
-                (Some(character), None) => resolve(character)
-                    .map(ChordKey::Virtual)
-                    .map_err(|()| "Could not resolve the shortcut key.".to_string()),
+                (Some(character), None) => {
+                    resolve(character).map(ChordKey::Virtual).ok_or_else(|| {
+                        "This key is unavailable on the current keyboard layout.".to_string()
+                    })
+                }
                 _ => Ok(ChordKey::Named((*name).into())),
             }
         })
@@ -587,7 +603,7 @@ impl InputInjector for Enigo {
     }
     #[cfg(target_os = "macos")]
     fn chord_keys(&mut self, keys: &[&str]) -> Result<Vec<ChordKey>, String> {
-        macos_chord_keys(keys, |character| u16::try_from(Key::Unicode(character)))
+        macos_chord_keys(keys, mac_key_layout::resolve)
     }
     fn set_chord_key(&mut self, key: &ChordKey, down: bool) -> Result<(), String> {
         self.key(
