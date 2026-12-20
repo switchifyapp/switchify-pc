@@ -116,11 +116,11 @@ impl ModifierKey {
     }
 }
 
-/// A key in a shortcut, after Windows has found the key for each symbol.
+/// A shortcut key with layout-dependent names resolved before key-down.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChordKey {
     Named(String),
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos", test))]
     Virtual(u16),
 }
 
@@ -157,7 +157,7 @@ pub trait InputInjector {
     fn set_chord_key(&mut self, key: &ChordKey, down: bool) -> Result<(), String> {
         match key {
             ChordKey::Named(name) => self.set_key(name, down),
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos", test))]
             ChordKey::Virtual(_) => Err("Unsupported key.".into()),
         }
     }
@@ -309,11 +309,31 @@ fn windows_chord_keys(keys: &[&str], scan: impl Fn(u16) -> i16) -> Result<Vec<Ch
     Ok(chord)
 }
 
+/// Enigo looks up Unicode keys on every event. Keep the original macOS
+/// virtual code across layout changes, including retries after a failed up.
+#[cfg(any(target_os = "macos", test))]
+fn macos_chord_keys(
+    keys: &[&str],
+    resolve: impl Fn(char) -> Result<u16, ()>,
+) -> Result<Vec<ChordKey>, String> {
+    keys.iter()
+        .map(|name| {
+            let mut chars = name.chars();
+            match (chars.next(), chars.next()) {
+                (Some(character), None) => resolve(character)
+                    .map(ChordKey::Virtual)
+                    .map_err(|()| "Could not resolve the shortcut key.".to_string()),
+                _ => Ok(ChordKey::Named((*name).into())),
+            }
+        })
+        .collect()
+}
+
 /// The enigo key for a resolved shortcut key.
 fn chord_enigo_key(key: &ChordKey) -> Result<Key, String> {
     match key {
         ChordKey::Named(name) => resolve_key(name),
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos", test))]
         ChordKey::Virtual(code) => Ok(Key::Other((*code).into())),
     }
 }
@@ -564,6 +584,10 @@ impl InputInjector for Enigo {
     #[cfg(target_os = "windows")]
     fn chord_keys(&mut self, keys: &[&str]) -> Result<Vec<ChordKey>, String> {
         windows_chord_keys(keys, foreground_layout_scan)
+    }
+    #[cfg(target_os = "macos")]
+    fn chord_keys(&mut self, keys: &[&str]) -> Result<Vec<ChordKey>, String> {
+        macos_chord_keys(keys, |character| u16::try_from(Key::Unicode(character)))
     }
     fn set_chord_key(&mut self, key: &ChordKey, down: bool) -> Result<(), String> {
         self.key(

@@ -117,19 +117,22 @@ struct FakeInjector {
     shortcut_shift_held: Vec<bool>,
     #[cfg(target_os = "windows")]
     layout: Option<fn(u16) -> i16>,
+    mac_keycode: Option<u16>,
 }
 impl InputInjector for FakeInjector {
-    #[cfg(target_os = "windows")]
     fn chord_keys(&mut self, keys: &[&str]) -> Result<Vec<ChordKey>, String> {
-        match self.layout {
-            Some(layout) => windows_chord_keys(keys, layout),
-            None => Ok(keys
-                .iter()
-                .map(|key| ChordKey::Named((*key).into()))
-                .collect()),
+        if let Some(code) = self.mac_keycode {
+            return macos_chord_keys(keys, |_| Ok(code));
         }
+        #[cfg(target_os = "windows")]
+        if let Some(layout) = self.layout {
+            return windows_chord_keys(keys, layout);
+        }
+        Ok(keys
+            .iter()
+            .map(|key| ChordKey::Named((*key).into()))
+            .collect())
     }
-    #[cfg(target_os = "windows")]
     fn set_chord_key(&mut self, key: &ChordKey, down: bool) -> Result<(), String> {
         match key {
             ChordKey::Named(name) => self.set_key(name, down),
@@ -408,6 +411,28 @@ fn windows_shortcut_symbols_resolve_once_and_add_shift_only_when_missing() {
     assert!(chord(&["ñ"]).is_err());
     assert!(chord(&["Ctrl", "€"]).is_err());
     assert!(chord(&["Ctrl", "ñ"]).is_err());
+}
+
+#[test]
+fn a_mac_hold_releases_the_original_key_after_a_layout_change() {
+    let mut input = DesktopInput::new(FakeInjector {
+        mac_keycode: Some(0x0d),
+        ..FakeInjector::default()
+    });
+    input.hold_scan_keys(&["W"]).unwrap();
+    input.injector.mac_keycode = Some(0x06);
+    input.injector.fail_key_up = Some("vk d".into());
+    assert!(input.release_scan_keys().is_err());
+    input.injector.fail_key_up = None;
+    input.release_all().unwrap();
+    assert_eq!(
+        input.injector.keys,
+        [
+            ("vk d".into(), true),
+            ("vk d".into(), false),
+            ("vk d".into(), false)
+        ]
+    );
 }
 
 #[cfg(target_os = "windows")]
