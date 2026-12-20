@@ -124,6 +124,7 @@ pub struct Preferences {
     /// Plays a short tick each time the scan highlight moves. Shared by
     /// every scanner; missing means off.
     pub scan_sound: bool,
+    pub scan_progress: bool,
     pub point: Overrides,
     pub menu: Overrides,
     pub keyboard: Overrides,
@@ -149,6 +150,7 @@ impl Default for Preferences {
             first_item_ms: 0,
             group_rate_percent: 100,
             scan_sound: false,
+            scan_progress: false,
             point: Default::default(),
             menu: Default::default(),
             keyboard: Default::default(),
@@ -158,6 +160,7 @@ impl Default for Preferences {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Resolved {
+    pub scan_progress: bool,
     pub panel_size: PanelSize,
     pub panel_theme: PanelTheme,
     pub panel_colors: bool,
@@ -203,6 +206,7 @@ impl Preferences {
             Area::Mouse => self.mouse,
         };
         Resolved {
+            scan_progress: self.scan_progress,
             panel_size: self.panel_size,
             panel_theme: self.panel_theme,
             panel_colors: self.panel_colors,
@@ -516,6 +520,7 @@ mod tests {
             first_item_ms: 1500,
             group_rate_percent: 200,
             scan_sound: true,
+            scan_progress: true,
             point: override_all,
             menu: override_all,
             keyboard: override_all,

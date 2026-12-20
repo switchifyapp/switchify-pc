@@ -3,7 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ChevronRight } from 'lucide-react';
 import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, itemScanningLabels, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
@@ -276,6 +276,10 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       onChange={groupRatePercent => update('scanPreferences', { ...settings, groupRatePercent })}
       note={{ about: 'timing inside a row or group', summary: 'How long items inside a row or group stay highlighted.', detail: 'This is compared with the scan rate. Rows and groups themselves move at the scan rate. Menus, the keyboard and the mouse panel use it in automatic scanning.' }}
     />}
+    {area === 'shared' && <div className="scanner-preference" data-setting="scan-progress">
+      <Toggle label={scanProgressLabel} checked={resolved.scanProgress} disabled={disabled} onChange={scanProgress => update('scanPreferences', { ...settings, scanProgress })}
+        note={{ summary: 'A bar shrinks until the highlight moves in automatic scanning.' }} />
+    </div>}
     {area === 'shared' && <div className="scanner-preference" data-setting="scan-sound">
       <Toggle label="Sound while scanning" checked={resolved.scanSound} disabled={disabled} onChange={scanSound => update('scanPreferences', { ...settings, scanSound })}
         note={{ summary: 'Ticks as the highlight moves.' }} />

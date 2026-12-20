@@ -409,6 +409,10 @@ impl Engine {
         }
         None
     }
+    pub fn block_remaining(&self) -> Option<f64> {
+        matches!(self.phase, Phase::Row | Phase::Cell | Phase::RowEscape)
+            .then(|| self.block_elapsed.remaining(self.config.block_interval_ms))
+    }
     fn advance_time(&mut self, elapsed_ms: u64) {
         if matches!(self.phase, Phase::Row | Phase::Cell | Phase::RowEscape)
             && !self
@@ -619,7 +623,7 @@ impl Technique for Engine {
             tiles: vec![],
             countdown: None,
             sketch: None,
-            beam: None,
+            foreground: None,
             label: (self.phase == Phase::RowEscape).then(|| {
                 let scale = self.units_per_logical_pixel;
                 let width = (360.0 * scale).min(self.screen.width);

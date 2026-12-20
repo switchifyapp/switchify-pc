@@ -919,7 +919,7 @@ fn mouse_action_feedback(
 }
 type PictureSlot<Content> = RefCell<(Option<Host>, Option<Content>)>;
 thread_local! {
-    static BEAM: PictureSlot<crate::scan_sketch::Sketch> = const { RefCell::new((None, None)) };
+    static FOREGROUND: PictureSlot<crate::scan_sketch::Sketch> = const { RefCell::new((None, None)) };
 }
 fn render_picture<Content: Clone + PartialEq>(
     slot: &PictureSlot<Content>,
@@ -1005,7 +1005,7 @@ fn render_sketch(
 
 /// Sketch windows, each kept for one place on the display while something
 /// is drawn there. A cell that has not changed keeps its window, rect and
-/// pixels, so it is not sent again when the beam moves elsewhere.
+/// pixels, so it is not sent again when the foreground moves elsewhere.
 struct SketchHosts {
     shown: Vec<((i64, i64), Host)>,
     spare: Vec<Host>,
@@ -1092,7 +1092,7 @@ fn hide_scan_visuals() {
     }
     TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
     COUNTDOWN.with(hide_picture);
-    BEAM.with(hide_picture);
+    FOREGROUND.with(hide_picture);
     SKETCH.with(|slot| clear_cached_visual(&mut slot.borrow_mut(), SketchHosts::hide_all));
 }
 #[cfg_attr(
@@ -1253,10 +1253,20 @@ fn render<A: Adapter>(
     })?;
     render_tiles(&frame.tiles, A::panel_opacity(&d.config))?;
     render_sketch(frame.sketch.as_ref(), &rectangles)?;
-    BEAM.with(|slot| {
-        render_picture(slot, frame.beam.as_ref(), |host, beam| {
-            host.picture(beam.bounds, |ratio| beam.draw(beam.bounds, ratio))
-        })
+    FOREGROUND.with(|slot| {
+        render_picture(slot, frame.foreground.as_ref(), |host, foreground| {
+            host.picture(foreground.bounds, |ratio| {
+                foreground.draw(foreground.bounds, ratio)
+            })
+        })?;
+        // A grid, panel or Radar outline can come to the front even when
+        // the foreground picture stays at the same bounds or is cached.
+        if frame.foreground.is_some() {
+            if let Some(host) = &slot.borrow().0 {
+                host.raise();
+            }
+        }
+        Ok::<(), String>(())
     })?;
     COUNTDOWN.with(|slot| render_picture(slot, frame.countdown.as_ref(), Host::countdown))?;
     let style = A::hud_style(&d.config, scanning.then_some(frame.color));

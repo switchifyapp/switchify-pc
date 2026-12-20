@@ -27,17 +27,6 @@ fn rows() -> Vec<Vec<usize>> {
     vec![vec![0, 1], vec![2, 3], vec![WHOLE]]
 }
 
-/// The smallest rectangle holding both.
-fn union(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect {
-        x,
-        y,
-        width: (a.x + a.width).max(b.x + b.width) - x,
-        height: (a.y + a.height).max(b.y + b.height) - y,
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Area,
@@ -240,7 +229,7 @@ impl Radar {
         row[columns]
             .iter()
             .map(|&index| area(self.screen, index))
-            .reduce(union)
+            .reduce(Rect::union)
             .unwrap_or(self.screen)
     }
     /// Select chooses the area, then fixes the angle, then returns the chosen point.
@@ -293,6 +282,13 @@ impl Radar {
         }
         None
     }
+    pub fn area_remaining(&self) -> Option<f64> {
+        if self.phase != Phase::Area {
+            return None;
+        }
+        self.areas.remaining(self.options.interval_ms)
+    }
+
     /// Moves automatically. Only these passes count towards the pass limit,
     /// and a pass lasts at least one scan interval, however short the beam.
     pub fn advance(&mut self, ms: u64) {
@@ -456,7 +452,7 @@ impl Radar {
         let mut frame = Frame {
             fills,
             sketch: shapes.map(|shapes| self.sketch(shapes, width, self.screen)),
-            beam: (self.phase != Phase::Area).then(|| self.beam(width)),
+            foreground: (self.phase != Phase::Area).then(|| self.beam(width)),
             ..Frame::default()
         };
         let width = (480.0 * self.units).min(self.screen.width);
@@ -534,11 +530,11 @@ mod tests {
     }
 
     fn top() -> Rect {
-        union(area(SCREEN, 0), area(SCREEN, 1))
+        Rect::union(area(SCREEN, 0), area(SCREEN, 1))
     }
 
     fn bottom() -> Rect {
-        union(area(SCREEN, 2), area(SCREEN, 3))
+        Rect::union(area(SCREEN, 2), area(SCREEN, 3))
     }
 
     fn inside(rect: Rect, (x, y): (i32, i32)) -> bool {
@@ -922,7 +918,7 @@ mod tests {
 
     fn shapes(frame: &Frame) -> &[Shape] {
         &frame
-            .beam
+            .foreground
             .as_ref()
             .or(frame.sketch.as_ref())
             .expect("radar draws a sketch")
@@ -948,7 +944,7 @@ mod tests {
         let [row] = frame.fills[..] else {
             panic!("one highlighted row")
         };
-        let top = union(area(SCALED, 0), area(SCALED, 1));
+        let top = Rect::union(area(SCALED, 0), area(SCALED, 1));
         assert!(row.x > top.x && row.y > top.y);
         assert!(row.width > top.width * 0.95 && row.y + row.height < top.y + top.height);
         // In the row, the highlight is filled and outlined just inside its quarter.
@@ -1025,7 +1021,7 @@ mod tests {
 
         // It grows to the pointer, which is its tip. The way ahead starts
         // at the next dot counted from the centre.
-        let spacing = crate::scan_sketch::dot_spacing(r.frame().beam.unwrap().width);
+        let spacing = crate::scan_sketch::dot_spacing(r.frame().foreground.unwrap().width);
         r.distance = spacing * 10.5;
         let tip = r.at(r.distance);
         assert_eq!(
@@ -1052,7 +1048,7 @@ mod tests {
                 .any(|s| matches!(s, Shape::Dotted { .. })),
             "nothing is left to go"
         );
-        let cell = r.frame().beam.unwrap().bounds;
+        let cell = r.frame().foreground.unwrap().bounds;
         assert!(cell.x >= SCREEN.x && cell.y >= SCREEN.y);
         assert!(cell.x + cell.width <= SCREEN.x + SCREEN.width + 1e-9);
         assert!(cell.y + cell.height <= SCREEN.y + SCREEN.height + 1e-9);
@@ -1065,13 +1061,13 @@ mod tests {
             ..SCREEN
         };
         let mut radar = Radar::new(Resolved::default(), 2, screen, 1.0);
-        assert!(radar.frame().beam.is_none());
+        assert!(radar.frame().foreground.is_none());
         radar.start_at_pointer((screen.x, screen.y + 100.0));
         radar.angle = TAU / 4.0;
         for phase in [Phase::Angle, Phase::Distance] {
             let frame = radar.frame();
             assert!(frame.sketch.is_none());
-            let beam = frame.beam.unwrap();
+            let beam = frame.foreground.unwrap();
             assert_eq!(beam.bounds.width, screen.width);
             assert!(beam.bounds.height < 100.0);
             let bitmap = beam.draw(beam.bounds, 2.0).unwrap();
@@ -1096,14 +1092,14 @@ mod tests {
             radar.handle(Action::Next);
             let frame = radar.frame();
             assert_eq!(frame.sketch, initial.sketch);
-            let bounds = frame.beam.unwrap().bounds;
+            let bounds = frame.foreground.unwrap().bounds;
             assert!(inside(bounds, radar.target()));
             let (left, top) = radar.at(radar.reach());
             assert!(inside(bounds, (left.round() as i32, top.round() as i32)));
             assert!(bounds.width * bounds.height < SCALED.width * SCALED.height / 8.0);
         }
         assert!(radar.back());
-        assert!(radar.frame().beam.is_none());
+        assert!(radar.frame().foreground.is_none());
     }
 
     #[test]
@@ -1115,7 +1111,7 @@ mod tests {
         let mut r = Radar::new(thick, 2, SCALED, 1.5);
         pick(&mut r, 0);
         assert_eq!(r.phase, Phase::Angle);
-        assert_eq!(r.frame().beam.unwrap().width, 2.0 * 1.5 * 2.0 * 3.0);
+        assert_eq!(r.frame().foreground.unwrap().width, 2.0 * 1.5 * 2.0 * 3.0);
     }
 
     #[test]
@@ -1174,7 +1170,7 @@ mod tests {
         let r = chosen(SCREEN, 1.0, 3);
         let frame = r.frame();
         assert_eq!(frame.sketch.unwrap().shapes, Radar::sides(area(SCREEN, 3)));
-        assert!(frame.beam.is_some());
+        assert!(frame.foreground.is_some());
         let whole = chosen(SCREEN, 1.0, 4);
         assert!(!shapes(&whole.frame())
             .iter()

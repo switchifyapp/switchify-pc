@@ -1,6 +1,6 @@
 ---
 title: Scanning settings
-description: Automatic or manual movement, scan rate, first-item and in-group timing, sound while scanning, pass limit, item scanning pattern, what happens after a selection, and how the highlight looks.
+description: Automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, item scanning pattern, what happens after a selection, and how the highlight looks.
 ---
 
 These settings are on the **Scanning** page. They save as you change them and apply straight away. The row of tiles at the top of the page shows what each section is set to; choose one to go to it, or type what you are looking for in **Find a setting**.
@@ -54,6 +54,12 @@ Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus*
 - **Inside a row or group**: the same rate, 1.5 times as long, or twice as long. Items inside a row or group stay highlighted for this long compared with the scan rate. Rows and groups themselves move at the scan rate.
 
 The last two are shared by menus, the keyboard and the mouse panel, and only change automatic scanning. Point scanning keeps its own line speed.
+
+## Time remaining
+
+Turn on **Show time remaining** to see how long you have to press Select. A bar along the bottom of the highlight gets shorter as time runs out. It starts again when the highlight moves. If you pause scanning, the bar disappears. When you resume, it shows the time you had left. The bar includes any extra time on the first item or inside a group.
+
+This setting is off by default. It applies to automatic scanning in menus, panels, the keyboard, the point scanning grid and Radar's area selection. The bar stays hidden during manual scanning and while lines or the radar beam sweep across the screen.
 
 ## Sound
 

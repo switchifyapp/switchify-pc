@@ -279,6 +279,9 @@ impl<T: Clone> ItemScanner<T> {
             step
         }
     }
+    pub fn remaining(&self, period: u64) -> Option<f64> {
+        (!self.pending && !self.suspended).then(|| self.interval.remaining(self.step_ms(period)))
+    }
     pub fn advance(&mut self, ms: u64, period: u64) -> bool {
         let step = self.step_ms(period);
         if self.pending || self.suspended || !self.interval.elapsed(ms, step) {
@@ -436,7 +439,10 @@ mod tests {
         };
         let mut scan = ItemScanner::configured_rows(&rows, Policy::MENU, options);
         // The first row waits the scan rate plus the extra time.
-        assert!(!scan.advance(1499, 500));
+        assert_eq!(scan.remaining(500), Some(1.0));
+        assert!(!scan.advance(750, 500));
+        assert_eq!(scan.remaining(500), Some(0.5));
+        assert!(!scan.advance(749, 500));
         assert!(scan.advance(1, 500));
         assert_eq!(scan.nav.index(), 1);
         // Later rows wait the scan rate alone.
@@ -446,7 +452,9 @@ mod tests {
         // Entering a group gives its first item the extra time too, on top
         // of the slower rate inside the group.
         assert_eq!(scan.handle(Action::Select), None);
-        assert!(!scan.advance(1999, 500));
+        assert!(!scan.advance(1000, 500));
+        assert_eq!(scan.remaining(500), Some(0.5));
+        assert!(!scan.advance(999, 500));
         assert!(scan.advance(1, 500));
         assert!(!scan.advance(999, 500));
         assert!(scan.advance(1, 500));
