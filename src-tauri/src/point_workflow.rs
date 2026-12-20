@@ -534,6 +534,20 @@ impl Workflow {
         self.keyboard.dock = dock;
         self.mouse.dock = dock;
     }
+    fn remaining(&self, period: u64) -> Option<f64> {
+        if self.key_repeating() {
+            return None;
+        }
+        match self.stage {
+            Stage::Keyboard => self.keyboard.remaining(period),
+            Stage::Mouse => self.mouse.remaining(period),
+            Stage::Menu => self.menu.remaining(),
+            Stage::Point | Stage::Destination => self.point.block_remaining(),
+            Stage::MouseRadar => self.radar.as_ref()?.area_remaining(),
+            _ => None,
+        }
+    }
+
     fn active_preferences(&self) -> crate::scan_preferences::Resolved {
         match self.stage {
             Stage::Keyboard | Stage::KeyboardOpening => self.point.config.keyboard_scan,
@@ -2583,11 +2597,16 @@ impl Technique for Workflow {
             (Stage::MouseRadar, Some(color)) => color,
             _ => preferences.color,
         };
+        if preferences.scan_progress && preferences.automatic {
+            if let Some(remaining) = self.remaining(preferences.interval_ms) {
+                frame.show_remaining(remaining, self.point.units_per_logical_pixel);
+            }
+        }
         for tile in &mut frame.tiles {
             tile.color = frame.color;
             tile.thickness = preferences.thickness;
         }
-        for sketch in frame.sketch.iter_mut().chain(&mut frame.beam) {
+        for sketch in frame.sketch.iter_mut().chain(&mut frame.foreground) {
             sketch.color = frame.color.rgb();
         }
         frame

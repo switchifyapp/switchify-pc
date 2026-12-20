@@ -456,6 +456,10 @@ it("names the auto scan rate stepper and describes toggles by their notes", asyn
   expect(screen.getByRole("button", { name: "Increase auto scan rate by 0.1 seconds" })).toBeEnabled();
   expect(screen.getByLabelText("Auto scan rate", { selector: "output" })).toHaveTextContent("1 s");
   more();
+  const progress = screen.getByRole("checkbox", { name: "Show time remaining" });
+  expect(progress).not.toBeChecked();
+  fireEvent.click(progress);
+  await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.scanProgress).toBe(true));
   expect(screen.getByRole("checkbox", { name: "Sound while scanning" })).toHaveAccessibleDescription("Ticks as the highlight moves.");
   expect(within(screen.getByRole("group", { name: "Scanner colour" })).getByRole("radio", { name: "Blue" })).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));

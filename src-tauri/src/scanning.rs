@@ -137,6 +137,17 @@ pub struct Rect {
     pub height: f64,
 }
 impl Rect {
+    /// The smallest rectangle holding both.
+    pub fn union(a: Rect, b: Rect) -> Rect {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect {
+            x,
+            y,
+            width: (a.x + a.width).max(b.x + b.width) - x,
+            height: (a.y + a.height).max(b.y + b.height) - y,
+        }
+    }
+
     pub fn valid(self) -> bool {
         [self.x, self.y, self.width, self.height]
             .iter()
@@ -201,9 +212,49 @@ pub struct Frame {
     pub countdown: Option<Countdown>,
     /// Smooth lines and outlines drawn over everything but the label.
     pub sketch: Option<crate::scan_sketch::Sketch>,
-    pub beam: Option<crate::scan_sketch::Sketch>,
+    pub foreground: Option<crate::scan_sketch::Sketch>,
 }
 impl Frame {
+    /// The bar and Radar's moving beam never appear in the same phase.
+    pub fn show_remaining(&mut self, remaining: f64, units: f64) {
+        use crate::scan_sketch::{Shape, Sketch};
+        let Some(rect) = self
+            .tiles
+            .iter()
+            .filter(|tile| tile.selected)
+            .map(FrameTile::paint_rect)
+            .chain(self.fills.iter().copied())
+            .reduce(Rect::union)
+        else {
+            return;
+        };
+        let height = (10.0 * units).min(rect.height / 5.0).min(rect.width / 4.0);
+        let bounds = Rect {
+            x: rect.x + height / 2.0,
+            y: rect.y + rect.height - height,
+            width: rect.width - height,
+            height,
+        };
+        let from = (bounds.x + height / 2.0, bounds.y + height / 2.0);
+        let length = bounds.width - height;
+        self.foreground = Some(Sketch {
+            bounds,
+            cell: bounds.width,
+            width: height * 0.45,
+            color: self.color.rgb(),
+            shapes: vec![
+                Shape::Dotted {
+                    from,
+                    to: (from.0 + length, from.1),
+                },
+                Shape::Line {
+                    from,
+                    to: (from.0 + length * remaining, from.1),
+                },
+            ],
+        });
+    }
+
     pub fn rectangles(&self) -> Vec<PaintedRect> {
         let mut result = Vec::new();
         for rect in &self.fills {
@@ -581,6 +632,10 @@ pub struct Interval {
     elapsed_ms: u64,
 }
 impl Interval {
+    pub fn remaining(&self, period_ms: u64) -> f64 {
+        period_ms.saturating_sub(self.elapsed_ms) as f64 / period_ms.max(1) as f64
+    }
+
     pub fn elapsed(&mut self, delta_ms: u64, period_ms: u64) -> bool {
         self.elapsed_ms = self.elapsed_ms.saturating_add(delta_ms);
         if self.elapsed_ms < period_ms.max(1) {

@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 29;
+pub const SCHEMA_VERSION: u32 = 30;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -274,11 +274,15 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             )?,
             22 => upgrade_v22(value)?,
             23 => upgrade_v23(value)?,
-            24 => add_setting(
+            24 | 29 => add_setting(
                 value,
                 version,
                 "/pointScan/scanPreferences",
-                "scanSound",
+                if version == 24 {
+                    "scanSound"
+                } else {
+                    "scanProgress"
+                },
                 Value::Bool(false),
             )?,
             25 => upgrade_v25(value)?,
@@ -998,6 +1002,12 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 30 {
+        value["pointScan"]["scanPreferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("scanProgress");
+    }
     if version < 29 {
         value["pointScan"]["scanPreferences"]
             .as_object_mut()

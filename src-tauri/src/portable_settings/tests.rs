@@ -744,6 +744,7 @@ fn synced_scan_preferences_are_deliberate() {
             "pattern",
             "point",
             "rowGroups",
+            "scanProgress",
             "scanSound",
             "startFrom",
             "thickness",
@@ -1664,6 +1665,30 @@ fn version_twenty_five_documents_climb_unchanged_and_repeating_keys_sync_as_newe
         parse(json!({ "schemaVersion": SCHEMA_VERSION }), 25),
         Err(ParseError::Invalid(_))
     ));
+}
+
+#[test]
+fn scan_progress_is_opt_in_for_existing_settings() {
+    let mut local = local();
+    local.point_scan.scan_preferences.scan_progress = true;
+    let current = serde_json::to_value(local.document()).unwrap();
+    let mut old = written_by(current.clone(), 29);
+    assert!(
+        !parse(old.clone(), 29)
+            .unwrap()
+            .point_scan
+            .scan_preferences
+            .scan_progress
+    );
+    old["pointScan"]["scanPreferences"]["scanProgress"] = json!(true);
+    assert!(matches!(parse(old, 29), Err(ParseError::Invalid(_))));
+    assert!(
+        parse(current, SCHEMA_VERSION)
+            .unwrap()
+            .point_scan
+            .scan_preferences
+            .scan_progress
+    );
 }
 
 #[test]

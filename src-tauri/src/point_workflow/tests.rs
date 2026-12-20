@@ -97,6 +97,64 @@ fn choose_in(s: &mut Session<Workflow>, row: usize, column: usize) -> Option<Req
 }
 
 #[test]
+fn grid_progress_is_drawn_on_rows_and_cells_but_not_sweeping_lines() {
+    let mut config = Config {
+        mode: crate::point_scan::Mode::Grid,
+        ..last_mode()
+    };
+    config.scan_preferences.scan_progress = true;
+    let mut session = Session::new(workflow_on(&config, LEFT_SCREEN), true);
+    for _ in 0..2 {
+        session.action(Action::Select);
+        let frame = session.frame();
+        let bar = frame.foreground.unwrap();
+        let highlight = frame.fills[0];
+        assert!(bar.bounds.x >= highlight.x);
+        assert!(bar.bounds.x + bar.bounds.width <= highlight.x + highlight.width);
+        let bitmap = bar.draw(bar.bounds, 1.0).unwrap();
+        assert!(bitmap.data().iter().any(|byte| *byte != 0));
+    }
+    session.action(Action::Select);
+    assert!(session.frame().foreground.is_none());
+}
+
+#[test]
+fn remaining_time_tracks_the_highlight_and_freezes_while_held() {
+    fn bar(session: &Session<Workflow>) -> f64 {
+        let sketch = session.frame().foreground.unwrap();
+        let Some(crate::scan_sketch::Shape::Line { from, to }) = sketch.shapes.last() else {
+            panic!("missing scan bar");
+        };
+        to.0 - from.0
+    }
+
+    for (enabled, automatic) in [(false, true), (true, false), (true, true)] {
+        let mut config = Config {
+            automatic,
+            block_interval_ms: 500,
+            ..Config::default()
+        };
+        config.scan_preferences.scan_progress = enabled;
+        let mut session = Session::new(workflow_on(&config, LEFT_SCREEN), automatic);
+        session.action(Action::Select);
+        if !enabled || !automatic {
+            assert!(session.frame().foreground.is_none());
+            continue;
+        }
+        let full = bar(&session);
+        assert!(full > 0.0);
+        session.tick(250, false);
+        assert!((bar(&session) - full / 2.0).abs() < 0.01);
+        session.tick(250, true);
+        assert!((bar(&session) - full / 2.0).abs() < 0.01);
+        session.tick(250, false);
+        assert!((bar(&session) - full).abs() < 0.01);
+        session.reset();
+        assert!(session.frame().foreground.is_none());
+    }
+}
+
+#[test]
 fn select_opens_home_until_an_action_lets_the_next_select_continue() {
     let mut s = home_session();
     assert_eq!(s.action(Action::Select), None);
