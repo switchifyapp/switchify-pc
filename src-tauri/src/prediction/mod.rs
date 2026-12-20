@@ -419,10 +419,7 @@ const RECOVERY: Duration = Duration::from_secs(60);
 /// Replacements one keyboard gets, however far apart. A slow scanner on a
 /// machine that stalls on every call would otherwise never be offered Retry.
 const RECOVERIES: u8 = 2;
-/// A worker started before the keyboard opens, so it finds the model
-/// loaded: at startup, and again whenever the keyboard closes. It has
-/// received no text, so it holds none and has not started its activity
-/// observer. It waits as long as the app runs.
+/// Preloaded before the first keyboard open, without text or an activity observer.
 struct Spare {
     client: Client,
     ignored: Vec<u32>,
@@ -700,6 +697,26 @@ impl Service {
         }
         self.queue_edit(edit, scope);
     }
+    fn sync_keyboard(&mut self, keyboard: &mut Keyboard) {
+        let case = (
+            keyboard.prediction_shift(),
+            keyboard.caps,
+            keyboard.modifiers[1..].iter().any(|m| *m != Modifier::Off),
+            keyboard.prediction_sentence_start(),
+            keyboard.layout,
+        );
+        // Replies are not polled while closed. Restart the pending query's
+        // deadline on return, when its display generation also changes.
+        if self.case.is_none() && self.outstanding.is_some() {
+            self.outstanding = Some(Instant::now());
+        }
+        if self.case != Some(case) {
+            self.case = Some(case);
+            self.generation = self.generation.wrapping_add(1);
+            self.last = None;
+            keyboard.predictions(None, self.failed);
+        }
+    }
     fn response_timed_out(&self, now: Instant) -> bool {
         // Model loading is asynchronous; only inference uses the query deadline.
         let deadline = Duration::from_secs(2);
@@ -890,29 +907,20 @@ pub fn stop() {
     // The next scan session loads the model again before the keyboard opens.
     PRELOADED.with(|p| p.set(false));
 }
-/// The keyboard closed. The worker and its private text context are killed
-/// and reaped as in `stop`, then a fresh worker loads the model for the next
-/// open. Only a keyboard that had a working worker gets one.
+/// Keep the worker's text until typing moves or scanning ends.
+/// An acceptance already sent must never type on reopening.
 pub fn close() {
-    close_with(Client::start);
-}
-fn close_with(start: impl FnOnce(&Path, Vec<u32>) -> Result<Client, ()>) {
-    let service = SERVICE.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    let Service {
-        client,
-        runtime,
-        ignored,
-        ..
-    } = service;
-    let worked = client.is_some();
-    drop(client);
-    if let (true, Some(runtime)) = (worked, runtime) {
-        SPARE.with(|s| {
-            *s.borrow_mut() = start(&runtime, ignored.clone())
-                .ok()
-                .map(|client| Spare { client, ignored });
-        });
-    }
+    SERVICE.with(|slot| {
+        let mut service = slot.borrow_mut();
+        if service.failed || service.accepting || service.client.is_none() {
+            *service = Service::default();
+            return;
+        }
+        service.accept = None;
+        service.case = None;
+        service.recovered = None;
+        service.recoveries = 0;
+    });
 }
 thread_local! {
     /// Whether this scan session has tried to start a worker before the
@@ -922,7 +930,7 @@ thread_local! {
 }
 /// Starts a spare worker so the first keyboard open finds the model loaded.
 fn preload(app: &AppHandle, ignored: &[String]) {
-    if PRELOADED.with(|p| p.replace(true)) || SPARE.with(|s| s.borrow().is_some()) {
+    if PRELOADED.with(|p| p.replace(true)) || SERVICE.with(|s| s.borrow().client.is_some()) {
         return;
     }
     let Ok(runtime) = runtime_folder(app) else {
@@ -1061,19 +1069,7 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ign
     SERVICE.with(|slot| {
         let mut s = slot.borrow_mut();
         s.observe(activity::snapshot());
-        let case = (
-            keyboard.prediction_shift(),
-            keyboard.caps,
-            keyboard.modifiers[1..].iter().any(|m| *m != Modifier::Off),
-            keyboard.prediction_sentence_start(),
-            keyboard.layout,
-        );
-        if s.case != Some(case) {
-            s.case = Some(case);
-            s.generation = s.generation.wrapping_add(1);
-            s.last = None;
-            keyboard.predictions(None, s.failed);
-        }
+        s.sync_keyboard(keyboard);
         if s.failed {
             keyboard.predictions(None, true);
             return;
@@ -1329,8 +1325,7 @@ mod tests {
                     ..Default::default()
                 };
             });
-            // The OpenKeyboard request starts a fresh service through stop().
-            stop();
+            close();
             SERVICE.with(|slot| {
                 let s = slot.borrow();
                 assert!(!s.failed);
@@ -1984,51 +1979,36 @@ mod tests {
         listed.contains(image) && listed.split_whitespace().any(|w| w == pid.to_string())
     }
     #[test]
-    fn closing_kills_the_worker_that_held_text_before_starting_a_spare() {
-        stop();
+    fn closing_keeps_the_worker_and_unfinished_word_until_enter() {
         let worker = sleeper();
         let held = worker.child.id();
-        assert!(alive(held));
         SERVICE.with(|slot| {
             *slot.borrow_mut() = Service {
                 client: Some(worker),
-                runtime: Some(PathBuf::from("runtime")),
-                ignored: vec![13, 32],
-                edit: vec![InputScope::capture().record(Edit::Append("test".into()))],
-                ..Default::default()
+                accept: Some((1, 0)),
+                ..service("hel")
             };
+            slot.borrow_mut().sync_keyboard(&mut Keyboard::new(false));
+            slot.borrow_mut().outstanding = Some(Instant::now() - Duration::from_secs(5));
         });
-        close_with(|runtime, ignored| {
-            assert!(
-                !alive(held),
-                "the old worker is gone before the spare starts"
-            );
-            assert_eq!(runtime, Path::new("runtime"));
-            assert_eq!(ignored, [13, 32]);
-            Ok(sleeper())
-        });
-        SERVICE.with(|slot| {
-            let s = slot.borrow();
-            assert!(s.client.is_none());
-            assert!(s.edit.is_empty());
-        });
-        SPARE.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            let spare = slot.as_mut().unwrap();
-            assert_ne!(spare.client.child.id(), held);
-            assert_eq!(spare.ignored, [13, 32]);
-            assert!(spare.client.child.try_wait().unwrap().is_none());
-        });
-        // A spare that could not start is not retried.
+        // Both the close request and the polls between opens call close.
+        close();
+        close();
         SERVICE.with(|slot| {
             let mut s = slot.borrow_mut();
-            s.client = Some(sleeper());
-            s.runtime = Some(PathBuf::from("runtime"));
+            let old_generation = s.generation;
+            s.sync_keyboard(&mut Keyboard::new(false));
+            assert_ne!(s.generation, old_generation);
+            assert!(!s.response_timed_out(Instant::now()));
+            assert!(alive(held));
+            assert!(s.accept.is_none());
+            assert!(s.in_word());
+            s.stroke(named("Enter"), true, true, InputScope::capture());
+            assert_eq!(sent(&mut s), "hel$");
+            assert!(!s.in_word());
         });
-        close_with(|_, _| Err(()));
-        SPARE.with(|slot| assert!(slot.borrow().is_none()));
-        close_with(|_, _| panic!("no worker closed, so none is started"));
         stop();
+        assert!(!alive(held));
     }
     #[test]
     fn closing_without_a_working_worker_starts_no_spare_and_stop_kills_one() {
