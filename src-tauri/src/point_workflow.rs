@@ -613,8 +613,10 @@ impl Workflow {
     }
     pub fn prediction_keyboard(&mut self) -> Option<&mut crate::scan_keyboard::Keyboard> {
         if self.stage == Stage::Keyboard {
-            self.keyboard
-                .enable_predictions(self.point.config.word_prediction);
+            self.keyboard.configure_predictions(
+                self.point.config.word_prediction,
+                self.point.config.prediction_position,
+            );
             Some(&mut self.keyboard)
         } else {
             None

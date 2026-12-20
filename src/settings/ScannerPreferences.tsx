@@ -257,6 +257,16 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     {area === 'keyboard' && <SettingGroup setting="word-prediction" title="Suggestions" description="Word suggestions on the scanning keyboard.">
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
         note={{ summary: 'Runs on this computer.' }} />
+      <OptionGroup<PointScanConfig['predictionPosition']>
+        legend="Prediction position"
+        disabled={disabled || !config.wordPrediction}
+        value={config.predictionPosition}
+        onChange={value => update('predictionPosition', value)}
+        options={[
+          { value: 'above', label: 'Above the keys' },
+          { value: 'left', label: 'Left of the keys' },
+        ]}
+      />
     </SettingGroup>}
     <SettingGroup section="movement" title="Movement">
     {field('automatic', 'Automatic scanning', locked => <Toggle label="Automatic scanning" checked={effective.automatic} disabled={locked} onChange={value => change('automatic', value)} />)}

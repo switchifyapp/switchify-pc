@@ -3,6 +3,7 @@ use crate::{
     custom_panels::Cell,
     panel_actions::PanelAction,
     panel_extras::PanelExtras,
+    point_scan::PredictionPosition,
     scan_items::{ItemScanner, Policy},
     scan_panel::{Panel, PanelKey, Repeat},
     scanning::{Action, Frame, Rect, TileRole, TileStyle},
@@ -360,6 +361,7 @@ pub struct Keyboard {
     scan: ItemScanner<Key>,
     activation: Option<u64>,
     prediction_enabled: bool,
+    prediction_position: PredictionPosition,
     prediction_failed: bool,
     pub(crate) prediction_loading: bool,
     predictions: Option<crate::prediction::worker::Batch>,
@@ -421,6 +423,7 @@ impl Keyboard {
             scan,
             activation: None,
             prediction_enabled: false,
+            prediction_position: PredictionPosition::default(),
             prediction_failed: false,
             prediction_loading: false,
             predictions: None,
@@ -531,13 +534,19 @@ impl Keyboard {
         self.layout_save_error = true;
         self.restart();
     }
+    #[cfg(test)]
     pub fn enable_predictions(&mut self, enabled: bool) {
-        if self.prediction_enabled == enabled {
+        self.configure_predictions(enabled, self.prediction_position);
+    }
+    pub fn configure_predictions(&mut self, enabled: bool, position: PredictionPosition) {
+        if self.prediction_enabled != enabled {
+            self.prediction_enabled = enabled;
+            self.prediction_loading = enabled;
+            self.prediction_failed = false;
+        } else if self.prediction_position == position || !enabled {
             return;
         }
-        self.prediction_enabled = enabled;
-        self.prediction_loading = enabled;
-        self.prediction_failed = false;
+        self.prediction_position = position;
         self.rebuild_rows_keeping_pause();
     }
     /// Rebuilds the rows without ending a pause or a wait for Select.
@@ -565,7 +574,7 @@ impl Keyboard {
                 }));
             self.rows.push(bottom);
         }
-        if self.prediction_enabled && self.page == Page::Letters && !self.positioning {
+        if self.shows_predictions() {
             self.rows.insert(
                 0,
                 (0..crate::prediction::SLOTS).map(Key::Prediction).collect(),
@@ -577,13 +586,15 @@ impl Keyboard {
         if !self.positioning {
             // Columns run down the right from the top row; a column longer
             // than the keyboard adds rows of its own below.
+            // A left column scans as its own group before the first key row.
+            let first_row = usize::from(self.left_predictions());
             let lengths: Vec<usize> = self.extras.columns.iter().map(Vec::len).collect();
             for (column, length) in lengths.into_iter().enumerate() {
                 for index in 0..length {
-                    if index >= self.rows.len() {
+                    if first_row + index >= self.rows.len() {
                         self.rows.push(Vec::new());
                     }
-                    self.rows[index].push(Key::Column(column, index));
+                    self.rows[first_row + index].push(Key::Column(column, index));
                 }
             }
         }
@@ -592,11 +603,14 @@ impl Keyboard {
         self.activation = None;
         self.skip_disabled(false);
     }
+    fn shows_predictions(&self) -> bool {
+        self.prediction_enabled && self.page == Page::Letters && !self.positioning
+    }
+    fn left_predictions(&self) -> bool {
+        self.shows_predictions() && self.prediction_position == PredictionPosition::Left
+    }
     fn prediction_row_active(&self) -> bool {
-        self.prediction_enabled
-            && self.page == Page::Letters
-            && !self.positioning
-            && self.scan.position(&self.rows).0 == 0
+        self.shows_predictions() && self.scan.position(&self.rows).0 == 0
     }
     pub(crate) fn displayed_prediction(&self) -> Option<u64> {
         self.predictions.as_ref().map(|b| b.token)
@@ -1227,7 +1241,7 @@ impl Keyboard {
     /// the slots widen to span the widest row of keys instead of leaving a
     /// blank beside them.
     fn prediction_weight(&self) -> f64 {
-        if self.drawn_columns() == 0 {
+        if self.drawn_columns() == 0 && !self.left_predictions() {
             return 1.0;
         }
         let slots = crate::prediction::SLOTS as f64;
@@ -1295,7 +1309,7 @@ impl Keyboard {
             dock: self.dock,
             ..panel
         }
-        .frame(screen, units)
+        .frame_with_left_column(screen, units, self.left_predictions())
     }
     /// A key as the keyboard draws it, marked when it is `repeating`.
     fn tile(&self, key: Key, repeating: Option<Key>) -> PanelKey {
@@ -1323,6 +1337,9 @@ impl Keyboard {
             .filter(|key| !matches!(key, Key::Column(..)))
             .map(|&key| self.tile(key, repeating))
             .collect();
+        if self.left_predictions() && matches!(row.first(), Some(Key::Prediction(_))) {
+            return keys;
+        }
         self.extras.lay_out_row(
             keys,
             self.widest_keys(),

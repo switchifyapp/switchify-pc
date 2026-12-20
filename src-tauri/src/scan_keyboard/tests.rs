@@ -78,15 +78,13 @@ fn prediction_slots_skip_internal_gaps_in_both_directions() {
         assert_eq!(seen, [0, 2, 4].into_iter().collect());
         assert!(k.choose(Key::Prediction(1)).is_none());
         assert!(k.choose(Key::Prediction(3)).is_none());
-        let frame = k.frame(
-            Rect {
-                x: 0.,
-                y: 0.,
-                width: 1920.,
-                height: 1080.,
-            },
-            1.,
-        );
+        let screen = Rect {
+            x: 0.,
+            y: 0.,
+            width: 1920.,
+            height: 1080.,
+        };
+        let frame = k.frame(screen, 1.);
         // Every slot is drawn in its own place: the filled ones with
         // their words, the empty ones as wordless placeholders.
         let row = &frame.tiles[3..8];
@@ -99,6 +97,29 @@ fn prediction_slots_skip_internal_gaps_in_both_directions() {
             .style
             .is_some_and(|s| s.role == crate::scanning::TileRole::Placeholder)));
         assert!(frame.tiles[8].rect.y > row[0].rect.y);
+
+        k.configure_predictions(true, PredictionPosition::Left);
+        let left = k.frame(screen, 1.);
+        let column = &left.tiles[3..8];
+        assert_eq!(column[0].rect.y, left.tiles[8].rect.y);
+        assert!(column
+            .windows(2)
+            .all(|pair| pair[0].rect.x == pair[1].rect.x
+                && pair[0].rect.y + pair[0].rect.height < pair[1].rect.y));
+        assert!(left.tiles[8..]
+            .iter()
+            .all(|tile| tile.rect.x > column[0].rect.x + column[0].rect.width));
+        for (slot, original) in column.iter().zip(row) {
+            assert_eq!(slot.text, original.text);
+        }
+        for _ in 0..k.rows.iter().map(Vec::len).sum::<usize>() {
+            if let (0, Some(index)) = k.scan.position(&k.rows) {
+                let frame = k.frame(screen, 1.);
+                assert!(frame.tiles[3 + index].selected);
+                assert!(!column[index].text.is_empty());
+            }
+            k.handle(Action::Next);
+        }
         // All five slots are the same width, evenly spaced.
         let pitch = row[1].rect.x - row[0].rect.x;
         for (i, tile) in row.iter().enumerate() {
@@ -1903,6 +1924,15 @@ fn suggestions_span_the_keys_when_columns_are_drawn() {
     assert!(!filled(&k.rows[0]));
     // Other rows still get a blank where they are narrower than the widest.
     assert!(k.rows[1..].iter().any(|row| filled(row)));
+
+    k.configure_predictions(true, PredictionPosition::Left);
+    assert_eq!(
+        k.drawn_row(&k.rows[0], None).len(),
+        crate::prediction::SLOTS
+    );
+    assert_eq!(k.rows[1].last(), Some(&Key::Column(0, 0)));
+    k.configure_predictions(true, PredictionPosition::Above);
+    assert_eq!(k.rows[0].last(), Some(&Key::Column(0, 0)));
 }
 
 #[test]

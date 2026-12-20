@@ -887,7 +887,7 @@ it("saves first-item and in-group timing, which start off", async () => {
 });
 
 
-it("offers word prediction on its own, with no retired suggestion options", async () => {
+it("keeps the prediction position when word prediction is turned off", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
   more();
@@ -899,9 +899,13 @@ it("offers word prediction on its own, with no retired suggestion options", asyn
     expect(screen.queryByRole("checkbox", { name: retired })).toBeNull();
   }
   expect(screen.queryByRole("button", { name: /Forget learned words/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Above the keys" })).toHaveAttribute("aria-pressed", "true");
+  const left = screen.getByRole("button", { name: "Left of the keys" });
+  fireEvent.click(left);
+  await waitFor(() => expect(left).toHaveAttribute("aria-pressed", "true"));
   fireEvent.click(prediction);
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
-    config: expect.objectContaining({ wordPrediction: false })
+    config: expect.objectContaining({ wordPrediction: false, predictionPosition: "left" })
   }));
 });
 

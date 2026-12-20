@@ -47,6 +47,7 @@
     "nextKey": "Enter",
     "panelAvoidsPointer": false,
     "pauseKey": "F8",
+    "predictionPosition": "above",
     "radarSpeed": null,
     "radarStart": "area",
     "scannerColor": "blue",

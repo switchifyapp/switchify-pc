@@ -374,20 +374,39 @@ impl Panel {
     }
 
     pub fn frame(&self, screen: Rect, units: f64) -> Frame {
+        self.frame_with_left_column(screen, units, false)
+    }
+
+    /// Draw the first scan group vertically without changing its scanner indices.
+    pub(crate) fn frame_with_left_column(
+        &self,
+        screen: Rect,
+        units: f64,
+        left_column: bool,
+    ) -> Frame {
         let color = self.color;
-        let preferred_width = self
-            .rows
+        let (column, rows) = match self.rows.split_first() {
+            Some((first, rest)) if left_column => (first.as_slice(), rest),
+            _ => (&[][..], self.rows.as_slice()),
+        };
+        let offset = self.rows.len() - rows.len();
+        let column_width = column
+            .first()
+            .map_or(0.0, |key| key.weight * self.key_width + KEY_GAP);
+        let row_count = rows.len().max(column.len());
+        let preferred_width = rows
             .iter()
             .map(|row| {
                 row.iter().map(|key| key.weight).sum::<f64>() * self.key_width
                     + row.len().saturating_sub(1) as f64 * KEY_GAP
             })
             .fold(0.0, f64::max)
+            + column_width
             + 32.0;
         let preferred_height = 32.0
             + MENU_BAR_HEIGHT
-            + self.rows.len() as f64 * 56.0
-            + self.rows.len().saturating_sub(1) as f64 * 8.0;
+            + row_count as f64 * 56.0
+            + row_count.saturating_sub(1) as f64 * KEY_GAP;
         let scale = fit_scale(screen, units, self.size, preferred_width, preferred_height);
         let Rect {
             x,
@@ -467,11 +486,14 @@ impl Panel {
             selected: false,
         });
         let y = y + menu_bar_height + padding;
+        let column_width = column_width * scale;
         for (r, row) in self.rows.iter().enumerate() {
+            let vertical = r < offset;
             let total_weight: f64 = row.iter().map(|key| key.weight).sum();
-            let cell_unit =
-                (width - gap * row.len().saturating_sub(1) as f64).max(1.0) / total_weight;
-            let mut left = x;
+            let cell_unit = (width - column_width - gap * row.len().saturating_sub(1) as f64)
+                .max(1.0)
+                / total_weight;
+            let mut left = if vertical { x } else { x + column_width };
             let mut c = 0;
             let is_selected = |key: &PanelKey, column| {
                 !key.blank
@@ -483,20 +505,25 @@ impl Panel {
             };
             let mut shared_edge = None;
             for (index, key) in row.iter().enumerate() {
-                let key_width = cell_unit * key.weight;
+                let key_width = if vertical {
+                    column_width - gap
+                } else {
+                    cell_unit * key.weight
+                };
                 if key.blank {
                     shared_edge = None;
                     left += key_width + gap;
                     continue;
                 }
                 let selected = is_selected(key, c);
-                let row_scan = (self.row_scan && selected).then(|| crate::scanning::RowJoin {
-                    left: shared_edge,
-                    right: row
-                        .get(index + 1)
-                        .filter(|next| is_selected(next, c + 1))
-                        .map(|_| left + key_width + gap / 2.0),
-                });
+                let row_scan =
+                    (self.row_scan && selected && !vertical).then(|| crate::scanning::RowJoin {
+                        left: shared_edge,
+                        right: row
+                            .get(index + 1)
+                            .filter(|next| is_selected(next, c + 1))
+                            .map(|_| left + key_width + gap / 2.0),
+                    });
                 shared_edge = row_scan.and_then(|join| join.right);
                 // A hidden key is still a slot: it draws a faint placeholder
                 // outline in its cell and keeps its scanner column, but the
@@ -522,14 +549,16 @@ impl Panel {
                     }),
                     rect: Rect {
                         x: left,
-                        y: y + r as f64 * row_height,
+                        y: y + if vertical { index } else { r - offset } as f64 * row_height,
                         width: key_width,
                         height: (row_height - gap).max(1.0),
                     },
                     scale,
                     selected,
                 });
-                left += key_width + gap;
+                if !vertical {
+                    left += key_width + gap;
+                }
                 c += 1;
             }
         }

@@ -192,7 +192,7 @@ const catalogue = [
     value: (c) => c.config ? (resolveScanPreferences(c.config).panelColors ? "On" : "Off") : null, related: ["panel-theme", "your-panels"] },
   { id: "keyboard-layout", label: "Keyboard layout", words: ["qwerty", "letters", "typing", "simple", "common letters first", "on-screen keyboard", "layout"], page: "scanning", section: "areas", area: "keyboard",
     value: (c) => c.config ? keyboardLayouts[c.config.keyboardLayout] : null, related: ["word-prediction", "panel-size"] },
-  { id: "word-prediction", label: "Word prediction", words: ["suggestions", "predict", "next word", "word completion", "typing", "textslinger"], page: "scanning", section: "areas", area: "keyboard",
+  { id: "word-prediction", label: "Word prediction", words: ["suggestions", "predict", "next word", "word completion", "typing", "textslinger", "prediction position", "left of the keys", "above the keys"], page: "scanning", section: "areas", area: "keyboard",
     value: (c) => c.config ? (c.config.wordPrediction ? "On" : "Off") : null, related: ["keyboard-layout"] },
   { id: "panel-position", label: "Move panels away from the pointer", words: ["panel position", "covering", "in the way", "avoid pointer"], page: "scanning", section: "areas", area: "keyboard",
     value: (c) => c.config ? (c.config.panelAvoidsPointer ? "On" : "Off") : null, related: ["panel-size"] },
