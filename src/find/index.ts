@@ -14,8 +14,8 @@ import { formatSeconds as seconds } from "../settings/timing";
 import { needsInputAccess } from "../inputAccess";
 
 /** The pages of the app. Mouse pointer settings live on Scanning, and the account and mobile connection on Settings. */
-export type Page = "home" | "switches" | "scanning" | "panels" | "settings" | "support";
-export const pageLabels: Record<Page, string> = { home: "Home", switches: "Switches", scanning: "Scanning", panels: "Panels", settings: "Settings", support: "Help" };
+export type Page = "home" | "switches" | "scanning" | "keyboard" | "panels" | "settings" | "support";
+export const pageLabels: Record<Page, string> = { home: "Home", switches: "Switches", scanning: "Scanning", keyboard: "Keyboard", panels: "Panels", settings: "Settings", support: "Help" };
 
 /** Somewhere to go: a page, a section on it, and optionally one setting and the scanning area it is inside. */
 export type Target = { page: Page; section: string; setting?: string; area?: ScanArea };
@@ -95,12 +95,19 @@ export type SettingsCategoryId = (typeof settingsCategories)[number]["id"];
 export const shownCategory = (category: SettingsCategory, ctx?: Pick<FindContext, "account">): { title: string; description: string } =>
   !accountsAvailable(ctx?.account) && category.withoutAccounts ? category.withoutAccounts : category;
 
+const scanSections: Section[] = [
+  { id: "movement", label: "Movement" }, { id: "after", label: afterSelectionLabels.legend }, { id: "appearance", label: "Appearance" },
+];
+
 export const sections: Record<Page, Section[]> = {
   home: [],
   switches: [{ id: "switches", label: "Your switches" }, { id: "timing", label: "Press timing" }, { id: "hold", label: "Hold timing" }, { id: "practice", label: "Practice" }],
   scanning: [
-    { id: "starting", label: "Starting" }, { id: "areas", label: scannerCardsLabel }, { id: "movement", label: "Movement" }, { id: "after", label: afterSelectionLabels.legend },
-    { id: "appearance", label: "Appearance" }, { id: "pointer", label: "Mouse pointer" },
+    { id: "starting", label: "Starting" }, { id: "areas", label: scannerCardsLabel }, ...scanSections, { id: "pointer", label: "Mouse pointer" },
+  ],
+  keyboard: [
+    { id: "layout", label: "Layout" }, { id: "position", label: "Panel position" }, { id: "suggestions", label: "Suggestions" },
+    ...scanSections,
   ],
   panels: [{ id: "yours", label: "Your panels" }, { id: "builtin", label: "Built-in menus", when: (c) => c.builtins.length > 0 }],
   settings: [
@@ -190,11 +197,11 @@ const catalogue = [
     value: (c) => c.config ? resolveScanPreferences(c.config).panelOpacity + "%" : null, related: ["panel-theme", "panel-colours"] },
   { id: "panel-colours", label: "Colour the built-in panels", words: ["panel colours", "colour coded", "tell panels apart", "which panel", "band", "home tiles", "color"], page: "scanning", section: "appearance",
     value: (c) => c.config ? (resolveScanPreferences(c.config).panelColors ? "On" : "Off") : null, related: ["panel-theme", "your-panels"] },
-  { id: "keyboard-layout", label: "Keyboard layout", words: ["qwerty", "letters", "typing", "simple", "common letters first", "on-screen keyboard", "layout"], page: "scanning", section: "areas", area: "keyboard",
+  { id: "keyboard-layout", label: "Keyboard layout", words: ["qwerty", "letters", "typing", "simple", "common letters first", "on-screen keyboard", "layout"], page: "keyboard", section: "layout",
     value: (c) => c.config ? keyboardLayouts[c.config.keyboardLayout] : null, related: ["word-prediction", "panel-size"] },
-  { id: "word-prediction", label: "Word prediction", words: ["suggestions", "predict", "next word", "word completion", "typing", "textslinger", "prediction position", "left of the keys", "above the keys"], page: "scanning", section: "areas", area: "keyboard",
+  { id: "word-prediction", label: "Word prediction", words: ["suggestions", "predict", "next word", "word completion", "typing", "textslinger", "prediction position", "left of the keys", "above the keys"], page: "keyboard", section: "suggestions",
     value: (c) => c.config ? (c.config.wordPrediction ? "On" : "Off") : null, related: ["keyboard-layout"] },
-  { id: "panel-position", label: "Move panels away from the pointer", words: ["panel position", "covering", "in the way", "avoid pointer"], page: "scanning", section: "areas", area: "keyboard",
+  { id: "panel-position", label: "Move panels away from the pointer", words: ["panel position", "covering", "in the way", "avoid pointer"], page: "keyboard", section: "position",
     value: (c) => c.config ? (c.config.panelAvoidsPointer ? "On" : "Off") : null, related: ["panel-size"] },
   { id: "pointer-speed", label: "Pointer speed", words: ["mouse", "cursor speed", "how far the pointer moves", "slow pointer", "fast pointer", "fine tune"], page: "scanning", section: "pointer",
     value: (c) => c.settings ? `Level ${speedLevelLabel(c.settings.pointerScalePercent)} of 10` : null, related: ["repeat", "radar"] },

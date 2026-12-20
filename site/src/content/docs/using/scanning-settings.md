@@ -42,6 +42,8 @@ A **Last:** label under **Select starts** shows which mode you used last, such a
 
 ## Settings for each part
 
+The **Keyboard** card opens the [Keyboard](/using/keyboard/) page. You can also open it directly from the sidebar.
+
 Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus** and **Keyboard**. Each follows the shared scan settings on the rest of the page, such as the scan rate and colour. The mouse panel is the exception: until you choose automatic or manual scanning for it, it does what the keyboard does, and its card says so when that differs from the shared setting. Choose a card to change those for just that one, such as a slower scan rate for the keyboard. A card also holds settings of its own, like the point scanning method or the keyboard layout. The card shows how many shared scan settings you have changed for it; its own settings are not counted. Inside a card, **Reset scanning overrides** puts the changed scan settings back.
 
 ## Movement

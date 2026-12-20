@@ -7,16 +7,16 @@ import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptio
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
-import type { SettingId } from '../find/index';
+import { sectionLabel, type SettingId } from '../find/index';
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
 // `requestedArea` opens a scanning area (or returns to the shared settings) on
 // behalf of a jump from Find; `pointer` is the Mouse pointer section shown
 // after the shared settings.
-export function ScannerPreferences({ controller, panels = null, builtins = [], requestedArea, onAreaOpened, pointer }: { controller: ScanningController; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
+export function ScannerPreferences({ controller, keyboardPage = false, onOpenKeyboard, panels = null, builtins = [], requestedArea, onAreaOpened, pointer }: { controller: ScanningController; keyboardPage?: boolean; onOpenKeyboard?: () => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
   const { config, state, update, chooseKeyboardLayout, pending } = controller;
-  const [area, setArea] = useState<'shared' | ScanArea>('shared');
+  const [area, setArea] = useState<'shared' | ScanArea>(keyboardPage ? 'keyboard' : 'shared');
   const heading = useRef<HTMLHeadingElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const radarSpeeds = useRef<HTMLDivElement>(null);
@@ -110,7 +110,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     </div>;
   };
   return <div ref={container} className="scanner-preferences">
-    {area !== 'shared' && <header className="scanner-panel-heading">
+    {area !== 'shared' && !keyboardPage && <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
       <h2 ref={heading} tabIndex={-1}>{scannerCardNames[area]}</h2><p>Settings marked Custom apply only to this part.</p>
     </header>}
@@ -131,7 +131,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
       <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each follows the shared settings unless you change it.</p></header>
       <div className="scanner-area-cards">{scannerAreas.map(key => {
-        return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={() => openArea(key)}>
+        return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={key === 'keyboard' && onOpenKeyboard ? onOpenKeyboard : () => openArea(key)}>
           <strong>{scannerCardNames[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
           <span id={`${cardId}-${key}-about`}>{descriptions[key]}</span>
           <span id={`${cardId}-${key}-changed`} className="scanner-area-badge">{scanSettingsChange(config, key) ?? followsSharedScanSettings}</span>
@@ -227,7 +227,7 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
 
     </>}
     {area === 'keyboard' && <>
-      <SettingGroup setting="keyboard-layout" title="Keyboard layout" description="Changes the Letters page only.">
+      <SettingGroup section="layout" setting="keyboard-layout" title="Keyboard layout" description="Changes the Letters page only.">
         <OptionGroup<PointScanConfig['keyboardLayout']>
           legend="Keyboard layout"
           disabled={disabled || !!pending}
@@ -250,11 +250,11 @@ export function ScannerPreferences({ controller, panels = null, builtins = [], r
       <SettingNote about="automatic spaces" summary="Adds a space after full stops, commas, question and exclamation marks."
         detail="Only on the Letters and Symbols pages. Other symbols type exactly as shown." />
     </>}
-    {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup setting="panel-position" title="Panel position" description="Set with the Position tile on the keyboard or mouse panel.">
+    {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup section="position" setting="panel-position" title={sectionLabel("keyboard", "position")} description="Set with the Position tile on the keyboard or mouse panel.">
       <Toggle label="Move away from the pointer" checked={config.panelAvoidsPointer} disabled={disabled} onChange={value => update('panelAvoidsPointer', value)}
         note={{ about: 'moving away from the pointer', summary: 'Moves a panel or menu away while the pointer is over it.', detail: 'It moves to the other side of the screen, and returns when the pointer moves away.' }} />
     </SettingGroup>}
-    {area === 'keyboard' && <SettingGroup setting="word-prediction" title="Suggestions" description="Word suggestions on the scanning keyboard.">
+    {area === 'keyboard' && <SettingGroup section="suggestions" setting="word-prediction" title={sectionLabel("keyboard", "suggestions")} description="Word suggestions on the scanning keyboard.">
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
         note={{ summary: 'Runs on this computer.' }} />
       <OptionGroup<PointScanConfig['predictionPosition']>

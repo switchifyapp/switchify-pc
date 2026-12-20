@@ -248,7 +248,7 @@ describe("Switchify PC shell", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
     const openers: Array<[string, () => Promise<void>]> = [
-      ...["Home", "Switches", "Scanning", "Panels", "Settings", "Help"].map((name): [string, () => Promise<void>] => [name, async () => { fireEvent.click(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name })); }]),
+      ...["Home", "Switches", "Scanning", "Keyboard", "Panels", "Settings", "Help"].map((name): [string, () => Promise<void>] => [name, async () => { fireEvent.click(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name })); }]),
       ["Settings, Mobile", () => openSettingsCategory("Mobile")],
     ];
     for (const [where, open] of openers) {
@@ -1510,9 +1510,9 @@ describe("Switchify PC shell", () => {
       render(<App />);
       await screen.findByRole("heading", { name: "Switchify PC" });
       const navigation = screen.getByRole("navigation", { name: "Pages" });
-      expect(within(navigation).getAllByRole("button")).toHaveLength(6);
+      expect(within(navigation).getAllByRole("button")).toHaveLength(7);
       // Accounts are unavailable here, so Help is the bottom control on its own, with its name showing.
-      expectNavigationEndsWith(["Home", "Switches", "Scanning", "Panels", "Settings", "Help"]);
+      expectNavigationEndsWith(["Home", "Switches", "Scanning", "Keyboard", "Panels", "Settings", "Help"]);
       expect(within(navigation).queryByRole("button", { name: /^Account/ })).not.toBeInTheDocument();
       expect(within(navigation).getByRole("button", { name: "Help" })).toHaveTextContent(/^Help$/);
       expect(within(navigation).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
@@ -1522,6 +1522,23 @@ describe("Switchify PC shell", () => {
       fireEvent.click(within(navigation).getByRole("button", { name: "Switches" }));
       expect(within(navigation).getByRole("button", { name: "Switches" })).toHaveAttribute("aria-current", "page");
       expect(within(navigation).getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current");
+    });
+
+    it("opens keyboard settings from the sidebar, Scanning and Find", async () => {
+      render(<App />);
+      const pages = within(await screen.findByRole("navigation", { name: "Pages" }));
+      const keyboard = pages.getByRole("button", { name: "Keyboard" });
+      fireEvent.click(keyboard);
+      expect(screen.getByRole("group", { name: "Keyboard layout" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Back to scanning settings/ })).toBeNull();
+      fireEvent.click(pages.getByRole("button", { name: "Scanning" }));
+      fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
+      expect(keyboard).toHaveAttribute("aria-current", "page");
+      fireEvent.click(pages.getByRole("button", { name: "Home" }));
+      fireEvent.change(find(), { target: { value: "word completion" } });
+      fireEvent.click(screen.getByRole("button", { name: /^Word prediction, Keyboard, Suggestions/ }));
+      expect(keyboard).toHaveAttribute("aria-current", "page");
+      await waitFor(() => expect(screen.getByRole("heading", { name: "Suggestions" }).closest("section")).toHaveAttribute("data-found", "true"));
     });
 
     it("finds settings by the words people use and takes them straight there", async () => {
