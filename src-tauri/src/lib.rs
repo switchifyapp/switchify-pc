@@ -1418,10 +1418,36 @@ async fn verify_sign_in_code(
     code: String,
 ) -> Result<account::AccountView, String> {
     let result = account.verify_code(&code).await;
-    // Emitted on failure too: a rejected session signs out mid-action.
-    account::emit(&app, &account.current_view().await);
-    if result.is_ok() {
-        if let Some(sync) = app.try_state::<std::sync::Arc<settings_sync::Engine>>() {
+    finish_sign_in(&app, &account, result).await
+}
+
+#[tauri::command]
+async fn sign_in_with_google(
+    app: AppHandle,
+    account: State<'_, account::Account>,
+) -> Result<account::AccountView, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let result = account
+        .sign_in_with_google(
+            |view| account::emit(&app, view),
+            |url| {
+                app.opener()
+                    .open_url(url, None::<&str>)
+                    .map_err(|_| "Could not open your browser.".to_string())
+            },
+        )
+        .await;
+    finish_sign_in(&app, &account, result).await
+}
+
+async fn finish_sign_in(
+    app: &AppHandle,
+    account: &account::Account,
+    result: Result<account::AccountView, String>,
+) -> Result<account::AccountView, String> {
+    account::emit(app, &account.current_view().await);
+    if result.as_ref().is_ok_and(|view| view.signed_in) {
+        if let Some(sync) = sync_engine(app) {
             sync.wake();
         }
     }
@@ -1433,7 +1459,7 @@ async fn cancel_sign_in(
     app: AppHandle,
     account: State<'_, account::Account>,
 ) -> Result<account::AccountView, String> {
-    let view = account.cancel_code().await;
+    let view = account.cancel_sign_in().await;
     account::emit(&app, &view);
     Ok(view)
 }
@@ -2659,6 +2685,7 @@ pub fn run() {
             get_account_status,
             request_sign_in_code,
             verify_sign_in_code,
+            sign_in_with_google,
             cancel_sign_in,
             sign_out,
             delete_account,

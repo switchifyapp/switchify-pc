@@ -53,7 +53,7 @@ const emptyBindings = () => Array.from({ length: 8 }, (_, index) => ({
 }));
 
 // Plain browser builds have no backend, so the account is shown as unavailable.
-const browserAccount: AccountView = { available: false, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false };
+const browserAccount: AccountView = { available: false, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false };
 const accountCall = (command: string, args?: Record<string, unknown>) => hasBackend()
   ? invoke<AccountView>(command, args)
   : Promise.resolve(structuredClone(browserAccount));
@@ -313,6 +313,7 @@ export const api = {
   account: () => accountCall("get_account"),
   /** The account without re-reading the keychain, for background views. */
   accountStatus: () => accountCall("get_account_status"),
+  signInWithGoogle: () => accountCall("sign_in_with_google"),
   requestSignInCode: (email: string) => accountCall("request_sign_in_code", { email }),
   verifySignInCode: (code: string) => accountCall("verify_sign_in_code", { code }),
   cancelSignIn: () => accountCall("cancel_sign_in"),

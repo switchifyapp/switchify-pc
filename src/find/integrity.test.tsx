@@ -16,8 +16,8 @@ describe("the index matches the rendered app", () => {
     Object.assign(browserState, structuredClone(original));
     browserState.setup = { shown: true, completed: true, autoOpenEligible: false };
     browserState.capabilities = { ...browserState.capabilities, cursorOverlay: true };
-    vi.spyOn(api, "accountStatus").mockResolvedValue({ available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false });
-    vi.spyOn(api, "account").mockResolvedValue({ available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false });
+    vi.spyOn(api, "accountStatus").mockResolvedValue({ available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false });
+    vi.spyOn(api, "account").mockResolvedValue({ available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false });
     vi.spyOn(api, "settingsSync").mockResolvedValue({ status: "upToDate", lastSyncedAt: null, message: null });
   });
   afterEach(() => { vi.restoreAllMocks(); });
@@ -36,7 +36,7 @@ describe("the index matches the rendered app", () => {
     const builtins = await api.listBuiltinPanels();
     const ctx: FindContext = {
       state: structuredClone(browserState), settings: browserState.settings, config: null, scan: null, bindings: [], holdIntervalMs: 1000,
-      panels: [], builtins, profiles: [], account: { available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false },
+      panels: [], builtins, profiles: [], account: { available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false },
     };
     const pages = Object.keys(pageLabels) as Page[];
     for (const page of pages) {
@@ -64,7 +64,7 @@ describe("the index matches the rendered app", () => {
   });
 
   it("marks the settings that only a signed-in account shows", async () => {
-    const signedIn = { available: true, signedIn: true, email: "me@example.com", pendingEmail: null, keychainUnavailable: false };
+    const signedIn = { available: true, signedIn: true, email: "me@example.com", googlePending: false, pendingEmail: null, keychainUnavailable: false };
     vi.spyOn(api, "accountStatus").mockResolvedValue(signedIn);
     vi.spyOn(api, "account").mockResolvedValue(signedIn);
     render(<App />);

@@ -182,7 +182,7 @@ describe("pausing switches while typing in other fields", () => {
   });
 
   it("pauses while the account email has focus", async () => {
-    const signedOut: AccountView = { available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false };
+    const signedOut: AccountView = { available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false };
     vi.spyOn(api, "account").mockResolvedValue(signedOut);
     vi.spyOn(api, "onAccount").mockResolvedValue(() => undefined);
     renderWith(<><AccountSection /><button type="button">Elsewhere</button></>);
@@ -313,7 +313,7 @@ describe("pausing switches while typing in other fields", () => {
   });
 
   it("keeps the pause from the email to the code when signing in", async () => {
-    const signedOut: AccountView = { available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false };
+    const signedOut: AccountView = { available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false };
     vi.spyOn(api, "account").mockResolvedValue(signedOut);
     vi.spyOn(api, "onAccount").mockResolvedValue(() => undefined);
     vi.spyOn(api, "requestSignInCode").mockResolvedValue({ ...signedOut, pendingEmail: "me@example.com" });

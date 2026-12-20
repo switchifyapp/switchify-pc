@@ -14,14 +14,15 @@ import { TypingPauseControl } from "../scanning/TypingPauseControl";
 const syncedWithSwitches = ["Settings", "Switches", "Panels"];
 const syncedWithoutSwitches = ["Settings", "Panels"];
 
-type FocusTarget = "email" | "code" | "signOut" | "deleteAccount" | "keepAccount";
-type Screen = "loading" | "unavailable" | "keychain" | "signedIn" | "pending" | "signedOut";
+type FocusTarget = "google" | "email" | "code" | "signOut" | "deleteAccount" | "keepAccount";
+type Screen = "loading" | "unavailable" | "keychain" | "signedIn" | "google" | "pending" | "signedOut";
 
 function screenOf(account: AccountView | null): Screen {
   if (!account) return "loading";
   if (!account.available) return "unavailable";
   if (account.keychainUnavailable) return "keychain";
   if (account.signedIn) return "signedIn";
+  if (account.googlePending) return "google";
   return account.pendingEmail ? "pending" : "signedOut";
 }
 
@@ -72,12 +73,14 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   const [code, setCode] = useState("");
   // Where an error is shown: beside the control that failed, so it is seen
   // by whoever pressed it, not off screen at the bottom of the page.
-  type ErrorPlace = "form" | "signOut" | "delete";
+  type ErrorPlace = "google" | "form" | "signOut" | "delete";
   const [error, setError] = useState<{ text: string; id: number; place: ErrorPlace } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Set only by the user's own actions, so opening the page never moves focus.
   const [focusNext, setFocusNext] = useState<FocusTarget | null>(null);
+  const googleRef = useRef<HTMLButtonElement>(null);
+  const cancelGoogleRef = useRef<HTMLButtonElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const signOutRef = useRef<HTMLButtonElement>(null);
@@ -85,6 +88,7 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   const keepRef = useRef<HTMLButtonElement>(null);
   const removeHeadingId = useId();
   const targets: Record<FocusTarget, () => HTMLElement | null> = {
+    google: () => googleRef.current,
     email: () => emailRef.current,
     code: () => codeRef.current,
     signOut: () => signOutRef.current,
@@ -121,7 +125,8 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
     const active = document.activeElement;
     if (previous === "loading" || (active && active !== document.body)) return;
     const first: Partial<Record<Screen, () => HTMLElement | null>> = {
-      signedOut: () => emailRef.current,
+      signedOut: () => previous === "google" ? googleRef.current : emailRef.current,
+      google: () => cancelGoogleRef.current,
       pending: () => codeRef.current,
       signedIn: () => signOutRef.current,
       keychain: () => keychainRef.current,
@@ -171,9 +176,9 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   // Keyed by occurrence so the same message is announced again.
   // Off the signed-in screen (e.g. a session rejected mid-delete) the
   // failed control is gone, so the error joins the form that replaced it.
-  const errorAt = (place: ErrorPlace) => error && (account.signedIn ? error.place : "form") === place && <FeedbackMessage key={error.id} variant="inline" className="field-error" id="account-error">{error.text}</FeedbackMessage>;
+  const errorAt = (place: ErrorPlace) => error && (account.signedIn || error.place === "google" ? error.place : "form") === place && <FeedbackMessage key={error.id} variant="inline" className="field-error" id="account-error">{error.text}</FeedbackMessage>;
   const errorText = errorAt("form");
-  const errorProps = { "aria-invalid": Boolean(error), "aria-describedby": error ? "account-error" : undefined };
+  const errorProps = { "aria-invalid": Boolean(errorText), "aria-describedby": errorText ? "account-error" : undefined };
 
   if (!account.available) {
     return <Band icon={<CircleUserRound size={26} />} title="Accounts are unavailable in this build"><p>This build was made without account support.</p></Band>;
@@ -213,6 +218,16 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
     </div>;
   }
 
+  if (account.googlePending) {
+    return <Band icon={<CircleUserRound size={26} />} title="Finish signing in with Google"
+      action={<Button ref={cancelGoogleRef} className="secondary" onClick={() => {
+        void api.cancelSignIn().then(setAccount).catch(() => setError({ text: "Could not cancel sign-in. Try again.", id: Date.now(), place: "form" }));
+      }}>Cancel sign-in</Button>}>
+      <p role="status">Choose your Google account in your browser, then return to Switchify PC.</p>
+      {errorText}
+    </Band>;
+  }
+
   if (account.pendingEmail) {
     return <div className="account-page">
       <Band icon={<MailCheck size={26} />} title="Check your email">
@@ -236,8 +251,11 @@ export function AccountSection({ settings, onSettingsChange }: { settings?: AppS
   }
 
   return <div className="account-page">
-    <Band icon={<CircleUserRound size={26} />} title="Sign in to sync your settings">
-      <p>We email you a code to sign in; there is no password.</p>
+    <Band icon={<CircleUserRound size={26} />} title="Sign in to sync your settings"
+      action={<Button ref={googleRef} className="secondary" aria-disabled={busy}
+        onClick={() => void run(api.signInWithGoogle, (view) => view.signedIn ? "signOut" : "google", "google")}>Sign in with Google</Button>}>
+      <p>Use Google in your browser or get a code by email.</p>
+      {errorAt("google")}
     </Band>
     <div className="status-list">
       <form ref={formRef} className="account-form" onSubmit={requestCode} aria-busy={busy}>

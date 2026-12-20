@@ -5,7 +5,7 @@ import { captureHandler } from "../test-utils";
 import type { AccountView, SyncView } from "../types";
 import { AccountSection } from "./AccountSection";
 
-const signedOut: AccountView = { available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false };
+const signedOut: AccountView = { available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false };
 const pending: AccountView = { ...signedOut, pendingEmail: "me@example.com" };
 const signedIn: AccountView = { ...signedOut, signedIn: true, email: "me@example.com" };
 
@@ -24,6 +24,29 @@ function syncedKinds() {
 
 describe("AccountSection", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("signs in with Google and focuses sign out", async () => {
+    start(signedOut);
+    vi.spyOn(api, "signInWithGoogle").mockResolvedValue(signedIn);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with Google" }));
+    expect(await screen.findByRole("button", { name: "Sign out" })).toHaveFocus();
+  });
+
+  it("can cancel a browser sign-in after reopening Account", async () => {
+    start({ ...signedOut, googlePending: true });
+    const cancel = vi.spyOn(api, "cancelSignIn").mockResolvedValue(signedOut);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel sign-in" }));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await screen.findByLabelText("Email")).toBeEnabled();
+  });
+
+  it("keeps email sign-in available when the browser cannot open", async () => {
+    start(signedOut);
+    vi.spyOn(api, "signInWithGoogle").mockRejectedValue("Could not open your browser.");
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with Google" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not open your browser.");
+    expect(screen.getByLabelText("Email")).toBeEnabled();
+  });
 
   describe("settings sync", () => {
     it("shows when settings last synced and can sync now", async () => {

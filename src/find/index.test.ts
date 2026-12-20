@@ -10,7 +10,7 @@ function context(overrides: Partial<FindContext> = {}): FindContext {
   return {
     state, settings: state.settings, config: structuredClone(defaultPointScanConfig), scan: null,
     bindings: [{ id: "space", name: "Space switch", key: "Space", pressAction: "select", holdActions: [] }], holdIntervalMs: 1000,
-    panels: [], builtins: [], profiles: null, account: { available: true, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false },
+    panels: [], builtins: [], profiles: null, account: { available: true, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false },
     ...overrides,
   };
 }
@@ -27,7 +27,7 @@ describe("the settings index", () => {
     expect(entryLocation(entry("startup"))).toBe("General");
     expect(entryLocation(entry("account"))).toBe("Account and licence, Account");
     expect(entryLocation(entry("licence"), context())).toBe("Account and licence, Licence");
-    const noAccounts = context({ account: { available: false, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false } });
+    const noAccounts = context({ account: { available: false, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false } });
     expect(entryLocation(entry("licence"), noAccounts)).toBe("Licence");
   });
   it("finds the highlight settings without the per-panel settings", () => {
@@ -95,7 +95,7 @@ describe("the settings index", () => {
     expect(available(entry("overlay"), without)).toBe(false);
     expect(search("cursor overlay", without).map((e) => e.id)).not.toContain("overlay");
     expect(search("cursor overlay", context()).map((e) => e.id)).toContain("overlay");
-    const noAccounts = context({ account: { available: false, signedIn: false, email: null, pendingEmail: null, keychainUnavailable: false } });
+    const noAccounts = context({ account: { available: false, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false } });
     expect(search("sign in", noAccounts).map((e) => e.id)).not.toContain("account");
     expect(search("sign in", context({ account: null })).map((e) => e.id)).toContain("account");
   });

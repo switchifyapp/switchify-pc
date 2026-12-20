@@ -247,6 +247,7 @@ export type AccountView = {
   available: boolean;
   signedIn: boolean;
   email: string | null;
+  googlePending: boolean;
   pendingEmail: string | null;
   keychainUnavailable: boolean;
 };

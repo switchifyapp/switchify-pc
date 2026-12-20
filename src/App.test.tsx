@@ -1696,7 +1696,7 @@ describe("Switchify PC shell", () => {
   });
 
   describe("account on Settings", () => {
-    const signedIn: AccountView = { available: true, signedIn: true, email: "me@example.com", pendingEmail: null, keychainUnavailable: false };
+    const signedIn: AccountView = { available: true, signedIn: true, email: "me@example.com", googlePending: false, pendingEmail: null, keychainUnavailable: false };
     const signedOut: AccountView = { ...signedIn, signedIn: false, email: null };
     let lastStatus: ReturnType<typeof vi.spyOn> | undefined;
     const mockAccount = (view: AccountView) => {
