@@ -11,7 +11,9 @@ The suggestion is typed one character at a time, with a very short gap between c
 
 ## Choose where suggestions appear
 
-Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction position**, choose **Above the keys** (the default) or **Left of the keys**. With row scanning, suggestions above the keys form their own row. On the left, each suggestion scans with the keys beside it. In forward scanning, select a row to reach its suggestion first. If the slot is empty, the scan starts on the first key.
+Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction position**, choose **Above the keys** (the default) or **Left of the keys**. With row scanning, suggestions above the keys form their own row. On the left, each suggestion scans with the keys beside it.
+
+To choose a suggestion on the left, select its row. If you use **Rows, groups, then items** and the row splits into groups, select the leftmost group next. In forward scanning, the suggestion comes first. If the slot is empty, the scan starts on the first key.
 
 ## Choosing a word
 
