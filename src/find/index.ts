@@ -13,9 +13,9 @@ import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from ".
 import { formatSeconds as seconds } from "../settings/timing";
 import { needsInputAccess } from "../inputAccess";
 
-/** The pages of the app. Mouse pointer settings live on Scanning, and the account and mobile connection on Settings. */
-export type Page = "home" | "switches" | "scanning" | "keyboard" | "panels" | "settings" | "support";
-export const pageLabels: Record<Page, string> = { home: "Home", switches: "Switches", scanning: "Scanning", keyboard: scannerCardNames.keyboard, panels: "Panels", settings: "Settings", support: "Help" };
+/** The pages of the app. Account and mobile connection settings live on Settings. */
+export type Page = "home" | "switches" | "scanning" | "mouse" | "keyboard" | "panels" | "settings" | "support";
+export const pageLabels: Record<Page, string> = { home: "Home", switches: "Switches", scanning: "Scanning", mouse: "Mouse", keyboard: scannerCardNames.keyboard, panels: "Panels", settings: "Settings", support: "Help" };
 
 /** Somewhere to go: a page, a section on it, and optionally one setting and the scanning area it is inside. */
 export type Target = { page: Page; section: string; setting?: string; area?: ScanArea };
@@ -99,14 +99,19 @@ const scanSections: Section[] = [
   { id: "movement", label: "Movement" }, { id: "after", label: afterSelectionLabels.legend }, { id: "appearance", label: "Appearance" },
 ];
 
+const positionSection = { id: "position", label: "Panel position" };
+
 export const sections: Record<Page, Section[]> = {
   home: [],
   switches: [{ id: "switches", label: "Your switches" }, { id: "timing", label: "Press timing" }, { id: "hold", label: "Hold timing" }, { id: "practice", label: "Practice" }],
   scanning: [
-    { id: "starting", label: "Starting" }, { id: "areas", label: scannerCardsLabel }, ...scanSections, { id: "pointer", label: "Mouse pointer" },
+    { id: "starting", label: "Starting" }, { id: "areas", label: scannerCardsLabel }, ...scanSections,
+  ],
+  mouse: [
+    { id: "pointer", label: "Mouse pointer" }, { id: "radar", label: "Radar" }, positionSection, ...scanSections,
   ],
   keyboard: [
-    { id: "layout", label: "Layout" }, { id: "position", label: "Panel position" }, { id: "suggestions", label: "Suggestions" },
+    { id: "layout", label: "Layout" }, positionSection, { id: "suggestions", label: "Suggestions" },
     ...scanSections,
   ],
   panels: [{ id: "yours", label: "Your panels" }, { id: "builtin", label: "Built-in menus", when: (c) => c.builtins.length > 0 }],
@@ -163,7 +168,7 @@ const catalogue = [
     value: (c) => c.config ? `${c.config.mode === "grid" ? `Grid then line, ${c.config.gridSize} by ${c.config.gridSize}` : "Line only"}, speed ${c.config.speed + 1} of 5` : null, related: ["auto-select", "scan-rate"] },
   { id: "auto-select", label: "Auto select", words: ["click options", "auto click", "automatic click", "delay", "dwell", "toggle auto select"], page: "scanning", section: "areas", area: "point",
     value: (c) => c.config ? (c.config.autoSelectEnabled ? `On, after ${seconds(c.config.autoSelectDelayMs)}` : "Off") : null, related: ["point-method", "dwell"] },
-  { id: "radar", label: "Radar", words: ["mouse panel", "mouse scanning", "radar speed", "beam", "pointer ring", "start at pointer", "turn off radar"], page: "scanning", section: "areas", area: "mouse",
+  { id: "radar", label: "Radar", words: ["mouse panel", "mouse scanning", "radar speed", "beam", "pointer ring", "start at pointer", "turn off radar"], page: "mouse", section: "radar",
     value: (c) => c.config?.radarStart === "off" ? "Off" : c.config ? (c.config.radarSpeed == null ? "Follows line speed" : `${c.config.radarSpeed + 1} of 5`) : null, related: ["pointer-speed", "repeat"] },
   { id: "movement", label: "Automatic or manual scanning", words: ["auto", "manual", "step", "moves on its own", "next moves"], page: "scanning", section: "movement",
     value: (c) => c.config ? (c.config.automatic ? "Automatic" : "Manual, Next and Previous move the highlight") : null, related: ["scan-rate", "advanced", "switch-list"] },
@@ -203,11 +208,11 @@ const catalogue = [
     value: (c) => c.config ? (c.config.wordPrediction ? "On" : "Off") : null, related: ["keyboard-layout"] },
   { id: "panel-position", label: "Move panels away from the pointer", words: ["panel position", "covering", "in the way", "avoid pointer"], page: "keyboard", section: "position",
     value: (c) => c.config ? (c.config.panelAvoidsPointer ? "On" : "Off") : null, related: ["panel-size"] },
-  { id: "pointer-speed", label: "Pointer speed", words: ["mouse", "cursor speed", "how far the pointer moves", "slow pointer", "fast pointer", "fine tune"], page: "scanning", section: "pointer",
+  { id: "pointer-speed", label: "Pointer speed", words: ["mouse", "cursor speed", "how far the pointer moves", "slow pointer", "fast pointer", "fine tune"], page: "mouse", section: "pointer",
     value: (c) => c.settings ? `Level ${speedLevelLabel(c.settings.pointerScalePercent)} of 10` : null, related: ["repeat", "radar"] },
-  { id: "move-in-blocks", label: "Move in blocks", words: ["block", "blocks", "block size", "block speed", "hop speed", "move in steps", "big moves", "smooth movement", "toggle blocks"], page: "scanning", section: "pointer",
+  { id: "move-in-blocks", label: "Move in blocks", words: ["block", "blocks", "block size", "block speed", "hop speed", "move in steps", "big moves", "smooth movement", "toggle blocks"], page: "mouse", section: "pointer",
     value: (c) => c.settings ? (c.settings.mouseMovement === "blocks" ? `On, ${c.settings.mouseBlockSize} blocks, ${c.settings.mouseBlockIntervalMs ? `every ${seconds(c.settings.mouseBlockIntervalMs)}` : "at scan speed"}` : "Off") : null, related: ["pointer-speed", "repeat"] },
-  { id: "repeat", label: "Repeat mouse movement and scrolling", words: ["keep moving", "scrolling", "hold to move", "repeat timing", "stop repeating", "release", "press", "acceleration"], page: "scanning", section: "pointer",
+  { id: "repeat", label: "Repeat mouse movement and scrolling", words: ["keep moving", "scrolling", "hold to move", "repeat timing", "stop repeating", "release", "press", "acceleration"], page: "mouse", section: "pointer",
     value: (c) => c.settings && c.config ? (c.settings.mouseRepeatEnabled ? `On, every ${seconds(c.settings.moveRepeatIntervalMs)}, stops on switch ${c.config.mouseRepeatStopEdge}` : "Off") : null, related: ["pointer-speed", "hold-interval", "key-repeat"] },
   // Panels
   { id: "your-panels", label: "Your panels", words: ["custom panel", "new panel", "build", "edit panel", "try it", "my panels", "phrase", "tiles"], page: "panels", section: "yours",

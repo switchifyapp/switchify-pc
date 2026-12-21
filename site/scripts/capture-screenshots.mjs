@@ -14,7 +14,7 @@ const chrome = process.env.CHROME_PATH ?? {
   darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 }[process.platform] ?? "/usr/bin/google-chrome";
 // Only the screenshots the docs use are written.
-const keep = new Set(process.env.ONLY ? process.env.ONLY.split(",") : ["setup-input-access-macos", "setup-connect", "setup-connect-phone", "setup-add-switch-saved", "setup-pace", "setup-try", "setup-last-choices", "setup-ready", "home",
+const keep = new Set(process.env.ONLY ? process.env.ONLY.split(",") : ["setup-input-access-macos", "setup-connect", "setup-connect-phone", "setup-add-switch-saved", "setup-pace", "setup-try", "setup-last-choices", "setup-ready", "home", "mouse-settings",
   "add-switch-waiting", "add-switch-learned", "switch-editor", "pairing-request", "panels", "panel-editor", "panel-chooser", "builtin-menu-editor", "panel-extras-editor", "find", "settings-categories", "other-apps"]);
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -351,6 +351,9 @@ for (const platform of ["windows", "macos"]) {
   const page = await open("windows", { height: 1025 });
   await fake(page, (s) => { window.__fake.switches.settings.bindings = [s]; window.__fake.app.setup.completed = true; window.__fake.pushSwitches(); window.__fake.pushApp(); }, headSwitch);
   await shot(page, "home");
+  await click(page, "Mouse");
+  await shot(page, "mouse-settings");
+  await click(page, "Home");
   await page.setViewport(defaultViewport);
   await page.type('input[aria-label="Find a setting"]', "speed");
   await shot(page, "find");

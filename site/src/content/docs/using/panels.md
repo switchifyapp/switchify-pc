@@ -124,13 +124,13 @@ Actions act on the window in front, as Home does. A tile that opens a panel you 
 
 If a game uses **W** to walk forward, make a tile called **Walk**. Choose **Press keys**, record **W** on its own, turn on **Hold this key** and save the panel.
 
-Choose **Walk** with the game in front. Switchify presses W once and keeps it down. The tile shows **Holding** and scanning waits. Use a switch to release W and resume scanning. That switch won't run its usual action. Under **Scanning**, **Mouse pointer**, **Stop repeating**, choose whether to stop when you press the switch or when you release it.
+Choose **Walk** with the game in front. Switchify presses W once and keeps it down. The tile shows **Holding** and scanning waits. Use a switch to release W and resume scanning. That switch won't run its usual action. Under **Mouse**, **Mouse pointer**, **Stop repeating**, choose whether to stop when you press the switch or when you release it.
 
 You can hold one key at a time. Choosing **Hold this key** turns off **Repeat this key**, and vice versa. Some games ignore simulated keys.
 
 ### Repeat a key
 
-A tile that presses an arrow, Tab, Backspace, Delete, Page Up or Page Down, on its own or with Shift or Ctrl, has a **Repeat this key** switch. Turn it on and the key keeps pressing after the tile is chosen, until you press a switch. The tile shows **Repeating** while it does. It uses the key repeat timing in **Settings**, **Input**, **More options**, and the **Stop repeating** choice under **Scanning**, **Mouse pointer**.
+A tile that presses an arrow, Tab, Backspace, Delete, Page Up or Page Down, on its own or with Shift or Ctrl, has a **Repeat this key** switch. Turn it on and the key keeps pressing after the tile is chosen, until you press a switch. The tile shows **Repeating** while it does. It uses the key repeat timing in **Settings**, **Input**, **More options**, and the **Stop repeating** choice under **Mouse**, **Mouse pointer**.
 
 Your panels are saved on this computer. If you sign in to your account, they go to your other computers with your settings. Keep Switchify PC up to date on all of them. Older versions that don't support holding a key stop syncing settings until you update them.
 

@@ -22,9 +22,8 @@ const openSection = (name: string) => {
   const navigation = screen.queryByRole("navigation", { name: "Settings categories" }) ?? screen.getByRole("navigation", { name: "On this page" });
   fireEvent.click(within(navigation).getByRole("button", { name: new RegExp('^' + name + '(,|$)') }));
 };
-// The pointer settings live at the end of the shared Scanning settings.
 const openMouse = async () => {
-  fireEvent.click(screen.getByRole("button", { name: "Scanning" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mouse" }));
   await screen.findByRole("slider", { name: "Pointer speed" });
 };
 const setPointerSpeed = (percent: number) => fireEvent.change(screen.getByRole("slider", { name: "Pointer speed" }), { target: { value: speedLevel(percent).toFixed(1) } });
@@ -49,7 +48,7 @@ describe("Switchify PC settings", () => {
     vi.restoreAllMocks();
   });
 
-  it("leaves Mouse panel help to the guide and keeps Pointer speed on Scanning, not Input", async () => {
+  it("leaves Mouse panel help to the guide and keeps Pointer speed on Mouse, not Input", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
     const navigation = screen.getByRole("navigation", { name: "Pages" });
@@ -57,7 +56,7 @@ describe("Switchify PC settings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Customise mouse panel" }));
     expect(screen.getByRole("heading", { name: "Radar" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More about the Mouse panel" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to scanning settings" }));
+    expect(within(navigation).getByRole("button", { name: "Mouse" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("group", { name: /Pointer speed/ })).toBeInTheDocument();
     fireEvent.click(within(navigation).getByRole("button", { name: "Settings" }));
     openSection("Input");
@@ -279,7 +278,7 @@ describe("Switchify PC settings", () => {
     expect(screen.getByRole("group", { name: "Key interval" })).not.toBeDisabled();
   });
 
-  it("opens the Mouse pointer settings on Scanning and keeps Input settings separate", async () => {
+  it("opens the Mouse pointer settings on Mouse and keeps Input settings separate", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
@@ -767,8 +766,9 @@ describe("Switchify PC settings", () => {
     expect(slider).toHaveValue("5.0");
     expect(slider).toHaveAttribute("aria-valuetext", "Level 5.000 of 10");
     expect(screen.getByRole("group", { name: /Pointer speed/ })).toHaveTextContent("Level 5.0 of 10");
-    expect(screen.getByText("Slow")).toBeInTheDocument();
-    expect(screen.getByText("Fast")).toBeInTheDocument();
+    const scale = within(screen.getByRole("group", { name: /Pointer speed/ }));
+    expect(scale.getByText("Slow")).toBeInTheDocument();
+    expect(scale.getByText("Fast")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: /Pointer speed/ })).not.toHaveTextContent("100%");
     const disclosure = screen.getByRole("button", { name: "Fine tune speed" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");

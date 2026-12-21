@@ -7,6 +7,14 @@ Choose **Mouse** from [Home](/using/home-menu/), or give a switch **Mouse** unde
 
 Opening the mouse panel puts you in **Panel scanning**: the panel stays open while you move, click and scroll. If you last used Panel scanning and *Select starts* is set to *Last mode used*, Select opens the mouse panel when you start scanning, unless you chose another panel under [Panel scanning starts on](/using/scanning-settings/#starting).
 
+## Mouse settings
+
+Choose **Mouse** in the Switchify PC sidebar, or choose **Scanning**, then **Mouse panel**. Under **Mouse pointer**, set the pointer speed, movement in blocks and repeat timing. Choose **Radar** to change how the beam starts and moves.
+
+To change how the highlight moves across the mouse panel, choose **Movement**. You can give the panel its own scan rate and colour without changing the other scanners.
+
+![The Mouse page shows the pointer speed slider, Move in blocks and shortcuts to Radar and panel settings.](../../../assets/screenshots/mouse-settings.png)
+
 ## What the panel offers
 
 - **Move** in eight directions.
@@ -23,7 +31,7 @@ The panel has a slim bar along its top with the name Mouse and a **Settings** bu
 
 ## Speed and repeat
 
-Pointer speed has ten levels plus fine tuning. The panel, the **Mouse pointer** section at the end of the Scanning page, and the Android app all show the same level. Hold a switch on a movement or scroll button and it repeats, with a repeat interval and gradual acceleration you can set under **Repeat timing** in the Mouse pointer section. Use **−** and **+** to set **Movement interval** and **Scroll interval** from 0.1 to 2 seconds, 0.05 seconds at a time, and **Movement acceleration** from **Off** to 3 seconds, a tenth of a second at a time. Repeat stops when you release the switch, or on the next press, whichever you choose under Stop repeating in the Mouse pointer section. While it repeats, the button shows **Moving** or **Scrolling**.
+Pointer speed has ten levels plus fine tuning. The panel, the **Mouse pointer** section on the **Mouse** page, and the Android app all show the same level. Hold a switch on a movement or scroll button and it repeats, with a repeat interval and gradual acceleration you can set under **Repeat timing** in the Mouse pointer section. Use **−** and **+** to set **Movement interval** and **Scroll interval** from 0.1 to 2 seconds, 0.05 seconds at a time, and **Movement acceleration** from **Off** to 3 seconds, a tenth of a second at a time. Repeat stops when you release the switch, or on the next press, whichever you choose under Stop repeating in the Mouse pointer section. While it repeats, the button shows **Moving** or **Scrolling**.
 
 ## Move in blocks
 
@@ -60,7 +68,7 @@ Every scanning panel has a slim bar along its top, with the panel's name on the 
 
 ## Radar
 
-In **Scanning**, choose **Customise mouse panel**. Under **Start Radar**, choose where the beam starts:
+Choose **Mouse** in the sidebar, then **Radar**. Under **Start Radar**, choose where the beam starts:
 
 - **Choose an area** is the default. Start at step 1.
 - **At the pointer** skips the areas. The pointer stays where it is and the beam turns around it. Start at step 2. You can move to the edge of the display.

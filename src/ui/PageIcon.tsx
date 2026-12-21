@@ -10,6 +10,7 @@ const drawings: Record<PageIconName, ReactNode> = {
   home: <path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z" />,
   switches: <><ellipse cx="10" cy="8" rx="7" ry="3.5" /><path d="M3 8v4c0 2 3.1 3.5 7 3.5s7-1.5 7-3.5V8m0 4h1a3 3 0 0 1 3 3v3h-4" /></>,
   scanning: <path d="M7 3H4a1 1 0 0 0-1 1v3m14-4h3a1 1 0 0 1 1 1v3M3 17v3a1 1 0 0 0 1 1h3m14-4v3a1 1 0 0 1-1 1h-3M9 6v12m4-6h5m-2-2 2 2-2 2" />,
+  mouse: <><rect x="5" y="2" width="14" height="20" rx="7" /><path d="M12 6v4" /></>,
   keyboard: <><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8" /></>,
   panels: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
   mobile: <><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M10 5h4m-3 13.5h2" /></>,
