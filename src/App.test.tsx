@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { api, browserState, resetBrowserPanels } from "./api";
 import { externalUrls } from "./externalUrls";
-import type { AccountView, BluetoothState, SwitchProfile, SwitchSettings } from "./types";
+import type { AccountView, BluetoothState, SwitchSettings } from "./types";
 
 import * as switchHooks from "./scanning/useSwitches";
 import * as scanHooks from "./scanning/useScanning";
@@ -88,6 +88,17 @@ describe("Switchify PC shell", () => {
     act(() => receive({ ...structuredClone(browserState), bluetooth: "connected" }));
     expect(screen.getByText("Local scanning is paused while a mobile device is connected.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Disconnect" })).toBeInTheDocument();
+  });
+
+  it("keeps local listening and readiness off for an unlearned migrated Select switch", async () => {
+    browserState.accessibility = "granted";
+    const switches = localSwitches();
+    switches.settings.bindings[0] = { ...switches.settings.bindings[0], key: "", useWithAndroid: false };
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
+    render(<App />);
+    expect(await screen.findByText("0 saved. Select action needed")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Pause listening" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Set up switches" })).toBeVisible();
   });
 
   it("releases the switch keys from Home and offers to resume them", async () => {
@@ -399,40 +410,9 @@ describe("Switchify PC shell", () => {
     expect(screen.queryByText("Internal runtime activity")).not.toBeInTheDocument();
   });
 
-  it("opens the tray's Switch Forwarding profiles in the Mobile category of Settings", async () => {
-    const navigate = captureHandler("onNavigateRequested");
-    render(<App />);
-    await screen.findByRole("heading", { name: "Switchify PC" });
-
-    act(() => navigate("profiles"));
-    expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeInTheDocument();
-    expect(within(screen.getByRole("navigation", { name: "On this page" })).getByRole("button", { name: /^Switch Forwarding/ })).toBeInTheDocument();
-    expect(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
-    await waitFor(() => expect(document.querySelector('[data-setting="profiles"]')).toHaveAttribute("data-found", "true"));
-    expect(await screen.findByRole("button", { name: "New profile" })).toBeInTheDocument();
-  });
-
-  it("routes tray navigation without discarding a dirty profile silently", async () => {
-    const navigate = captureHandler("onNavigateRequested");
-
-    render(<App />);
-    await screen.findByRole("heading", { name: "Switchify PC" });
-
-    act(() => navigate("profiles"));
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Unsaved tray profile" } });
-    act(() => navigate("settings"));
-    expect(screen.getByRole("alertdialog", { name: "Discard unsaved profile changes?" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-    expect(screen.getByRole("textbox", { name: "Profile name" })).toBeInTheDocument();
-    act(() => navigate("settings"));
-    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
-  });
-
   it("releases tray navigation registered after the app unmounts", async () => {
     let finishRegistration: ((stop: () => void) => void) | undefined;
-    let navigate: ((target: "home" | "settings" | "profiles") => void) | undefined;
+    let navigate: ((target: "home" | "settings") => void) | undefined;
     vi.spyOn(api, "onNavigateRequested").mockImplementation((handler) => new Promise((resolve) => {
       navigate = handler;
       finishRegistration = resolve;
@@ -441,9 +421,6 @@ describe("Switchify PC shell", () => {
     const rendered = render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
 
-    act(() => navigate?.("profiles"));
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Pending navigation" } });
     rendered.unmount();
 
     act(() => navigate?.("settings"));
@@ -451,20 +428,6 @@ describe("Switchify PC shell", () => {
     await act(async () => finishRegistration?.(stop));
 
     expect(stop).toHaveBeenCalledOnce();
-  });
-
-  it("keeps a dirty profile on a same-page tray jump without asking to discard", async () => {
-    const navigate = captureHandler("onNavigateRequested");
-    render(<App />);
-    await screen.findByRole("heading", { name: "Switchify PC" });
-    act(() => navigate("profiles"));
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.change(screen.getByLabelText("Profile name"), { target: { value: "Unsaved tray profile" } });
-    act(() => navigate("profiles"));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Profile name")).toHaveValue("Unsaved tray profile");
-    act(() => navigate("settings"));
-    expect(screen.getByRole("alertdialog", { name: "Discard unsaved profile changes?" })).toBeInTheDocument();
   });
 
   it.each(["navigation", "find"])("returns focus after keeping panel edits from %s", async (source) => {
@@ -701,7 +664,7 @@ describe("Switchify PC shell", () => {
     expect(screen.getByRole("dialog", { name: "Add your switch" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toHaveAccessibleDescription("Add and save a switch first, or choose Set up switches later."));
     // The guide shows only what a first switch needs.
-    expect(screen.queryByRole("button", { name: "Add remote switch" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Android switch" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /More options/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Switch help/ })).not.toBeInTheDocument();
     // Answers already given survive going back, and nothing is saved until the end.
@@ -1385,88 +1348,7 @@ describe("Switchify PC shell", () => {
     expect(await screen.findByRole("heading", { name: "Switchify PC", level: 1 })).toBeInTheDocument();
   });
 
-  it("can leave the profile key recorder with Escape", async () => {
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.change(screen.getByLabelText("Switch 1 action"), { target: { value: "key" } });
-    const recorder = screen.getByLabelText("Switch 1 key");
-    recorder.focus(); fireEvent.keyDown(recorder, { key: "Escape" });
-    expect(screen.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-    expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
-  });
-
-  it("creates a profile and records a desired key", async () => {
-    let saved: SwitchProfile | undefined;
-    vi.spyOn(api, "saveProfile").mockImplementation(async (profile) => {
-      saved = structuredClone(profile);
-      return [profile];
-    });
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    const newProfile = await screen.findByRole("button", { name: "New profile" });
-    expect(newProfile).toHaveClass("primary");
-    fireEvent.click(newProfile);
-    fireEvent.change(screen.getByRole("combobox", { name: "Switch 1 action" }), { target: { value: "shortcut" } });
-    const recorder = screen.getByRole("textbox", { name: "Switch 1 key" });
-    fireEvent.keyDown(recorder, { key: "ArrowUp", ctrlKey: true });
-    expect(recorder).toHaveValue("Ctrl + Up Arrow");
-    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
-    expect(await screen.findByText("New profile")).toBeInTheDocument();
-    expect(saved?.bindings[0].keys).toEqual(["Ctrl", "ArrowUp"]);
-  });
-
-  it("duplicates a built-in profile as a uniquely named editable custom profile", async () => {
-    const source: SwitchProfile = {
-      id: "builtin.keyboard", version: 4, name: "Generic keyboard", provider: "mapped", builtIn: true,
-      bindings: Array.from({ length: 8 }, (_, index) => ({ switchId: index + 1, type: index === 0 ? "key" as const : "none" as const, ...(index === 0 ? { value: "Space" } : {}) })),
-    };
-    vi.spyOn(api, "listProfiles").mockResolvedValue([source, { ...source, id: crypto.randomUUID(), name: "Generic keyboard copy", builtIn: false }]);
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    fireEvent.click(await screen.findByRole("button", { name: /Generic keyboard.*Built in/ }));
-    expect(screen.getByRole("textbox", { name: "Profile name" })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
-
-    const name = screen.getByRole("textbox", { name: "Profile name" });
-    expect(name).toBeEnabled();
-    expect(name).toHaveValue("Generic keyboard copy 2");
-    expect(screen.getByRole("textbox", { name: "Switch 1 key" })).toHaveValue("Space");
-  });
-
-  it("identifies duplicate names and bindings at their fields", async () => {
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Generic keyboard" } });
-    expect(screen.getByText("Profile names must be unique.")).toBeInTheDocument();
-
-    for (const switchId of [1, 2]) {
-      fireEvent.change(screen.getByRole("combobox", { name: `Switch ${switchId} action` }), { target: { value: "key" } });
-      fireEvent.keyDown(screen.getByRole("textbox", { name: `Switch ${switchId} key` }), { key: " " });
-    }
-
-    expect(screen.getByText("This duplicates Switch 2.")).toBeInTheDocument();
-    expect(screen.getByText("This duplicates Switch 1.")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Switch 1 action" })).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("button", { name: "Save profile" })).toBeDisabled();
-  });
-
-  it("confirms dirty editor dismissal and restores focus", async () => {
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    const opener = await screen.findByRole("button", { name: "New profile" });
-    fireEvent.click(opener);
-    fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Unsaved controls" } });
-    fireEvent.click(screen.getByTitle("Close"));
-
-    const confirmation = screen.getByRole("alertdialog", { name: "Discard unsaved changes?" });
-    expect(within(confirmation).getByRole("button", { name: "Keep editing" })).toHaveFocus();
-    fireEvent.click(within(confirmation).getByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(opener).toHaveFocus());
-  });
+  const find = () => screen.getByRole("searchbox", { name: "Find a setting" });
 
   describe("finding things", () => {
     it("asks before Find discards unsaved panel changes", async () => {
@@ -1488,23 +1370,6 @@ describe("Switchify PC shell", () => {
       expect(await screen.findByRole("button", { name: "Home, not changed" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
     });
-
-    it("asks before Find discards unsaved profile changes", async () => {
-      render(<App />);
-      await openSettingsCategory("Mobile");
-      fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-      fireEvent.change(screen.getByLabelText("Profile name"), { target: { value: "Break test" } });
-      const find = screen.getByRole("searchbox", { name: "Find a setting" });
-      fireEvent.change(find, { target: { value: " " } });
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-      fireEvent.change(find, { target: { value: "s" } });
-      expect(screen.getByRole("alertdialog", { name: "Discard unsaved profile changes?" })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-      expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
-      expect(screen.getByLabelText("Profile name")).toHaveValue("Break test");
-    });
-
-    const find = () => screen.getByRole("searchbox", { name: "Find a setting" });
 
     it("offers every page as a tile in the nav and marks the current one", async () => {
       render(<App />);
@@ -1613,17 +1478,6 @@ describe("Switchify PC shell", () => {
       expect(startup).toHaveFocus();
     });
 
-    it("keeps the Find shortcut inside an open profile dialog", async () => {
-      render(<App />);
-      await screen.findByRole("heading", { name: "Switchify PC" });
-      await openSettingsCategory("Mobile");
-      fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-      const name = screen.getByRole("textbox", { name: "Profile name" });
-      name.focus();
-      fireEvent.keyDown(name, { key: "k", ctrlKey: true });
-      expect(name).toHaveFocus();
-    });
-
     it("opens the exact setting from a common task on Home", async () => {
       render(<App />);
       await screen.findByRole("heading", { name: "Switchify PC" });
@@ -1689,29 +1543,28 @@ describe("Switchify PC shell", () => {
       // Opening the category announces its name, and every part sits below that heading.
       expect(await screen.findByRole("heading", { name: "Mobile", level: 2 })).toHaveFocus();
       const headings = (level: number) => screen.getAllByRole("heading", { level }).map((heading) => heading.textContent);
-      expect(headings(3)).toEqual(["Connection", "Paired devices", "Switch Forwarding", "Cursor overlay"]);
+      expect(headings(3)).toEqual(["Connection", "Paired devices", "Cursor overlay"]);
       // The status and the install and pairing cards belong to Connection, and each device or the empty state to Paired devices.
       expect(headings(4)).toEqual(["Ready to connect", "Install Switchify for mobile", "Connect your mobile", "Pixel"]);
       const strip = screen.getByRole("navigation", { name: "On this page" });
       expect(within(strip).getAllByRole("button").map((button) => button.getAttribute("aria-label")!.split(",")[0]))
-        .toEqual(["Connection", "Pairing", "Paired devices", "Switch Forwarding", "Cursor overlay"]);
+        .toEqual(["Connection", "Pairing", "Paired devices", "Cursor overlay"]);
       expect(within(strip).getByRole("button", { name: /^Paired devices/ })).toHaveAccessibleName("Paired devices, 1 paired");
-      fireEvent.click(within(strip).getByRole("button", { name: /^Switch Forwarding/ }));
-      await waitFor(() => expect(document.querySelector('[data-section="profiles"]')).toHaveAttribute("data-found", "true"));
+      fireEvent.click(within(strip).getByRole("button", { name: /^Paired devices/ }));
+      await waitFor(() => expect(document.querySelector('[data-section="devices"]')).toHaveAttribute("data-found", "true"));
       const also = screen.getByRole("heading", { name: "Also see", level: 2 }).closest("section")!;
       const names = within(also).getAllByRole("button").map((button) => button.getAttribute("aria-label")!);
       expect(names.length).toBeGreaterThan(0);
       for (const name of names) expect(name).not.toMatch(/, Settings, Mobile, /);
     });
 
-    it("finds a mobile setting inside the Mobile category of Settings", async () => {
+    it("finds Use with Android on the Switches page", async () => {
       render(<App />);
       await screen.findByRole("heading", { name: "Switchify PC" });
       fireEvent.change(find(), { target: { value: "forwarding" } });
-      fireEvent.click(await screen.findByRole("button", { name: /^Switch Forwarding profiles, Settings, Mobile, Switch Forwarding/ }));
-      expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeInTheDocument();
-      expect(within(screen.getByRole("navigation", { name: "On this page" })).getByRole("button", { name: /^Switch Forwarding/ })).toBeInTheDocument();
-      await waitFor(() => expect(document.querySelector('[data-setting="profiles"]')).toHaveAttribute("data-found", "true"));
+      fireEvent.click(await screen.findByRole("button", { name: /^Use with Android, Switches/ }));
+      expect(await screen.findByRole("heading", { name: "Switches", level: 1 })).toBeInTheDocument();
+      await waitFor(() => expect(document.querySelector('[data-setting="use-with-android"]')).toHaveAttribute("data-found", "true"));
     });
 
     it("opens the Mobile category of Settings from Help", async () => {
@@ -1830,189 +1683,6 @@ describe("Switchify PC shell", () => {
       fireEvent.click(screen.getByRole("button", { name: "About" }));
       expect(screen.getByRole("region", { name: "About" })).toHaveTextContent(`Switchify PC ${browserState.version}`);
     });
-  });
-
-  it("refreshes Switch Forwarding profiles when settings sync changes them", async () => {
-    const changed = captureHandler("onProfilesChanged");
-    const list = vi.spyOn(api, "listProfiles");
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    await screen.findByRole("button", { name: "New profile" });
-    const before = list.mock.calls.length;
-    list.mockResolvedValueOnce([{ id: "builtin.keyboard", version: 1, name: "Generic keyboard", provider: "mapped", builtIn: true, bindings: [] },
-      { id: "6f1c1a52-6a0e-4c2b-9d0f-2f8a7b9e4c11", version: 2, name: "Synced desk", provider: "mapped", builtIn: false, bindings: [] }]);
-    act(() => changed());
-    await waitFor(() => expect(list.mock.calls.length).toBe(before + 1));
-    expect(await screen.findByRole("button", { name: /Synced desk/ })).toBeInTheDocument();
-  });
-
-  it("closes pristine new and duplicated profiles without a discard prompt", async () => {
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    const newProfile = await screen.findByRole("button", { name: "New profile" });
-    fireEvent.click(newProfile);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    await waitFor(() => expect(newProfile).toHaveFocus());
-
-    const builtIn = screen.getByRole("button", { name: /Generic keyboard.*Built in/ });
-    fireEvent.click(builtIn);
-    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-  });
-
-  describe("leaving Mobile with an unsaved profile", () => {
-    const openDirtyProfile = async () => {
-      await openSettingsCategory("Mobile");
-      fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-      fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Unsaved desk" } });
-    };
-    const keepsDraft = () => {
-      expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
-      expect(screen.getByRole("textbox", { name: "Profile name" })).toHaveValue("Unsaved desk");
-    };
-
-    it("asks when the page behind the editor is pressed, instead of ignoring the press", async () => {
-      render(<App />);
-      await openDirtyProfile();
-      // The sidebar, Find and Back to settings all sit under the dimmed backdrop while the editor is open.
-      fireEvent.click(document.querySelector<HTMLElement>("[data-dialog-backdrop]:not([hidden])")!);
-      const confirmation = screen.getByRole("alertdialog", { name: "Discard unsaved changes?" });
-      fireEvent.click(within(confirmation).getByRole("button", { name: "Keep editing" }));
-      keepsDraft();
-      fireEvent.click(document.querySelector<HTMLElement>("[data-dialog-backdrop]:not([hidden])")!);
-      fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit switch profile" })).not.toBeInTheDocument());
-      expect(screen.getByRole("button", { name: "New profile" })).toBeInTheDocument();
-    });
-
-    // Each way out of the category, reached as the app's own handlers see it.
-    const exits: Array<[string, (navigate: (target: "home" | "settings" | "profiles") => void) => void]> = [
-      ["Back to settings", () => fireEvent.click(screen.getByRole("button", { name: "Back to settings" }))],
-      ["another category", () => fireEvent.click(screen.getByRole("button", { name: "View update" }))],
-      ["a sidebar page", () => fireEvent.click(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Home" }))],
-      ["Settings in the sidebar", () => fireEvent.click(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Settings" }))],
-      ["Find", () => fireEvent.change(screen.getByRole("searchbox", { name: "Find a setting" }), { target: { value: "speed" } })],
-      ["the tray's Open settings", (navigate) => act(() => navigate("settings"))],
-      ["the tray's Show", (navigate) => act(() => navigate("home"))],
-    ];
-    it.each(exits)("asks before %s discards it", async (_, leave) => {
-      browserState.updater = { status: "available", version: "9.0.0", downloadedBytes: 0, totalBytes: null, error: null, retryAction: null };
-      const navigate = captureHandler("onNavigateRequested");
-      render(<App />);
-      await openDirtyProfile();
-      leave(navigate);
-      const confirmation = screen.getByRole("alertdialog", { name: "Discard unsaved profile changes?" });
-      fireEvent.click(within(confirmation).getByRole("button", { name: "Keep editing" }));
-      keepsDraft();
-    });
-
-    it("keeps the draft when the tray's Switch Forwarding profiles points where it already is", async () => {
-      const navigate = captureHandler("onNavigateRequested");
-      render(<App />);
-      await openDirtyProfile();
-      act(() => navigate("profiles"));
-      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-      keepsDraft();
-    });
-  });
-
-  it("prevents navigation from discarding a modified profile", async () => {
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Modified controls" } });
-
-    fireEvent.click(screen.getByRole("button", { name: "Home" }));
-    expect(screen.getByRole("alertdialog", { name: "Discard unsaved profile changes?" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-    expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Home" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(await screen.findByRole("heading", { name: "Switchify PC" })).toBeInTheDocument();
-  });
-
-  it("coordinates native close and quit with the dirty editor", async () => {
-    const cancelExit = vi.spyOn(api, "cancelProfileExit").mockResolvedValue();
-    const completeExit = vi.spyOn(api, "completeProfileExit").mockResolvedValue();
-    const exitHandler = captureHandler("onProfileExitRequested");
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Unsaved controls" } });
-
-    act(() => exitHandler("hide"));
-    expect(await screen.findByText("The window will close and your profile changes will be lost.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-    expect(cancelExit).toHaveBeenCalledOnce();
-    expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
-
-    act(() => exitHandler("quit"));
-    expect(await screen.findByText("Switchify PC will quit and your profile changes will be lost.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Discard and quit" }));
-    expect(completeExit).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("dialog", { name: "Edit switch profile" })).not.toBeInTheDocument();
-  });
-
-  it("confirms deletion and moves focus when the profile row is removed", async () => {
-    const custom: SwitchProfile = {
-      id: crypto.randomUUID(), version: 1, name: "Scanning controls", provider: "mapped", builtIn: false,
-      bindings: Array.from({ length: 8 }, (_, index) => ({ switchId: index + 1, type: "none" as const })),
-    };
-    vi.spyOn(api, "listProfiles").mockResolvedValue([custom]);
-    vi.spyOn(api, "deleteProfile").mockResolvedValue([]);
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    fireEvent.click(await screen.findByRole("button", { name: /Scanning controls.*Custom/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Profile name" }), { target: { value: "Changed controls" } });
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-
-    const confirmation = screen.getByRole("alertdialog", { name: "Delete Scanning controls?" });
-    expect(within(confirmation).getByRole("button", { name: "Keep editing" })).toHaveFocus();
-    // Frames run only when the test says, so their order against React's
-    // render is fixed: on a busy page a frame can come after the delete
-    // resolves but before React commits the removal.
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
-    const runFrames = () => { for (const frame of frames.splice(0)) frame(performance.now()); };
-    fireEvent.click(within(confirmation).getByRole("button", { name: "Delete profile" }));
-    // Microtasks only: the delete settles, and React's render task cannot run yet.
-    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-    expect(screen.getByRole("alertdialog", { name: "Delete Scanning controls?" })).toBeInTheDocument();
-    runFrames();
-    await waitFor(() => {
-      runFrames();
-      expect(screen.getByRole("button", { name: "New profile" })).toHaveFocus();
-    });
-    expect(screen.queryByRole("button", { name: /Scanning controls/ })).not.toBeInTheDocument();
-  });
-
-  it("keeps the next editor open when an earlier save finishes after Escape", async () => {
-    let finishSave: (profiles: SwitchProfile[]) => void = () => {};
-    vi.spyOn(api, "saveProfile").mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Edit switch profile" }), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit switch profile" })).not.toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole("button", { name: "New profile" }));
-    expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
-    await act(async () => finishSave([]));
-    expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toBeInTheDocument();
-  });
-
-  it("keeps the editor open and focused when saving fails", async () => {
-    vi.spyOn(api, "saveProfile").mockRejectedValue(new Error("Profile storage unavailable"));
-    render(<App />);
-    await openSettingsCategory("Mobile");
-    fireEvent.click(await screen.findByRole("button", { name: "New profile" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
-
-    expect(await screen.findByRole("alert", { name: "" })).toHaveTextContent("Profile storage unavailable");
-    expect(screen.getByRole("dialog", { name: "Edit switch profile" })).toHaveFocus();
   });
 
   it("guides macOS users through required and stale accessibility entries", async () => {

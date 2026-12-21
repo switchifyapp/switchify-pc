@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useS
 import type { DemoPlatform } from "../help/demonstrations";
 import { isGamepadButton, switchKeyFromEvent, switchKeyTypes } from "../help/keyAvailability";
 import { canonicalKey, modifierKeys } from "../panels/actions";
-import { defaultSwitchSettings, switchControlUnavailable, type KeyboardEntryResult, type SwitchController } from "./useSwitches";
+import { defaultSwitchSettings, hasLocalInput, switchControlUnavailable, type KeyboardEntryResult, type SwitchController } from "./useSwitches";
 import { focusCameFromKeyboard, useFocusSource } from "./focusSource";
 
 /** The action that ends a pause for typing left behind. */
@@ -563,7 +563,7 @@ export function usePauseSwitchesForTyping({ controller, field, fieldRef, ready =
   controller: TypingController;
   platform?: DemoPlatform;
 }): TypingPause {
-  const bindings = controller.settings.bindings;
+  const bindings = useMemo(() => controller.settings.bindings.filter(hasLocalInput), [controller.settings.bindings]);
   const needed = field !== null && bindings.some((binding) => switchKeyTypes(binding.key));
   const gamepad = bindings.some((binding) => isGamepadButton(binding.key));
   const [state, dispatch] = useReducer(reduce, { focusedField: null, engagedFor: null, epoch: 0, keptFor: null, askedFor: null, refusal: null, awaitingFocus: false, armed: false, lastField: field, lastReady: ready });

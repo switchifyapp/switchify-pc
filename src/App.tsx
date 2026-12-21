@@ -8,13 +8,13 @@ import { bluetoothLabels } from "./mobile";
 import { AccessibilityCopy, SetupGuide } from "./setup/SetupGuide";
 import { Demonstration, DemonstrationProvider } from "./help/Demonstration";
 import { FeedbackDialog } from "./help/FeedbackDialog";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Accessibility, Bluetooth, CircleUserRound, Download,
   KeyRound, MessageSquare, Power, RefreshCw, Wrench,
 } from "lucide-react";
-import { api, type NavigationTarget, type ProfileExitAction } from "./api";
-import type { AccountView, AppSettings, AppState, PendingPairing, ScanArea, SwitchProfile, UpdateState } from "./types";
+import { api, type NavigationTarget } from "./api";
+import type { AccountView, AppSettings, AppState, PendingPairing, ScanArea, UpdateState } from "./types";
 import { applyLocalSettings, changedSettingKeys } from "./settings/diff";
 import { SettingsView } from "./settings/SettingsView";
 import type { MobileControls } from "./settings/MobileSection";
@@ -22,7 +22,7 @@ import { updateDescription, updateInFlight, updateLiveness, updateProgress, upda
 import { PanelsView } from "./panels/PanelsView";
 import { usePanels } from "./panels/usePanels";
 import { PanelFiles } from "./panels/PanelFiles";
-import { useSwitches, type SwitchController } from "./scanning/useSwitches";
+import { hasLocalInput, useSwitches, type SwitchController } from "./scanning/useSwitches";
 import { lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
 import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
 import { homeStatus } from "./homeStatus";
@@ -32,7 +32,7 @@ import { switchInterfaceAdvice } from "./help/keyAvailability";
 import { SwitchesSection } from "./settings/SwitchesSection";
 import { ScanningSection } from "./settings/ScanningSection";
 import { AlsoSee, CommonTasks, FindResults, FindTile, PageHead, RecentlyChanged, SectionStrip, useArrival, useRecent, type Jump } from "./find/Find";
-import { accountCategory, mobileCategory, pageLabels, settingsCategory, type FindContext, type Page, type Target } from "./find/index";
+import { accountCategory, pageLabels, settingsCategory, type FindContext, type Page, type Target } from "./find/index";
 
 type View = Page;
 
@@ -76,7 +76,7 @@ const pages: Exclude<Page, "support">[] = ["home", "switches", "scanning", "mous
 
 const brandIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
 function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDisconnect, onAccessibility, onReleaseSwitchKeys }: { state: AppState; switches: SwitchController; scanning: ScanningController; navigate: (view: View) => void; ctx: FindContext; jump: Jump; recent: string[]; onDisconnect: () => void; onAccessibility: () => void; onReleaseSwitchKeys: (released: boolean) => void }) {
-  const saved = switches.state?.settings.bindings ?? [];
+  const saved = switches.state?.settings.bindings.filter(hasLocalInput) ?? [];
   const hasSelect = saved.some((binding) => binding.pressAction === "select" || binding.holdActions.includes("select"));
   // The hero names the state in words, so its colour is never the only cue.
   const pausedForTyping = useTypingPauseLeftOver(!!switches.state?.keyboardEntry);
@@ -102,7 +102,7 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
     <h2 id="home-health-heading">Your setup</h2>
     <section className="status-list" aria-label="Switch control status">
       {needsInputAccess(state) && <article><StatusIcon ok={false}><Accessibility size={19} /></StatusIcon><div><h3>Input access</h3><AccessibilityCopy state={state} /></div><Button className="text-button" onClick={onAccessibility}>Open Accessibility Settings</Button></article>}
-      <article><StatusIcon ok={released ? undefined : hasSelect}><PageIcon page="switches" size={19} /></StatusIcon><div><h3>Saved switches</h3><p>{saved.length} saved. {released ? "Listening paused" : hasSelect ? "Select assigned" : "Select action needed"}</p></div>{saved.length > 0 && <Button className="text-button" onClick={() => onReleaseSwitchKeys(!released)}>{released ? "Resume listening" : "Pause listening"}</Button>}</article>
+      <article><StatusIcon ok={released ? undefined : hasSelect}><PageIcon page="switches" size={19} /></StatusIcon><div><h3>Switches on this computer</h3><p>{saved.length} saved. {released ? "Listening paused" : hasSelect ? "Select assigned" : "Select action needed"}</p></div>{saved.length > 0 && <Button className="text-button" onClick={() => onReleaseSwitchKeys(!released)}>{released ? "Resume listening" : "Pause listening"}</Button>}</article>
       <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{selectOpensHome(scanning.config) ? "Select opens Home" : `Select ${lastModeStart(scanning.config, { panels: ctx.panels, builtins: ctx.builtins })}`}. {areaOptions(scanning.config, startArea(scanning.config)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
       {/* Remote control can pause local switches, so the way to end it stays on Home while a device is connected. */}
       {mobileConnected && <article><StatusIcon ok><PageIcon page="mobile" size={19} /></StatusIcon><div><h3>Mobile device</h3><p>{state.connectedDeviceName ?? bluetoothLabels.connected}</p></div><Button className="secondary" onClick={onDisconnect}>Disconnect</Button></article>}
@@ -133,8 +133,8 @@ function SupportView({ state, switches, busy, perform, openSetup, openUpdates, c
     <SectionStrip page="support" ctx={ctx} jump={jump} />
     <section className="subview" data-section="setup" aria-labelledby="support-setup-heading"><SectionHeader data-setting="setup-guide" headingId="support-setup-heading" title="Setup" description="Set up your switches and optional mobile connection." action={<Button className="primary setup-launch" onClick={openSetup}><Wrench size={16} />Open setup guide</Button>} /><div className="task-list" aria-label="Setup status">
       {needsInputAccess(state) && <article data-setting="input-access"><StatusIcon ok={false}><Accessibility size={19} /></StatusIcon><div><h3>Input access</h3><AccessibilityCopy state={state} detailed /><Demonstration kind="access" /></div><Button className="secondary" disabled={busy} onClick={() => perform(() => api.checkAccessibility(true))}>Open Accessibility Settings</Button></article>}
-      <article><StatusIcon><PageIcon page="switches" size={19} /></StatusIcon><div><h3>Local switches</h3><p>{switches.state?.settings.bindings.length ?? 0} configured. Open Switches to assign Select, then open Scanning to adjust movement.</p></div><Button className="secondary" onClick={() => jump({ page: "switches", section: "switches" })}>Open Switches</Button></article>
-      <article><StatusIcon><Bluetooth size={19} /></StatusIcon><div><h3>Optional mobile connection</h3><p>{bluetoothLabels[state.bluetooth]}. Open Mobile settings for pairing and forwarding profiles.</p></div><Button className="secondary" onClick={() => jump({ page: "settings", section: "pairing" })}>Open Mobile settings</Button></article>
+      <article><StatusIcon><PageIcon page="switches" size={19} /></StatusIcon><div><h3>Local switches</h3><p>{switches.state?.settings.bindings.filter(hasLocalInput).length ?? 0} configured. Open Switches to assign Select, then open Scanning to adjust movement.</p></div><Button className="secondary" onClick={() => jump({ page: "switches", section: "switches" })}>Open Switches</Button></article>
+      <article><StatusIcon><Bluetooth size={19} /></StatusIcon><div><h3>Optional mobile connection</h3><p>{bluetoothLabels[state.bluetooth]}. Open Mobile settings for pairing.</p></div><Button className="secondary" onClick={() => jump({ page: "settings", section: "pairing" })}>Open Mobile settings</Button></article>
     </div></section>
     <section className="subview" data-section="fix" aria-labelledby="support-fix-heading"><SectionHeader headingId="support-fix-heading" title="Fix a problem" description="Checks and tools for when something is not working." /><div className="task-list" aria-label="Troubleshooting actions">
       <article data-setting="bluetooth"><StatusIcon><Bluetooth size={19} /></StatusIcon><div><h3>Bluetooth connection</h3><p>{bluetoothLabels[state.bluetooth]}</p></div><Button className="secondary" disabled={busy} onClick={() => perform(api.disconnectAll)}><Power size={16} />Disconnect</Button></article>
@@ -217,29 +217,21 @@ export function App() {
   const [view, setView] = useState<View>("home");
   const customPanels = usePanels();
   const viewRef = useRef<View>("home");
-  const jumpRef = useRef<Jump>(() => undefined);
-  const [profiles, setProfiles] = useState<SwitchProfile[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [focusUpdates, setFocusUpdates] = useState(false);
   const [settingsSection, setSettingsSection] = useState<string | null>(null);
-  // Like viewRef, the section as of the last navigation, so two jumps in a row
-  // compare against where the first one went rather than the last render.
-  const settingsSectionRef = useRef<string | null>(null);
-  const showSettingsSection = (section: string | null) => { settingsSectionRef.current = section; setSettingsSection(section); };
-  // Profiles load only while the Mobile category of Settings is open, the one place they are shown or edited.
-  const mobileOpen = view === "settings" && settingsCategory(settingsSection) === mobileCategory.id;
   const [account, setAccount] = useState<AccountView | null>(null);
   const [query, setQuery] = useState("");
-  const [discard, setDiscard] = useState<{ kind: "profile" | "panel"; proceed: () => void; opener: HTMLElement | null } | null>(null);
+  const [discard, setDiscard] = useState<{ proceed: () => void; opener: HTMLElement | null } | null>(null);
   const [arrival, setArrival] = useState<Target | null>(null);
   const [requestedArea, setRequestedArea] = useState<ScanArea | "shared" | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const ctx = useMemo<FindContext | null>(() => state ? {
     state, settings, config: scanning.state ? scanning.config : null, scan: scanning.state, bindings: switches.state?.settings.bindings ?? null, holdIntervalMs: switches.state?.settings.holdIntervalMs ?? null, acceptMs: switches.state?.settings.acceptMs ?? null, ignoreRepeatMs: switches.state?.settings.ignoreRepeatMs ?? null,
-    panels: customPanels.panels, builtins: customPanels.builtins, profiles: mobileOpen ? profiles : null, account,
-  } : null, [state, settings, scanning.config, scanning.state, switches.state, customPanels.panels, customPanels.builtins, profiles, account, mobileOpen]);
+    panels: customPanels.panels, builtins: customPanels.builtins, account,
+  } : null, [state, settings, scanning.config, scanning.state, switches.state, customPanels.panels, customPanels.builtins, account]);
   const recent = useRecent(ctx);
   // --- Update failures away from the Updates section --------------------------
   // Failed and cancelled are the updater states with something to act on that
@@ -289,7 +281,6 @@ export function App() {
   }, [updateFailure, updatesShown, view, query]);
   const [setupOpen, setSetupOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [profileExitRequest, setProfileExitRequest] = useState<ProfileExitAction | null>(null);
   const settingsDirty = useRef(false);
   const confirmedSettings = useRef<AppSettings | null>(null);
   const displayedSettings = useRef<AppSettings | null>(null);
@@ -297,9 +288,6 @@ export function App() {
   const settingsSaveRunning = useRef(false);
   const settingsEventRevision = useRef(0);
   const locallyChangedSettings = useRef(new Set<keyof AppSettings>());
-  const profileEditorDirty = useRef(false);
-  // Stable, so the profile editor's dirty effect runs only when its own state changes.
-  const onProfileDirtyChange = useCallback((dirty: boolean) => { profileEditorDirty.current = dirty; }, []);
   const panelEditorDirty = useRef(false);
   const autoSetupHandled = useRef(false);
 
@@ -454,8 +442,7 @@ export function App() {
     let disposed = false;
     void api.onNavigateRequested((target: NavigationTarget) => {
       if (disposed) return;
-      if (target === "profiles") jumpRef.current({ page: "settings", section: "profiles" });
-      else selectView(target);
+      selectView(target);
     }).then((stop) => {
       if (disposed) stop();
       else unlisten = stop;
@@ -470,17 +457,8 @@ export function App() {
   }, [state]);
 
   useEffect(() => {
-    let unlisten: () => void = () => {};
-    void api.onProfileExitRequested((action) => {
-      if (profileEditorDirty.current) setProfileExitRequest(action);
-      else void api.completeProfileExit().catch((reason) => setError(String(reason)));
-    }).then((stop) => { unlisten = stop; });
-    return () => unlisten();
-  }, []);
-
-  useEffect(() => {
     const preventUnsavedUnload = (event: BeforeUnloadEvent) => {
-      if (!profileEditorDirty.current && !panelEditorDirty.current) return;
+      if (!panelEditorDirty.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -488,26 +466,14 @@ export function App() {
     return () => window.removeEventListener("beforeunload", preventUnsavedUnload);
   }, []);
 
-  useEffect(() => { if (mobileOpen) void api.listProfiles().then(setProfiles).catch((reason) => setError(String(reason))); }, [mobileOpen]);
-  // Settings sync can change profiles from another computer; refresh the list
-  // unless an edit is in progress, which a refresh would discard.
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const stop = api.onProfilesChanged(() => {
-      if (!profileEditorDirty.current) void api.listProfiles().then(setProfiles).catch((reason) => setError(String(reason)));
-    });
-    return () => { void stop.then((unlisten) => unlisten()); };
-  }, [mobileOpen]);
   // The requested destination runs only after the user accepts discarding.
   const afterDiscard = (proceed: () => void) => {
-    const kind = profileEditorDirty.current ? "profile" : panelEditorDirty.current ? "panel" : null;
-    if (kind) setDiscard({ kind, proceed, opener: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+    if (panelEditorDirty.current) setDiscard({ proceed, opener: document.activeElement instanceof HTMLElement ? document.activeElement : null });
     else proceed();
   };
   const selectView = (next: View) => {
-    const open = () => { setQuery(""); if (next === "settings") showSettingsSection(null); viewRef.current = next; setView(next); };
-    // Settings always reopens on its categories, which closes Mobile and any profile being edited there.
-    if (next === viewRef.current && next !== "settings") { open(); return; }
+    const open = () => { setQuery(""); if (next === "settings") setSettingsSection(null); viewRef.current = next; setView(next); };
+    if (next === viewRef.current) { open(); return; }
     afterDiscard(open);
   };
   const changeQuery = (next: string) => {
@@ -519,18 +485,15 @@ export function App() {
     const arrive = () => {
       setQuery(""); viewRef.current = target.page; setView(target.page);
       setRequestedArea(target.area ?? (target.page === "scanning" ? "shared" : null));
-      if (target.page === "settings") showSettingsSection(target.section);
+      if (target.page === "settings") setSettingsSection(target.section);
       setArrival(target);
     };
-    // Within Settings, only a move to another category closes what is open.
-    const stays = target.page === viewRef.current && (target.page !== "settings" || settingsCategory(target.section) === settingsCategory(settingsSectionRef.current));
-    if (stays) arrive();
+    if (target.page === viewRef.current) arrive();
     else afterDiscard(arrive);
   };
   useArrival(rootRef, arrival, () => setArrival(null));
   // A new page starts at its top; a jump scrolls to its own target instead.
   useEffect(() => { if (!arrival && !focusUpdates) document.scrollingElement?.scrollTo?.({ top: 0 }); }, [view, query]);
-  jumpRef.current = jump;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : null;
@@ -546,7 +509,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const openSettingsSection = (section: string, then?: () => void) => afterDiscard(() => {
-    setQuery(""); viewRef.current = "settings"; setView("settings"); showSettingsSection(section); then?.();
+    setQuery(""); viewRef.current = "settings"; setView("settings"); setSettingsSection(section); then?.();
   });
   // Account and licence live on Settings; the sidebar opens them directly.
   // Shown only once accounts are confirmed, so the sidebar never shifts in builds without them.
@@ -555,36 +518,8 @@ export function App() {
   const openAccount = () => openSettingsSection("account");
   const openUpdates = () => openSettingsSection("updates", () => setFocusUpdates(true));
 
-  const saveProfile = async (profile: SwitchProfile) => {
-    setBusy(true); setError(null);
-    try { setProfiles(await api.saveProfile(profile)); }
-    catch (reason) { throw reason; }
-    finally { setBusy(false); }
-  };
-
-  const deleteProfile = async (id: string) => {
-    setBusy(true); setError(null);
-    try { setProfiles(await api.deleteProfile(id)); }
-    catch (reason) { throw reason; }
-    finally { setBusy(false); }
-  };
-
-  const cancelProfileExit = () => {
-    setProfileExitRequest(null);
-    void api.cancelProfileExit().catch((reason) => setError(String(reason)));
-  };
-
-  const confirmProfileExit = () => {
-    setProfileExitRequest(null);
-    profileEditorDirty.current = false;
-    void api.completeProfileExit().catch((reason) => setError(String(reason)));
-  };
-
   const disconnect = () => void perform(api.disconnectAll);
   const mobileControls: MobileControls = {
-    profiles, saveProfile, deleteProfile,
-    onProfileDirtyChange,
-    nativeExitRequest: profileExitRequest, onConfirmNativeExit: confirmProfileExit, onCancelNativeExit: cancelProfileExit,
     disconnect,
     forget: (deviceId) => void perform(() => api.forgetDevice(deviceId)),
   };
@@ -633,14 +568,14 @@ export function App() {
         <AlsoSee page={view} ctx={current} jump={jump} />
       </div>}
       {view === "panels" && <PanelsView controller={customPanels} theme={resolveScanPreferences(scanning.config).panelTheme} panelColors={resolveScanPreferences(scanning.config).panelColors} onDirtyChange={(dirty) => { panelEditorDirty.current = dirty; }} strip={<SectionStrip page="panels" ctx={current} jump={jump} />} alsoSee={<AlsoSee page="panels" ctx={current} jump={jump} />} />}
-      {view === "settings" && <SettingsView section={settingsSection} onSectionChange={(next) => afterDiscard(() => showSettingsSection(next))} arriving={arrival?.page === "settings"} state={state} updater={liveUpdater ?? state.updater} settings={settings} onChange={changeSettings} chooseTelemetry={(enabled) => void perform(() => api.setTelemetryConsent(enabled))} updateAction={(action) => void runUpdate(action)} cancelUpdate={() => void cancelUpdate()} busy={busy} focusUpdates={focusUpdates} onUpdatesFocused={() => setFocusUpdates(false)} onUpdatesShown={setUpdatesShown} ctx={current} jump={jump} mobile={mobileControls} />}
+      {view === "settings" && <SettingsView section={settingsSection} onSectionChange={setSettingsSection} arriving={arrival?.page === "settings"} state={state} updater={liveUpdater ?? state.updater} settings={settings} onChange={changeSettings} chooseTelemetry={(enabled) => void perform(() => api.setTelemetryConsent(enabled))} updateAction={(action) => void runUpdate(action)} cancelUpdate={() => void cancelUpdate()} busy={busy} focusUpdates={focusUpdates} onUpdatesFocused={() => setFocusUpdates(false)} onUpdatesShown={setUpdatesShown} ctx={current} jump={jump} mobile={mobileControls} />}
       {view === "support" && <SupportView state={state} switches={switches} busy={busy} perform={(operation) => void perform(operation)} openSetup={openSetup} openUpdates={openUpdates} ctx={current} jump={jump} />}
       </>}
     </main></DemonstrationProvider>
     <PanelFiles controller={customPanels} theme={resolveScanPreferences(scanning.config).panelTheme} blocked={modal || captureActive} onImported={() => selectView("panels")} />
-    {discard && <ConfirmDialog title={`Discard unsaved ${discard.kind} changes?`} description="Your changes have not been saved." action="Discard changes" returnFocus={discard.opener} onCancel={() => setDiscard(null)} onConfirm={() => {
+    {discard && <ConfirmDialog title="Discard unsaved panel changes?" description="Your changes have not been saved." action="Discard changes" returnFocus={discard.opener} onCancel={() => setDiscard(null)} onConfirm={() => {
       const proceed = discard.proceed;
-      profileEditorDirty.current = false; panelEditorDirty.current = false;
+      panelEditorDirty.current = false;
       setDiscard(null); proceed();
     }} />}
     {setupOpen && <SetupGuide state={state} switches={switches} scanning={scanning} suspended={state.pendingPairings.length > 0} busy={busy} error={error} skip={skipSetup} finish={finishSetup} close={closeSetup} accessibility={() => perform(() => api.checkAccessibility(true))} />}

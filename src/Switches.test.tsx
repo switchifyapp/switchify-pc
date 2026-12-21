@@ -1,4 +1,4 @@
-import { StrictMode, useLayoutEffect, type ReactElement, type ReactNode } from "react";
+import { StrictMode, type ReactElement } from "react";
 import {
   act,
   cleanup,
@@ -13,7 +13,7 @@ import { actionLabel, actions, useSwitches } from "./scanning/useSwitches";
 import type { SwitchState } from "./types";
 import type { DemoPlatform } from "./help/demonstrations";
 import { useScanning, defaultPointScanConfig } from "./scanning/useScanning";
-import { SwitchesSection, suggestedName } from "./settings/SwitchesSection";
+import { androidSwitchLimit, SwitchesSection, suggestedName } from "./settings/SwitchesSection";
 import { idleResumeMs, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 import { ScanningSection } from "./settings/ScanningSection";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -41,14 +41,9 @@ const initial: SwitchState = {
   unavailableKeys: [],
 };
 let current: SwitchState;
-type RemoteSlotFixture = { pressAction: string | null; holdActions: string[]; name?: string };
-const emptySlot: RemoteSlotFixture = { pressAction: null, holdActions: [] };
-const initialRemote: { schemaVersion: number; revision: number; slots: RemoteSlotFixture[] } = {
-  schemaVersion: 1,
-  revision: 1,
-  slots: [{ pressAction: "select", holdActions: [] }, ...Array.from({ length: 7 }, () => emptySlot)],
-};
-let remote: typeof initialRemote;
+function androidBinding(index = 1): SwitchState["settings"]["bindings"][number] {
+  return { id: `legacy-remote-${index}`, name: `Android switch ${index}`, key: "", useWithAndroid: false, pressAction: "select", holdActions: [] };
+}
 const scan = {
   config: defaultPointScanConfig,
   enabled: false,
@@ -89,7 +84,6 @@ function event(next: SwitchState) {
 }
 beforeEach(() => {
   current = structuredClone(initial);
-  remote = structuredClone(initialRemote);
   Object.defineProperty(window, "__TAURI_INTERNALS__", {
     configurable: true,
     value: {},
@@ -120,11 +114,6 @@ beforeEach(() => {
           capture: { active: false, key: null, error: null },
         };
         return current;
-      case "get_remote_switches":
-        return structuredClone(remote);
-      case "save_remote_switches":
-        remote = { ...args.config, revision: remote.revision + 1 };
-        return remote;
       case "get_point_scan":
         return scan;
       case "configure_point_scan":
@@ -150,10 +139,6 @@ function nextCall(command: string, answer: (args: Record<string, unknown>) => Pr
     return answer(args);
   });
 }
-const revealMobile = async () => {
-  const button = await screen.findByRole("button", { name: "Mobile switches" });
-  if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
-};
 const open = (name: string) =>
   fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
 it("shows each switch as a summary row and expands one to edit", async () => {
@@ -180,10 +165,9 @@ it("starts learning when a switch is added and commits only after a key, with a 
   await screen.findByText("Enter");
   // Named already, and selected so typing replaces the suggestion.
   const name = screen.getByLabelText<HTMLInputElement>("New switch name");
-  // One local and one remote switch are saved.
-  expect(name).toHaveValue("Switch 3");
+  expect(name).toHaveValue("Switch 2");
   await waitFor(() => expect(name).toHaveFocus());
-  expect([name.selectionStart, name.selectionEnd]).toEqual([0, "Switch 3".length]);
+  expect([name.selectionStart, name.selectionEnd]).toEqual([0, "Switch 2".length]);
   expect(screen.getByRole("button", { name: "Save switch" })).toBeEnabled();
   fireEvent.change(name, { target: { value: "  " } });
   expect(screen.getByRole("button", { name: "Save switch" })).toBeDisabled();
@@ -474,60 +458,37 @@ it("keeps focus in the draft when another switch is removed while adding", async
   await waitFor(() => expect(current.settings.bindings).toHaveLength(0));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("New switch name")));
 });
-it("lists remote switches with local ones and edits them in place", async () => {
-  render(<Shell />);
-  await revealMobile();
-  await screen.findByRole("heading", { name: "Remote switch 1" });
-  expect(screen.getByText("Remote 1")).toBeTruthy();
-  open("Remote switch 1");
-  expect(screen.queryByRole("button", { name: /^(Change|Learn) key for/ })).toBeNull();
-  fireEvent.change(screen.getByLabelText("Normal action for Remote switch 1"), { target: { value: "next" } });
-  await waitFor(() => expect(remote.slots[0].pressAction).toBe("next"));
-  fireEvent.change(screen.getByLabelText("Name for Remote 1"), { target: { value: "Chin" } });
-  await waitFor(() => expect(remote.slots[0].name).toBe("Chin"));
-  await screen.findByRole("heading", { name: "Chin" });
-  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 1 s to Chin" }));
-  await waitFor(() => expect(remote.slots[0].holdActions).toEqual(["next"]));
-  expect(mocks.invoke.mock.calls.some(([c]) => c === "save_switches")).toBe(false);
+it("requires a learned key before sharing a migrated switch", async () => {
+  current.settings.bindings.push(androidBinding());
+  await renderLoaded(<Shell />);
+  expect(screen.queryByRole("button", { name: "Add Android switch" })).toBeNull();
+  open("Android switch 1");
+  const android = () => screen.getByRole("checkbox", { name: "Use with Android" });
+  expect(android()).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Learn key for Android switch 1" }));
+  await screen.findByRole("button", { name: "Cancel capture" });
+  event({ ...current, capture: { active: false, key: "Enter", error: null } });
+  await waitFor(() => expect(current.settings.bindings[1].key).toBe("Enter"));
+  fireEvent.click(android());
+  await waitFor(() => expect(current.settings.bindings[1].useWithAndroid).toBe(true));
+  expect(screen.getByText("On this computer and Android")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Remove key" })).toBeNull();
+  fireEvent.click(android());
+  await waitFor(() => expect(current.settings.bindings[1].useWithAndroid).toBe(false));
 });
-it("adds a remote switch into the next free slot and can move it", async () => {
-  render(<Shell />);
-  await revealMobile();
-  await screen.findByRole("heading", { name: "Remote switch 1" });
-  fireEvent.click(screen.getByRole("button", { name: "Add remote switch" }));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  // Suggested a name no switch has: one local and one remote are saved.
-  expect(screen.getByRole("textbox", { name: "New switch name" })).toHaveValue("Switch 3");
-  const slot = screen.getByLabelText("Remote switch number for Switch 3");
-  expect(slot).toHaveValue("1");
-  fireEvent.change(slot, { target: { value: "3" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save switch" }));
-  await waitFor(() => expect(remote.slots[3].pressAction).toBe("select"));
-  expect(remote.slots[3].name).toBe("Switch 3");
-  expect(remote.slots[1].pressAction).toBeNull();
-  await screen.findByRole("heading", { name: "Switch 3" });
-  open("Switch 3");
-  fireEvent.change(screen.getByLabelText("Remote switch number for Switch 3"), { target: { value: "1" } });
-  await waitFor(() => expect(remote.slots[1].pressAction).toBe("select"));
-  expect(remote.slots[3].pressAction).toBeNull();
-  expect(screen.getByRole("button", { name: "Close Switch 3" })).toBeTruthy();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close Switch 3" }));
-});
-it("removes a remote switch and surfaces a failed remote save with retry", async () => {
-  render(<Shell />);
-  await revealMobile();
-  await screen.findByRole("heading", { name: "Remote switch 1" });
-  mocks.invoke.mockImplementationOnce(async () => {
-    throw "Remote save failed";
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Remove Remote switch 1" }));
-  fireEvent.click(screen.getByRole("button", { name: "Remove switch" }));
-  await screen.findByText(/Could not remove the switch/);
-  expect(remote.slots[0].pressAction).toBe("select");
-  expect(screen.getByRole("heading", { name: "Remote switch 1" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Remove switch" }));
-  await waitFor(() => expect(remote.slots[0].pressAction).toBeNull());
-  expect(screen.queryByRole("heading", { name: "Remote switch 1" })).toBeNull();
+
+it("limits Android sharing to eight learned switches", async () => {
+  current.settings.bindings.push(...Array.from({ length: androidSwitchLimit - 1 }, (_, i) => ({
+    ...androidBinding(i + 1), key: "F" + (i + 1), useWithAndroid: true,
+  })));
+  await renderLoaded(<Shell />);
+  open("Head switch");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Use with Android" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add switch" }));
+  await screen.findByRole("button", { name: "Cancel capture" });
+  event({ ...current, capture: { active: false, key: "Enter", error: null } });
+  await screen.findByText("Enter");
+  expect(screen.getByRole("checkbox", { name: "Use with Android" })).toBeDisabled();
 });
 
 const entryCalls = () =>
@@ -593,7 +554,7 @@ it("suggests the next free switch name", () => {
   expect(suggestedName(["Head"])).toBe("Switch 2");
   expect(suggestedName(["Head", "Switch 3"])).toBe("Switch 4");
   expect(suggestedName([" Switch 2 "])).toBe("Switch 3");
-  // An unnamed remote switch still counts.
+  // An unnamed Android switch still counts.
   expect(suggestedName(["Head", ""])).toBe("Switch 3");
 });
 
@@ -636,7 +597,7 @@ it("pauses a new switch once its key is learned and its name takes focus, and re
   expect(screen.getByText(pausedNote)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save switch" }));
   await waitFor(() => expect(current.settings.bindings).toHaveLength(2));
-  expect(current.settings.bindings[1]).toMatchObject({ name: "Switch 3", key: "Enter" });
+  expect(current.settings.bindings[1]).toMatchObject({ name: "Switch 2", key: "Enter" });
   await resumed();
   expect(entryCalls()).toEqual([true, false]);
   expectListeningUntouched();
@@ -788,7 +749,7 @@ it("undoes switch taps that replaced the suggested name when a switch is then he
   // Paused here too, not only in the backend: switch keys now reach the field.
   await screen.findByText(pausedNote);
   const name = nameField("New switch name");
-  expect(name).toHaveValue("Switch 3");
+  expect(name).toHaveValue("Switch 2");
   // A switch user taps Space, which replaces the selected suggestion, then holds it.
   fireEvent.keyDown(name, { key: " ", code: "Space" });
   fireEvent.change(name, { target: { value: " " } });
@@ -798,7 +759,7 @@ it("undoes switch taps that replaced the suggested name when a switch is then he
   fireEvent.keyUp(name, { key: " ", code: "Space" });
   hold(name, { key: " ", code: "Space" });
   await resumed();
-  expect(name).toHaveValue("Switch 3");
+  expect(name).toHaveValue("Switch 2");
 });
 
 it("keeps a paste or other edit made without keys when a switch is then held", async () => {
@@ -1047,15 +1008,6 @@ it("pauses again at once when a pause ends while the window still has focus", as
   expect(entryCalls()).toEqual([true, true]);
 });
 
-it("pauses a new remote switch's name straight away", async () => {
-  await renderLoaded(<Shell />);
-  await revealMobile();
-  fireEvent.click(screen.getByRole("button", { name: "Add remote switch" }));
-  enterName("New switch name");
-  await paused();
-  fireEvent.click(screen.getByRole("button", { name: "Save switch" }));
-  await resumed();
-});
 
 it("keeps a pause owned until its resume lands when Switches closes", async () => {
   let finish: (() => void) | undefined;
@@ -1417,7 +1369,7 @@ it("resumes from a hold on the switch just learned, before it is saved", async (
   expect(await screen.findByText("Release the switch to use your switches.")).toBeTruthy();
   fireEvent.keyUp(name, { key: "k", code: "KeyK" });
   await resumed();
-  expect(name).toHaveValue("Switch 3");
+  expect(name).toHaveValue("Switch 2");
   expect(screen.getByText(keptNote)).toBeTruthy();
 });
 
@@ -1430,7 +1382,7 @@ it("counts taps on the switch just learned as switch presses for the safety net"
     fireEvent.keyUp(name, { key: "k", code: "KeyK" });
     act(() => { vi.advanceTimersByTime(idleResumeMs); });
     await resumed();
-    expect(name).toHaveValue("Switch 3");
+    expect(name).toHaveValue("Switch 2");
   } finally {
     vi.useRealTimers();
   }
@@ -1573,10 +1525,10 @@ it("pauses in the setup guide's switch step too", async () => {
   expect(entryCalls()).toEqual([true, false]);
 });
 
-it("pauses while a remote switch is named", async () => {
+it("pauses while an Android switch is named", async () => {
+  current.settings.bindings.push(androidBinding());
   await renderLoaded(<Shell />);
-  await revealMobile();
-  await editName("Remote switch 1", "Name for Remote 1");
+  await editName("Android switch 1", "Android switch name");
   await paused();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await resumed();
@@ -1606,10 +1558,10 @@ it("offers recovery when Switches opens with switches still paused for typing", 
   expect(screen.queryByText(leftOverNote)).toBeNull();
 });
 
-it.each([["Remote switch 1", 0], ["Remote switch 1", 1], ["Head switch", 0], ["Head switch", 1]] as const)("resumes when %s is removed using control %s", async (name, index) => {
+it.each([["Android switch 1", 0], ["Android switch 1", 1], ["Head switch", 0], ["Head switch", 1]] as const)("resumes when %s is removed using control %s", async (name, index) => {
+  current.settings.bindings.push(androidBinding());
   await renderLoaded(<Shell />);
-  if (name.startsWith("Remote")) await revealMobile();
-  await editName(name, name.startsWith("Remote") ? "Name for Remote 1" : "Name for Space");
+  await editName(name, name.startsWith("Android") ? "Android switch name" : "Name for Space");
   await paused();
   // The question takes focus from the name.
   fireEvent.click([`Remove ${name}`, `Remove switch: ${name}`].map((label) => screen.getByRole("button", { name: label }))[index]);
@@ -1640,24 +1592,9 @@ it("keeps an edited local draft and restores focus after cancelling discard", as
   await waitFor(() => expect(cancel).toHaveFocus());
   expect(screen.getByLabelText("New switch name")).toHaveValue("Foot");
 });
-it("requires discard after changing a remote draft action, while untouched cancellation is immediate", async () => {
+it.each(["Head switch", "Android switch 1"])("protects both removal controls for %s", async (name) => {
+  current.settings.bindings.push(androidBinding());
   render(<Shell />);
-  await revealMobile();
-  await screen.findByRole("heading", { name: "Remote switch 1" });
-  fireEvent.click(screen.getByRole("button", { name: "Add remote switch" }));
-  fireEvent.change(screen.getByLabelText("New switch action"), { target: { value: "next" } });
-  fireEvent.click(screen.getByRole("button", { name: "Cancel new switch" }));
-  expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Discard switch" }));
-  expect(remote.slots[1].pressAction).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Add remote switch" }));
-  fireEvent.click(screen.getByRole("button", { name: "Cancel new switch" }));
-  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-  expect(screen.queryByLabelText("New switch name")).not.toBeInTheDocument();
-});
-it.each(["Head switch", "Remote switch 1"])("protects both removal controls for %s", async (name) => {
-  render(<Shell />);
-  if (name.startsWith("Remote")) await revealMobile();
   await screen.findByRole("heading", { name });
   const remove = screen.getByRole("button", { name: `Remove ${name}` });
   remove.focus();
@@ -1683,31 +1620,6 @@ it("retains a local assignment when deletion fails and allows keeping it", async
   expect(current.settings.bindings[0]).toEqual(initial.settings.bindings[0]);
 });
 
-it("hands remote draft focus to the committed input before passive work can run", async () => {
-  const committedFocus: (Element | null)[] = [];
-  function CommitProbe({ children, revision }: { children: ReactNode; revision: number }) {
-    useLayoutEffect(() => { if (revision) committedFocus.push(document.activeElement); }, [revision]);
-    return children;
-  }
-  const view = render(<CommitProbe revision={0}><Shell /></CommitProbe>);
-  await revealMobile();
-  await screen.findByRole("heading", { name: "Remote switch 1" });
-  const add = screen.getByRole("button", { name: "Add remote switch" });
-  add.focus();
-  act(() => {
-    fireEvent.click(add);
-    // A parent update can commit alongside asynchronous backend state. Observe
-    // focus at that commit, before any pending passive effects get a turn.
-    view.rerender(<CommitProbe revision={1}><Shell /></CommitProbe>);
-  });
-  const name = screen.getByRole("textbox", { name: "New switch name" });
-  expect(committedFocus).toEqual([name]);
-  act(() => {
-    fireEvent.click(screen.getByRole("button", { name: "Cancel new switch" }));
-    view.rerender(<CommitProbe revision={2}><Shell /></CommitProbe>);
-  });
-  expect(committedFocus[1]).toBe(screen.getByRole("button", { name: "Add switch" }));
-});
 
 it.each(["remove", "discard"])("restores usable focus after confirmed %s with browser inert behavior", async (operation) => {
   const focus = HTMLElement.prototype.focus;
@@ -1717,12 +1629,14 @@ it.each(["remove", "discard"])("restores usable focus after confirmed %s with br
   });
   try {
     render(<Shell />);
-    await revealMobile();
-    await screen.findByRole("heading", { name: "Remote switch 1" });
+      await screen.findByRole("heading", { name: "Head switch" });
     if (operation === "remove") {
       fireEvent.click(screen.getByRole("button", { name: "Remove Head switch" }));
     } else {
-      fireEvent.click(screen.getByRole("button", { name: "Add remote switch" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add switch" }));
+      await screen.findByRole("button", { name: "Cancel capture" });
+      event({ ...current, capture: { active: false, key: "Enter", error: null } });
+      await screen.findByText("Enter");
       fireEvent.change(screen.getByRole("textbox", { name: "New switch name" }), { target: { value: "Foot" } });
       fireEvent.click(screen.getByRole("button", { name: "Cancel new switch" }));
     }
@@ -1734,30 +1648,25 @@ it.each(["remove", "discard"])("restores usable focus after confirmed %s with br
   } finally { spy.mockRestore(); }
 });
 
-it("separates an empty local configuration from the six remote presets", async () => {
-  current.settings.bindings = [];
-  remote.slots = ["select", "next", "back", "pause", "reverse", "stop", null, null]
-    .map((pressAction) => ({ pressAction, holdActions: [] }));
-  render(<Shell />);
-  await revealMobile();
-  await screen.findByRole("heading", { name: "Remote switch 6" });
+it("excludes unlearned switches from practice and the computer setup step", async () => {
+  current.settings.bindings = [androidBinding()];
+  const view = await renderLoaded(<Shell />);
   expect(screen.getByText(/No local switches configured/)).toBeInTheDocument();
-  fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);
-  fireEvent.click(screen.getByRole("button", { name: "Switch help" }));
-  expect(screen.getByText(/No mobile device connected/)).toBeInTheDocument();
-  expect(screen.getAllByText(/Remote forwarding slot/)).toHaveLength(6);
-  expect(mocks.invoke.mock.calls.some(([command]) => command.startsWith("save_"))).toBe(false);
+  expect(screen.getByRole("button", { name: "Test switches" })).toBeDisabled();
+  view.rerender(<Shell compact />);
+  expect(screen.getByText("No switches yet")).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Android switch 1" })).toBeNull();
 });
+
 it("keeps source identity after renaming and separates connection from tested input", async () => {
+  current.settings.bindings.push(androidBinding());
   const view = render(<Shell />);
-  await revealMobile();
-  await screen.findByRole("heading", { name: "Remote switch 1" });
-  open("Remote switch 1");
-  fireEvent.change(screen.getByLabelText("Name for Remote 1"), { target: { value: "Chin" } });
-  await waitFor(() => expect(remote.slots[0].name).toBe("Chin"));
+  await screen.findByRole("heading", { name: "Head switch" });
+  open("Android switch 1");
+  fireEvent.change(screen.getByLabelText("Android switch name"), { target: { value: "Chin" } });
+  await waitFor(() => expect(current.settings.bindings[1].name).toBe("Chin"));
   const row = screen.getByRole("heading", { name: "Chin" }).closest("article")!;
-  expect(within(row).getByText("Remote forwarding slot 1")).toBeInTheDocument();
-  expect(within(row).getByText("Remote 1")).toBeInTheDocument();
+  expect(within(row).getByText("Learn a key to use this switch")).toBeInTheDocument();
   const localRow = screen.getByRole("heading", { name: "Head switch" }).closest("article")!;
   expect(within(localRow).getByText("On this computer")).toBeInTheDocument();
   view.rerender(<Shell mobileConnected />);
@@ -1767,16 +1676,15 @@ it("keeps source identity after renaming and separates connection from tested in
   expect(screen.getByText(/No mobile device connected/)).toBeInTheDocument();
 });
 
-it("keeps saved local switches and testing visible before mobile assignments", async () => {
-  render(<Shell />);
-  await screen.findByRole("heading", { name: "Head switch" });
-  expect(screen.getByRole("button", { name: "Add switch" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Test switches" })).toBeVisible();
-  expect(screen.queryByRole("heading", { name: "Remote switch 1" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Add remote switch" })).toBeNull();
-  await revealMobile();
-  expect(screen.getByRole("heading", { name: "Remote switch 1" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Add remote switch" })).toBeVisible();
+it("shows both sources together and keeps the Android setting reachable for Find", async () => {
+  current.settings.bindings.push(androidBinding());
+  await renderLoaded(<Shell />);
+  expect(screen.getByRole("heading", { name: "Head switch" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Android switch 1" })).toBeVisible();
+  const target = () => document.querySelector('[data-section="switches"] [data-setting="use-with-android"]');
+  expect(target()).toBeVisible();
+  open("Head switch");
+  expect(target()).toContainElement(screen.getByRole("checkbox", { name: "Use with Android" }));
   expect(mocks.invoke.mock.calls.some(([command]) => command.startsWith("save_"))).toBe(false);
 });
 it("saves press timing, which starts off", async () => {
@@ -1874,15 +1782,15 @@ it("keeps a switch assigned to the retired More menu, which opens Home", async (
 });
 
 it("assigns panel actions to forwarded switch presses and holds", async () => {
-  render(<Shell />);
-  await revealMobile();
-  fireEvent.click(screen.getByRole("button", { name: "Edit Remote switch 1" }));
-  const press = screen.getByLabelText("Normal action for Remote switch 1");
+  current.settings.bindings.push(androidBinding());
+  await renderLoaded(<Shell />);
+  open("Android switch 1");
+  const press = screen.getByLabelText("Normal action for Android switch 1");
   await within(press).findByRole("option", { name: "Greetings" });
   fireEvent.change(press, { target: { value: JSON.stringify({ openMenu: "home" }) } });
-  await waitFor(() => expect(remote.slots[0].pressAction).toEqual({ openMenu: "home" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 1 s to Remote switch 1" }));
-  await waitFor(() => expect(remote.slots[0].holdActions).toHaveLength(1));
-  fireEvent.change(screen.getByLabelText("Hold action 1 for Remote switch 1"), { target: { value: JSON.stringify({ openCustomPanel: "greetings" }) } });
-  await waitFor(() => expect(remote.slots[0].holdActions[0]).toEqual({ openCustomPanel: "greetings" }));
+  await waitFor(() => expect(current.settings.bindings[1].pressAction).toEqual({ openMenu: "home" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a hold for 1 s to Android switch 1" }));
+  await waitFor(() => expect(current.settings.bindings[1].holdActions).toHaveLength(1));
+  fireEvent.change(screen.getByLabelText("Hold action 1 for Android switch 1"), { target: { value: JSON.stringify({ openCustomPanel: "greetings" }) } });
+  await waitFor(() => expect(current.settings.bindings[1].holdActions[0]).toEqual({ openCustomPanel: "greetings" }));
 });

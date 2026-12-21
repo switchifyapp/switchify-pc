@@ -24,7 +24,7 @@ export function PanelChooser({ choices, panels, self, current, returnFocus, onCh
   // Focus starts on the panel the tile opens now, or else the first choice.
   const focus = all.some((option) => option.current) ? chosen : first;
   const button = (option: Option) => <Button key={option.key} ref={option.current ? chosen : option === all[0] ? first : undefined} className="action-option" aria-pressed={option.current} onClick={() => onChoose(option.action)}>{option.name}</Button>;
-  return <Dialog className="profile-dialog panel-chooser" aria-labelledby={titleId} initialFocus={focus} returnFocus={returnFocus} onEscape={onCancel}>
+  return <Dialog className="standard-dialog panel-chooser" aria-labelledby={titleId} initialFocus={focus} returnFocus={returnFocus} onEscape={onCancel}>
     <header><div><h2 id={titleId}>Open a panel</h2><p>Choose the panel or menu this tile opens.</p></div></header>
     <div className="action-list panel-chooser-list">
       <div className="action-group" role="group" aria-label="Built in"><h3>Built in</h3>

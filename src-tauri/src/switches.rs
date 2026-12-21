@@ -1,15 +1,50 @@
 //! Persisted switch assignments, independent of capture and scanning techniques.
 use crate::scanning::Action;
 use serde::{Deserialize, Serialize};
+
+pub(crate) const MAX_ANDROID_SWITCHES: usize = 8;
+pub(crate) const LEGACY_REMOTE_FILE: &str = "remote-switch-settings.json";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Binding {
     pub id: String,
     pub name: String,
     pub key: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub use_with_android: bool,
     pub press_action: Action,
     pub hold_actions: Vec<Action>,
 }
+
+impl Binding {
+    pub(crate) fn from_slot(
+        slot: &crate::remote_scan::Slot,
+        index: usize,
+        id: String,
+    ) -> Option<Self> {
+        Some(Self {
+            id,
+            name: slot.display_name(index),
+            key: String::new(),
+            use_with_android: false,
+            press_action: slot.press_action.clone()?,
+            hold_actions: slot.hold_actions.clone(),
+        })
+    }
+
+    pub(crate) fn migrated_slot(&self) -> bool {
+        self.id
+            .strip_prefix("legacy-remote-")
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| (1..=MAX_ANDROID_SWITCHES).contains(&n))
+    }
+
+    pub(crate) fn is_local(&self) -> bool {
+        !self.key.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
@@ -41,14 +76,31 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub(crate) fn into_local(mut self) -> Self {
+        self.bindings.retain(Binding::is_local);
+        self
+    }
+
+    pub(crate) fn migrate_remote(&mut self, slots: &[crate::remote_scan::Slot]) {
+        self.bindings
+            .extend(slots.iter().enumerate().filter_map(|(i, slot)| {
+                Binding::from_slot(slot, i, format!("legacy-remote-{}", i + 1))
+            }));
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1
             || !crate::timing::HOLD_INTERVAL.within(self.hold_interval_ms)
             || !crate::timing::SWITCH_ACCEPT.contains_u64(self.accept_ms)
             || !crate::timing::SWITCH_IGNORE_REPEAT.contains_u64(self.ignore_repeat_ms)
-            || self.bindings.len() > 128
+            || self.bindings.iter().filter(|b| b.is_local()).count() > 128
         {
             return Err("Unsupported switch settings or switch timing.".into());
+        }
+        if self.bindings.iter().filter(|b| b.use_with_android).count() > MAX_ANDROID_SWITCHES {
+            return Err(format!(
+                "Choose up to {MAX_ANDROID_SWITCHES} switches for Android."
+            ));
         }
         let mut ids = std::collections::HashSet::new();
         let mut keys = std::collections::HashSet::new();
@@ -64,12 +116,15 @@ impl Settings {
                     "Each switch needs a name, a unique ID, and at most 32 hold actions.".into(),
                 );
             }
-            let key = crate::switch_input::normalize_key(&b.key)
-                .ok_or("Choose a supported switch key.")?;
-            if key == "Escape" || !keys.insert(key) {
-                return Err(
-                    "Each switch needs a different key. Escape is reserved for disable.".into(),
-                );
+            // Only imported assignments can wait for learning. They stay inactive.
+            if b.is_local() || b.use_with_android || !b.migrated_slot() {
+                let key = crate::switch_input::normalize_key(&b.key)
+                    .ok_or("Choose a supported switch key.")?;
+                if key == "Escape" || !keys.insert(key) {
+                    return Err(
+                        "Each switch needs a different key. Escape is reserved for disable.".into(),
+                    );
+                }
             }
             if std::iter::once(&b.press_action)
                 .chain(&b.hold_actions)
@@ -82,6 +137,9 @@ impl Settings {
     }
     pub fn validate_actions(&self, automatic: bool) -> Result<(), String> {
         self.validate()?;
+        self.required_actions(automatic)
+    }
+    pub(crate) fn required_actions(&self, automatic: bool) -> Result<(), String> {
         let has = |action| {
             self.bindings
                 .iter()
@@ -101,12 +159,13 @@ impl Settings {
         Ok(())
     }
     pub fn escape_ms(&self) -> u64 {
-        let n = self
-            .bindings
-            .iter()
-            .map(|b| b.hold_actions.len())
-            .max()
-            .unwrap_or(0) as u64;
+        self.escape_for(self.bindings.iter())
+    }
+    pub(crate) fn local_escape_ms(&self) -> u64 {
+        self.escape_for(self.bindings.iter().filter(|b| b.is_local()))
+    }
+    fn escape_for<'a>(&self, bindings: impl Iterator<Item = &'a Binding>) -> u64 {
+        let n = bindings.map(|b| b.hold_actions.len()).max().unwrap_or(0) as u64;
         if n == 0 {
             4000
         } else {
@@ -127,6 +186,7 @@ impl Settings {
                 id: format!("legacy-{id}"),
                 name: action.label().into(),
                 key: key.clone(),
+                use_with_android: false,
                 press_action: action,
                 hold_actions: vec![],
             })
@@ -264,6 +324,50 @@ mod tests {
         s.bindings[0].hold_actions.clear();
         assert!(s.validate_actions(false).is_err());
     }
+    #[test]
+    fn unlearned_imports_cannot_be_shared_or_enable_local_scanning() {
+        let mut settings = Settings::migrate(&crate::point_scan::Config::default());
+        let select = &mut settings.bindings[0];
+        select.key.clear();
+        select.hold_actions = vec![Action::Next; 4];
+        assert!(settings.validate().is_err());
+        settings.bindings[0].id = "legacy-remote-1".into();
+        settings.validate().unwrap();
+        settings.bindings[0].use_with_android = true;
+        assert!(settings.validate().is_err());
+        assert_eq!(settings.local_escape_ms(), 4000);
+        assert!(settings
+            .clone()
+            .into_local()
+            .validate_actions(true)
+            .is_err());
+        settings.bindings[0].key = "Space".into();
+        assert_eq!(settings.local_escape_ms(), 6000);
+        settings.into_local().validate_actions(false).unwrap();
+    }
+
+    #[test]
+    fn the_android_limit_includes_switches_with_local_keys() {
+        let mut settings = Settings::migrate(&crate::point_scan::Config::default());
+        let mut remote = crate::remote_scan::Config::default();
+        for slot in &mut remote.slots {
+            slot.press_action = Some(Action::Select);
+        }
+        settings.migrate_remote(&remote.slots);
+        for (index, binding) in settings
+            .bindings
+            .iter_mut()
+            .filter(|b| b.migrated_slot())
+            .enumerate()
+        {
+            binding.key = format!("Gamepad{}", index + 1);
+            binding.use_with_android = true;
+        }
+        settings.validate().unwrap();
+        settings.bindings[0].use_with_android = true;
+        assert!(settings.validate().is_err());
+    }
+
     #[test]
     fn duplicate_keys_and_reserved_actions_are_rejected() {
         let mut s = Settings::migrate(&crate::point_scan::Config::default());

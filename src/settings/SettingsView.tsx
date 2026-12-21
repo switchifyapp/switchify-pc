@@ -61,7 +61,7 @@ export function SettingsView({ section, onSectionChange, arriving, state, update
     {category === "other-apps" && <OtherAppsSection settings={settings} update={update} platform={state.capabilities.platform} />}
     {category === "privacy" && <PrivacySection state={state} settings={settings} update={update} chooseTelemetry={chooseTelemetry} busy={busy} />}
     {category === "updates" && <UpdatesSection state={state} settings={settings} change={update} update={updater} run={updateAction} cancel={cancelUpdate} sectionRef={updatesRef} />}
-    {category === mobileCategory.id && <MobileSection state={state} settings={settings} update={update} busy={busy} controls={mobile} ctx={ctx} jump={jump} />}
+    {category === mobileCategory.id && <MobileSection state={state} settings={settings} update={update} controls={mobile} ctx={ctx} jump={jump} />}
     {category === "about" && <AboutSection state={state} />}
     {category === "account" && <>
     {showAccount && <section className="setting-group" data-section="account" data-setting="account" aria-labelledby="settings-account-heading">

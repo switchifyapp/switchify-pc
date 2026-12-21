@@ -178,8 +178,7 @@ impl Dock {
     }
 }
 
-/// Height in panel units of the menu bar along the top of every panel, as
-/// in Grid 3: a slim band flush with the panel's top edge.
+/// Height in panel units of the menu bar along the top of every panel.
 pub const MENU_BAR_HEIGHT: f64 = 28.0;
 /// The name the band once showed on every panel; tests stand it in for one.
 #[cfg(test)]
@@ -189,7 +188,7 @@ pub const SETTINGS_ITEM: &str = "Settings";
 /// Width in panel units of the Settings item.
 const SETTINGS_ITEM_WIDTH: f64 = 96.0;
 /// The narrowest the title is, in panel units. The platforms centre a label in
-/// its tile, so a short name in a box this size sits at the left, as in Grid 3.
+/// its tile, so a short name in a box this size sits at the left.
 const TITLE_WIDTH: f64 = 150.0;
 /// What the platforms keep clear each side of a label, in panel units.
 const LABEL_PADDING: f64 = 8.0;

@@ -1,14 +1,13 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PanelImportMode, PanelReview, PointScanConfig, PointScanState, PracticeView, RemoteConfig, SwitchProfile, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PanelImportMode, PanelReview, PointScanConfig, PointScanState, PracticeView, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 /** Whether this window runs in the app. A plain browser build has no backend. */
 export const hasBackend = () => "__TAURI_INTERNALS__" in window;
 
 export type { UnlistenFn };
-export type ProfileExitAction = "hide" | "quit";
-export type NavigationTarget = "home" | "settings" | "profiles";
+export type NavigationTarget = "home" | "settings";
 
 /** No panel or menu changed by another app, as the page has in a plain browser and before it loads. */
 export const noOutsideChanges: OutsideChanges = { panels: {}, menus: {} };
@@ -37,7 +36,7 @@ export const browserState: AppState = {
   },
   capabilities: {
     platform: navigator.userAgent.includes("Mac") ? "macos" : "windows",
-    grid3: false, uiAccess: false, displayNavigation: false, cursorOverlay: true,
+    uiAccess: false, displayNavigation: false, cursorOverlay: true,
   },
   version: __APP_VERSION__,
   diagnostics: { recentBluetooth: [], lastDisconnect: null, recentErrors: [] },
@@ -46,11 +45,6 @@ export const browserState: AppState = {
   updater: { status: "unconfigured", version: null, downloadedBytes: 0, totalBytes: null, error: null, retryAction: null },
   switchKeysReleased: false,
 };
-
-const emptyBindings = () => Array.from({ length: 8 }, (_, index) => ({
-  switchId: index + 1,
-  type: "none" as const,
-}));
 
 // Plain browser builds have no backend, so the account is shown as unavailable.
 const browserAccount: AccountView = { available: false, signedIn: false, email: null, googlePending: false, pendingEmail: null, keychainUnavailable: false };
@@ -126,15 +120,6 @@ const browserExtrasDefaults: PanelExtrasView[] = [
 let browserExtras: PanelExtrasView[] = structuredClone(browserExtrasDefaults);
 /** Tests share one module; each starts with no panels, the menus as shipped and no extra rows. */
 export function resetBrowserPanels() { browserPanels = []; browserBuiltins = structuredClone(browserBuiltinDefaults); browserExtras = structuredClone(browserExtrasDefaults); }
-
-let browserProfiles: SwitchProfile[] = [{
-  id: "builtin.keyboard",
-  version: 1,
-  name: "Generic keyboard",
-  provider: "mapped",
-  builtIn: true,
-  bindings: emptyBindings(),
-}];
 
 /** Subscribes to a backend event. A plain browser has no backend, so nothing arrives there. */
 async function subscribe<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
@@ -215,19 +200,6 @@ export const api = {
     browserState.setup = { shown: true, completed: true, autoOpenEligible: false };
     return Promise.resolve(structuredClone(browserState));
   },
-  listProfiles: () => hasBackend()
-    ? call<SwitchProfile[]>("list_switch_profiles")
-    : Promise.resolve(structuredClone(browserProfiles)),
-  saveProfile: (profile: SwitchProfile) => {
-    if (hasBackend()) return call<SwitchProfile[]>("save_switch_profile", { profile });
-    browserProfiles = [...browserProfiles.filter((item) => item.id !== profile.id), structuredClone(profile)];
-    return Promise.resolve(structuredClone(browserProfiles));
-  },
-  deleteProfile: (profileId: string) => {
-    if (hasBackend()) return call<SwitchProfile[]>("delete_switch_profile", { profileId });
-    browserProfiles = browserProfiles.filter((item) => item.id !== profileId || item.builtIn);
-    return Promise.resolve(structuredClone(browserProfiles));
-  },
   /** The action library for custom panels, filtered by every word of `query` when given. */
   panelActions: (query?: string) => hasBackend()
     ? call<PanelActionEntry[]>("get_panel_actions", { query: query ?? null })
@@ -299,12 +271,6 @@ export const api = {
     : Promise.resolve(),
   onOutsideChanges: (handler: () => void) => subscribe("outside-changes-changed", () => handler()),
   onPanelsChanged: (handler: () => void) => subscribe("custom-panels-changed", () => handler()),
-  completeProfileExit: () => hasBackend()
-    ? invoke<void>("complete_profile_exit")
-    : Promise.resolve(),
-  cancelProfileExit: () => hasBackend()
-    ? invoke<void>("cancel_profile_exit")
-    : Promise.resolve(),
   checkForUpdates: () => call<AppState>("check_for_updates"),
   downloadUpdate: () => call<AppState>("download_update"),
   cancelUpdateDownload: () => call<AppState>("cancel_update_download"),
@@ -325,19 +291,13 @@ export const api = {
   syncSettingsNow: () => invoke<SyncView>("sync_settings_now"),
   resolveSettingsSync: (choice: "local" | "cloud") => invoke<SyncView>("resolve_settings_sync", { choice }),
   onSettingsSync: (handler: (view: SyncView) => void) => subscribe<SyncView>("settings-sync-changed", handler),
-  onProfilesChanged: (handler: () => void) => subscribe("switch-profiles-changed", () => handler()),
   onAccount: (handler: (account: AccountView) => void) => subscribe<AccountView>("account-changed", handler),
   onState: (handler: (state: AppState) => void) => subscribe<AppState>("app-state-changed", handler),
   onUpdateProgress: (handler: (progress: UpdateProgress) => void) => subscribe<UpdateProgress>("update-progress", handler),
-  onProfileExitRequested: (handler: (action: ProfileExitAction) => void) => subscribe<ProfileExitAction>("profile-exit-requested", handler),
   // Switch practice. Callers check practiceAvailable() first.
   beginSwitchPractice: (remote: boolean) => invoke<PracticeView>("begin_switch_practice", { remote }),
   switchPractice: () => invoke<PracticeView>("get_switch_practice"),
   endSwitchPractice: () => invoke<void>("end_switch_practice"),
-  // Switches forwarded from Switchify Remote.
-  remoteSwitches: () => invoke<RemoteConfig>("get_remote_switches"),
-  saveRemoteSwitches: (config: RemoteConfig) => invoke<RemoteConfig>("save_remote_switches", { config }),
-  onRemoteSwitchesChanged: (handler: () => void) => subscribe("remote-switches-changed", () => handler()),
   // Point scan.
   pointScan: () => invoke<PointScanState>("get_point_scan"),
   configurePointScan: (config: PointScanConfig) => invoke<PointScanState>("configure_point_scan", { config }),

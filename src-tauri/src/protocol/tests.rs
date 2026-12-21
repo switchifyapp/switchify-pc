@@ -4,8 +4,8 @@ use super::*;
 // contents and order are part of the protocol. Change them only with a
 // matching client change.
 #[test]
-fn advertised_command_lists_are_unchanged() {
-    let mut supported = vec![
+fn advertised_command_lists_match_supported_outputs() {
+    let supported = vec![
         "mouse.move",
         "mouse.click",
         "mouse.doubleClick",
@@ -39,10 +39,6 @@ fn advertised_command_lists_are_unchanged() {
     ];
     let mut with_display = supported.clone();
     with_display.push("pointer.display.move");
-    if cfg!(target_os = "windows") {
-        supported.extend(["grid.switch.set", "grid.switch.sync"]);
-        with_display.extend(["grid.switch.set", "grid.switch.sync"]);
-    }
     assert_eq!(supported_commands(false), supported);
     assert_eq!(supported_commands(true), with_display);
     assert_eq!(
@@ -67,14 +63,13 @@ fn advertised_command_lists_are_unchanged() {
             "keyboard.textStream.key",
             "media.control",
             "window.control",
-            "grid.switch.set",
             "switch.edge",
         ]
     );
 }
 
 #[test]
-fn desktop_and_locked_command_sets_are_unchanged() {
+fn desktop_and_locked_command_sets_exclude_retired_outputs() {
     let desktop = [
         "mouse.scroll",
         "mouse.repeat.start",
@@ -92,8 +87,6 @@ fn desktop_and_locked_command_sets_are_unchanged() {
         "keyboard.textStream.close",
         "media.control",
         "window.control",
-        "grid.switch.set",
-        "grid.switch.sync",
         "switch.profile.list",
         "switch.session.start",
         "switch.edge",
@@ -122,6 +115,36 @@ fn desktop_and_locked_command_sets_are_unchanged() {
 }
 
 #[test]
+fn pc_switch_selection_requires_a_unique_bounded_id_per_input() {
+    assert!(valid_desktop_payload(
+        "switch.profile.list",
+        &json!({"includeScanning":true,"includePcSwitches":true})
+    ));
+    assert!(!valid_desktop_payload(
+        "switch.profile.list",
+        &json!({"includePcSwitches":1})
+    ));
+    let mut payload = json!({"sessionId":"00000000-0000-4000-8000-000000000001",
+        "profileId":crate::remote_scan::PROFILE_ID,"profileVersion":1,"switchCount":2,"switchIds":["head","foot"]});
+    let valid = |v: &Value| valid_desktop_payload("switch.session.start", v);
+    assert!(valid(&payload));
+    for ids in [
+        json!(null),
+        json!(["head"]),
+        json!(["head", "head"]),
+        json!(["head", ""]),
+        json!(["head", "x".repeat(129)]),
+        json!(["head", 2]),
+    ] {
+        payload["switchIds"] = ids;
+        assert!(!valid(&payload));
+    }
+    payload["switchIds"] = json!(["head", "foot"]);
+    payload["profileId"] = json!("mapped");
+    assert!(!valid(&payload));
+}
+
+#[test]
 fn scanning_catalog_opt_in_preserves_existing_requests() {
     assert!(valid_desktop_payload("switch.profile.list", &json!({})));
     assert!(valid_desktop_payload(
@@ -132,16 +155,14 @@ fn scanning_catalog_opt_in_preserves_existing_requests() {
         "switch.profile.list",
         &json!({"includeScanning":"yes"})
     ));
-    let legacy: Value = serde_json::from_str(&switch_profile_catalog_response(
-        "id",
-        &crate::state::built_in_profiles(true),
-    ))
-    .unwrap();
-    assert!(legacy["payload"]["profiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|p| p["kind"] != "scanning"));
+    let legacy = switch_profile_catalog_response("id", &crate::state::built_in_profiles());
+    let profiles = legacy["payload"]["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 1);
+    let keyboard = &profiles[0];
+    assert_eq!(keyboard["id"], "builtin.keyboard");
+    assert_eq!(keyboard["kind"], "mapped");
+    assert_eq!(keyboard["bindings"][0]["behavior"], "stateful");
+    assert_eq!(keyboard["bindings"][0]["label"], "Space");
 }
 #[test]
 fn bluetooth_status_advertises_platform_without_a_version_bump() {
@@ -2012,11 +2033,6 @@ fn every_desktop_command_has_a_payload_rule() {
         ),
         ("media.control", json!({"action":"playPause"})),
         ("window.control", json!({"action":"minimize"})),
-        ("grid.switch.set", json!({"switchId":1,"state":"down"})),
-        (
-            "grid.switch.sync",
-            json!({"sessionId":session,"sequence":1,"pressedSwitchIds":[1]}),
-        ),
         ("switch.profile.list", json!({})),
         (
             "switch.session.start",

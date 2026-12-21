@@ -980,6 +980,7 @@ mod tests {
                     id: "test".into(),
                     name: "Switch".into(),
                     key: "Space".into(),
+                    use_with_android: false,
                     press_action: Action::Select,
                     hold_actions: hold_actions.clone(),
                 }],

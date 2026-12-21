@@ -62,7 +62,6 @@ export type UpdateChannel = "stable" | "prerelease";
 
 export type PlatformCapabilities = {
   platform: "windows" | "macos" | "linux";
-  grid3: boolean;
   uiAccess: boolean;
   displayNavigation: boolean;
   cursorOverlay: boolean;
@@ -88,23 +87,6 @@ export type AppState = {
   updater: UpdateState;
   /** The switch keys were handed back to other applications for this run. */
   switchKeysReleased: boolean;
-};
-
-export type SwitchBinding = {
-  switchId: number;
-  type: "none" | "key" | "mouseButton" | "shortcut" | "mouseClick" | "scroll" | "media";
-  value?: string;
-  keys?: string[];
-  clickCount?: number;
-};
-
-export type SwitchProfile = {
-  id: string;
-  version: number;
-  name: string;
-  provider: "mapped" | "grid3";
-  builtIn: boolean;
-  bindings: SwitchBinding[];
 };
 
 /** A built-in menu a custom panel tile can open. Matches `scan_menu::Kind`. */
@@ -271,7 +253,9 @@ export type SwitchAction = NamedSwitchAction | { openMenu: MenuKind } | { openCu
 export type Binding = {
   id: string;
   name: string;
+  /** Only a migrated mobile assignment can still be waiting for a key. */
   key: string;
+  useWithAndroid?: boolean;
   pressAction: SwitchAction;
   holdActions: SwitchAction[];
 };
@@ -298,19 +282,6 @@ export type SwitchState = {
   error: string | null;
   escapeHoldMs: number;
   unavailableKeys: string[];
-};
-
-/** A switch forwarded from Switchify Remote. Slots are positional: slot N is the Nth switch on the phone's Forwarding screen. */
-export type RemoteSlot = {
-  pressAction: SwitchAction | null;
-  holdActions: SwitchAction[];
-  name?: string;
-};
-
-export type RemoteConfig = {
-  schemaVersion: number;
-  revision: number;
-  slots: RemoteSlot[];
 };
 
 type PracticeBlock = { id: string; label: string; selected: boolean };

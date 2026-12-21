@@ -161,7 +161,7 @@ export function ConfirmDialog({ title, description, action, cancelLabel = "Keep 
   // IDs are local to the dialog rather than tied to a particular editor.
   const titleId = useId();
   const descriptionId = `${titleId}-description`;
-  return <Dialog className="profile-dialog confirm-dialog" role="alertdialog" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined} initialFocus={cancel} returnFocus={returnFocus} fallbackFocus={fallbackFocus} onEscape={() => { if (!busy) onCancel(); }}>
+  return <Dialog className="standard-dialog confirm-dialog" role="alertdialog" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined} initialFocus={cancel} returnFocus={returnFocus} fallbackFocus={fallbackFocus} onEscape={() => { if (!busy) onCancel(); }}>
     <header><div><h2 id={titleId}>{title}</h2>{description && <p id={descriptionId}>{description}</p>}</div></header>
     {error && <FeedbackMessage>{error}</FeedbackMessage>}
     <footer><span /><Button ref={cancel} className="secondary" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>{alternative && <Button className="secondary" disabled={busy} onClick={alternative.onChoose}>{alternative.label}</Button>}<Button className={destructive ? "primary danger" : "primary"} disabled={busy} onClick={onConfirm}>{busy ? "Saving…" : action}</Button></footer>

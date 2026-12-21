@@ -115,4 +115,4 @@ What each switch does on a press, hold actions and their interval, and the emerg
 
 ## Settings on another computer
 
-Sign in to your Switchify account and these settings, your switches, keyboard layout, and Switch Forwarding profiles follow you to other computers. See [Account, updates and privacy](/account-and-privacy/).
+Sign in to your Switchify account and these settings, your switches and your keyboard layout follow you to other computers. See [Account, updates and privacy](/account-and-privacy/).

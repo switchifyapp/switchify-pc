@@ -655,9 +655,8 @@ describe("Switchify PC settings", () => {
     render(<App />);
     await openSettingsCategory("Mobile");
 
-    expect(await screen.findByRole("button", { name: "New profile" })).toBeInTheDocument();
     const strip = screen.getByRole("navigation", { name: "On this page" });
-    expect(within(strip).getByRole("button", { name: /^Switch Forwarding/ })).toBeInTheDocument();
+    expect(within(strip).getByRole("button", { name: /^Paired devices/ })).toBeInTheDocument();
     expect(within(strip).queryByRole("button", { name: /^Cursor overlay/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Cursor overlay" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Show cursor overlay" })).not.toBeInTheDocument();

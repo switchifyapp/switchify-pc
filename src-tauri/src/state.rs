@@ -279,7 +279,6 @@ pub struct PairedDeviceView {
 #[serde(rename_all = "camelCase")]
 pub struct PlatformCapabilities {
     pub platform: String,
-    pub grid3: bool,
     pub ui_access: bool,
     pub display_navigation: bool,
     pub cursor_overlay: bool,
@@ -290,7 +289,6 @@ impl PlatformCapabilities {
         #[cfg(target_os = "windows")]
         return Self {
             platform: "windows".into(),
-            grid3: true,
             ui_access: crate::windows_security::has_ui_access(),
             display_navigation: true,
             cursor_overlay: true,
@@ -298,7 +296,6 @@ impl PlatformCapabilities {
         #[cfg(target_os = "macos")]
         return Self {
             platform: "macos".into(),
-            grid3: false,
             ui_access: false,
             display_navigation: true,
             cursor_overlay: true,
@@ -306,7 +303,6 @@ impl PlatformCapabilities {
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         Self {
             platform: "linux".into(),
-            grid3: false,
             ui_access: false,
             display_navigation: false,
             cursor_overlay: false,
@@ -341,18 +337,13 @@ fn default_profile_version() -> u32 {
     1
 }
 
-/// Built-in profile names on any platform. Custom profiles may not use them,
-/// so a profile synced from another platform never clashes with a built-in.
-pub fn reserved_profile_names() -> impl Iterator<Item = &'static str> {
-    ["Generic keyboard", "Grid 3"].into_iter()
-}
+const KEYBOARD_PROFILE_NAME: &str = "Generic keyboard";
 
 fn is_reserved_profile_name(name: &str) -> bool {
-    reserved_profile_names().any(|reserved| reserved.eq_ignore_ascii_case(name.trim()))
+    KEYBOARD_PROFILE_NAME.eq_ignore_ascii_case(name.trim())
 }
 
-/// Renames custom profiles saved before built-in names were reserved (e.g. a
-/// custom "Grid 3" made on a Mac) to the first free "<name> (custom)",
+/// Renames conflicting legacy profiles to the first free "<name> (custom)",
 /// "<name> (custom 2)", ... The result depends only on the list, so every
 /// install renames the same profiles the same way.
 /// Returns the indexes renamed.
@@ -381,7 +372,7 @@ pub fn rename_reserved_profiles(profiles: &mut [SwitchProfile]) -> Vec<usize> {
     renamed
 }
 
-pub fn built_in_profiles(include_grid3: bool) -> Vec<SwitchProfile> {
+pub fn built_in_profiles() -> Vec<SwitchProfile> {
     let none = |id| SwitchBinding {
         switch_id: id,
         binding_type: "none".into(),
@@ -389,10 +380,10 @@ pub fn built_in_profiles(include_grid3: bool) -> Vec<SwitchProfile> {
         keys: None,
         click_count: None,
     };
-    let mut profiles = vec![SwitchProfile {
+    vec![SwitchProfile {
         id: "builtin.keyboard".into(),
         version: 1,
-        name: "Generic keyboard".into(),
+        name: KEYBOARD_PROFILE_NAME.into(),
         provider: "mapped".into(),
         built_in: true,
         bindings: (1..=8)
@@ -414,18 +405,7 @@ pub fn built_in_profiles(include_grid3: bool) -> Vec<SwitchProfile> {
                 _ => none(id),
             })
             .collect(),
-    }];
-    if include_grid3 {
-        profiles.push(SwitchProfile {
-            id: "builtin.grid3".into(),
-            version: 1,
-            name: "Grid 3".into(),
-            provider: "grid3".into(),
-            built_in: true,
-            bindings: (1..=8).map(none).collect(),
-        });
-    }
-    profiles
+    }]
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -499,7 +479,7 @@ impl AppModel {
             .desktop_id
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let capabilities = PlatformCapabilities::current();
-        let mut profiles = built_in_profiles(capabilities.grid3);
+        let mut profiles = built_in_profiles();
         profiles.extend(
             saved
                 .profiles
@@ -1706,10 +1686,5 @@ mod tests {
             .normalized()
             .is_err());
         }
-    }
-    #[test]
-    fn mac_capability_shape_can_omit_grid3() {
-        let profiles = built_in_profiles(false);
-        assert!(profiles.iter().all(|profile| profile.provider != "grid3"));
     }
 }

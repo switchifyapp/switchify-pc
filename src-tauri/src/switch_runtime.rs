@@ -74,35 +74,56 @@ fn persist_path(path: &std::path::Path, settings: &Settings) -> Result<(), Strin
     // Existing storage helper uses atomic replacement for desktop state.
     crate::storage::AppStorage::write_switch_settings(path, settings)
 }
-fn load_settings(path: &std::path::Path) -> Result<Settings, String> {
+
+fn read_optional<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+) -> Result<Option<T>, String> {
     match std::fs::read(path) {
-        Ok(bytes) => {
-            let s: Settings = serde_json::from_slice(&bytes)
-                .map_err(|e| format!("Switch settings could not be read: {e}"))?;
-            s.validate()?;
-            Ok(s)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let legacy = path.with_file_name("point-scan.json");
-            match std::fs::read(legacy) {
-                Ok(bytes) => {
-                    let config: crate::point_scan::Config =
-                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    config.validate()?;
-                    let settings = Settings::migrate(&config);
-                    persist_path(path, &settings)?;
-                    Ok(settings)
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    let settings = Settings::default();
-                    persist_path(path, &settings)?;
-                    Ok(settings)
-                }
-                Err(e) => Err(e.to_string()),
-            }
-        }
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| format!("Switch settings could not be read: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn load_settings(path: &std::path::Path) -> Result<Settings, String> {
+    // The marker stays on this computer when settings sync or the last
+    // Android switch is deleted. Keep it outside the strict v1 file so a
+    // computer using only local keys can still open that file on older builds.
+    let marker = path.with_file_name("remote-switches.migrated");
+    let migrated = marker.try_exists().map_err(|e| e.to_string())?;
+    let saved = read_optional::<Settings>(path)?;
+    let previous_count = saved.as_ref().map(|settings| settings.bindings.len());
+    let mut settings = if let Some(saved) = saved {
+        saved
+    } else if let Some(config) =
+        read_optional::<crate::point_scan::Config>(&path.with_file_name("point-scan.json"))?
+    {
+        config.validate()?;
+        Settings::migrate(&config)
+    } else {
+        Settings::default()
+    };
+    // If the app stopped after the atomic save but before the marker,
+    // the new bindings themselves show the import already succeeded.
+    if !migrated && !settings.bindings.iter().any(|b| b.migrated_slot()) {
+        if let Some(remote) = read_optional::<crate::remote_scan::Config>(
+            &path.with_file_name(crate::switches::LEGACY_REMOTE_FILE),
+        )? {
+            remote.validate()?;
+            settings.migrate_remote(&remote.slots);
+        }
+    }
+    settings.validate()?;
+    if previous_count != Some(settings.bindings.len()) {
+        persist_path(path, &settings)?;
+    }
+    if !migrated {
+        std::fs::write(marker, [])
+            .map_err(|e| format!("Could not finish switch migration: {e}"))?;
+    }
+    Ok(settings)
 }
 impl Controller {
     fn new(app: &AppHandle) -> Self {
@@ -136,12 +157,12 @@ impl Controller {
             resume_hold_ms: RESUME_HOLD_MS,
             supported: cfg!(any(target_os = "windows", target_os = "macos")),
             error: d.error.clone(),
-            escape_hold_ms: d.settings.escape_ms(),
+            escape_hold_ms: d.settings.local_escape_ms(),
             unavailable_keys: d
                 .settings
                 .bindings
                 .iter()
-                .filter(|b| !crate::switch_input::supported_key(&b.key))
+                .filter(|b| b.is_local() && !crate::switch_input::supported_key(&b.key))
                 .map(|b| b.key.clone())
                 .collect(),
         }
@@ -323,9 +344,9 @@ impl Controller {
         if let Some(e) = view.error {
             return Err(e);
         }
-        view.settings.validate_actions(automatic)?;
-        let mappings = view
-            .settings
+        let settings = view.settings.into_local();
+        settings.validate_actions(automatic)?;
+        let mappings = settings
             .bindings
             .iter()
             .map(|b| crate::switch_input::Mapping {
@@ -336,7 +357,7 @@ impl Controller {
         let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
         self.require_awake()?;
         broker
-            .configure(&mappings, view.settings.escape_ms())
+            .configure(&mappings, view.escape_hold_ms)
             .map_err(|e| e.to_string())?;
         broker.enable().map_err(|e| e.to_string())
     }
@@ -632,6 +653,7 @@ mod tests {
                     id: "one".into(),
                     name: "Blue".into(),
                     key: "Space".into(),
+                    use_with_android: false,
                     press_action: crate::scanning::Action::Select,
                     hold_actions: vec![],
                 }],
@@ -1229,6 +1251,10 @@ mod tests {
     fn fresh_install_stays_empty_after_point_settings_are_saved() {
         let f = Files::new();
         assert!(load_settings(&f.path()).unwrap().bindings.is_empty());
+        assert_eq!(
+            read_optional::<Settings>(&f.path()).unwrap(),
+            Some(Settings::default())
+        );
         std::fs::write(
             f.0.join("point-scan.json"),
             serde_json::to_vec(&crate::point_scan::Config::default()).unwrap(),
@@ -1254,6 +1280,34 @@ mod tests {
         persist_path(&f.path(), &settings).unwrap();
         assert!(load_settings(&f.path()).unwrap().bindings.is_empty());
     }
+    #[test]
+    fn saved_slots_join_existing_keys_once_and_keep_their_slot_numbers() {
+        let f = Files::new();
+        let local = Settings::migrate(&crate::point_scan::Config::default());
+        std::fs::write(f.path(), serde_json::to_vec(&local).unwrap()).unwrap();
+        let mut remote = crate::remote_scan::Config::default();
+        let slot = &mut remote.slots[7];
+        slot.name = Some("Head switch".into());
+        slot.press_action = Some(crate::scanning::Action::Select);
+        slot.hold_actions = vec![crate::scanning::Action::Back];
+        std::fs::write(
+            f.0.join(crate::switches::LEGACY_REMOTE_FILE),
+            serde_json::to_vec(&remote).unwrap(),
+        )
+        .unwrap();
+
+        let migrated = load_settings(&f.path()).unwrap();
+        assert_eq!(migrated, load_settings(&f.path()).unwrap());
+        let last = migrated.bindings.last().unwrap();
+        assert_eq!(last.id, "legacy-remote-8");
+        assert_eq!(last.name, "Head switch");
+        assert!(last.key.is_empty() && !last.use_with_android);
+        assert_eq!(last.hold_actions, remote.slots[7].hold_actions);
+        assert_eq!(migrated.into_local(), local);
+        persist_path(&f.path(), &local).unwrap();
+        assert_eq!(load_settings(&f.path()).unwrap(), local);
+    }
+
     #[test]
     fn corrupt_and_future_files_are_never_overwritten() {
         let f = Files::new();

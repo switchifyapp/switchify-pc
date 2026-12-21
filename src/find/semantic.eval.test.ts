@@ -33,7 +33,7 @@ export const evalQueries: [string, string][] = [
   ["grid or line", "point-method"], ["click on its own after a delay", "auto-select"], ["radar", "radar"], ["panel gets in the way of the mouse", "panel-position"],
   ["stop the mouse repeating", "repeat"], ["keep scrolling while I hold", "repeat"], ["keys repeat on the keyboard", "key-repeat"],
   ["mac permission for control", "input-access"], ["accessibility permission", "input-access"], ["send a bug report", "diagnostics"], ["bluetooth is off", "bluetooth"], ["start the setup again", "setup-guide"],
-  ["forward switches from my phone", "profiles"], ["profile for grid 3", "profiles"], ["approve my phone without the code", "auto-approve"],
+  ["forward switches from my phone", "use-with-android"], ["approve my phone without the code", "auto-approve"],
 ];
 
 function loadModel(dir: string): StaticModel {
@@ -49,7 +49,7 @@ function loadModel(dir: string): StaticModel {
 
 function context(): FindContext {
   const state = structuredClone(browserState);
-  return { state, settings: state.settings, config: structuredClone(defaultPointScanConfig), scan: null, bindings: [{ id: "space", name: "Space switch", key: "Space", pressAction: "select", holdActions: [] }], holdIntervalMs: 1000, panels: [], builtins: [{ kind: "home", name: "Home", default: { id: "home", version: 1, name: "Home", description: "", rows: [] }, override: null }], profiles: [], account: signedIn };
+  return { state, settings: state.settings, config: structuredClone(defaultPointScanConfig), scan: null, bindings: [{ id: "space", name: "Space switch", key: "Space", pressAction: "select", holdActions: [] }], holdIntervalMs: 1000, panels: [], builtins: [{ kind: "home", name: "Home", default: { id: "home", version: 1, name: "Home", description: "", rows: [] }, override: null }], account: signedIn };
 }
 
 describe.skipIf(!root)("semantic matching", () => {

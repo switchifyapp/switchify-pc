@@ -141,7 +141,7 @@ impl Practice {
             view: View {
                 active: true,
                 source: if remote {
-                    "Switchify Remote"
+                    "Android"
                 } else {
                     "This computer"
                 }
@@ -329,33 +329,29 @@ pub fn begin(app: &AppHandle, remote: bool) -> Result<View, String> {
     if switches.view().capture.active {
         return Err("Finish learning before testing switches.".into());
     }
+    const START_ANDROID: &str =
+        "Connect your Android device and start a session in PC Switches first.";
     if remote && !crate::remote_scan::active(app) {
-        return Err(
-            "No remote forwarding session. Connect your mobile device and start switch forwarding first."
-                .into(),
-        );
+        return Err(START_ANDROID.into());
     }
     crate::point_scan_prepare(app)?;
     // Clear stale edges before the practice owns input.
     let remote_state = crate::remote_scan::poll(app);
     let (settings, generation) = if remote {
         let Some((g, s, _, _)) = remote_state else {
-            return Err(
-                "No remote forwarding session. Connect your mobile device and start switch forwarding first."
-                    .into(),
-            );
+            return Err(START_ANDROID.into());
         };
         (s, g)
     } else {
         if remote_state.is_some() {
-            return Err("Stop remote forwarding before testing local switches.".into());
+            return Err("Stop PC Switches on Android before testing local switches.".into());
         }
         // Practice enables the key broker itself, so honour the release here
         // as `wanted` does for scanning.
         if crate::scanning_runtime::switch_keys_released(app) {
             return Err("Resume listening before testing switches.".into());
         }
-        (switches.settings(), 0)
+        (switches.settings().into_local(), 0)
     };
     let menu = app
         .try_state::<crate::point_scan_runtime::Controller>()
@@ -463,7 +459,7 @@ pub fn tick(app: &AppHandle) -> bool {
     if let Some(error) = failure {
         stop(app, &error);
     } else if ended {
-        stop(app, "Practice stopped. Exit or start another test. Remote forwarding must be started again after testing.");
+        stop(app, "Practice stopped. Exit or start another test. Start PC Switches again on Android after testing.");
     }
     true
 }
@@ -477,6 +473,7 @@ mod tests {
                 id: "one".into(),
                 name: "Blue".into(),
                 key: "Space".into(),
+                use_with_android: false,
                 press_action: Action::Select,
                 hold_actions: vec![Action::Next],
             }],

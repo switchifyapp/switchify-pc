@@ -7,8 +7,6 @@ mod diagnostics;
 mod dictation;
 mod display_navigation;
 mod dwell;
-#[cfg(target_os = "windows")]
-mod grid3;
 mod input;
 #[cfg(target_os = "windows")]
 mod layered_window;
@@ -127,60 +125,6 @@ use updater::{
 #[tauri::command]
 fn get_app_state(model: State<'_, AppModel>) -> AppState {
     model.snapshot()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProfileExitAction {
-    Hide,
-    Quit,
-}
-
-impl ProfileExitAction {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Hide => "hide",
-            Self::Quit => "quit",
-        }
-    }
-}
-
-#[derive(Default)]
-struct PendingProfileExit(Mutex<Option<ProfileExitAction>>);
-
-impl PendingProfileExit {
-    fn begin(&self, action: ProfileExitAction) -> bool {
-        let mut pending = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if pending.is_some() {
-            return false;
-        }
-        *pending = Some(action);
-        true
-    }
-
-    fn take(&self) -> Option<ProfileExitAction> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-    }
-
-    fn cancel(&self) {
-        self.take();
-    }
-}
-
-fn request_profile_exit(app: &AppHandle, action: ProfileExitAction) {
-    if !app.state::<PendingProfileExit>().begin(action) {
-        return;
-    }
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-        let _ = window.emit("profile-exit-requested", action.as_str());
-    }
 }
 
 const NAVIGATE_REQUESTED_EVENT: &str = "navigate-requested";
@@ -402,36 +346,6 @@ fn finish_app_exit(app: &AppHandle) {
         .end_session();
     platform_shutdown(app, &model.shared);
     app.exit(0);
-}
-
-#[tauri::command]
-fn complete_profile_exit(
-    app: AppHandle,
-    pending: State<'_, PendingProfileExit>,
-) -> Result<(), String> {
-    match pending
-        .take()
-        .ok_or_else(|| "No window action is pending.".to_string())?
-    {
-        ProfileExitAction::Hide => {
-            // Hiding does not report a focus change on every platform, so
-            // release learning and typing here rather than rely on one.
-            app.state::<switch_runtime::Controller>().focus_lost(&app);
-            app.get_webview_window("main")
-                .ok_or_else(|| "The main window is unavailable.".to_string())?
-                .hide()
-                .map_err(|error| error.to_string())
-        }
-        ProfileExitAction::Quit => {
-            finish_app_exit(&app);
-            Ok(())
-        }
-    }
-}
-
-#[tauri::command]
-fn cancel_profile_exit(pending: State<'_, PendingProfileExit>) {
-    pending.cancel();
 }
 
 async fn on_main_thread<T, F>(app: AppHandle, operation: F) -> Result<T, String>
@@ -1207,16 +1121,6 @@ fn check_panel_action(action: panel_actions::PanelAction) -> Result<String, Stri
     Ok(action.label())
 }
 
-#[tauri::command]
-fn list_switch_profiles(model: State<'_, AppModel>) -> Vec<SwitchProfile> {
-    model
-        .shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .profiles
-        .clone()
-}
-
 fn validate_profile(profile: &SwitchProfile) -> Result<(), String> {
     if profile.built_in {
         return Err("Custom profiles cannot be marked as built in.".into());
@@ -1301,74 +1205,6 @@ fn valid_binding(binding: &state::SwitchBinding) -> bool {
         ),
         _ => false,
     }
-}
-
-#[tauri::command]
-fn save_switch_profile(
-    model: State<'_, AppModel>,
-    mut profile: SwitchProfile,
-) -> Result<Vec<SwitchProfile>, String> {
-    validate_profile(&profile)?;
-    {
-        let mut data = model
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let replacing = data
-            .profiles
-            .iter()
-            .any(|candidate| candidate.id == profile.id && !candidate.built_in);
-        if !replacing
-            && data
-                .profiles
-                .iter()
-                .filter(|candidate| !candidate.built_in)
-                .count()
-                >= 32
-        {
-            return Err("No more than 32 custom profiles can be saved.".into());
-        }
-        if data.profiles.iter().any(|candidate| {
-            candidate.id != profile.id && candidate.name.eq_ignore_ascii_case(profile.name.trim())
-        }) || state::reserved_profile_names()
-            .any(|reserved| reserved.eq_ignore_ascii_case(profile.name.trim()))
-        {
-            return Err("Profile names must be unique.".into());
-        }
-        profile.name = profile.name.trim().into();
-        profile.version = data
-            .profiles
-            .iter()
-            .find(|candidate| candidate.id == profile.id && !candidate.built_in)
-            .map_or(1, |candidate| candidate.version.saturating_add(1));
-        data.profiles.retain(|existing| existing.id != profile.id);
-        data.profiles.push(profile);
-    }
-    model.persist()?;
-    Ok(list_switch_profiles(model))
-}
-
-#[tauri::command]
-fn delete_switch_profile(
-    model: State<'_, AppModel>,
-    profile_id: String,
-) -> Result<Vec<SwitchProfile>, String> {
-    {
-        let mut data = model
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if data
-            .profiles
-            .iter()
-            .any(|profile| profile.id == profile_id && profile.built_in)
-        {
-            return Err("Built-in profiles cannot be deleted.".into());
-        }
-        data.profiles.retain(|profile| profile.id != profile_id);
-    }
-    model.persist()?;
-    Ok(list_switch_profiles(model))
 }
 
 #[tauri::command]
@@ -2106,13 +1942,6 @@ fn export_diagnostics(model: State<'_, AppModel>) -> Result<AppState, String> {
 fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show Switchify PC", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Open settings", true, None::<&str>)?;
-    let profiles = MenuItem::with_id(
-        app,
-        "profiles",
-        "Switch Forwarding profiles",
-        true,
-        None::<&str>,
-    )?;
     let status = MenuItem::with_id(
         app,
         "status",
@@ -2137,7 +1966,6 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
         &[
             &show,
             &settings,
-            &profiles,
             &first_separator,
             &status,
             &disconnect,
@@ -2169,7 +1997,6 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
             show_main_window(app, None);
         }
         "settings" => show_main_window(app, Some("settings")),
-        "profiles" => show_main_window(app, Some("profiles")),
         "disconnect" => {
             if let Err(error) = disconnect_all_inner(app) {
                 let model = app.state::<AppModel>();
@@ -2186,9 +2013,7 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
             let released = !model.snapshot().switch_keys_released;
             set_switch_keys_released_inner(app, &model, released);
         }
-        "quit" => {
-            request_profile_exit(app, ProfileExitAction::Quit);
-        }
+        "quit" => finish_app_exit(app),
         _ => {}
     });
     #[cfg(target_os = "windows")]
@@ -2231,26 +2056,6 @@ fn require_main(window: &tauri::WebviewWindow) -> Result<(), String> {
         return Err("Switch settings are available only in the main window.".into());
     }
     Ok(())
-}
-#[tauri::command]
-fn get_remote_switches(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-) -> Result<remote_scan::Config, String> {
-    require_main(&window)?;
-    Ok(remote_scan::config(&app))
-}
-#[tauri::command]
-fn save_remote_switches(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-    config: remote_scan::Config,
-) -> Result<remote_scan::Config, String> {
-    require_main(&window)?;
-    if switch_practice::active(&app) {
-        return Err("Finish practice before changing switches.".into());
-    }
-    remote_scan::save(&app, config)
 }
 #[tauri::command]
 fn begin_switch_practice(
@@ -2485,7 +2290,6 @@ pub fn run() {
         .manage(model)
         .manage(panel_transfer::Transfers::default())
         .manage(UpdateManager::<tauri_plugin_updater::Update>::default())
-        .manage(PendingProfileExit::default())
         .manage(PendingNavigation::default())
         .manage(account::Account::install())
         .setup(move |app| {
@@ -2615,7 +2419,12 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 switch_practice::end(window.app_handle());
                 api.prevent_close();
-                request_profile_exit(window.app_handle(), ProfileExitAction::Hide);
+                // Hiding does not report a focus change on every platform.
+                let app = window.app_handle();
+                app.state::<switch_runtime::Controller>().focus_lost(app);
+                if let Err(error) = window.hide() {
+                    eprintln!("Could not hide the main window: {error}");
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -2623,8 +2432,6 @@ pub fn run() {
             begin_switch_practice,
             get_switch_practice,
             end_switch_practice,
-            get_remote_switches,
-            save_remote_switches,
             save_switches,
             begin_switch_capture,
             cancel_switch_capture,
@@ -2652,7 +2459,6 @@ pub fn run() {
             send_feedback,
             mark_setup_shown,
             complete_setup,
-            list_switch_profiles,
             get_panel_actions,
             check_panel_action,
             list_custom_panels,
@@ -2673,10 +2479,6 @@ pub fn run() {
             list_panel_extras,
             save_panel_extras,
             try_panel,
-            save_switch_profile,
-            delete_switch_profile,
-            complete_profile_exit,
-            cancel_profile_exit,
             take_navigation_request,
             check_for_updates,
             download_update,
@@ -2782,8 +2584,8 @@ fn platform_disconnect_all(app: &AppHandle, shared: &state::SharedModel) -> Resu
 mod tests {
     use super::{
         account_pairing_intent, has_start_hidden_argument, record_update_failure,
-        updater_is_configured, validate_profile, PendingNavigation, PendingProfileExit,
-        ProfileExitAction, TrayCache, TrayShown, TraySnapshot, NAVIGATE_REQUESTED_EVENT,
+        updater_is_configured, validate_profile, PendingNavigation, TrayCache, TrayShown,
+        TraySnapshot, NAVIGATE_REQUESTED_EVENT,
     };
     use crate::state::{AppModel, BluetoothState, SwitchBinding, SwitchProfile};
     use crate::storage::AppStorage;
@@ -2886,19 +2688,6 @@ mod tests {
             validate_profile(&profile),
             Err("Profile name is required.".into())
         );
-    }
-
-    #[test]
-    fn profile_exit_requests_can_be_completed_or_cancelled() {
-        let pending = PendingProfileExit::default();
-        assert!(pending.begin(ProfileExitAction::Hide));
-        assert!(!pending.begin(ProfileExitAction::Quit));
-        assert_eq!(pending.take(), Some(ProfileExitAction::Hide));
-        assert_eq!(pending.take(), None);
-
-        assert!(pending.begin(ProfileExitAction::Quit));
-        pending.cancel();
-        assert_eq!(pending.take(), None);
     }
 
     #[test]
@@ -3062,9 +2851,9 @@ mod tests {
     fn tray_navigation_uses_the_internal_navigation_event() {
         assert_eq!(NAVIGATE_REQUESTED_EVENT, "navigate-requested");
         let pending = PendingNavigation::default();
+        pending.set("home");
         pending.set("settings");
-        pending.set("profiles");
-        assert_eq!(pending.take().as_deref(), Some("profiles"));
+        assert_eq!(pending.take().as_deref(), Some("settings"));
         assert_eq!(pending.take(), None);
     }
 

@@ -1368,8 +1368,6 @@ enum Available {
     Always,
     /// Only when the desktop can move between displays.
     DisplayNavigation,
-    /// Only on Windows builds.
-    Windows,
 }
 
 /// Who handles a command once it is accepted.
@@ -1471,9 +1469,6 @@ const COMMANDS: &[CommandSpec] = &[
     command("keyboard.textStream.close", DESKTOP, ACK,    NEEDS_LICENCE, Available::Always),
     command("media.control",             DESKTOP, NO_ACK, NEEDS_LICENCE, Available::Always),
     command("window.control",            DESKTOP, NO_ACK, NEEDS_LICENCE, Available::Always),
-    // Accepted without a reply on every build, but only advertised on Windows.
-    command("grid.switch.set",           DESKTOP, NO_ACK, NEEDS_LICENCE, Available::Windows),
-    command("grid.switch.sync",          DESKTOP, ACK,    NEEDS_LICENCE, Available::Windows),
     command("switch.profile.list",       DESKTOP, ACK,    LOCKED_OK,     Available::Always),
     command("switch.session.start",      DESKTOP, ACK,    NEEDS_LICENCE, Available::Always),
     command("switch.edge",               DESKTOP, NO_ACK, NEEDS_LICENCE, Available::Always),
@@ -1508,6 +1503,22 @@ fn is_desktop_command(command: &str) -> bool {
     spec(command).is_some_and(|spec| spec.route == Route::Desktop)
 }
 
+fn valid_switch_selection(payload: &Value, fields: usize) -> bool {
+    let Some(ids) = payload.get("switchIds") else {
+        return fields == 4;
+    };
+    fields == 5
+        && payload["profileId"] == crate::remote_scan::PROFILE_ID
+        && payload["profileVersion"] == crate::remote_scan::PC_SWITCH_VERSION
+        && ids.as_array().is_some_and(|ids| {
+            let mut seen = std::collections::HashSet::new();
+            payload["switchCount"].as_u64() == Some(ids.len() as u64)
+                && ids.iter().all(|id| {
+                    id.as_str()
+                        .is_some_and(|id| (1..=128).contains(&id.len()) && seen.insert(id))
+                })
+        })
+}
 fn valid_desktop_payload(command: &str, payload: &Value) -> bool {
     let Some(object) = payload.as_object() else {
         return false;
@@ -1523,15 +1534,13 @@ fn valid_desktop_payload(command: &str, payload: &Value) -> bool {
                 .is_some_and(|sequence| sequence > 0)
     };
     match command {
-        "switch.profile.list" => {
-            object.is_empty()
-                || (object.len() == 1
-                    && object.get("includeScanning").is_some_and(Value::is_boolean))
-        }
+        "switch.profile.list" => object.iter().all(|(key, value)| {
+            matches!(key.as_str(), "includeScanning" | "includePcSwitches") && value.is_boolean()
+        }),
         "connection.disconnecting" | "mouse.repeat.stop" => object.is_empty(),
         "mouse.repeat.start" => valid_repeat_start(object),
         "switch.session.start" => {
-            object.len() == 4
+            valid_switch_selection(payload, object.len())
                 && object
                     .get("sessionId")
                     .and_then(Value::as_str)
@@ -1567,22 +1576,6 @@ fn valid_desktop_payload(command: &str, payload: &Value) -> bool {
                 && sorted_switch_ids(object.get("pressedSwitchIds"))
         }
         "switch.session.stop" => object.len() == 2 && positive_sequence(),
-        "grid.switch.set" => {
-            (object.len() == 2 || object.len() == 4 && positive_sequence())
-                && object
-                    .get("switchId")
-                    .and_then(Value::as_i64)
-                    .is_some_and(|id| (1..=8).contains(&id))
-                && matches!(
-                    object.get("state").and_then(Value::as_str),
-                    Some("down" | "up")
-                )
-        }
-        "grid.switch.sync" => {
-            object.len() == 3
-                && positive_sequence()
-                && unique_switch_ids(object.get("pressedSwitchIds"))
-        }
         "pointer.speed.set" => {
             object.len() == 1
                 && object
@@ -1717,21 +1710,6 @@ fn sorted_switch_ids(value: Option<&Value>) -> bool {
         previous = id;
     }
     true
-}
-
-fn unique_switch_ids(value: Option<&Value>) -> bool {
-    let Some(values) = value
-        .and_then(Value::as_array)
-        .filter(|values| values.len() <= 8)
-    else {
-        return false;
-    };
-    let mut ids = std::collections::HashSet::new();
-    values.iter().all(|value| {
-        value
-            .as_i64()
-            .is_some_and(|id| (1..=8).contains(&id) && ids.insert(id))
-    })
 }
 
 struct ValidatedCommand {
@@ -2012,9 +1990,6 @@ fn supported_commands(display_navigation_supported: bool) -> Vec<&'static str> {
     if display_navigation_supported {
         gates.push(Available::DisplayNavigation);
     }
-    if cfg!(target_os = "windows") {
-        gates.push(Available::Windows);
-    }
     gates
         .into_iter()
         .flat_map(|gate| {
@@ -2029,28 +2004,20 @@ fn supported_commands(display_navigation_supported: bool) -> Vec<&'static str> {
 pub fn switch_profile_catalog_response(
     id: &str,
     profiles: &[crate::state::SwitchProfile],
-) -> String {
-    let summaries: Vec<Value> =
-        profiles
-            .iter()
-            .map(|profile| {
-                let bindings: Vec<Value> = profile
+) -> Value {
+    let summaries: Vec<Value> = profiles
+        .iter()
+        .map(|profile| {
+            let bindings: Vec<Value> = profile
                 .bindings
                 .iter()
                 .map(|binding| {
-                    let behavior = if profile.provider == "grid3" {
-                        "stateful"
-                    } else {
-                        match binding.binding_type.as_str() {
+                    let behavior = match binding.binding_type.as_str() {
                         "key" | "mouseButton" => "stateful",
                         "none" => "unassigned",
                         _ => "pulse",
-                        }
                     };
-                    let label = if profile.provider == "grid3" {
-                        format!("Grid switch {}", binding.switch_id)
-                    } else {
-                        match binding.binding_type.as_str() {
+                    let label = match binding.binding_type.as_str() {
                         "none" => "Unassigned".into(),
                         "shortcut" => binding
                             .keys
@@ -2064,20 +2031,19 @@ pub fn switch_profile_catalog_response(
                         "scroll" => format!("Scroll {}", binding.value.as_deref().unwrap_or("")),
                         "media" => binding.value.clone().unwrap_or_else(|| "Media".into()),
                         _ => binding.value.clone().unwrap_or_else(|| "Unassigned".into()),
-                        }
                     };
                     json!({ "switchId": binding.switch_id, "label": label, "behavior": behavior })
                 })
                 .collect();
-                json!({
-                    "id": profile.id,
-                    "version": profile.version,
-                    "name": profile.name,
-                    "kind": profile.provider,
-                    "bindings": bindings
-                })
+            json!({
+                "id": profile.id,
+                "version": profile.version,
+                "name": profile.name,
+                "kind": profile.provider,
+                "bindings": bindings
             })
-            .collect();
+        })
+        .collect();
     json!({
         "version": PROTOCOL_VERSION,
         "id": id,
@@ -2086,7 +2052,6 @@ pub fn switch_profile_catalog_response(
         "payload": { "catalogRevision": 1, "profiles": summaries },
         "error": Value::Null
     })
-    .to_string()
 }
 
 #[cfg(test)]
