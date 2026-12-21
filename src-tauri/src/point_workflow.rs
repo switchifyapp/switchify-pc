@@ -564,10 +564,6 @@ impl Workflow {
         }
         let colors_changed =
             self.point.config.menu_scan.panel_colors != config.menu_scan.panel_colors;
-        if self.point.config.larger_prediction_model != config.larger_prediction_model {
-            crate::prediction::retry();
-            self.keyboard.predictions(None, false);
-        }
         self.point.config = config;
         self.keyboard
             .set_panel_size(self.point.config.keyboard_scan.panel_size);
