@@ -564,6 +564,10 @@ impl Workflow {
         }
         let colors_changed =
             self.point.config.menu_scan.panel_colors != config.menu_scan.panel_colors;
+        if self.point.config.larger_prediction_model != config.larger_prediction_model {
+            crate::prediction::retry();
+            self.keyboard.predictions(None, false);
+        }
         self.point.config = config;
         self.keyboard
             .set_panel_size(self.point.config.keyboard_scan.panel_size);
@@ -862,8 +866,15 @@ impl Workflow {
         self.end_key_repeat();
         self.keyboard.typing_moved();
     }
-    pub fn prediction_enabled(&self) -> bool {
-        self.point.config.word_prediction
+    pub fn prediction_model(&self) -> Option<crate::prediction::Model> {
+        let config = &self.point.config;
+        config
+            .word_prediction
+            .then_some(if config.larger_prediction_model {
+                crate::prediction::Model::Automatic
+            } else {
+                crate::prediction::Model::Small
+            })
     }
 
     pub fn set_keyboard_area(&mut self, area: Rect) {

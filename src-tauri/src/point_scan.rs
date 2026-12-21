@@ -100,6 +100,7 @@ pub struct Config {
     #[serde(deserialize_with = "crate::scan_preferences::deserialize_preferences")]
     pub scan_preferences: crate::scan_preferences::Preferences,
     pub word_prediction: bool,
+    pub larger_prediction_model: bool,
     pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
     pub keyboard_wait_after_typing: bool,
@@ -132,6 +133,7 @@ impl Default for Config {
             mouse_repeat_stop_edge: MouseRepeatStopEdge::Release,
             scan_preferences: Default::default(),
             word_prediction: true,
+            larger_prediction_model: false,
             prediction_position: PredictionPosition::default(),
             keyboard_layout: KeyboardLayout::Qwerty,
             keyboard_wait_after_typing: false,
@@ -210,6 +212,7 @@ impl Config {
             keyboard_scan: self.resolved(crate::scan_preferences::Area::Keyboard),
             mouse_scan: self.resolved(crate::scan_preferences::Area::Mouse),
             word_prediction: self.word_prediction,
+            larger_prediction_model: self.larger_prediction_model,
             prediction_position: self.prediction_position,
             keyboard_layout: self.keyboard_layout,
             panel_avoids_pointer: self.panel_avoids_pointer,
@@ -243,6 +246,7 @@ pub struct PointSettings {
     pub keyboard_scan: crate::scan_preferences::Resolved,
     pub mouse_scan: crate::scan_preferences::Resolved,
     pub word_prediction: bool,
+    pub larger_prediction_model: bool,
     pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
     pub panel_avoids_pointer: bool,
@@ -1333,6 +1337,7 @@ mod tests {
         json["startPanel"] = serde_json::json!("mouse");
         json["mouseRepeatStopEdge"] = serde_json::json!("release");
         json["wordPrediction"] = serde_json::json!(true);
+        json["largerPredictionModel"] = serde_json::json!(false);
         json["predictionPosition"] = serde_json::json!("above");
         json["keyboardLayout"] = serde_json::json!("qwerty");
         json["keyboardWaitAfterTyping"] = serde_json::json!(false);

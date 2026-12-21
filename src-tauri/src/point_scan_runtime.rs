@@ -663,8 +663,8 @@ impl Adapter for PointScan {
         if technique.keyboard_open() {
             crate::prediction::start_keyboard_activity(captured_keys);
         }
-        let enabled = technique.prediction_enabled();
-        crate::prediction::poll(app, technique.prediction_keyboard(), enabled, captured_keys);
+        let model = technique.prediction_model();
+        crate::prediction::poll(app, technique.prediction_keyboard(), model, captured_keys);
     }
     fn holding_key(technique: &Workflow) -> bool {
         technique.holding_key()

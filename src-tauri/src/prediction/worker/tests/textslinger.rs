@@ -7,6 +7,7 @@ use super::*;
 use crate::prediction::database::Status;
 use crate::prediction::model::Predict;
 use crate::prediction::textslinger::{command, prediction_reply, TextSlinger, NO_NEURAL};
+use crate::prediction::Model;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ fn runtime() -> Option<PathBuf> {
 
 /// The bundled Python running the bridge's synthetic faulty peer.
 fn faulty(runtime: &Path, mode: &str) -> Vec<String> {
-    let mut argv = command(runtime).unwrap();
+    let mut argv = command(runtime, Model::Small).unwrap();
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/textslinger-bridge-test.py");
     // [python, -I, -B, bridge, --runtime, folder] -> [python, -I, -B, script, --fault, mode]
@@ -164,9 +165,7 @@ fn the_bundled_neural_model_reads_earlier_sentences() {
         return;
     }
     let mut e = engine();
-    let mut argv = command(&runtime).unwrap();
-    argv.retain(|arg| arg != NO_NEURAL);
-    e.database = Database::textslinger(argv);
+    e.database = Database::open(&runtime, Model::Automatic);
     ready(&mut e);
     // The n-gram model answers while the neural model loads. It reads only
     // the current sentence, so only the neural model knows this is about food.
@@ -202,18 +201,23 @@ fn a_runtime_command_needs_a_manifest_an_interpreter_inside_and_the_bridge() {
     let runtime = root.join("runtime");
     std::fs::create_dir_all(runtime.join("bin")).unwrap();
     std::fs::write(runtime.join("bin/python"), b"").unwrap();
-    assert!(command(&runtime).is_err(), "no manifest");
+    assert!(command(&runtime, Model::Small).is_err(), "no manifest");
     std::fs::write(
         runtime.join("manifest.json"),
         r#"{"format_version":1,"python":"bin/python"}"#,
     )
     .unwrap();
-    assert!(command(&runtime).is_err(), "no bridge beside the runtime");
+    assert!(
+        command(&runtime, Model::Small).is_err(),
+        "no bridge beside the runtime"
+    );
     std::fs::write(root.join("bridge.py"), b"").unwrap();
-    let argv = command(&runtime).unwrap();
+    let argv = command(&runtime, Model::Small).unwrap();
     assert_eq!(argv[1..3], ["-I".to_owned(), "-B".to_owned()]);
     assert!(argv[3].ends_with("bridge.py"));
     assert_eq!(argv[4], "--runtime");
+    assert_eq!(argv[6], NO_NEURAL);
+    assert_eq!(command(&runtime, Model::Automatic).unwrap(), argv[..6]);
     for (manifest, why) in [
         (
             r#"{"format_version":2,"python":"bin/python"}"#,
@@ -226,7 +230,7 @@ fn a_runtime_command_needs_a_manifest_an_interpreter_inside_and_the_bridge() {
     ] {
         std::fs::write(runtime.join("manifest.json"), manifest).unwrap();
         std::fs::write(root.join("outside"), b"").unwrap();
-        assert!(command(&runtime).is_err(), "{why}");
+        assert!(command(&runtime, Model::Small).is_err(), "{why}");
     }
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -286,7 +290,7 @@ fn invalid_candidates_do_not_break_a_valid_reply() {
 fn the_bundled_runtime_loads_suggests_and_inserts() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime);
+    e.database = Database::open(&runtime, Model::Small);
     // The model loads in the background; the keyboard is answered at once.
     let start = Instant::now();
     let first = e.respond(request(vec![append("I would like a cup of ")], 1, None));
@@ -351,7 +355,7 @@ fn the_bundled_runtime_loads_suggests_and_inserts() {
 fn the_bundled_runtime_corrects_a_nearby_key_and_keeps_correct_typing() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime);
+    e.database = Database::open(&runtime, Model::Small);
     e.respond(request(vec![append("hello ")], 1, None));
     ready(&mut e);
     let layout = Some(KeyboardLayout::Qwerty);
@@ -391,7 +395,7 @@ fn the_bundled_runtime_corrects_a_nearby_key_and_keeps_correct_typing() {
 fn the_bundled_runtime_suggests_capitals_and_restores_them() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime);
+    e.database = Database::open(&runtime, Model::Small);
     e.respond(request(vec![append("hello ")], 1, None));
     ready(&mut e);
     // A lowercase letter can begin a capitalised word; accepting it deletes
@@ -427,7 +431,7 @@ fn the_bundled_runtime_suggests_capitals_and_restores_them() {
 fn the_bundled_runtime_suggests_first_words_when_the_keyboard_opens() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime);
+    e.database = Database::open(&runtime, Model::Small);
     // Nothing typed yet: the keyboard has just opened.
     let batch = ready(&mut e);
     let words = shown(&batch);
@@ -459,7 +463,7 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
     e.database = Database::with_predictor(Box::new(
-        TextSlinger::launch(&command(&runtime).unwrap()).unwrap(),
+        TextSlinger::launch(&command(&runtime, Model::Small).unwrap()).unwrap(),
     ));
     for (text, prefix) in [
         ("I am 2", None),
@@ -501,7 +505,7 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
 #[test]
 fn a_bridge_that_stopped_makes_suggestions_unavailable() {
     let Some(runtime) = runtime() else { return };
-    let mut adapter = TextSlinger::launch(&command(&runtime).unwrap()).unwrap();
+    let mut adapter = TextSlinger::launch(&command(&runtime, Model::Small).unwrap()).unwrap();
     assert!(adapter.predict("I would like a cup of ", "").unwrap().words[0].is_some());
     send(
         adapter.input.as_mut().unwrap(),
@@ -532,8 +536,8 @@ fn a_runtime_without_its_model_never_reports_ready() {
         serde_json::from_slice(&std::fs::read(runtime.join("manifest.json")).unwrap()).unwrap();
     manifest["model"] = "model/missing.kenlm".into();
     std::fs::write(copy.join("manifest.json"), manifest.to_string()).unwrap();
-    let mut argv = command(&runtime).unwrap();
-    *argv.last_mut().unwrap() = copy.to_string_lossy().into_owned();
+    let mut argv = command(&runtime, Model::Small).unwrap();
+    argv[5] = copy.to_string_lossy().into_owned();
     assert!(TextSlinger::launch_within(&argv, Duration::from_secs(60)).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -633,7 +637,7 @@ fn a_missed_reply_restarts_the_bridge_until_it_fails_three_times_in_a_row() {
 fn the_bundled_runtime_suggests_the_expected_words() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime);
+    e.database = Database::open(&runtime, Model::Small);
     e.respond(request(vec![append("I would like a cup of ")], 1, None));
     assert_eq!(ready(&mut e).words[0].as_deref(), Some("tea"));
     for (text, word) in [

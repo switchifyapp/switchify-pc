@@ -1479,6 +1479,7 @@ fn synced_point_scan_fields_are_deliberate() {
             "gridSize",
             "keyboardLayout",
             "keyboardWaitAfterTyping",
+            "largerPredictionModel",
             "mode",
             "mouseRepeatStopEdge",
             "nextKey",
@@ -1667,6 +1668,21 @@ fn old_key_tiles_upgrade_unchanged_and_held_and_repeating_keys_sync() {
         parse(json!({ "schemaVersion": SCHEMA_VERSION }), 25),
         Err(ParseError::Invalid(_))
     ));
+}
+
+#[test]
+fn larger_model_is_opt_in_and_round_trips() {
+    let mut local = local();
+    local.point_scan.larger_prediction_model = true;
+    let current = serde_json::to_value(local.document()).unwrap();
+    let old = written_by(current.clone(), 32);
+    assert!(!parse(old, 32).unwrap().point_scan.larger_prediction_model);
+    assert!(
+        parse(current, SCHEMA_VERSION)
+            .unwrap()
+            .point_scan
+            .larger_prediction_model
+    );
 }
 
 #[test]

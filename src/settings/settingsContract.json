@@ -42,6 +42,7 @@
     "gridSize": 4,
     "keyboardLayout": "qwerty",
     "keyboardWaitAfterTyping": false,
+    "largerPredictionModel": false,
     "mode": "line",
     "mouseRepeatStopEdge": "release",
     "nextKey": "Enter",

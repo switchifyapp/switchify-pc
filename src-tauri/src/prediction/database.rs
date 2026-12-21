@@ -58,8 +58,8 @@ impl Database {
     }
     /// The TextSlinger runtime in `runtime`. Nothing starts until the first
     /// request.
-    pub fn open(runtime: &Path) -> Self {
-        match super::textslinger::command(runtime) {
+    pub fn open(runtime: &Path, model: super::Model) -> Self {
+        match super::textslinger::command(runtime, model) {
             Ok(argv) => Self::textslinger(argv),
             Err(()) => Self::with_state(State::Unavailable),
         }
@@ -222,7 +222,7 @@ mod tests {
         );
         let missing =
             std::env::temp_dir().join(format!("switchify-missing-runtime-{}", std::process::id()));
-        let mut db = Database::open(&missing);
+        let mut db = Database::open(&missing, crate::prediction::Model::Small);
         assert_eq!(
             db.predict(&context(), &[]),
             (Status::Unavailable, Prediction::default())
