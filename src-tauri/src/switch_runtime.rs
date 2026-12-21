@@ -108,11 +108,15 @@ fn load_settings(path: &std::path::Path) -> Result<Settings, String> {
     // If the app stopped after the atomic save but before the marker,
     // the new bindings themselves show the import already succeeded.
     if !migrated && !settings.bindings.iter().any(|b| b.migrated_slot()) {
-        if let Some(remote) = read_optional::<crate::remote_scan::Config>(
+        settings.validate()?;
+        let remote = read_optional::<crate::remote_scan::Config>(
             &path.with_file_name(crate::switches::LEGACY_REMOTE_FILE),
-        )? {
-            remote.validate()?;
-            settings.migrate_remote(&remote.slots);
+        );
+        match remote {
+            Ok(Some(config)) if config.validate().is_ok() => settings.migrate_remote(&config.slots),
+            Ok(None) => {}
+            // Leave the marker unset so a repaired file can be imported later.
+            _ => return Ok(settings),
         }
     }
     settings.validate()?;
@@ -1279,6 +1283,26 @@ mod tests {
         settings.bindings.clear();
         persist_path(&f.path(), &settings).unwrap();
         assert!(load_settings(&f.path()).unwrap().bindings.is_empty());
+    }
+    #[test]
+    fn invalid_mobile_settings_leave_local_keys_usable_and_retry_after_repair() {
+        let f = Files::new();
+        let local = Settings::migrate(&crate::point_scan::Config::default());
+        persist_path(&f.path(), &local).unwrap();
+        let path = f.0.join(crate::switches::LEGACY_REMOTE_FILE);
+        std::fs::write(&path, b"not json").unwrap();
+        assert_eq!(load_settings(&f.path()).unwrap(), local);
+        let mut edited = local;
+        edited.bindings[0].name = "Edited".into();
+        persist_path(&f.path(), &edited).unwrap();
+        std::fs::write(
+            path,
+            serde_json::to_vec(&crate::remote_scan::Config::default()).unwrap(),
+        )
+        .unwrap();
+        let saved = load_settings(&f.path()).unwrap();
+        assert!(saved.bindings.iter().any(|b| b.migrated_slot()));
+        assert_eq!(saved.into_local(), edited);
     }
     #[test]
     fn saved_slots_join_existing_keys_once_and_keep_their_slot_numbers() {

@@ -85,28 +85,6 @@ impl Config {
         }
         Ok(())
     }
-    pub fn settings(&self, count: usize, interval: u64) -> Settings {
-        // Bluetooth delay makes local press timing filters unreliable.
-        Settings {
-            hold_interval_ms: interval,
-            bindings: self
-                .slots
-                .iter()
-                .take(count)
-                .enumerate()
-                .filter_map(|(i, slot)| Binding::from_slot(slot, i, (i + 1).to_string()))
-                .collect(),
-            ..Settings::default()
-        }
-    }
-    pub fn profile(&self) -> Value {
-        json!({"id":PROFILE_ID,"name":"Switchify scanning","version":self.revision,"kind":"scanning","bindings":self.slots.iter().enumerate().map(|(i,s)| {
-        let mut label = s.press_action.as_ref().map_or("Unassigned", Action::label).to_string();
-        if !s.hold_actions.is_empty() { label.push_str("; hold: "); label.push_str(&s.hold_actions.iter().map(|a| a.label()).collect::<Vec<_>>().join(", ")); }
-        if s.press_action.is_some() && s.name.as_deref().is_some_and(|n| !n.trim().is_empty()) { label = format!("{}: {label}", s.display_name(i)); }
-        json!({"switchId":i+1,"label":label,"behavior":if s.press_action.is_some(){"stateful"}else{"unassigned"}})
-    }).collect::<Vec<_>>()})
-    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edge {
@@ -136,7 +114,7 @@ fn selected_settings(saved: &Settings, ids: &[String]) -> Result<Settings, Strin
     Ok(settings)
 }
 struct Session {
-    switch_ids: Option<Vec<String>>,
+    switch_ids: Vec<String>,
     device: String,
     id: String,
     sequence: i64,
@@ -194,15 +172,9 @@ impl Mailbox {
             .as_str()
             .filter(|id| uuid::Uuid::parse_str(id).is_ok())
             .ok_or("Invalid session ID")?;
-        let switch_ids: Option<Vec<String>> = payload
-            .get("switchIds")
-            .map(|ids| serde_json::from_value(ids.clone()))
-            .transpose()
-            .map_err(|_| "Invalid PC switches")?;
-        let settings = match &switch_ids {
-            Some(ids) => selected_settings(saved, ids)?,
-            None => self.config.settings(count as usize, saved.hold_interval_ms),
-        };
+        let switch_ids: Vec<String> = serde_json::from_value(payload["switchIds"].clone())
+            .map_err(|_| "Update Switchify on Android to use PC Switches.")?;
+        let settings = selected_settings(saved, &switch_ids)?;
         settings.required_actions(automatic)?;
         self.stop();
         self.session = Some(Session {
@@ -225,17 +197,9 @@ impl Mailbox {
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        let settings = match &session.switch_ids {
-            Some(ids) => {
-                let Ok(settings) = selected_settings(saved, ids) else {
-                    self.stop();
-                    return;
-                };
-                settings
-            }
-            None => self
-                .config
-                .settings(session.count as usize, saved.hold_interval_ms),
+        let Ok(settings) = selected_settings(saved, &session.switch_ids) else {
+            self.stop();
+            return;
         };
         if settings.required_actions(automatic).is_ok() {
             session.settings = settings;
@@ -551,11 +515,6 @@ pub fn catalog(app: &AppHandle, payload: &Value, mut response: Value) -> String 
     if payload["includePcSwitches"] == true {
         let saved = app.state::<crate::switch_runtime::Controller>().settings();
         pc_catalog(&saved, &mut response);
-    } else if payload["includeScanning"] == true {
-        response["payload"]["profiles"]
-            .as_array_mut()
-            .expect("local catalog profiles")
-            .push(config(app).profile());
     }
     response.to_string()
 }
@@ -565,7 +524,17 @@ mod tests {
     use super::*;
     const ID: &str = "00000000-0000-4000-8000-000000000001";
     fn start(count: u8) -> Value {
-        json!({"sessionId":ID,"profileVersion":1,"switchCount":count})
+        json!({"sessionId":ID,"profileVersion":1,"switchCount":count,"switchIds":(1..=count).map(|id| id.to_string()).collect::<Vec<_>>()})
+    }
+    fn learned() -> Settings {
+        let mut settings = Settings::default();
+        settings.migrate_remote(&Config::default().slots);
+        for (index, binding) in settings.bindings.iter_mut().enumerate() {
+            binding.key = format!("Gamepad{}", index + 1);
+            binding.id = (index + 1).to_string();
+            binding.use_with_android = true;
+        }
+        settings
     }
     fn edge(seq: i64, id: u8, state: &str) -> Value {
         json!({"sessionId":ID,"sequence":seq,"switchId":id,"state":state})
@@ -575,17 +544,15 @@ mod tests {
     }
     fn ready() -> Mailbox {
         let mut m = Mailbox::new(Config::default());
-        m.start("peer", &start(8), &Settings::default(), true, 0)
-            .unwrap();
+        m.start("peer", &start(6), &learned(), true, 0).unwrap();
         m.accept("peer", "switch.sync", &sync(1, vec![]), 0)
             .unwrap();
         m
     }
     #[test]
     fn pc_switches_only_share_enabled_names_and_actions_and_follow_ids() {
-        let mut saved = Config::default().settings(3, 1000);
+        let mut saved = learned();
         for binding in &mut saved.bindings {
-            binding.key = format!("F{}", binding.id);
             binding.use_with_android = false;
         }
         let mut m = Mailbox::new(Config::default());
@@ -644,25 +611,20 @@ mod tests {
             .is_err());
     }
     #[test]
-    fn defaults_validate_connected_slots_and_revision() {
+    fn legacy_scanning_cannot_start_without_an_explicit_selection() {
         let mut m = Mailbox::new(Config::default());
-        m.start("peer", &start(1), &Settings::default(), true, 0)
-            .unwrap();
+        let legacy = json!({"sessionId":ID,"profileVersion":1,"switchCount":1});
         assert!(m
-            .start("peer", &start(1), &Settings::default(), false, 0)
+            .start("peer", &legacy, &Settings::default(), true, 0)
             .is_err());
-        m.start("peer", &start(3), &Settings::default(), false, 0)
-            .unwrap();
-        let mut changed = start(3);
-        changed["profileVersion"] = json!(2);
-        m.start("peer", &changed, &Settings::default(), true, 0)
-            .unwrap();
-        m.config.slots[0].name = Some("Head switch".into());
-        assert_eq!(m.config.settings(1, 1000).bindings[0].name, "Head switch");
-        assert!(m.config.profile()["bindings"][0]["label"]
-            .as_str()
-            .unwrap()
-            .starts_with("Head switch: Select"));
+        assert!(m.start("peer", &legacy, &learned(), true, 0).is_err());
+        assert!(m.session.is_none());
+        assert!(m.start("peer", &start(1), &learned(), false, 0).is_err());
+        m.start("peer", &start(3), &learned(), false, 0).unwrap();
+    }
+    #[test]
+    fn legacy_config_still_validates_for_migration() {
+        let mut m = Mailbox::new(Config::default());
         m.config.slots[0].name = Some("x".repeat(65));
         assert!(m.config.validate().is_err());
         m.config.slots[0].name = None;
@@ -670,7 +632,6 @@ mod tests {
             .unwrap()
             .validate()
             .unwrap();
-        assert_eq!(m.config.profile()["kind"], "scanning");
     }
     #[test]
     fn duplicates_wrong_owner_and_invalid_slots_do_not_select() {
@@ -753,25 +714,22 @@ mod tests {
     #[test]
     fn applying_config_updates_a_live_session_or_ends_an_unusable_one() {
         let mut m = ready();
-        m.config.slots[0].hold_actions = vec![Action::Stop];
-        m.apply(&Settings::default(), true);
+        let mut saved = learned();
+        saved.bindings[0].hold_actions = vec![Action::Stop];
+        m.apply(&saved, true);
         assert_eq!(
             m.session.as_ref().unwrap().settings.bindings[0].hold_actions,
             vec![Action::Stop]
         );
-        m.config.slots[0].press_action = Some(Action::Next);
-        for slot in &mut m.config.slots[1..] {
-            slot.press_action = None;
-            slot.hold_actions.clear();
-        }
-        m.apply(&Settings::default(), true);
+        saved.bindings[0].press_action = Action::Next;
+        m.apply(&saved, true);
         assert!(m.session.is_none(), "no Select left, so the session ends");
     }
     #[test]
     fn remote_edges_use_shared_release_and_hold_gestures() {
         let mut m = ready();
-        m.config.slots[0].hold_actions = vec![Action::Next];
-        let settings = m.config.settings(8, 1000);
+        let mut settings = learned();
+        settings.bindings[0].hold_actions = vec![Action::Next];
         let mut g = crate::switch_gestures::Gestures::default();
         m.accept("peer", "switch.edge", &edge(2, 1, "down"), 10)
             .unwrap();

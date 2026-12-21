@@ -1505,7 +1505,7 @@ fn is_desktop_command(command: &str) -> bool {
 
 fn valid_switch_selection(payload: &Value, fields: usize) -> bool {
     let Some(ids) = payload.get("switchIds") else {
-        return fields == 4;
+        return fields == 4 && payload["profileId"] != crate::remote_scan::PROFILE_ID;
     };
     fields == 5
         && payload["profileId"] == crate::remote_scan::PROFILE_ID

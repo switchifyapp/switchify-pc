@@ -139,8 +139,11 @@ fn pc_switch_selection_requires_a_unique_bounded_id_per_input() {
         payload["switchIds"] = ids;
         assert!(!valid(&payload));
     }
-    payload["switchIds"] = json!(["head", "foot"]);
+    payload.as_object_mut().unwrap().remove("switchIds");
+    assert!(!valid(&payload));
     payload["profileId"] = json!("mapped");
+    assert!(valid(&payload));
+    payload["switchIds"] = json!(["head", "foot"]);
     assert!(!valid(&payload));
 }
 
