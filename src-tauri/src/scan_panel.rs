@@ -377,7 +377,7 @@ impl Panel {
         self.frame_with_left_column(screen, units, false)
     }
 
-    /// Draw the first scan group vertically without changing its scanner indices.
+    /// Keep the first column aligned while the remaining keys stretch to fill each row.
     pub(crate) fn frame_with_left_column(
         &self,
         screen: Rect,
@@ -385,18 +385,19 @@ impl Panel {
         left_column: bool,
     ) -> Frame {
         let color = self.color;
-        let (column, rows) = match self.rows.split_first() {
-            Some((first, rest)) if left_column => (first.as_slice(), rest),
-            _ => (&[][..], self.rows.as_slice()),
-        };
-        let offset = self.rows.len() - rows.len();
-        let column_width = column
+        let fixed = usize::from(left_column);
+        let column_width = self
+            .rows
             .first()
+            .and_then(|row| row.first())
+            .filter(|_| left_column)
             .map_or(0.0, |key| key.weight * self.key_width + KEY_GAP);
-        let row_count = rows.len().max(column.len());
-        let preferred_width = rows
+        let row_count = self.rows.len();
+        let preferred_width = self
+            .rows
             .iter()
             .map(|row| {
+                let row = &row[fixed..];
                 row.iter().map(|key| key.weight).sum::<f64>() * self.key_width
                     + row.len().saturating_sub(1) as f64 * KEY_GAP
             })
@@ -488,12 +489,12 @@ impl Panel {
         let y = y + menu_bar_height + padding;
         let column_width = column_width * scale;
         for (r, row) in self.rows.iter().enumerate() {
-            let vertical = r < offset;
-            let total_weight: f64 = row.iter().map(|key| key.weight).sum();
-            let cell_unit = (width - column_width - gap * row.len().saturating_sub(1) as f64)
+            let flexible = &row[fixed..];
+            let total_weight: f64 = flexible.iter().map(|key| key.weight).sum();
+            let cell_unit = (width - column_width - gap * flexible.len().saturating_sub(1) as f64)
                 .max(1.0)
                 / total_weight;
-            let mut left = if vertical { x } else { x + column_width };
+            let mut left = x;
             let mut c = 0;
             let is_selected = |key: &PanelKey, column| {
                 !key.blank
@@ -505,7 +506,7 @@ impl Panel {
             };
             let mut shared_edge = None;
             for (index, key) in row.iter().enumerate() {
-                let key_width = if vertical {
+                let key_width = if index < fixed {
                     column_width - gap
                 } else {
                     cell_unit * key.weight
@@ -516,14 +517,13 @@ impl Panel {
                     continue;
                 }
                 let selected = is_selected(key, c);
-                let row_scan =
-                    (self.row_scan && selected && !vertical).then(|| crate::scanning::RowJoin {
-                        left: shared_edge,
-                        right: row
-                            .get(index + 1)
-                            .filter(|next| is_selected(next, c + 1))
-                            .map(|_| left + key_width + gap / 2.0),
-                    });
+                let row_scan = (self.row_scan && selected).then(|| crate::scanning::RowJoin {
+                    left: shared_edge,
+                    right: row
+                        .get(index + 1)
+                        .filter(|next| is_selected(next, c + 1))
+                        .map(|_| left + key_width + gap / 2.0),
+                });
                 shared_edge = row_scan.and_then(|join| join.right);
                 // A hidden key is still a slot: it draws a faint placeholder
                 // outline in its cell and keeps its scanner column, but the
@@ -549,16 +549,14 @@ impl Panel {
                     }),
                     rect: Rect {
                         x: left,
-                        y: y + if vertical { index } else { r - offset } as f64 * row_height,
+                        y: y + r as f64 * row_height,
                         width: key_width,
                         height: (row_height - gap).max(1.0),
                     },
                     scale,
                     selected,
                 });
-                if !vertical {
-                    left += key_width + gap;
-                }
+                left += key_width + gap;
                 c += 1;
             }
         }
