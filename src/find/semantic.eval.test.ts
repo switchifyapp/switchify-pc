@@ -33,7 +33,7 @@ export const evalQueries: [string, string][] = [
   ["grid or line", "point-method"], ["click on its own after a delay", "auto-select"], ["radar", "radar"], ["panel gets in the way of the mouse", "panel-position"],
   ["stop the mouse repeating", "repeat"], ["keep scrolling while I hold", "repeat"], ["keys repeat on the keyboard", "key-repeat"],
   ["mac permission for control", "input-access"], ["accessibility permission", "input-access"], ["send a bug report", "diagnostics"], ["bluetooth is off", "bluetooth"], ["start the setup again", "setup-guide"],
-  ["forward switches from my phone", "use-with-android"], ["approve my phone without the code", "auto-approve"],
+  ["forward switches from my phone", "switch-list"], ["approve my phone without the code", "auto-approve"],
 ];
 
 function loadModel(dir: string): StaticModel {

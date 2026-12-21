@@ -23,11 +23,10 @@ import {
   menuName,
   type SwitchController,
 } from "../scanning/useSwitches";
-import { SettingGroup, SettingNote, TimeStepper, Toggle } from "./controls";
+import { SettingGroup, SettingNote, TimeStepper } from "./controls";
 import { MenuOptions, MyPanelOptions } from "./panelOptions";
 import { formatSeconds, holdIntervalRange, switchAcceptRange, switchIgnoreRepeatRange } from "./timing";
 
-export const androidSwitchLimit = 8;
 const localSwitchLimit = 128;
 const newId = "new";
 
@@ -137,7 +136,7 @@ function SwitchRow({
         <PageIcon page={binding.key ? "switches" : "mobile"} size={20} />
         <div>
           <h3>{name}</h3>
-          <p>{binding.key ? binding.useWithAndroid ? "On this computer and Android" : "On this computer" : "Learn a key to use this switch"}</p>
+          <p>{binding.key ? "On this computer" : "Learn a key to use this switch"}</p>
           <p>{summary}</p>
         </div>
         {binding.key && <KeyBadge value={binding.key} unavailable={unavailable} />}
@@ -187,9 +186,7 @@ function SwitchEditor({
   onDone,
   onRemove,
   nameRef,
-  androidFull,
   localFull,
-  compact,
   typing,
 }: {
   panels: CustomPanel[];
@@ -210,14 +207,11 @@ function SwitchEditor({
   onDone: () => void;
   onRemove: () => void;
   nameRef: React.RefObject<HTMLInputElement | null>;
-  androidFull: boolean;
   localFull: boolean;
-  compact: boolean;
 }) {
   const name = binding.name || "this switch";
   const keyErrorId = useId();
-  const canSave = !isNew || (!!binding.name.trim() && !!binding.key
-    && !(binding.useWithAndroid && androidFull) && !localFull);
+  const canSave = !isNew || (!!binding.name.trim() && !!binding.key && !localFull);
   const move = (index: number, delta: number) => {
     const holdActions = [...binding.holdActions];
     [holdActions[index], holdActions[index + delta]] = [
@@ -289,12 +283,6 @@ function SwitchEditor({
               onChange={(e) => onChange({ ...binding, name: e.target.value })}
             />}</FormField>
         </div>
-        {!compact && <div data-setting="use-with-android">
-          <Toggle label="Use with Android" checked={!!binding.useWithAndroid}
-            disabled={!binding.key || (!binding.useWithAndroid && androidFull)}
-            onChange={(useWithAndroid) => onChange({ ...binding, useWithAndroid })} />
-          {!binding.key && <SettingNote summary="Learn a key before sharing this switch with Android." />}
-        </div>}
         {(keyError || unavailable) && (
           <FeedbackMessage variant="inline" className="field-error" id={keyErrorId}>
             {keyError ?? unavailableReason ??
@@ -443,7 +431,7 @@ function SwitchConfirmation({ title, action, busy, error, cancel, confirm }: { t
   return <ConfirmDialog title={title} action={action} busy={busy} error={error ? `${error} Your switch is still available. Try again or keep it.` : null} cancelLabel="Keep switch" onCancel={cancel} onConfirm={confirm} />;
 }
 
-/** `compact` is the setup guide's version: the switch list and editing, without Android options, timing or help. */
+/** `compact` is the setup guide's version: the switch list and editing, without timing or help. */
 export function SwitchesSection({ controller, onDraftChange, suspended = false, mobileConnected, platform, compact = false }: { controller: SwitchController; onDraftChange?: (draft: boolean) => void; suspended?: boolean; mobileConnected?: boolean; platform?: DemoPlatform; compact?: boolean }) {
   const panels = usePanels();
   const { settings, state, pending, unsaved } = controller;
@@ -462,8 +450,6 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
   useEffect(() => { onDraftChange?.(draft !== null); }, [draft, onDraftChange]);
   const localBindings = settings.bindings.filter(hasLocalInput);
   const visibleBindings = compact ? localBindings : settings.bindings;
-  const androidBindings = settings.bindings.filter(binding => binding.useWithAndroid);
-  const androidFull = androidBindings.length >= androidSwitchLimit;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
   // A key error belongs to the row that was learning when it happened, not to
@@ -681,11 +667,8 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           {/* One fixed place in every state, so focus survives switches loading. */}
           {!draft && <Button className="primary" ref={addRef} disabled={disabled || localFull} onClick={startAdd}>Add switch</Button>}
         </div>
-        {!compact && !expanded && <div tabIndex={-1} data-setting="use-with-android">
-          <SettingNote about="Android switches" summary="Edit a switch to turn on Use with Android."
-            detail="Learn a key or gamepad button first. Then assign the switch in PC Switches on Android." />
-        </div>}
-        {!compact && androidFull && <p role="status">You can use up to {androidSwitchLimit} switches with Android. Turn off <strong>Use with Android</strong> for one switch to add another.</p>}
+        {!compact && <SettingNote about="Android switches" summary="Paired Android devices can use your saved switches."
+          detail="In PC Switches on Android, assign up to eight switches. Learn a key or gamepad button here first." />}
         {(error || state?.error) && (
           <div className="dialog-error switch-error" role="alert">
             <span>{error || state?.error}</span>
@@ -736,8 +719,6 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                   onRemove={() => requestRemoval("saved", binding)}
                 >
                   <SwitchEditor
-                    compact={compact}
-                    androidFull={androidFull}
                     localFull={localFull}
                     panels={panels.panels ?? []}
                     typing={typing}
@@ -772,8 +753,6 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                   </div>
                 </div>
                 <SwitchEditor
-                  compact={compact}
-                  androidFull={androidFull}
                   localFull={localFull}
                   panels={panels.panels ?? []}
                   typing={typing}
@@ -798,7 +777,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
 
           </div>
         )}
-        {!compact && <SwitchPractice hasLocal={localBindings.length > 0} hasAndroid={androidBindings.length > 0} disabled={!!state?.keyboardEntry || typing.changing || capturing || !!pending || unsaved || !!draft || suspended} />}
+        {!compact && <SwitchPractice disabled={localBindings.length === 0 || !!state?.keyboardEntry || typing.changing || capturing || !!pending || unsaved || !!draft || suspended} />}
       </SettingGroup>
       {compact && <SettingNote {...interfaceNote} />}
       {!compact && <MoreOptions label="More options">
@@ -847,7 +826,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           />
           {/* A live time, so it stays in view. */}
           <p className="setting-note">Holding a switch on this computer for {formatSeconds(escapeMs)} resets the scan.</p>
-          {androidBindings.length > 0 && <p className="setting-note">On Android, the reset time depends on which switches you assign. It can be up to {formatSeconds(escapeHoldMs(androidBindings, settings.holdIntervalMs))}.</p>}
+          {localBindings.length > 0 && <p className="setting-note">On Android, the reset time depends on which switches you assign. It can be up to {formatSeconds(escapeHoldMs(localBindings, settings.holdIntervalMs))}.</p>}
         </div>
       </SettingGroup>
       <MoreOptions label="Switch help">

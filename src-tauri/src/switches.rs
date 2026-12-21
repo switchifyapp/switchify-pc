@@ -2,6 +2,7 @@
 use crate::scanning::Action;
 use serde::{Deserialize, Serialize};
 
+pub(crate) const MAX_LOCAL_SWITCHES: usize = 128;
 pub(crate) const MAX_ANDROID_SWITCHES: usize = 8;
 pub(crate) const LEGACY_REMOTE_FILE: &str = "remote-switch-settings.json";
 
@@ -11,6 +12,7 @@ pub struct Binding {
     pub id: String,
     pub name: String,
     pub key: String,
+    /// Retained for settings compatibility and first-page priority on older phones.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub use_with_android: bool,
     pub press_action: Action,
@@ -97,7 +99,7 @@ impl Settings {
             || !crate::timing::HOLD_INTERVAL.within(self.hold_interval_ms)
             || !crate::timing::SWITCH_ACCEPT.contains_u64(self.accept_ms)
             || !crate::timing::SWITCH_IGNORE_REPEAT.contains_u64(self.ignore_repeat_ms)
-            || self.bindings.iter().filter(|b| b.is_local()).count() > 128
+            || self.bindings.iter().filter(|b| b.is_local()).count() > MAX_LOCAL_SWITCHES
         {
             return Err("Unsupported switch settings or switch timing.".into());
         }
@@ -351,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn the_android_limit_includes_switches_with_local_keys() {
+    fn legacy_android_priority_is_limited_to_one_page() {
         let mut settings = Settings::migrate(&crate::point_scan::Config::default());
         let mut remote = crate::remote_scan::Config::default();
         for slot in &mut remote.slots {

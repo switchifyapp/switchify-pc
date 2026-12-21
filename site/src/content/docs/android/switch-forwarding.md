@@ -1,28 +1,30 @@
 ---
 title: PC Switches
-description: Choose which PC switches to share and assign switches connected to your Android device.
+description: Assign up to eight Android switches to switches saved on your computer.
 ---
 
 You can use a switch connected to your phone or tablet to scan on the computer. Choose what a press or hold does on the computer. On Android, choose which physical switch you want to press.
 
-## Choose switches on the computer
+## Set up switches on the computer
 
 1. Open **Switches** in Switchify PC.
 2. Choose **Add switch** and [learn a key or gamepad button](/get-started/add-a-switch/#learn-the-key). If you already have a switch, choose **Edit** beside it.
-3. Give the switch a name you will recognise on your phone. Choose its press and hold actions, turn on **Use with Android** and save.
+3. Give the switch a name you will recognise on your phone. Choose its press and hold actions and save.
 
-You can share up to eight switches. To share a different one when you reach the limit, turn off **Use with Android** for one of the others first. Include **Select** for automatic scanning. For manual scanning, include **Next** and **Previous** too.
+A paired phone can see the name and press action of every switch with a learned key or gamepad button. Older Android versions show only the first eight, starting with switches you shared before. Update Switchify on Android to see the full list.
+
+Include **Select** for automatic scanning. For manual scanning, include **Next** and **Previous** too.
 
 ## Assign switches on Android
 
 1. [Pair your device](/android/pairing/) and connect to the computer.
 2. In PC control, open **Remote** and choose **PC Switches**. Look for the names you chose on the computer.
-3. Choose a PC switch and assign a switch you use on Android. For example, assign your left switch to **Select** and your right switch to **Next**. Android remembers your choices for each computer.
+3. Choose a PC switch and assign a switch you use on Android. For example, assign your left switch to **Select** and your right switch to **Next**. You can assign up to eight Android switches. Android remembers your choices for each computer.
 4. Choose **Start using PC switches**. Press and release your **Select** switch to start scanning.
 
 If you change a switch on the computer, stop the session and choose **Refresh PC switches**.
 
-During a session the computer's own switch keys are inactive. Escape still resets scanning. The Android reset time shown under **More options** on the Switches page is the longest possible time. If you assign only some of the shared switches, scanning may reset sooner. Your phone may also stop the session sooner if you hold a switch.
+During a session the computer's own switch keys are inactive. Escape still resets scanning. The Android reset time shown under **More options** on the Switches page is the longest possible time. If you assign only some of the saved switches, scanning may reset sooner. Your phone may also stop the session sooner if you hold a switch.
 
 Stop the session on your phone when you finish. Disconnecting also ends the session. If the computer loses contact for five seconds, start a new session.
 
@@ -30,6 +32,6 @@ Stop the session on your phone when you finish. Disconnecting also ends the sess
 
 Update both apps to use named switches. Older versions of the Android app cannot start PC scanning.
 
-If you changed the mobile switch presets, look for your saved switches on the main **Switches** page. Choose **Edit**, then **Learn key**. Press and release the switch on your computer, then turn on **Use with Android**. If you kept all the original presets, choose **Add switch** to set up the switches you use.
+If you changed the mobile switch presets, look for your saved switches on the main **Switches** page. Choose **Edit**, then **Learn key**. Press and release the switch on your computer. If you kept all the original presets, choose **Add switch** to set up the switches you use.
 
 PC Switches controls Switchify PC scanning. It does not send keys to other apps through forwarding profiles. The dedicated Grid 3 integration has been removed.
