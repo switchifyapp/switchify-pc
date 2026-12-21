@@ -5,7 +5,7 @@ use crate::{
     panel_extras::PanelExtras,
     point_scan::PredictionPosition,
     scan_items::{ItemScanner, Policy},
-    scan_panel::{Panel, PanelKey, Repeat},
+    scan_panel::{Pages, Panel, PanelKey, PanelPage, Repeat},
     scanning::{Action, Frame, Rect, TileRole, TileStyle},
 };
 
@@ -268,15 +268,21 @@ pub fn rows(page: Page, mac: bool) -> Vec<Vec<Key>> {
 /// punctuation comes first, then brackets, maths, and the rarer symbols.
 const SYMBOL_ROWS: [&str; 4] = ["@.,?!'\"-_/:;", "()[]{}", "+=*%^<>", "£$&#~\\|`¬"];
 
+impl PanelPage for Page {
+    const ORDER: &'static [Self] = &[Self::Letters, Self::Functions, Self::Numbers, Self::Symbols];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Letters => "Letters",
+            Self::Functions => "Navigation",
+            Self::Numbers => "Numbers",
+            Self::Symbols => "Symbols",
+        }
+    }
+}
+
 fn page_row() -> Vec<Key> {
-    vec![
-        Key::Close,
-        Key::Page(Page::Letters),
-        Key::Page(Page::Functions),
-        Key::Page(Page::Numbers),
-        Key::Page(Page::Symbols),
-        Key::Dock,
-    ]
+    Page::row(Key::Close, Key::Page, [Key::Dock])
 }
 
 fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) -> Vec<Vec<Key>> {
@@ -342,7 +348,7 @@ fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) ->
 const KEY_WIDTH: f64 = 68.0;
 
 pub struct Keyboard {
-    pub page: Page,
+    pub pages: Pages<Page>,
     pub layout: crate::point_scan::KeyboardLayout,
     pub modifiers: [Modifier; 4],
     pub caps: bool,
@@ -352,7 +358,6 @@ pub struct Keyboard {
     /// Only the Dictation key says why: its reasons are written for people.
     error_reason: Option<String>,
     layout_save_error: bool,
-    positioning: bool,
     mac: bool,
     /// The user's tiles, shown on every page: rows above the page row,
     /// columns down the right.
@@ -408,7 +413,7 @@ impl Keyboard {
         );
         let scan = ItemScanner::configured_rows(&rows, Policy::KEYBOARD, options);
         Self {
-            page: Page::Letters,
+            pages: Pages::Showing(Page::Letters),
             layout: crate::point_scan::KeyboardLayout::Qwerty,
             modifiers: [Modifier::Off; 4],
             caps: false,
@@ -416,7 +421,6 @@ impl Keyboard {
             error: false,
             error_reason: None,
             layout_save_error: false,
-            positioning: false,
             mac,
             extras: PanelExtras::default(),
             rows,
@@ -512,7 +516,7 @@ impl Keyboard {
     }
     /// The columns drawn on the current page: none while positioning.
     fn drawn_columns(&self) -> usize {
-        if self.positioning {
+        if self.pages.positioning() {
             0
         } else {
             self.extras.columns.len()
@@ -560,20 +564,13 @@ impl Keyboard {
         }
     }
     fn rebuild_rows(&mut self) {
-        self.rows = if self.positioning {
+        self.rows = if self.pages.positioning() {
             crate::scan_panel::position_rows(Key::Position, Key::Back)
         } else {
-            rows_for(self.page, self.mac, self.layout)
+            rows_for(self.pages.current(), self.mac, self.layout)
         };
-        if !self.positioning && !self.extras.rows.is_empty() {
-            let bottom = self.rows.pop().unwrap_or_default();
-            self.rows
-                .extend(self.extras.rows.iter().enumerate().map(|(row, cells)| {
-                    (0..cells.len())
-                        .map(|column| Key::Extra(row, column))
-                        .collect()
-                }));
-            self.rows.push(bottom);
+        if !self.pages.positioning() {
+            self.extras.insert_rows(&mut self.rows, Key::Extra);
         }
         if self.left_predictions() {
             for (slot, row) in self
@@ -590,20 +587,13 @@ impl Keyboard {
                 (0..crate::prediction::SLOTS).map(Key::Prediction).collect(),
             );
         }
-        if self.prediction_enabled && self.prediction_failed && !self.positioning {
-            self.rows.last_mut().unwrap().push(Key::RetryPrediction);
-        }
-        if !self.positioning {
-            // Columns run down the right from the top row; a column longer
-            // than the keyboard adds rows of its own below.
-            for (column, cells) in self.extras.columns.iter().enumerate() {
-                for index in 0..cells.len() {
-                    if index >= self.rows.len() {
-                        self.rows.push(Vec::new());
-                    }
-                    self.rows[index].push(Key::Column(column, index));
-                }
+        if self.prediction_enabled && self.prediction_failed && !self.pages.positioning() {
+            if let Some(row) = self.rows.last_mut() {
+                row.push(Key::RetryPrediction);
             }
+        }
+        if !self.pages.positioning() {
+            self.extras.append_columns(&mut self.rows, Key::Column);
         }
         self.scan.replace_rows(&self.rows);
         self.scan.restart();
@@ -611,7 +601,9 @@ impl Keyboard {
         self.skip_disabled(false);
     }
     fn shows_predictions(&self) -> bool {
-        self.prediction_enabled && self.page == Page::Letters && !self.positioning
+        self.prediction_enabled
+            && self.pages.current() == Page::Letters
+            && !self.pages.positioning()
     }
     fn left_predictions(&self) -> bool {
         self.shows_predictions() && self.prediction_position == PredictionPosition::Left
@@ -672,7 +664,7 @@ impl Keyboard {
             self.predictions = batch;
             self.queued_predictions = None;
             if self.prefer_predictions
-                && !self.positioning
+                && !self.pages.positioning()
                 && self.scan.options.direction == crate::scan_preferences::Direction::Forward
                 && self
                     .predictions
@@ -850,7 +842,7 @@ impl Keyboard {
         // Colon and semicolon stay literal for times, links and code. The
         // Numbers page full stop is a decimal point.
         let supported = matches!(mark, '.' | ',' | '!' | '?');
-        let prose = matches!(self.page, Page::Letters | Page::Symbols);
+        let prose = matches!(self.pages.current(), Page::Letters | Page::Symbols);
         (supported && prose).then_some(mark)
     }
     fn choose_with_context(&mut self, key: Key, context: Option<TypingContext>) -> Option<Output> {
@@ -899,7 +891,7 @@ impl Keyboard {
                 self.reconcile_auto_shift();
             }
             Key::Page(page) => {
-                self.page = page;
+                self.pages = Pages::Showing(page);
                 self.rebuild_rows();
             }
             Key::Layout => {
@@ -916,12 +908,12 @@ impl Keyboard {
                 }));
             }
             Key::Dock | Key::Back => {
-                self.positioning = key == Key::Dock;
+                self.pages.set_positioning(key == Key::Dock);
                 self.rebuild_rows();
             }
             Key::Position(dock) => {
                 self.dock = dock;
-                self.positioning = false;
+                self.pages.set_positioning(false);
                 self.rebuild_rows();
             }
             Key::Close => return Some(Output::Close),
@@ -1195,16 +1187,7 @@ impl Keyboard {
                 "Caps lock"
             }
             .into(),
-            Key::Page(page) => format!(
-                "{}{}",
-                match page {
-                    Page::Letters => "Letters",
-                    Page::Functions => "Navigation",
-                    Page::Numbers => "Numbers",
-                    Page::Symbols => "Symbols",
-                },
-                if page == self.page { " •" } else { "" }
-            ),
+            Key::Page(page) => self.pages.label(page),
             Key::Layout => match self.layout {
                 crate::point_scan::KeyboardLayout::Qwerty => "Use simple QWERTY",
                 crate::point_scan::KeyboardLayout::SimpleQwerty => "Use common letters",
@@ -1273,7 +1256,7 @@ impl Keyboard {
             active: match key {
                 Key::Modifier(i) => self.modifiers[i] != Modifier::Off,
                 Key::Caps => self.caps,
-                Key::Page(page) => self.page == page,
+                Key::Page(page) => self.pages == Pages::Showing(page),
                 Key::Position(dock) => self.dock == dock,
                 _ => false,
             },
@@ -1304,7 +1287,11 @@ impl Keyboard {
             crate::builtin_panels::panel_color(crate::panel_actions::BuiltInPanel::Keyboard),
         );
         Panel {
-            key_width: if self.positioning { 128.0 } else { KEY_WIDTH },
+            key_width: if self.pages.positioning() {
+                128.0
+            } else {
+                KEY_WIDTH
+            },
             rows: self
                 .rows
                 .iter()

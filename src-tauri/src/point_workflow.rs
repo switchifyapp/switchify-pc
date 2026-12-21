@@ -1623,8 +1623,7 @@ impl Workflow {
                 None
             }
             Key::Radar
-            | Key::More
-            | Key::Movement
+            | Key::Page(_)
             | Key::Dock
             | Key::Position(_)
             | Key::Back

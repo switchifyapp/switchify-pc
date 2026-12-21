@@ -113,7 +113,7 @@ const browserExtrasDefaults: PanelExtrasView[] = [
     ["↖", "↑", "↗", "Scroll up"].map((label) => browserKey(label)),
     ["←", "Radar", "→"].map((label) => browserKey(label)),
     ["↙", "↓", "↘", "Scroll down"].map((label) => browserKey(label)),
-    ["Home", "Speed and more", "Keyboard", "Close"].map((label) => browserKey(label)),
+    [browserKey("Home", 0.64), browserKey("Movement •", 0.84), browserKey("Speed and more", 1.04), browserKey("Keyboard", 0.84), browserKey("Close", 0.64)],
   ] },
   { target: "keyboard", name: "Keyboard", title: "Keyboard", color: "blue", rows: [], columns: [], fixed: [
     [browserKey("⇥", 1.6), ...browserKeys("qwertyuiop"), browserKey("⌫", 1.9)],

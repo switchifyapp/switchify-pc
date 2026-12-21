@@ -296,6 +296,55 @@ pub fn move_frame(frame: &mut Frame, to: Dock, screen: Rect) {
     }
 }
 
+/// A panel supplies the scan order and names of its page keys.
+pub trait PanelPage: Copy + Eq + 'static {
+    const ORDER: &'static [Self];
+    fn name(self) -> &'static str;
+
+    fn row<K>(first: K, key: impl Fn(Self) -> K, last: impl IntoIterator<Item = K>) -> Vec<K> {
+        std::iter::once(first)
+            .chain(Self::ORDER.iter().copied().map(key))
+            .chain(last)
+            .collect()
+    }
+}
+
+/// Position temporarily replaces a panel's keys. Back and choosing a dock
+/// both restore the page that opened it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pages<P> {
+    Showing(P),
+    Position(P),
+}
+
+impl<P: PanelPage> Pages<P> {
+    pub fn current(self) -> P {
+        match self {
+            Self::Showing(page) | Self::Position(page) => page,
+        }
+    }
+
+    pub fn positioning(self) -> bool {
+        matches!(self, Self::Position(_))
+    }
+
+    pub fn set_positioning(&mut self, open: bool) {
+        *self = if open {
+            Self::Position(self.current())
+        } else {
+            Self::Showing(self.current())
+        };
+    }
+
+    pub fn label(self, page: P) -> String {
+        marked_label(page.name(), self == Self::Showing(page))
+    }
+}
+
+fn marked_label(name: &str, active: bool) -> String {
+    format!("{name}{}", if active { " •" } else { "" })
+}
+
 /// Position page shared by panels: the nine docks as a 3×3 grid, then a back key.
 pub const POSITION_PAGE: &str = "Position";
 pub fn position_rows<K>(position: impl Fn(Dock) -> K, back: K) -> Vec<Vec<K>> {
@@ -310,11 +359,7 @@ pub fn position_rows<K>(position: impl Fn(Dock) -> K, back: K) -> Vec<Vec<K>> {
     rows
 }
 pub fn position_label(dock: Dock, current: Dock) -> String {
-    format!(
-        "{}{}",
-        dock.label(),
-        if dock == current { " •" } else { "" }
-    )
+    marked_label(dock.label(), dock == current)
 }
 
 pub struct Panel {
@@ -1353,11 +1398,17 @@ mod tests {
             (MouseKey::Scroll(1), "Scroll up\nScrolling"),
         ] {
             mouse.choose(key);
-            assert_eq!(active_texts(mouse.frame(screen, 1.0, true)), [text]);
-            assert!(active_texts(mouse.frame(screen, 1.0, false)).is_empty());
+            assert_eq!(
+                active_texts(mouse.frame(screen, 1.0, true)),
+                [text, "Movement •"]
+            );
+            assert_eq!(
+                active_texts(mouse.frame(screen, 1.0, false)),
+                ["Movement •"]
+            );
         }
         // Only a move or scroll repeats.
         mouse.choose(MouseKey::Click);
-        assert!(active_texts(mouse.frame(screen, 1.0, true)).is_empty());
+        assert_eq!(active_texts(mouse.frame(screen, 1.0, true)), ["Movement •"]);
     }
 }

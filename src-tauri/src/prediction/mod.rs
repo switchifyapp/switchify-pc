@@ -801,7 +801,7 @@ impl Service {
             self.edit.clear();
             self.known = 0;
         }
-        let visible = keyboard.page == Page::Letters
+        let visible = keyboard.pages.current() == Page::Letters
             && !keyboard.modifiers[1..].iter().any(|m| *m != Modifier::Off);
         keyboard.predictions(
             if visible { batch } else { None },

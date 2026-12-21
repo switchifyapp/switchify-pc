@@ -4,10 +4,27 @@ use crate::{
     panel_extras::PanelExtras,
     point_scan::RadarStart,
     scan_items::{ItemScanner, Policy},
-    scan_panel::{Dock, Panel, PanelKey, Repeat},
+    scan_panel::{Dock, Pages, Panel, PanelKey, PanelPage, Repeat},
     scan_preferences::Resolved,
     scanning::{Action, Frame, Rect, TileRole},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MousePage {
+    Movement,
+    Speed,
+}
+
+impl PanelPage for MousePage {
+    const ORDER: &'static [Self] = &[Self::Movement, Self::Speed];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Movement => "Movement",
+            Self::Speed => "Speed and more",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -23,8 +40,7 @@ pub enum Key {
     /// Flips arrows between smooth movement and jumps of a block.
     Blocks,
     Monitor(i8, i8),
-    More,
-    Movement,
+    Page(MousePage),
     /// Opens Home, the one menu of app actions, leaving the panel.
     Home,
     /// Opens More clicks: middle, triple and modifier clicks at the pointer.
@@ -44,7 +60,7 @@ pub enum Key {
 const KEY_WIDTH: f64 = 128.0;
 
 pub struct MousePanel {
-    pub more: bool,
+    pub pages: Pages<MousePage>,
     pub dock: Dock,
     pub dragging: bool,
     pub speed_percent: u16,
@@ -54,7 +70,6 @@ pub struct MousePanel {
     notice: Option<&'static str>,
     /// The key chosen last: the one a repeating move or scroll started from.
     chosen: Option<Key>,
-    positioning: bool,
     displays: usize,
     /// The user's tiles, shown on the Movement page: rows above its bottom
     /// row, columns down its right.
@@ -77,10 +92,11 @@ impl MousePanel {
 
     pub fn new(options: Resolved, displays: usize, speed_percent: u16) -> Self {
         let radar_start = RadarStart::default();
-        let rows = Self::rows(false, false, displays, &PanelExtras::default(), radar_start);
+        let pages = Pages::Showing(MousePage::Movement);
+        let rows = Self::rows(pages, displays, &PanelExtras::default(), radar_start);
         let scan = ItemScanner::configured_rows(&rows, Policy::KEYBOARD, options);
         Self {
-            more: false,
+            pages,
             dock: Dock::default(),
             dragging: false,
             speed_percent,
@@ -88,7 +104,6 @@ impl MousePanel {
             error: false,
             notice: None,
             chosen: None,
-            positioning: false,
             displays,
             radar_start,
             extras: PanelExtras::default(),
@@ -131,7 +146,14 @@ impl MousePanel {
         panel
             .rows
             .iter()
-            .map(|row| row.iter().map(|&key| (panel.label(key), 1.0)).collect())
+            .map(|row| {
+                row.iter()
+                    .map(|&key| {
+                        let tile = panel.tile(key);
+                        (tile.text, tile.weight)
+                    })
+                    .collect()
+            })
             .collect()
     }
     /// The tile a key the user added stands for.
@@ -148,7 +170,7 @@ impl MousePanel {
     }
     /// The columns drawn on the current page: only the Movement page has them.
     fn drawn_columns(&self) -> usize {
-        if self.more || self.positioning {
+        if self.pages != Pages::Showing(MousePage::Movement) {
             0
         } else {
             self.extras.columns.len()
@@ -182,10 +204,20 @@ impl MousePanel {
                         .row_weight(row, column, Self::keys_width(), KEY_WIDTH)
                 }
                 Key::Column(column, _) => self.extras.column_width(column),
+                // Fit five toolbar keys into four key widths, including the extra gap.
+                Key::Home | Key::Dock | Key::Page(_) | Key::Keyboard | Key::Close => {
+                    let share = match key {
+                        Key::Home | Key::Dock | Key::Close => 0.16,
+                        Key::Page(MousePage::Speed) => 0.26,
+                        _ => 0.21,
+                    };
+                    share * (4.0 - crate::scan_panel::KEY_GAP / KEY_WIDTH)
+                }
                 _ => 1.0,
             },
             role: self.role(key),
             active: match key {
+                Key::Page(page) => self.pages == Pages::Showing(page),
                 Key::Drag => self.dragging,
                 Key::Position(dock) => dock == self.dock,
                 _ => false,
@@ -198,73 +230,64 @@ impl MousePanel {
             _ => tile,
         }
     }
+    fn page_row(first: Key) -> Vec<Key> {
+        MousePage::row(first, Key::Page, [Key::Keyboard, Key::Close])
+    }
     fn rows(
-        more: bool,
-        positioning: bool,
+        pages: Pages<MousePage>,
         displays: usize,
         extras: &PanelExtras,
         radar_start: RadarStart,
     ) -> Vec<Vec<Key>> {
         use Key::*;
-        if positioning {
-            crate::scan_panel::position_rows(Position, Back)
-        } else if !more {
-            let mut rows = vec![
-                vec![Click, RightClick, DoubleClick, Drag],
-                vec![Move(-1, -1), Move(0, -1), Move(1, -1), Scroll(1)],
-                if radar_start == RadarStart::Off {
-                    vec![Move(-1, 0), Move(1, 0)]
-                } else {
-                    vec![Move(-1, 0), Radar, Move(1, 0)]
-                },
-                vec![Move(-1, 1), Move(0, 1), Move(1, 1), Scroll(-1)],
-            ];
-            rows.extend(
-                extras.rows.iter().enumerate().map(|(row, cells)| {
-                    (0..cells.len()).map(|column| Extra(row, column)).collect()
-                }),
-            );
-            rows.push(vec![Home, More, Keyboard, Close]);
-            // Columns run down the right from the top row; a column longer
-            // than the panel adds rows of its own below.
-            for (column, cells) in extras.columns.iter().enumerate() {
-                for index in 0..cells.len() {
-                    if index >= rows.len() {
-                        rows.push(Vec::new());
-                    }
-                    rows[index].push(Column(column, index));
+        match pages {
+            Pages::Position(_) => crate::scan_panel::position_rows(Position, Back),
+            Pages::Showing(MousePage::Movement) => {
+                let mut rows = vec![
+                    vec![Click, RightClick, DoubleClick, Drag],
+                    vec![Move(-1, -1), Move(0, -1), Move(1, -1), Scroll(1)],
+                    if radar_start == RadarStart::Off {
+                        vec![Move(-1, 0), Move(1, 0)]
+                    } else {
+                        vec![Move(-1, 0), Radar, Move(1, 0)]
+                    },
+                    vec![Move(-1, 1), Move(0, 1), Move(1, 1), Scroll(-1)],
+                ];
+                rows.push(Self::page_row(Home));
+                extras.insert_rows(&mut rows, Extra);
+                extras.append_columns(&mut rows, Column);
+                rows
+            }
+            Pages::Showing(MousePage::Speed) => {
+                let mut rows = vec![vec![Speed(-1), Speed(1), Blocks, MoreClicks]];
+                if displays > 1 {
+                    rows.push(vec![
+                        Monitor(-1, 0),
+                        Monitor(0, -1),
+                        Monitor(0, 1),
+                        Monitor(1, 0),
+                    ]);
                 }
+                rows.push(Self::page_row(Dock));
+                rows
             }
-            rows
-        } else {
-            let mut rows = vec![vec![Speed(-1), Speed(1), Blocks, MoreClicks]];
-            if displays > 1 {
-                rows.push(vec![
-                    Monitor(-1, 0),
-                    Monitor(0, -1),
-                    Monitor(0, 1),
-                    Monitor(1, 0),
-                ]);
-            }
-            rows.push(vec![Movement, Keyboard, Dock, Close]);
-            rows
         }
     }
     pub fn choose(&mut self, key: Key) {
         self.notice = None;
         self.chosen = Some(key);
         match key {
-            Key::More | Key::Movement => {
-                self.more = key == Key::More;
+            Key::Page(page) => {
+                self.pages = Pages::Showing(page);
                 self.rebuild_rows();
             }
             Key::Dock | Key::Back => {
-                self.positioning = key == Key::Dock;
+                self.pages.set_positioning(key == Key::Dock);
                 self.rebuild_rows();
             }
             Key::Position(dock) => {
                 self.dock = dock;
-                self.positioning = false;
+                self.pages.set_positioning(false);
                 self.rebuild_rows();
             }
             // The panel is left behind.
@@ -294,13 +317,7 @@ impl MousePanel {
         let _ = self.scan.handle(Action::Reverse);
     }
     fn rebuild_rows(&mut self) {
-        self.rows = Self::rows(
-            self.more,
-            self.positioning,
-            self.displays,
-            &self.extras,
-            self.radar_start,
-        );
+        self.rows = Self::rows(self.pages, self.displays, &self.extras, self.radar_start);
         self.scan = ItemScanner::configured_rows(&self.rows, Policy::KEYBOARD, self.scan.options);
     }
     pub fn handle(&mut self, action: Action) -> Option<Key> {
@@ -321,9 +338,8 @@ impl MousePanel {
     }
     /// Back on the first page, where the pointer is moved.
     pub fn show_movement(&mut self) {
-        if self.more || self.positioning {
-            self.more = false;
-            self.positioning = false;
+        if self.pages != Pages::Showing(MousePage::Movement) {
+            self.pages = Pages::Showing(MousePage::Movement);
             self.rebuild_rows();
         }
     }
@@ -346,11 +362,9 @@ impl MousePanel {
     }
     pub fn set_displays(&mut self, displays: usize) {
         if self.displays != displays {
+            let monitors_changed = (self.displays > 1) != (displays > 1);
             self.displays = displays;
-            if !self.positioning
-                && self.rows
-                    != Self::rows(self.more, false, displays, &self.extras, self.radar_start)
-            {
+            if self.pages == Pages::Showing(MousePage::Speed) && monitors_changed {
                 self.rebuild_rows_keeping_pause();
             }
         }
@@ -401,8 +415,7 @@ impl MousePanel {
             Monitor(1, 0) => "Monitor right".into(),
             Monitor(..) => "Monitor".into(),
             Blocks => format!("Blocks\n{}", if self.blocks { "On" } else { "Off" }),
-            More => "Speed and more".into(),
-            Movement => "Movement".into(),
+            Page(page) => self.pages.label(page),
             Home => "Home".into(),
             MoreClicks => "More clicks".into(),
             Keyboard => "Keyboard".into(),
@@ -422,13 +435,9 @@ impl MousePanel {
                 .cell(key)
                 .map_or(TileRole::Utility, crate::panel_extras::role),
             Key::Move(..) => TileRole::Character,
-            Key::More
-            | Key::Movement
-            | Key::Home
-            | Key::Keyboard
-            | Key::Dock
-            | Key::Back
-            | Key::Close => TileRole::Toolbar,
+            Key::Page(_) | Key::Home | Key::Keyboard | Key::Dock | Key::Back | Key::Close => {
+                TileRole::Toolbar
+            }
             _ => TileRole::Utility,
         }
     }
@@ -583,10 +592,16 @@ mod tests {
                 vec![Move(-1, -1), Move(0, -1), Move(1, -1), Scroll(1)],
                 vec![Move(-1, 0), Radar, Move(1, 0)],
                 vec![Move(-1, 1), Move(0, 1), Move(1, 1), Scroll(-1)],
-                vec![Home, More, Keyboard, Close],
+                vec![
+                    Home,
+                    Page(MousePage::Movement),
+                    Page(MousePage::Speed),
+                    Keyboard,
+                    Close
+                ],
             ]
         );
-        panel.choose(Key::More);
+        panel.choose(Key::Page(MousePage::Speed));
         assert!(panel.rows.iter().flatten().any(|key| *key == Key::Dock));
         assert!(!panel.rows.iter().flatten().any(|key| *key == Key::Home));
         assert_eq!(panel.rows[0], [Speed(-1), Speed(1), Blocks, MoreClicks]);
@@ -597,8 +612,44 @@ mod tests {
             .any(|key| matches!(key, Key::Monitor(..) | Key::Scroll(..))));
         panel.set_displays(2);
         assert_eq!(panel.rows[1].len(), 4);
-        panel.choose(Key::Movement);
+        panel.choose(Key::Page(MousePage::Movement));
         assert_eq!(panel.rows[0][0], Key::Click);
+    }
+
+    #[test]
+    fn scanning_the_page_row_marks_the_current_page_and_restarts_at_the_top() {
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+        };
+        let mut panel = MousePanel::new(Resolved::default(), 1, 100);
+        for (next, column, active) in [
+            (MousePage::Speed, 2, "Speed and more •"),
+            (MousePage::Movement, 1, "Movement •"),
+            (MousePage::Movement, 1, "Movement •"),
+        ] {
+            for _ in 1..panel.rows.len() {
+                panel.handle(Action::Next);
+            }
+            panel.handle(Action::Select);
+            for _ in 0..column {
+                panel.handle(Action::Next);
+            }
+            let key = panel.handle(Action::Select).expect("a page key");
+            assert_eq!(key, Key::Page(next));
+            panel.choose(key);
+            assert_eq!(panel.scan.position(&panel.rows), (0, None));
+            let frame = panel.frame(screen, 1.0, false);
+            let marked: Vec<_> = frame
+                .tiles
+                .iter()
+                .filter(|tile| tile.style.is_some_and(|style| style.active))
+                .map(|tile| tile.text.as_str())
+                .collect();
+            assert_eq!(marked, [active]);
+        }
     }
 
     #[test]
@@ -610,7 +661,7 @@ mod tests {
             height: 1080.0,
         };
         let mut panel = MousePanel::new(Resolved::default(), 1, 100);
-        panel.choose(Key::More);
+        panel.choose(Key::Page(MousePage::Speed));
         panel.choose(Key::Dock);
         assert_eq!(panel.rows[0][0], Key::Position(Dock { column: 0, row: 0 }));
         assert_eq!(panel.rows[3], [Key::Back]);
@@ -622,7 +673,7 @@ mod tests {
         assert!(frame.label.is_none());
 
         panel.choose(Key::Back);
-        assert!(panel.more && panel.rows[0][0] == Key::Speed(-1));
+        assert!(panel.pages.current() == MousePage::Speed && panel.rows[0][0] == Key::Speed(-1));
         assert_eq!(panel.dock, Dock::default());
 
         panel.choose(Key::Dock);
@@ -688,7 +739,7 @@ mod tests {
         assert_eq!(message(&panel), None);
         assert_eq!(panel.scan.position(&panel.rows), (0, None));
         // Changing page is not an action.
-        panel.choose(Key::More);
+        panel.choose(Key::Page(MousePage::Speed));
         assert!(!panel.suspended());
         assert_eq!(message(&panel), None);
         // Nor is leaving the panel.
@@ -734,7 +785,7 @@ mod tests {
                     100,
                 );
                 if more {
-                    panel.choose(Key::More);
+                    panel.choose(Key::Page(MousePage::Speed));
                 }
                 let row = panel.scan.position(&panel.rows).0;
                 panel.handle(Action::Select);
@@ -798,7 +849,7 @@ mod tests {
         assert_eq!(tile(&frame, "←").width, tile(&frame, "↖").width);
         assert_eq!(tile(&frame, "→").x, tile(&frame, "↗").x);
         assert_eq!(tile(&frame, "→").width, tile(&frame, "↗").width);
-        assert_eq!(frame.tiles.len(), 1 + 2 + 19, "spacers draw no tiles");
+        assert_eq!(frame.tiles.len(), 1 + 2 + 20, "spacers draw no tiles");
         assert_eq!(tile(&frame, "Radar").x, tile(&frame, "↑").x);
 
         panel.handle(Action::Next);
@@ -858,7 +909,7 @@ mod tests {
         panel.handle(Action::Select);
         assert_eq!(highlighted(&panel), ["Left click"]);
 
-        panel.choose(Key::More);
+        panel.choose(Key::Page(MousePage::Speed));
         panel.handle(Action::Select);
         assert_eq!(highlighted(&panel), ["Slower\nLevel 5.0"]);
 

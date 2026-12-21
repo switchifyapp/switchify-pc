@@ -15,6 +15,12 @@ To change how the highlight moves across the mouse panel, choose **Movement**. Y
 
 ![The Mouse page shows the pointer speed slider, Move in blocks and shortcuts to Radar and panel settings.](../../../assets/screenshots/mouse-settings.png)
 
+## Switching pages
+
+The mouse panel opens on **Movement**. Choose **Movement** or **Speed and more** in the bottom row to switch pages. Both buttons stay in the same order, and a dot (•) marks the current page. Choosing either button restarts scanning on that page.
+
+On **Movement**, the first button in the bottom row opens **Home**. On **Speed and more**, it opens **Position**. Choose a position or **Back** to return to **Speed and more**.
+
 ## What the panel offers
 
 - **Move** in eight directions.

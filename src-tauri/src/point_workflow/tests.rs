@@ -1,4 +1,5 @@
 use super::*;
+use crate::scan_mouse::MousePage;
 use crate::{panel_extras::PanelExtras, point_scan::Config, scanning::Session};
 
 /// The key press a panel tile with these keys makes.
@@ -501,7 +502,7 @@ fn close_ends_scanning_on_every_mouse_page_and_releases_a_drag() {
     workflow.handle(Action::OpenMouse);
     workflow.set_pointer(Some((321.4, 246.6)));
     // Close menu on More clicks ends scanning, as on every menu.
-    assert_eq!(workflow.mouse_key(Key::More), None);
+    assert_eq!(workflow.mouse_key(Key::Page(MousePage::Speed)), None);
     assert_eq!(workflow.mouse_key(Key::MoreClicks), None);
     assert_eq!(workflow.menu.kind, Kind::Mouse);
     assert_eq!(workflow.selected(Item::Cancel), None);
@@ -1800,7 +1801,7 @@ fn more_clicks_use_the_current_pointer_and_return_to_mouse() {
     );
     // Back on the Movement page, where the pointer is moved.
     assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
-    assert!(!workflow.mouse.more);
+    assert_eq!(workflow.mouse.pages.current(), MousePage::Movement);
     assert_eq!(
         workflow.control_mode(),
         crate::point_scan::ControlMode::Mouse
@@ -1814,7 +1815,7 @@ fn more_clicks_use_the_current_pointer_and_return_to_mouse() {
 /// Opens More clicks from the mouse panel's Speed and more page.
 fn open_more_clicks(workflow: &mut Workflow) {
     use crate::scan_mouse::Key;
-    assert_eq!(workflow.mouse_key(Key::More), None);
+    assert_eq!(workflow.mouse_key(Key::Page(MousePage::Speed)), None);
     assert_eq!(workflow.mouse_key(Key::MoreClicks), None);
 }
 
@@ -1826,7 +1827,7 @@ fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
     workflow.handle(Action::OpenMouse);
     workflow.set_pointer(Some((100.0, 200.0)));
     assert_eq!(workflow.mouse_key(Key::Drag), Some(Request::MouseDrag));
-    assert_eq!(workflow.mouse_key(Key::More), None);
+    assert_eq!(workflow.mouse_key(Key::Page(MousePage::Speed)), None);
     assert_eq!(workflow.mouse_key(Key::MoreClicks), None);
     assert!(workflow.mouse.dragging);
     assert!(!workflow.mouse_page_open());
@@ -1851,17 +1852,17 @@ fn more_clicks_block_active_drag_and_return_from_keyboard_or_failure() {
         Phase::Workflow(WorkflowPhase::MouseSuspended)
     );
     // The panel comes back on its Movement page, not on Speed and more.
-    assert!(!workflow.mouse.more);
+    assert_eq!(workflow.mouse.pages.current(), MousePage::Movement);
     // A failure on Speed and more itself, such as no display to the left,
     // keeps that page.
     workflow.handle(Action::OpenMouse);
-    assert_eq!(workflow.mouse_key(Key::More), None);
+    assert_eq!(workflow.mouse_key(Key::Page(MousePage::Speed)), None);
     assert_eq!(
         workflow.mouse_key(Key::Monitor(-1, 0)),
         Some(Request::MouseMonitor(-1, 0))
     );
     workflow.execution_failed("No display there.".into());
-    assert!(workflow.mouse.more);
+    assert_eq!(workflow.mouse.pages.current(), MousePage::Speed);
     assert!(!workflow.mouse_page_open());
     assert_eq!(workflow.mouse_feedback(), None);
 }
@@ -2174,7 +2175,8 @@ fn panels_wait_on_opening_where_the_user_chose_to() {
             }
             // So does leaving More clicks.
             s.technique.pointer = Some((10.0, 10.0));
-            s.technique.choose_mouse_key(crate::scan_mouse::Key::More);
+            s.technique
+                .choose_mouse_key(crate::scan_mouse::Key::Page(MousePage::Speed));
             assert_eq!(
                 s.technique
                     .choose_mouse_key(crate::scan_mouse::Key::MoreClicks),
@@ -2735,7 +2737,7 @@ fn the_blocks_tile_label_follows_the_setting() {
     use crate::scan_mouse::Key;
     let mut workflow = session(false).technique;
     workflow.open_mouse(true);
-    workflow.mouse_key(Key::More);
+    workflow.mouse_key(Key::Page(MousePage::Speed));
     assert_eq!(
         workflow.mouse.rows_for_test()[0],
         [Key::Speed(-1), Key::Speed(1), Key::Blocks, Key::MoreClicks]
@@ -3406,7 +3408,7 @@ fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
     assert!(workflow.stage == Stage::Idle);
     // The Speed and more page and the Position page keep their rows.
     workflow.open_mouse(true);
-    workflow.choose_mouse_key(Key::More);
+    workflow.choose_mouse_key(Key::Page(MousePage::Speed));
     assert!(workflow
         .frame()
         .tiles
