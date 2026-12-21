@@ -4,7 +4,8 @@ import { Demonstration } from "../help/Demonstration";
 import { WebLink } from "../ui/patterns";
 import { externalUrls } from "../externalUrls";
 import { type ScanningController, validSwitches } from "../scanning/useScanning";
-import { ScannerPreferences } from "./ScannerPreferences";
+import { ScannerPreferences, type PanelPage } from "./ScannerPreferences";
+import { sectionLabel } from "../find/index";
 import { PointerSection } from "./PointerSection";
 import { OptionGroup, type SettingsUpdate } from "./controls";
 import type { AppSettings, BuiltinPanelView, CustomPanel, ScanArea } from "../types";
@@ -25,7 +26,7 @@ function SaveFeedback({ controller }: { controller: ScanningController }) {
 /** The pointer the scanning drives: speed and repeat, with the stop-repeat edge the scanner owns. */
 function PointerSettings({ settings, onSettingsChange, scanning, feedback }: { settings: AppSettings; onSettingsChange: (next: AppSettings) => void; scanning: ScanningController; feedback: ReactNode }) {
   const update: SettingsUpdate = (key, value) => onSettingsChange({ ...settings, [key]: value });
-  return <PointerSection settings={settings} update={update} title="Mouse pointer" description="Pointer speed and repeat." section="pointer">
+  return <PointerSection settings={settings} update={update} title={sectionLabel("mouse", "pointer")} description="Pointer speed and repeat." section="pointer">
     <OptionGroup legend="Stop repeating" value={scanning.config.mouseRepeatStopEdge ?? "release"} disabled={!scanning.state?.supported || !!scanning.pending}
       options={[{ value: "press" as const, label: "On switch press" }, { value: "release" as const, label: "On switch release" }]}
       onChange={value => scanning.update("mouseRepeatStopEdge", value)}
@@ -34,7 +35,7 @@ function PointerSettings({ settings, onSettingsChange, scanning, feedback }: { s
   </PointerSection>;
 }
 
-export function ScanningSection({ controller, keyboardPage, onOpenKeyboard, panels = null, builtins = [], settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; keyboardPage?: boolean; onOpenKeyboard?: () => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
+export function ScanningSection({ controller, panelPage, onOpenPanel, panels = null, builtins = [], settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
   const { state, config } = controller;
   const [savedFrom, setSavedFrom] = useState<SavedFrom>("settings");
   // The same controller, noting where each change came from.
@@ -53,9 +54,9 @@ export function ScanningSection({ controller, keyboardPage, onOpenKeyboard, pane
       {feedbackHere && feedback}
       {conflict && <p role="alert">Each switch action needs a different key. Escape is reserved for cancel.</p>}
     </div>}
-    <ScannerPreferences keyboardPage={keyboardPage} onOpenKeyboard={onOpenKeyboard} controller={changesFrom("settings")} panels={panels} builtins={builtins} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
+    <ScannerPreferences panelPage={panelPage} onOpenPanel={onOpenPanel} controller={changesFrom("settings")} panels={panels} builtins={builtins} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
       pointer={settings && onSettingsChange ? <PointerSettings settings={settings} onSettingsChange={onSettingsChange} scanning={changesFrom("pointer")} feedback={savedFrom === "pointer" && feedback} /> : null} />
     <p className="setting-note"><WebLink href={externalUrls.scanningGuide}>How scanning works</WebLink></p>
-    {!keyboardPage && <><Demonstration kind="grid" /><Demonstration kind="line" /><Demonstration kind="hold" /></>}
+    {!panelPage && <><Demonstration kind="grid" /><Demonstration kind="line" /><Demonstration kind="hold" /></>}
   </div>;
 }

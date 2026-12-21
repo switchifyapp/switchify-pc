@@ -11,12 +11,11 @@ import { sectionLabel, type SettingId } from '../find/index';
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
-// `requestedArea` opens a scanning area (or returns to the shared settings) on
-// behalf of a jump from Find; `pointer` is the Mouse pointer section shown
-// after the shared settings.
-export function ScannerPreferences({ controller, keyboardPage = false, onOpenKeyboard, panels = null, builtins = [], requestedArea, onAreaOpened, pointer }: { controller: ScanningController; keyboardPage?: boolean; onOpenKeyboard?: () => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
+export type PanelPage = "mouse" | "keyboard";
+
+export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels = null, builtins = [], requestedArea, onAreaOpened, pointer }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
   const { config, state, update, chooseKeyboardLayout, pending } = controller;
-  const [area, setArea] = useState<'shared' | ScanArea>(keyboardPage ? 'keyboard' : 'shared');
+  const [area, setArea] = useState<'shared' | ScanArea>(panelPage ?? 'shared');
   const heading = useRef<HTMLHeadingElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const radarSpeeds = useRef<HTMLDivElement>(null);
@@ -110,7 +109,7 @@ export function ScannerPreferences({ controller, keyboardPage = false, onOpenKey
     </div>;
   };
   return <div ref={container} className="scanner-preferences">
-    {area !== 'shared' && !keyboardPage && <header className="scanner-panel-heading">
+    {area !== 'shared' && !panelPage && <header className="scanner-panel-heading">
       <Button type="button" className="text-button" onClick={() => setArea('shared')}><span aria-hidden="true">←</span> Back to scanning settings</Button>
       <h2 ref={heading} tabIndex={-1}>{scannerCardNames[area]}</h2><p>Settings marked Custom apply only to this part.</p>
     </header>}
@@ -131,15 +130,15 @@ export function ScannerPreferences({ controller, keyboardPage = false, onOpenKey
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
       <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each follows the shared settings unless you change it.</p></header>
       <div className="scanner-area-cards">{scannerAreas.map(key => {
-        return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={key === 'keyboard' && onOpenKeyboard ? onOpenKeyboard : () => openArea(key)}>
+        return <Button type="button" className="scanner-area-card" data-area={key} key={key} aria-label={`Customise ${scannerCardNames[key].toLowerCase()}`} aria-describedby={`${cardId}-${key}-about ${cardId}-${key}-changed`} onClick={() => (key === 'keyboard' || key === 'mouse') && onOpenPanel ? onOpenPanel(key) : openArea(key)}>
           <strong>{scannerCardNames[key]}<ChevronRight size={22} aria-hidden="true" /></strong>
           <span id={`${cardId}-${key}-about`}>{descriptions[key]}</span>
           <span id={`${cardId}-${key}-changed`} className="scanner-area-badge">{scanSettingsChange(config, key) ?? followsSharedScanSettings}</span>
         </Button>;
       })}</div>
     </section>}
-    {area === 'mouse' && <SettingNote summary="Pointer speed and repeat are under Mouse pointer, in scanning settings." />}
-    {area === 'mouse' && <SettingGroup setting="radar" title="Radar" description="Choose where the beam starts, or remove Radar from the mouse panel.">
+    {area === 'mouse' && pointer}
+    {area === 'mouse' && <SettingGroup section="radar" setting="radar" title={sectionLabel("mouse", "radar")} description="Choose where the beam starts, or remove Radar from the mouse panel.">
       <OptionGroup<PointScanConfig['radarStart']>
         legend="Start Radar"
         columns="three"
@@ -338,7 +337,6 @@ export function ScannerPreferences({ controller, keyboardPage = false, onOpenKey
     </div>
     </SettingGroup>
     </MoreOptions>
-    {area === 'shared' && pointer}
     {area !== 'shared' && <Button type="button" className="secondary" disabled={disabled || Object.values(resolved[area]).every(value => value == null)} onClick={() => update('scanPreferences', { ...settings, [area]: {} })}>Reset scanning overrides</Button>}
     <p className="setting-note scanner-save-note">Press Select to scan again.</p>
   </div>;

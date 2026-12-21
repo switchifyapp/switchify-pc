@@ -248,7 +248,7 @@ describe("Switchify PC shell", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Switchify PC" });
     const openers: Array<[string, () => Promise<void>]> = [
-      ...["Home", "Switches", "Scanning", "Keyboard", "Panels", "Settings", "Help"].map((name): [string, () => Promise<void>] => [name, async () => { fireEvent.click(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name })); }]),
+      ...["Home", "Switches", "Scanning", "Mouse", "Keyboard", "Panels", "Settings", "Help"].map((name): [string, () => Promise<void>] => [name, async () => { fireEvent.click(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name })); }]),
       ["Settings, Mobile", () => openSettingsCategory("Mobile")],
     ];
     for (const [where, open] of openers) {
@@ -1510,18 +1510,29 @@ describe("Switchify PC shell", () => {
       render(<App />);
       await screen.findByRole("heading", { name: "Switchify PC" });
       const navigation = screen.getByRole("navigation", { name: "Pages" });
-      expect(within(navigation).getAllByRole("button")).toHaveLength(7);
+      expect(within(navigation).getAllByRole("button")).toHaveLength(8);
       // Accounts are unavailable here, so Help is the bottom control on its own, with its name showing.
-      expectNavigationEndsWith(["Home", "Switches", "Scanning", "Keyboard", "Panels", "Settings", "Help"]);
+      expectNavigationEndsWith(["Home", "Switches", "Scanning", "Mouse", "Keyboard", "Panels", "Settings", "Help"]);
       expect(within(navigation).queryByRole("button", { name: /^Account/ })).not.toBeInTheDocument();
       expect(within(navigation).getByRole("button", { name: "Help" })).toHaveTextContent(/^Help$/);
       expect(within(navigation).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
-      expect(screen.queryByRole("button", { name: "Mouse" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /^Menu,/ })).not.toBeInTheDocument();
       expect(document.querySelector("aside")).toBeNull();
       fireEvent.click(within(navigation).getByRole("button", { name: "Switches" }));
       expect(within(navigation).getByRole("button", { name: "Switches" })).toHaveAttribute("aria-current", "page");
       expect(within(navigation).getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current");
+    });
+
+    it("opens Mouse from Find and highlights pointer speed", async () => {
+      render(<App />);
+      const pages = within(await screen.findByRole("navigation", { name: "Pages" }));
+      fireEvent.click(pages.getByRole("button", { name: "Scanning" }));
+      expect(screen.queryByRole("slider", { name: "Pointer speed" })).toBeNull();
+      fireEvent.change(find(), { target: { value: "pointer speed" } });
+      fireEvent.click(screen.getByRole("button", { name: /^Pointer speed, Mouse, Mouse pointer/ }));
+      expect(pages.getByRole("button", { name: "Mouse" })).toHaveAttribute("aria-current", "page");
+      await waitFor(() => expect(document.querySelector('[data-setting="pointer-speed"]')).toHaveAttribute("data-found", "true"));
+      expect(screen.queryByRole("button", { name: /Back to scanning settings/ })).toBeNull();
     });
 
     it("opens keyboard settings from the sidebar, Scanning and Find", async () => {

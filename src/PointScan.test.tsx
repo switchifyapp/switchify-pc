@@ -733,7 +733,7 @@ it("names the saved Panel scanning mode and returns focus to the Mouse panel car
 
 function MouseSettings() {
   const scanning = useScanning();
-  return <ScanningSection controller={scanning} settings={browserState.settings} onSettingsChange={() => {}} />;
+  return <ScanningSection controller={scanning} panelPage="mouse" settings={browserState.settings} onSettingsChange={() => {}} />;
 }
 
 it("saves the accessible Mouse stop choice and retains failed edits for retry", async () => {
@@ -927,7 +927,7 @@ it("opens the scanning guide in the browser instead of explaining scanning on th
 });
 
 it("shows a failed shared save once, in the status at the top", async () => {
-  render(<MouseSettings />);
+  render(<PointScan />);
   await screen.findByText(initial.message);
   mocks.invoke.mockRejectedValueOnce("Disk is full.");
   fireEvent.click(screen.getByRole("button", { name: "Last mode used" }));

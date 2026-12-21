@@ -404,7 +404,7 @@ function SwitchEditor({
           )}
           <SettingNote {...(holds.length
             ? { about: "changing hold actions", summary: "Keep holding to step through; release runs the action shown.", detail: "Choose a hold to change, move or remove it." }
-            : { about: "adding hold actions", summary: "Holding pauses the scan highlight.", detail: "Add actions to offer them one by one while held; Mouse repeat follows the Stop repeating choice under Scanning, Mouse pointer instead." })} />
+            : { about: "adding hold actions", summary: "Holding pauses the scan highlight.", detail: "Add actions to offer them one by one while held; Mouse repeat follows the Stop repeating choice under Mouse, Mouse pointer instead." })} />
         </div>
       </section>
       <div className="switch-editor-footer">
