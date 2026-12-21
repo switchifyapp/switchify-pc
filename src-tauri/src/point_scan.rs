@@ -421,9 +421,18 @@ impl Engine {
         }
         None
     }
-    pub fn block_remaining(&self) -> Option<f64> {
-        matches!(self.phase, Phase::Row | Phase::Cell | Phase::RowEscape)
-            .then(|| self.block_elapsed.remaining(self.config.block_interval_ms))
+    pub fn block_remaining(&self) -> Option<crate::scanning::ScanProgress> {
+        matches!(self.phase, Phase::Row | Phase::Cell | Phase::RowEscape).then(|| {
+            crate::scanning::ScanProgress {
+                remaining: self.block_elapsed.remaining(self.config.block_interval_ms),
+                axis: if self.phase == Phase::Row {
+                    crate::scanning::ScanAxis::Vertical
+                } else {
+                    crate::scanning::ScanAxis::Horizontal
+                },
+                forward: self.direction > 0.0,
+            }
+        })
     }
     fn advance_time(&mut self, elapsed_ms: u64) {
         if matches!(self.phase, Phase::Row | Phase::Cell | Phase::RowEscape)

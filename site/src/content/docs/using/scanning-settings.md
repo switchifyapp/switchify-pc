@@ -59,7 +59,9 @@ The last two are shared by menus, the keyboard and the mouse panel, and only cha
 
 ## Time remaining
 
-Turn on **Show time remaining** to see how long you have to press Select. A bar along the bottom of the highlight gets shorter as time runs out. It starts again when the highlight moves. If you pause scanning, the bar disappears. When you resume, it shows the time you had left. The bar includes any extra time on the first item or inside a group.
+Turn on **Show time remaining** to see how long you have to press Select during automatic scanning. A line through the centre of the highlight gets shorter as time runs out. When the scanner moves down the rows, the line disappears from top to bottom. When it moves across a row to the right, the line disappears from left to right. Reverse the scan and the line shrinks the other way.
+
+The line starts again when the highlight moves. If you pause scanning, the line disappears. When you resume, it shows the time you had left. It includes any extra time on the first item or inside a group.
 
 This setting is off by default. It applies to automatic scanning in menus, panels, the keyboard, the point scanning grid and Radar's area selection. The bar stays hidden during manual scanning and while lines or the radar beam sweep across the screen.
 

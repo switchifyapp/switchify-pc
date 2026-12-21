@@ -282,7 +282,7 @@ impl Radar {
         }
         None
     }
-    pub fn area_remaining(&self) -> Option<f64> {
+    pub fn area_remaining(&self) -> Option<crate::scanning::ScanProgress> {
         if self.phase != Phase::Area {
             return None;
         }

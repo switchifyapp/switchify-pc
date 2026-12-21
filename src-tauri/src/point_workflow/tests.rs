@@ -100,19 +100,39 @@ fn choose_in(s: &mut Session<Workflow>, row: usize, column: usize) -> Option<Req
 fn grid_progress_is_drawn_on_rows_and_cells_but_not_sweeping_lines() {
     let mut config = Config {
         mode: crate::point_scan::Mode::Grid,
+        block_interval_ms: 500,
         ..last_mode()
     };
     config.scan_preferences.scan_progress = true;
     let mut session = Session::new(workflow_on(&config, LEFT_SCREEN), true);
-    for _ in 0..2 {
+    for vertical in [true, false] {
         session.action(Action::Select);
-        let frame = session.frame();
-        let bar = frame.foreground.unwrap();
-        let highlight = frame.fills[0];
-        assert!(bar.bounds.x >= highlight.x);
-        assert!(bar.bounds.x + bar.bounds.width <= highlight.x + highlight.width);
-        let bitmap = bar.draw(bar.bounds, 1.0).unwrap();
-        assert!(bitmap.data().iter().any(|byte| *byte != 0));
+        session.tick(250, false);
+        for forward in [true, false] {
+            if !forward {
+                session.action(Action::Reverse);
+            }
+            let frame = session.frame();
+            let line = frame.foreground.unwrap();
+            let highlight = frame.fills[0];
+            let centre = (
+                highlight.x + highlight.width / 2.0,
+                highlight.y + highlight.height / 2.0,
+            );
+            let [crate::scan_sketch::Shape::Line { from, to }] = line.shapes.as_slice() else {
+                panic!("expected a countdown line");
+            };
+            assert_eq!(*from, centre);
+            if vertical {
+                assert_eq!(to.0, centre.0);
+                assert_eq!(to.1 > centre.1, forward);
+            } else {
+                assert_eq!(to.1, centre.1);
+                assert_eq!(to.0 > centre.0, forward);
+            }
+            let bitmap = line.draw(line.bounds, 1.0).unwrap();
+            assert!(bitmap.data().iter().any(|byte| *byte != 0));
+        }
     }
     session.action(Action::Select);
     assert!(session.frame().foreground.is_none());
@@ -125,7 +145,7 @@ fn remaining_time_tracks_the_highlight_and_freezes_while_held() {
         let Some(crate::scan_sketch::Shape::Line { from, to }) = sketch.shapes.last() else {
             panic!("missing scan bar");
         };
-        to.0 - from.0
+        (to.0 - from.0).hypot(to.1 - from.1)
     }
 
     for (enabled, automatic) in [(false, true), (true, false), (true, true)] {

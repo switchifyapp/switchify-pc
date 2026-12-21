@@ -532,7 +532,7 @@ impl Workflow {
         self.keyboard.dock = dock;
         self.mouse.dock = dock;
     }
-    fn remaining(&self, period: u64) -> Option<f64> {
+    fn remaining(&self, period: u64) -> Option<crate::scanning::ScanProgress> {
         if self.key_repeating() {
             return None;
         }

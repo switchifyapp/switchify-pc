@@ -279,8 +279,16 @@ impl<T: Clone> ItemScanner<T> {
             step
         }
     }
-    pub fn remaining(&self, period: u64) -> Option<f64> {
-        (!self.pending && !self.suspended).then(|| self.interval.remaining(self.step_ms(period)))
+    pub fn remaining(&self, period: u64) -> Option<crate::scanning::ScanProgress> {
+        (!self.pending && !self.suspended).then(|| crate::scanning::ScanProgress {
+            remaining: self.interval.remaining(self.step_ms(period)),
+            axis: if self.row_scan() {
+                crate::scanning::ScanAxis::Vertical
+            } else {
+                crate::scanning::ScanAxis::Horizontal
+            },
+            forward: self.forward,
+        })
     }
     pub fn advance(&mut self, ms: u64, period: u64) -> bool {
         let step = self.step_ms(period);
@@ -439,9 +447,9 @@ mod tests {
         };
         let mut scan = ItemScanner::configured_rows(&rows, Policy::MENU, options);
         // The first row waits the scan rate plus the extra time.
-        assert_eq!(scan.remaining(500), Some(1.0));
+        assert_eq!(scan.remaining(500).unwrap().remaining, 1.0);
         assert!(!scan.advance(750, 500));
-        assert_eq!(scan.remaining(500), Some(0.5));
+        assert_eq!(scan.remaining(500).unwrap().remaining, 0.5);
         assert!(!scan.advance(749, 500));
         assert!(scan.advance(1, 500));
         assert_eq!(scan.nav.index(), 1);
@@ -453,7 +461,7 @@ mod tests {
         // of the slower rate inside the group.
         assert_eq!(scan.handle(Action::Select), None);
         assert!(!scan.advance(1000, 500));
-        assert_eq!(scan.remaining(500), Some(0.5));
+        assert_eq!(scan.remaining(500).unwrap().remaining, 0.5);
         assert!(!scan.advance(999, 500));
         assert!(scan.advance(1, 500));
         assert!(!scan.advance(999, 500));
