@@ -1558,13 +1558,13 @@ describe("Switchify PC shell", () => {
       for (const name of names) expect(name).not.toMatch(/, Settings, Mobile, /);
     });
 
-    it("finds Use with Android on the Switches page", async () => {
+    it("finds Your switches on the Switches page", async () => {
       render(<App />);
       await screen.findByRole("heading", { name: "Switchify PC" });
       fireEvent.change(find(), { target: { value: "forwarding" } });
-      fireEvent.click(await screen.findByRole("button", { name: /^Use with Android, Switches/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Your switches, Switches/ }));
       expect(await screen.findByRole("heading", { name: "Switches", level: 1 })).toBeInTheDocument();
-      await waitFor(() => expect(document.querySelector('[data-setting="use-with-android"]')).toHaveAttribute("data-found", "true"));
+      await waitFor(() => expect(document.querySelector('[data-setting="switch-list"]')).toHaveAttribute("data-found", "true"));
     });
 
     it("opens the Mobile category of Settings from Help", async () => {

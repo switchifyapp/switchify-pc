@@ -115,6 +115,18 @@ fn desktop_and_locked_command_sets_exclude_retired_outputs() {
 }
 
 #[test]
+fn pc_switch_pages_require_a_bounded_offset_and_explicit_catalog_request() {
+    let valid = |v: &Value| valid_desktop_payload("switch.profile.list", v);
+    assert!(valid(&json!({"includePcSwitches":true,"pcSwitchOffset":8})));
+    assert!(!valid(&json!({"pcSwitchOffset":8})));
+    for offset in [json!(-8), json!(0), json!(9), json!(128), json!("8")] {
+        assert!(!valid(
+            &json!({"includePcSwitches":true,"pcSwitchOffset":offset})
+        ));
+    }
+}
+
+#[test]
 fn pc_switch_selection_requires_a_unique_bounded_id_per_input() {
     assert!(valid_desktop_payload(
         "switch.profile.list",
@@ -139,6 +151,12 @@ fn pc_switch_selection_requires_a_unique_bounded_id_per_input() {
         payload["switchIds"] = ids;
         assert!(!valid(&payload));
     }
+    for count in [8, 9] {
+        payload["switchCount"] = json!(count);
+        payload["switchIds"] = json!((0..count).map(|id| id.to_string()).collect::<Vec<_>>());
+        assert_eq!(valid(&payload), count == 8);
+    }
+    payload["switchCount"] = json!(2);
     payload.as_object_mut().unwrap().remove("switchIds");
     assert!(!valid(&payload));
     payload["profileId"] = json!("mapped");

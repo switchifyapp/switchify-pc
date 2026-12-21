@@ -19,7 +19,7 @@ function context(overrides: Partial<FindContext> = {}): FindContext {
 describe("the settings index", () => {
   it("finds a card's settings by the card they are on", () => {
     const ids = (query: string) => search(query, context()).map(entry => entry.id);
-    expect(ids("mobile switches")).toContain("use-with-android");
+    expect(ids("mobile switches")).toContain("switch-list");
     expect(ids("keyboard")).toContain("panel-position");
     expect(ids("point scanning")).toContain("auto-select");
     expect(entryLocation(entry("word-prediction"))).toBe("Suggestions");

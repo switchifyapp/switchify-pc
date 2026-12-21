@@ -13,7 +13,7 @@ import { actionLabel, actions, useSwitches } from "./scanning/useSwitches";
 import type { SwitchState } from "./types";
 import type { DemoPlatform } from "./help/demonstrations";
 import { useScanning, defaultPointScanConfig } from "./scanning/useScanning";
-import { androidSwitchLimit, SwitchesSection, suggestedName } from "./settings/SwitchesSection";
+import { SwitchesSection, suggestedName } from "./settings/SwitchesSection";
 import { idleResumeMs, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 import { ScanningSection } from "./settings/ScanningSection";
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -458,37 +458,17 @@ it("keeps focus in the draft when another switch is removed while adding", async
   await waitFor(() => expect(current.settings.bindings).toHaveLength(0));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("New switch name")));
 });
-it("requires a learned key before sharing a migrated switch", async () => {
+it("makes a migrated switch available after learning a key", async () => {
   current.settings.bindings.push(androidBinding());
   await renderLoaded(<Shell />);
   expect(screen.queryByRole("button", { name: "Add Android switch" })).toBeNull();
   open("Android switch 1");
-  const android = () => screen.getByRole("checkbox", { name: "Use with Android" });
-  expect(android()).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Learn key for Android switch 1" }));
   await screen.findByRole("button", { name: "Cancel capture" });
   event({ ...current, capture: { active: false, key: "Enter", error: null } });
   await waitFor(() => expect(current.settings.bindings[1].key).toBe("Enter"));
-  fireEvent.click(android());
-  await waitFor(() => expect(current.settings.bindings[1].useWithAndroid).toBe(true));
-  expect(screen.getByText("On this computer and Android")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Remove key" })).toBeNull();
-  fireEvent.click(android());
-  await waitFor(() => expect(current.settings.bindings[1].useWithAndroid).toBe(false));
-});
-
-it("limits Android sharing to eight learned switches", async () => {
-  current.settings.bindings.push(...Array.from({ length: androidSwitchLimit - 1 }, (_, i) => ({
-    ...androidBinding(i + 1), key: "F" + (i + 1), useWithAndroid: true,
-  })));
-  await renderLoaded(<Shell />);
-  open("Head switch");
-  fireEvent.click(screen.getByRole("checkbox", { name: "Use with Android" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add switch" }));
-  await screen.findByRole("button", { name: "Cancel capture" });
-  event({ ...current, capture: { active: false, key: "Enter", error: null } });
-  await screen.findByText("Enter");
-  expect(screen.getByRole("checkbox", { name: "Use with Android" })).toBeDisabled();
+  expect(screen.queryByRole("checkbox", { name: "Use with Android" })).toBeNull();
+  expect(screen.getByRole("option", { name: "Switches from Android" })).toBeEnabled();
 });
 
 const entryCalls = () =>
@@ -1676,19 +1656,14 @@ it("keeps source identity after renaming and separates connection from tested in
   expect(screen.getByText(/No mobile device connected/)).toBeInTheDocument();
 });
 
-it("shows both sources together and keeps the Android setting reachable for Find", async () => {
+it("shows migrated and local switches together without changing settings", async () => {
   current.settings.bindings.push(androidBinding());
   await renderLoaded(<Shell />);
   expect(screen.getByRole("heading", { name: "Head switch" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Android switch 1" })).toBeVisible();
-  const target = () => document.querySelector('[data-section="switches"] [data-setting="use-with-android"]');
-  expect(target()).toBeVisible();
-  open("Head switch");
-  expect(target()).toContainElement(screen.getByRole("checkbox", { name: "Use with Android" }));
   expect(mocks.invoke.mock.calls.some(([command]) => command.startsWith("save_"))).toBe(false);
 });
 it("saves press timing, which starts off", async () => {
-  current.settings.bindings[0].useWithAndroid = true;
   render(<Shell />);
   await screen.findByRole("heading", { name: "Head switch" });
   fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);

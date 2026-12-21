@@ -5,7 +5,7 @@ description: Connect a jack or USB switch, let Switchify PC learn its key or gam
 
 Switchify PC sees a switch as a key press or a gamepad button press. Anything that sends a key or a button when you press it will work: a switch interface with a 3.5 mm socket, a USB switch, a keyboard key, or a game controller.
 
-Learn a key or gamepad button on the computer first. Then turn on **Use with Android** to share that switch. See [PC Switches](/android/switch-forwarding/) for the steps on your phone.
+Learn a key or gamepad button on the computer first. Your paired Android device can then use that switch. See [PC Switches](/android/switch-forwarding/) for the steps on your phone.
 
 ## Connect the switch
 

@@ -2,12 +2,13 @@
 //! and authentication happen before this bounded, generation-scoped mailbox.
 use crate::{
     scanning::Action,
-    switches::{Binding, Settings},
+    switches::{Binding, Settings, MAX_ANDROID_SWITCHES},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashSet, VecDeque},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::Mutex,
     time::Instant,
 };
@@ -69,7 +70,7 @@ impl Config {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1
             || self.revision == 0
-            || self.slots.len() != crate::switches::MAX_ANDROID_SWITCHES
+            || self.slots.len() != MAX_ANDROID_SWITCHES
             || self.slots.iter().any(|s| {
                 s.name.as_ref().is_some_and(|n| n.chars().count() > 64)
                     || s.hold_actions.len() > 32
@@ -103,7 +104,7 @@ fn selected_settings(saved: &Settings, ids: &[String]) -> Result<Settings, Strin
         let binding = saved
             .bindings
             .iter()
-            .find(|b| b.is_local() && b.use_with_android && b.id == *id)
+            .find(|b| b.is_local() && b.id == *id)
             .ok_or("PC switch unavailable. Refresh PC Switches.")?;
         settings.bindings.push(Binding {
             id: (index + 1).to_string(),
@@ -166,7 +167,7 @@ impl Mailbox {
     ) -> Result<(), String> {
         let count = payload["switchCount"]
             .as_u64()
-            .filter(|n| (1..=crate::switches::MAX_ANDROID_SWITCHES as u64).contains(n))
+            .filter(|n| (1..=MAX_ANDROID_SWITCHES as u64).contains(n))
             .ok_or("Invalid remote switch count")? as u8;
         let id = payload["sessionId"]
             .as_str()
@@ -500,13 +501,26 @@ pub fn route(
         "Stop Switchify scanning before using other PC controls.".into(),
     ))
 }
-fn pc_catalog(saved: &Settings, response: &mut Value) {
+fn pc_catalog(saved: &Settings, offset: usize, response: &mut Value) {
     response["payload"]["profiles"] = json!([{"id": PROFILE_ID, "version": PC_SWITCH_VERSION, "name":"PC Switches", "kind":"scanning", "bindings":[]}]);
+    // Older Android clients read only the first page. Keep their saved assignments visible.
+    let mut learned: Vec<_> = saved.bindings.iter().filter(|b| b.is_local()).collect();
+    learned.sort_by_key(|b| !b.use_with_android);
+    // Android discards a refresh if the ordered list changes between pages.
+    let mut revision = DefaultHasher::new();
+    for binding in &learned {
+        (&binding.id, &binding.name, binding.press_action.label()).hash(&mut revision);
+    }
+    response["payload"]["catalogRevision"] = json!(revision.finish() >> 1);
+    let next = offset + MAX_ANDROID_SWITCHES;
+    if next < learned.len() {
+        response["payload"]["nextPcSwitchOffset"] = json!(next);
+    }
     response["payload"]["pcSwitches"] = Value::Array(
-        saved
-            .bindings
-            .iter()
-            .filter(|b| b.is_local() && b.use_with_android)
+        learned
+            .into_iter()
+            .skip(offset)
+            .take(MAX_ANDROID_SWITCHES)
             .map(|b| json!({"id":b.id,"name":b.name,"action":b.press_action.label()}))
             .collect(),
     );
@@ -514,7 +528,8 @@ fn pc_catalog(saved: &Settings, response: &mut Value) {
 pub fn catalog(app: &AppHandle, payload: &Value, mut response: Value) -> String {
     if payload["includePcSwitches"] == true {
         let saved = app.state::<crate::switch_runtime::Controller>().settings();
-        pc_catalog(&saved, &mut response);
+        let offset = payload["pcSwitchOffset"].as_u64().unwrap_or_default() as usize;
+        pc_catalog(&saved, offset, &mut response);
     }
     response.to_string()
 }
@@ -534,7 +549,6 @@ mod tests {
         for (index, binding) in settings.bindings.iter_mut().enumerate() {
             binding.key = format!("Gamepad{}", index + 1);
             binding.id = (index + 1).to_string();
-            binding.use_with_android = true;
         }
         settings
     }
@@ -551,22 +565,64 @@ mod tests {
             .unwrap();
         m
     }
-    #[test]
-    fn pc_switches_only_share_enabled_names_and_actions_and_follow_ids() {
-        let mut saved = learned();
-        for binding in &mut saved.bindings {
-            binding.use_with_android = false;
-        }
-        let mut m = Mailbox::new(Config::default());
-        let mut request = start(2);
-        request["switchIds"] = json!(["2", "1"]);
-        saved.bindings[0].use_with_android = true;
-        saved.bindings[0].name = "Head".into();
-        let mut catalog = crate::protocol::switch_profile_catalog_response(
+    fn catalog_page(saved: &Settings, offset: usize) -> Value {
+        let mut response = crate::protocol::switch_profile_catalog_response(
             "id",
             &crate::state::built_in_profiles(),
         );
-        pc_catalog(&saved, &mut catalog);
+        pc_catalog(saved, offset, &mut response);
+        response
+    }
+    #[test]
+    fn paged_catalog_prioritizes_legacy_assignments_and_limits_each_response() {
+        let mut saved = learned();
+        let template = saved.bindings[0].clone();
+        saved.bindings = (0..crate::switches::MAX_LOCAL_SWITCHES)
+            .map(|i| Binding {
+                id: format!("{i:03}{}", "\u{1}".repeat(125)),
+                name: format!("{i:03}{}", "\u{1}".repeat(61)),
+                ..template.clone()
+            })
+            .collect();
+        saved.bindings.last_mut().unwrap().use_with_android = true;
+        let mut saved: Settings =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        let revision = catalog_page(&saved, 0)["payload"]["catalogRevision"].clone();
+        let mut offset = 0;
+        let mut ids = HashSet::new();
+        loop {
+            let response = catalog_page(&saved, offset);
+            assert_eq!(response["payload"]["catalogRevision"], revision);
+            assert!(response.to_string().len() <= crate::protocol::MAX_MESSAGE_BYTES);
+            let page = response["payload"]["pcSwitches"].as_array().unwrap();
+            assert_eq!(page.len(), MAX_ANDROID_SWITCHES);
+            if offset == 0 {
+                assert_eq!(page[0]["id"], saved.bindings.last().unwrap().id);
+            }
+            for entry in page {
+                assert!(ids.insert(entry["id"].as_str().unwrap().to_owned()));
+            }
+            let Some(next) = response["payload"]["nextPcSwitchOffset"].as_u64() else {
+                break;
+            };
+            offset = next as usize;
+            assert_eq!(offset, ids.len());
+        }
+        assert_eq!(ids.len(), saved.bindings.len());
+        saved.bindings.remove(0);
+        let refreshed = catalog_page(&saved, MAX_ANDROID_SWITCHES);
+        assert_ne!(refreshed["payload"]["catalogRevision"], revision);
+    }
+    #[test]
+    fn pc_switches_share_learned_names_and_actions_and_follow_ids() {
+        let mut saved = learned();
+        saved.bindings.truncate(2);
+        saved.bindings[1].key.clear();
+        let mut m = Mailbox::new(Config::default());
+        let mut request = start(2);
+        request["switchIds"] = json!(["2", "1"]);
+        let catalog = catalog_page(&saved, 0);
+        assert!(catalog["payload"].get("nextPcSwitchOffset").is_none());
         assert_eq!(
             catalog["payload"]["profiles"],
             json!([{"id":"builtin.switchify-scanning","version":1,"name":"PC Switches","kind":"scanning","bindings":[]}])
@@ -575,9 +631,6 @@ mod tests {
             catalog["payload"]["pcSwitches"],
             json!([{"id":"1","name":"Head","action":"Select"}])
         );
-        assert!(m.start("peer", &request, &saved, true, 0).is_err());
-        saved.bindings[1].use_with_android = true;
-        saved.bindings[1].key.clear();
         assert!(m.start("peer", &request, &saved, true, 0).is_err());
         saved.bindings[1].key = "Enter".into();
         m.start("peer", &request, &saved, true, 0).unwrap();
@@ -590,7 +643,7 @@ mod tests {
         assert_eq!(bindings[0].id, "1");
         assert_eq!(bindings[0].hold_actions, vec![Action::Pause]);
         assert_eq!(bindings[1].press_action, Action::Select);
-        saved.bindings[0].use_with_android = false;
+        saved.bindings.remove(0);
         m.apply(&saved, true);
         assert!(m.session.is_none());
         assert!(m.cleanup_required);

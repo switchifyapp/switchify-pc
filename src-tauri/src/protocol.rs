@@ -1534,8 +1534,16 @@ fn valid_desktop_payload(command: &str, payload: &Value) -> bool {
                 .is_some_and(|sequence| sequence > 0)
     };
     match command {
-        "switch.profile.list" => object.iter().all(|(key, value)| {
-            matches!(key.as_str(), "includeScanning" | "includePcSwitches") && value.is_boolean()
+        "switch.profile.list" => object.iter().all(|(key, value)| match key.as_str() {
+            "includeScanning" | "includePcSwitches" => value.is_boolean(),
+            "pcSwitchOffset" => {
+                payload["includePcSwitches"] == true
+                    && value.as_u64().is_some_and(|offset| {
+                        (1..crate::switches::MAX_LOCAL_SWITCHES as u64).contains(&offset)
+                            && offset.is_multiple_of(crate::switches::MAX_ANDROID_SWITCHES as u64)
+                    })
+            }
+            _ => false,
         }),
         "connection.disconnecting" | "mouse.repeat.stop" => object.is_empty(),
         "mouse.repeat.start" => valid_repeat_start(object),
