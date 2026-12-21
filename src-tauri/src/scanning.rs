@@ -214,9 +214,20 @@ pub struct Frame {
     pub sketch: Option<crate::scan_sketch::Sketch>,
     pub foreground: Option<crate::scan_sketch::Sketch>,
 }
+pub enum ScanAxis {
+    Horizontal,
+    Vertical,
+}
+
+pub struct ScanProgress {
+    pub remaining: f64,
+    pub axis: ScanAxis,
+    pub forward: bool,
+}
+
 impl Frame {
-    /// The bar and Radar's moving beam never appear in the same phase.
-    pub fn show_remaining(&mut self, remaining: f64, units: f64) {
+    /// The countdown line and Radar's moving beam never appear in the same phase.
+    pub fn show_remaining(&mut self, progress: ScanProgress, units: f64) {
         use crate::scan_sketch::{Shape, Sketch};
         let Some(rect) = self
             .tiles
@@ -228,30 +239,29 @@ impl Frame {
         else {
             return;
         };
-        let height = (10.0 * units).min(rect.height / 5.0).min(rect.width / 4.0);
-        let bounds = Rect {
-            x: rect.x + height / 2.0,
-            y: rect.y + rect.height - height,
-            width: rect.width - height,
-            height,
+        let thickness = (8.0 * units).min(rect.height.min(rect.width) / 5.0);
+        let centre = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        let (dx, dy) = match progress.axis {
+            ScanAxis::Horizontal => (rect.width / 2.0 - thickness, 0.0),
+            ScanAxis::Vertical => (0.0, rect.height / 2.0 - thickness),
         };
-        let from = (bounds.x + height / 2.0, bounds.y + height / 2.0);
-        let length = bounds.width - height;
+        let bounds = Rect {
+            x: centre.0 - dx - thickness / 2.0,
+            y: centre.1 - dy - thickness / 2.0,
+            width: 2.0 * dx + thickness,
+            height: 2.0 * dy + thickness,
+        };
+        let sign = if progress.forward { 1.0 } else { -1.0 };
+        let point = |offset: f64| (centre.0 + sign * dx * offset, centre.1 + sign * dy * offset);
         self.foreground = Some(Sketch {
             bounds,
-            cell: bounds.width,
-            width: height * 0.45,
+            cell: bounds.width.max(bounds.height),
+            width: thickness * 0.25,
             color: self.color.rgb(),
-            shapes: vec![
-                Shape::Dotted {
-                    from,
-                    to: (from.0 + length, from.1),
-                },
-                Shape::Line {
-                    from,
-                    to: (from.0 + length * remaining, from.1),
-                },
-            ],
+            shapes: vec![Shape::TimeRemaining {
+                from: point(1.0 - 2.0 * progress.remaining),
+                to: point(1.0),
+            }],
         });
     }
 

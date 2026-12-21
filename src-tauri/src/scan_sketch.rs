@@ -25,6 +25,11 @@ pub enum Shape {
         from: (f64, f64),
         to: (f64, f64),
     },
+    /// A translucent line so the highlighted label stays readable.
+    TimeRemaining {
+        from: (f64, f64),
+        to: (f64, f64),
+    },
     /// A faint dotted line, for where a line can still go.
     Dotted {
         from: (f64, f64),
@@ -172,9 +177,10 @@ impl Shape {
     fn touches(&self, cell: Rect, pad: f64) -> bool {
         let cell = grow(cell, pad);
         match *self {
-            Self::Line { from, to } | Self::Dotted { from, to } | Self::Divider { from, to } => {
-                crosses(cell, from, to)
-            }
+            Self::Line { from, to }
+            | Self::TimeRemaining { from, to }
+            | Self::Dotted { from, to }
+            | Self::Divider { from, to } => crosses(cell, from, to),
             Self::Ring { centre, radius } | Self::Dot { centre, radius } => {
                 crosses(grow(cell, radius), centre, centre)
             }
@@ -211,6 +217,11 @@ impl Shape {
             Self::Dot { centre, radius } => Style {
                 fill: true,
                 ..solid(circle(centre, radius)?, w * 0.5)
+            },
+            Self::TimeRemaining { from, to } => Style {
+                alpha: 165,
+                edge_alpha: 85,
+                ..solid(segment(from, to)?, w)
             },
             Self::Dotted { from, to } => Style {
                 alpha: 210,

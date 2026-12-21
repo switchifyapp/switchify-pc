@@ -743,8 +743,8 @@ impl Keyboard {
         self.prefer_predictions = false;
         self.scan.restart_in_place();
     }
-    pub fn remaining(&self, period: u64) -> Option<f64> {
-        self.scan.remaining(period)
+    pub fn remaining(&self, period: u64) -> Option<crate::scanning::ScanProgress> {
+        self.scan.remaining(period, &self.rows)
     }
     pub fn advance(&mut self, ms: u64, period: u64) {
         if self.scan.advance(ms, period) {

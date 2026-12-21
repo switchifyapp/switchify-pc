@@ -287,7 +287,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     />}
     {area === 'shared' && <div className="scanner-preference" data-setting="scan-progress">
       <Toggle label={scanProgressLabel} checked={resolved.scanProgress} disabled={disabled} onChange={scanProgress => update('scanPreferences', { ...settings, scanProgress })}
-        note={{ summary: 'A bar shrinks until the highlight moves in automatic scanning.' }} />
+        note={{ summary: 'A centre line shrinks in the scan direction until the highlight moves.' }} />
     </div>}
     {area === 'shared' && <div className="scanner-preference" data-setting="scan-sound">
       <Toggle label="Sound while scanning" checked={resolved.scanSound} disabled={disabled} onChange={scanSound => update('scanPreferences', { ...settings, scanSound })}

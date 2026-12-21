@@ -309,8 +309,8 @@ impl MousePanel {
         }
         self.scan.handle(action)
     }
-    pub fn remaining(&self, period: u64) -> Option<f64> {
-        self.scan.remaining(period)
+    pub fn remaining(&self, period: u64) -> Option<crate::scanning::ScanProgress> {
+        self.scan.remaining(period, &self.rows)
     }
     pub fn advance(&mut self, ms: u64, period: u64) {
         self.scan.advance(ms, period);
