@@ -19,7 +19,19 @@ To choose a suggestion on the left, select its row. If you use **Rows, groups, t
 
 Close the keyboard and reopen it in the same place to carry on with the word or sentence you were typing. Press **Enter** to start fresh. Stopping scanning also clears the text used for suggestions.
 
-Before you type anything, the keyboard offers words that often begin a sentence, such as *I*, *the* and *you*, so you can start with one. They come back after a full stop, with a capital, and after Enter. If you click somewhere, switch windows, use the arrow keys, or use a shortcut such as Ctrl+V, Switchify PC cannot tell what is next to the cursor, so they wait until you type. Switchify PC cannot see text that was already there: if the cursor is right after a word when the keyboard opens, or after Enter in a box that keeps its text, a word you choose joins onto it, so type a space first. Once you type a letter, suggestions follow what you type, and continue after a space as suggestions for the next word. Most complete the word you are typing, so they start with the letters you have typed so far.
+Before you type anything, the keyboard offers words that often begin a sentence, such as *I*, *the* and *you*, so you can start with one. They come back after a full stop, with a capital, and after Enter. If you click somewhere or switch windows, Switchify PC cannot tell what is next to the cursor, so they wait until you type. Switchify PC cannot see text that was already there: if the cursor is right after a word when the keyboard opens, or after Enter in a box that keeps its text, a word you choose joins onto it, so type a space first. Once you type a letter, suggestions follow what you type, and continue after a space as suggestions for the next word. Most complete the word you are typing, so they start with the letters you have typed so far.
+
+## When suggestions pause
+
+Ctrl, Alt and the Windows key pause suggestions. On a Mac, these keys are Control, Option and Command. Turn off the last of these keys to see suggestions again. If you haven't used a shortcut, you can carry on with the same word. Shift and Caps change the capitals without pausing suggestions.
+
+After a shortcut such as Ctrl+V, Switchify PC forgets the earlier text. If you were between words, it offers first words again. Check where the cursor is before choosing one. If the shortcut pasted text without a space at the end, type a space first.
+
+If you used a shortcut partway through a word, moved with the arrow keys or chose Dictation, type a space or punctuation to start suggestions again. You can also press Enter or Tab to start fresh.
+
+When you return to Letters from another keyboard page or finish moving the keyboard, suggestions refresh automatically.
+
+## Empty slots and updates
 
 A slot with no suggestion shows a faint dashed outline instead of a word. The outline keeps the slot's place, so the other suggestions stay where they were, and the scan skips it.
 

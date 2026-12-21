@@ -15,7 +15,7 @@ pub(crate) enum Model {
     Automatic,
 }
 
-use crate::scan_keyboard::{Key, Keyboard, Modifier, Page, Stroke};
+use crate::scan_keyboard::{Key, Keyboard, Stroke};
 use std::{
     cell::RefCell,
     io::{Read, Write},
@@ -512,7 +512,7 @@ struct Service {
     /// unchanged and the observer healthy at the moment of injection.
     accept_activity: (u64, bool),
     accepting: bool,
-    /// Shift, Caps, other modifiers, sentence start and the keyboard layout:
+    /// Shift, Caps, suggestion visibility, sentence start and the keyboard layout:
     /// a change makes every shown suggestion stale.
     case: Option<(
         worker::Shift,
@@ -683,6 +683,13 @@ impl Service {
         self.beyond = self.held;
         self.forget();
     }
+    /// Start with first words only when the caret isn't in an unfinished
+    /// word. Keep the shape so deleting a boundary can restore the hold.
+    fn resume_if_between_words(&mut self, scope: InputScope) {
+        if !self.held {
+            self.queue_edit(Edit::End, scope);
+        }
+    }
     /// A successful edit. It is sent to the worker unless suggestions are
     /// held, or it deletes text the worker never had and leaves the caret
     /// inside a word. A character that ends the word, or a Backspace that
@@ -693,6 +700,7 @@ impl Service {
         if self.held || unknown {
             self.held = self.in_word();
             self.forget();
+            self.resume_if_between_words(scope);
             return;
         }
         match &edit {
@@ -706,7 +714,7 @@ impl Service {
         let case = (
             keyboard.prediction_shift(),
             keyboard.caps,
-            keyboard.modifiers[1..].iter().any(|m| *m != Modifier::Off),
+            keyboard.accepts_predictions(),
             keyboard.prediction_sentence_start(),
             keyboard.layout,
         );
@@ -743,6 +751,7 @@ impl Service {
         }
         if stroke.shortcut() {
             self.displaced(false);
+            self.resume_if_between_words(scope);
             return;
         }
         let edit = stroke
@@ -807,10 +816,8 @@ impl Service {
             self.edit.clear();
             self.known = 0;
         }
-        let visible = keyboard.pages.current() == Page::Letters
-            && !keyboard.modifiers[1..].iter().any(|m| *m != Modifier::Off);
         keyboard.predictions(
-            if visible { batch } else { None },
+            batch.filter(|_| keyboard.accepts_predictions()),
             status == database::Status::Unavailable,
         );
         keyboard.prediction_loading = status == database::Status::Loading;
@@ -1447,16 +1454,11 @@ mod tests {
         assert!(service.edit.is_empty() && service.outstanding.is_none());
         assert!(!keyboard.error);
         // Whatever the replacement answers, a second miss soon after fails.
-        let batch = worker::Batch {
-            refined: false,
-            token: 1,
-            words: crate::prediction::slots(vec!["water".to_owned()]),
-        };
         service.received_suggestions(
             &mut keyboard,
             service.generation,
             1,
-            Some(batch),
+            Some(test_batch()),
             true,
             database::Status::Ready,
         );
@@ -1511,6 +1513,67 @@ mod tests {
             ..key('a')
         }
     }
+    fn test_batch() -> worker::Batch {
+        worker::Batch {
+            refined: false,
+            token: 1,
+            words: crate::prediction::slots(["water"]),
+        }
+    }
+    #[test]
+    fn returning_to_letters_requests_words_and_rejects_late_replies() {
+        use crate::scan_keyboard::Page;
+        let mut keyboard = Keyboard::new(false);
+        keyboard.enable_predictions(true);
+        let mut s = service("wa");
+        s.sync_keyboard(&mut keyboard);
+        for (hide, show) in [
+            (
+                vec![Key::Modifier(1), Key::Modifier(2)],
+                vec![
+                    Key::Modifier(1),
+                    Key::Modifier(1),
+                    Key::Modifier(2),
+                    Key::Modifier(2),
+                ],
+            ),
+            (
+                vec![Key::Page(Page::Numbers)],
+                vec![Key::Page(Page::Letters)],
+            ),
+            (vec![Key::Dock], vec![Key::Back]),
+        ] {
+            let reply = |s: &mut Service, keyboard: &mut Keyboard, generation| {
+                s.received_suggestions(
+                    keyboard,
+                    generation,
+                    s.edit_revision,
+                    Some(test_batch()),
+                    true,
+                    database::Status::Ready,
+                );
+            };
+            let visible = s.generation;
+            reply(&mut s, &mut keyboard, visible);
+            assert_eq!(keyboard.displayed_prediction(), Some(1));
+            for key in hide {
+                keyboard.choose(key);
+                s.sync_keyboard(&mut keyboard);
+            }
+            let hidden = s.generation;
+            reply(&mut s, &mut keyboard, hidden);
+            assert_eq!(keyboard.displayed_prediction(), None);
+            for key in show {
+                s.last = Some(Instant::now());
+                keyboard.choose(key);
+                s.sync_keyboard(&mut keyboard);
+            }
+            assert!(s.last.is_none());
+            reply(&mut s, &mut keyboard, hidden);
+            assert_eq!(keyboard.displayed_prediction(), None);
+        }
+        assert_eq!(sent(&mut s), "wa");
+    }
     fn service(text: &str) -> Service {
         let mut service = Service::default();
         for c in text.chars() {
@@ -1543,18 +1606,20 @@ mod tests {
         s.stroke(named("Backspace"), true, true, scope);
         assert!(s.held);
         s.stroke(key(' '), true, true, scope);
-        assert!(!s.held && s.edit.is_empty());
+        assert!(!s.held);
+        assert_eq!(sent(&mut s), "|$");
         for c in "wa".chars() {
             s.stroke(key(c), true, true, scope);
         }
-        assert_eq!(sent(&mut s), "|wa");
+        assert_eq!(sent(&mut s), "wa");
 
         // Punctuation ends the word too, with the space it removes ignored.
         let mut s = service("hel");
         s.interrupt();
         s.typed(Edit::Backspace, scope);
         s.typed(Edit::Append(". ".into()), scope);
-        assert!(!s.held && s.edit.is_empty());
+        assert!(!s.held);
+        assert_eq!(sent(&mut s), "|$");
     }
     #[test]
     fn a_failed_suggestion_is_classified_with_focus_leaving_first() {
@@ -1601,7 +1666,7 @@ mod tests {
         for c in "hello".chars() {
             s.stroke(key(c), true, true, scope);
         }
-        assert_eq!(sent(&mut s), "|hello");
+        assert_eq!(sent(&mut s), "|$hello");
     }
     #[test]
     fn deleting_into_text_the_worker_never_had_holds() {
@@ -1670,6 +1735,7 @@ mod tests {
         let mut s = service("hello ");
         s.stroke(shortcut(key('a')), true, true, scope);
         assert!(!s.held && s.reset);
+        assert_eq!(sent(&mut s), "|$");
         // A navigation key lands in text never seen, so it always holds.
         for name in ["ArrowLeft", "ArrowUp", "Home", "End", "Delete"] {
             let mut s = service("hello ");
