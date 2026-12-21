@@ -107,23 +107,23 @@ fn load_settings(path: &std::path::Path) -> Result<Settings, String> {
     };
     // If the app stopped after the atomic save but before the marker,
     // the new bindings themselves show the import already succeeded.
-    if !migrated && !settings.bindings.iter().any(|b| b.migrated_slot()) {
-        settings.validate()?;
+    let mut write_marker = !migrated;
+    if write_marker && !settings.bindings.iter().any(|b| b.migrated_slot()) {
         let remote = read_optional::<crate::remote_scan::Config>(
             &path.with_file_name(crate::switches::LEGACY_REMOTE_FILE),
         );
         match remote {
             Ok(Some(config)) if config.validate().is_ok() => settings.migrate_remote(&config.slots),
             Ok(None) => {}
-            // Leave the marker unset so a repaired file can be imported later.
-            _ => return Ok(settings),
+            // Retry after repair, but still persist even an empty local switch list.
+            _ => write_marker = false,
         }
     }
     settings.validate()?;
     if previous_count != Some(settings.bindings.len()) {
         persist_path(path, &settings)?;
     }
-    if !migrated {
+    if write_marker {
         std::fs::write(marker, [])
             .map_err(|e| format!("Could not finish switch migration: {e}"))?;
     }
@@ -1254,6 +1254,16 @@ mod tests {
     #[test]
     fn fresh_install_stays_empty_after_point_settings_are_saved() {
         let f = Files::new();
+        check_empty_after_restart(&f);
+    }
+    #[test]
+    fn corrupt_mobile_file_does_not_import_point_keys_on_restart() {
+        let f = Files::new();
+        std::fs::write(f.0.join(crate::switches::LEGACY_REMOTE_FILE), b"not json").unwrap();
+        check_empty_after_restart(&f);
+        assert!(!f.0.join("remote-switches.migrated").exists());
+    }
+    fn check_empty_after_restart(f: &Files) {
         assert!(load_settings(&f.path()).unwrap().bindings.is_empty());
         assert_eq!(
             read_optional::<Settings>(&f.path()).unwrap(),
