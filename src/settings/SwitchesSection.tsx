@@ -688,7 +688,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           <SettingNote about="Android switches" summary="Edit a switch to turn on Use with Android."
             detail="Learn a key or gamepad button first. Then assign the switch in PC Switches on Android." />
         </div>}
-        {!compact && androidFull && <p role="status">You can use up to {androidSwitchLimit} switches with Android. Turn off Android for one to add another.</p>}
+        {!compact && androidFull && <p role="status">You can use up to {androidSwitchLimit} switches with Android. Turn off <strong>Use with Android</strong> for one switch to add another.</p>}
         {(error || state?.error) && (
           <div className="dialog-error switch-error" role="alert">
             <span>{error || state?.error}</span>

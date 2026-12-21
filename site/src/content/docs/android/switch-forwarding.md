@@ -11,7 +11,7 @@ You can use a switch connected to your phone or tablet to scan on the computer. 
 2. Choose **Add switch** and [learn a key or gamepad button](/get-started/add-a-switch/#learn-the-key). If you already have a switch, choose **Edit** beside it.
 3. Give the switch a name you will recognise on your phone. Choose its press and hold actions, turn on **Use with Android** and save.
 
-You can share up to eight switches. Include **Select** for automatic scanning. For manual scanning, include **Next** and **Previous** too.
+You can share up to eight switches. To share a different one when you reach the limit, turn off **Use with Android** for one of the others first. Include **Select** for automatic scanning. For manual scanning, include **Next** and **Previous** too.
 
 ## Assign switches on Android
 
