@@ -605,6 +605,9 @@ impl Keyboard {
             && self.pages.current() == Page::Letters
             && !self.pages.positioning()
     }
+    pub(crate) fn accepts_predictions(&self) -> bool {
+        self.shows_predictions() && self.modifiers[1..].iter().all(|m| *m == Modifier::Off)
+    }
     fn left_predictions(&self) -> bool {
         self.shows_predictions() && self.prediction_position == PredictionPosition::Left
     }
