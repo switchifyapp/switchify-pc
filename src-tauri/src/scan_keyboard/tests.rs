@@ -34,9 +34,44 @@ fn refinement_keeps_visible_words_and_selection_stable() {
         k.predictions.as_ref().unwrap().words[0].as_deref().unwrap(),
         "water"
     );
-    assert_eq!(k.queued_predictions.as_ref().unwrap().token, 2);
+    assert_eq!(k.queued_predictions.as_ref().unwrap().1.token, 2);
     assert_eq!(k.scan.position(&k.rows), position);
 }
+#[test]
+fn left_suggestions_scan_with_their_rows_and_stay_stable_until_the_scan_moves() {
+    let mut k = Keyboard::new(false);
+    k.configure_predictions(true, PredictionPosition::Left);
+    let batch = |token, word| {
+        Some(crate::prediction::worker::Batch {
+            token,
+            refined: true,
+            words: crate::prediction::slots(["one", word]),
+        })
+    };
+    k.predictions(batch(1, "two"), false);
+    k.handle(Action::Next);
+    assert_eq!(k.scan.highlight(&k.rows), (1, None));
+    k.predictions(batch(2, "second"), false);
+    k.handle(Action::Select);
+    assert_eq!(k.scan.position(&k.rows), (1, Some(0)));
+    assert_eq!(k.label(Key::Prediction(1)), "two");
+    k.handle(Action::Next);
+    assert_eq!(k.scan.position(&k.rows), (1, Some(1)));
+    assert_eq!(k.label(Key::Prediction(1)), "second");
+    k.restart();
+    k.handle(Action::Next);
+    k.handle(Action::Next);
+    k.handle(Action::Select);
+    assert_eq!(k.scan.position(&k.rows), (2, Some(1)));
+    k.restart();
+    k.handle(Action::Next);
+    k.handle(Action::Select);
+    assert_eq!(
+        k.handle(Action::Select),
+        Some(Output::Prediction { token: 2, index: 1 })
+    );
+}
+
 #[test]
 fn prediction_slots_skip_internal_gaps_in_both_directions() {
     use crate::scan_preferences::{Direction, Pattern, Resolved};
@@ -100,26 +135,32 @@ fn prediction_slots_skip_internal_gaps_in_both_directions() {
 
         k.configure_predictions(true, PredictionPosition::Left);
         let left = k.frame(screen, 1.);
-        let column = &left.tiles[3..8];
-        assert_eq!(column[0].rect.y, left.tiles[8].rect.y);
-        assert!(column
-            .windows(2)
-            .all(|pair| pair[0].rect.x == pair[1].rect.x
-                && pair[0].rect.y + pair[0].rect.height < pair[1].rect.y));
-        assert!(left.tiles[8..]
-            .iter()
-            .all(|tile| tile.rect.x > column[0].rect.x + column[0].rect.width));
-        for (slot, original) in column.iter().zip(row) {
+        let mut start = 3;
+        for (keys, original) in k.rows.iter().zip(row) {
+            let slot = &left.tiles[start];
+            let first = &left.tiles[start + 1];
             assert_eq!(slot.text, original.text);
+            assert_eq!(slot.rect.x, left.tiles[3].rect.x);
+            assert_eq!(slot.rect.y, first.rect.y);
+            assert!(first.rect.x > slot.rect.x + slot.rect.width);
+            start += keys.len();
         }
+        seen.clear();
         for _ in 0..k.rows.iter().map(Vec::len).sum::<usize>() {
-            if let (0, Some(index)) = k.scan.position(&k.rows) {
-                let frame = k.frame(screen, 1.);
-                assert!(frame.tiles[3 + index].selected);
-                assert!(!column[index].text.is_empty());
+            if let (index, Some(0)) = k.scan.position(&k.rows) {
+                if let Key::Prediction(slot) = k.rows[index][0] {
+                    assert_eq!(slot, index);
+                    assert!(k
+                        .frame(screen, 1.)
+                        .tiles
+                        .iter()
+                        .any(|tile| tile.selected && tile.text == row[slot].text));
+                    seen.insert(slot);
+                }
             }
             k.handle(Action::Next);
         }
+        assert_eq!(seen, [0, 2, 4].into_iter().collect());
         // All five slots are the same width, evenly spaced.
         let pitch = row[1].rect.x - row[0].rect.x;
         for (i, tile) in row.iter().enumerate() {
@@ -1926,11 +1967,8 @@ fn suggestions_span_the_keys_when_columns_are_drawn() {
     assert!(k.rows[1..].iter().any(|row| filled(row)));
 
     k.configure_predictions(true, PredictionPosition::Left);
-    assert_eq!(
-        k.drawn_row(&k.rows[0], None).len(),
-        crate::prediction::SLOTS
-    );
-    assert_eq!(k.rows[1].last(), Some(&Key::Column(0, 0)));
+    assert_eq!(k.rows[0][0], Key::Prediction(0));
+    assert_eq!(k.rows[0].last(), Some(&Key::Column(0, 0)));
     k.configure_predictions(true, PredictionPosition::Above);
     assert_eq!(k.rows[0].last(), Some(&Key::Column(0, 0)));
 }

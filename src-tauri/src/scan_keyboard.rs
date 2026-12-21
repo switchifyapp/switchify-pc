@@ -365,7 +365,7 @@ pub struct Keyboard {
     prediction_failed: bool,
     pub(crate) prediction_loading: bool,
     predictions: Option<crate::prediction::worker::Batch>,
-    queued_predictions: Option<crate::prediction::worker::Batch>,
+    queued_predictions: Option<(usize, crate::prediction::worker::Batch)>,
     prefer_predictions: bool,
     wait_after_typing: bool,
     waiting_after_typing: bool,
@@ -494,12 +494,13 @@ impl Keyboard {
         let gap = crate::scan_panel::KEY_GAP;
         self.rows
             .iter()
-            .filter(|keys| !keys.iter().any(|key| matches!(key, Key::Prediction(_))))
             .map(|keys| {
                 let fixed: Vec<Key> = keys
                     .iter()
                     .copied()
-                    .filter(|key| !matches!(key, Key::Extra(..) | Key::Column(..)))
+                    .filter(|key| {
+                        !matches!(key, Key::Extra(..) | Key::Column(..) | Key::Prediction(_))
+                    })
                     .collect();
                 if fixed.is_empty() {
                     return 0.0;
@@ -574,7 +575,16 @@ impl Keyboard {
                 }));
             self.rows.push(bottom);
         }
-        if self.shows_predictions() {
+        if self.left_predictions() {
+            for (slot, row) in self
+                .rows
+                .iter_mut()
+                .take(crate::prediction::SLOTS)
+                .enumerate()
+            {
+                row.insert(0, Key::Prediction(slot));
+            }
+        } else if self.shows_predictions() {
             self.rows.insert(
                 0,
                 (0..crate::prediction::SLOTS).map(Key::Prediction).collect(),
@@ -586,15 +596,12 @@ impl Keyboard {
         if !self.positioning {
             // Columns run down the right from the top row; a column longer
             // than the keyboard adds rows of its own below.
-            // A left column scans as its own group before the first key row.
-            let first_row = usize::from(self.left_predictions());
-            let lengths: Vec<usize> = self.extras.columns.iter().map(Vec::len).collect();
-            for (column, length) in lengths.into_iter().enumerate() {
-                for index in 0..length {
-                    if first_row + index >= self.rows.len() {
+            for (column, cells) in self.extras.columns.iter().enumerate() {
+                for index in 0..cells.len() {
+                    if index >= self.rows.len() {
                         self.rows.push(Vec::new());
                     }
-                    self.rows[first_row + index].push(Key::Column(column, index));
+                    self.rows[index].push(Key::Column(column, index));
                 }
             }
         }
@@ -610,7 +617,21 @@ impl Keyboard {
         self.shows_predictions() && self.prediction_position == PredictionPosition::Left
     }
     fn prediction_row_active(&self) -> bool {
-        self.shows_predictions() && self.scan.position(&self.rows).0 == 0
+        if !self.shows_predictions() {
+            return false;
+        }
+        let (row, columns) = self.scan.highlight(&self.rows);
+        if !self.left_predictions() {
+            return row == 0;
+        }
+        // An invalidated word must stay unavailable until the scanner moves.
+        if columns.as_ref().is_some_and(|range| range == &(0..1)) {
+            return matches!(self.rows[row].first(), Some(Key::Prediction(_)));
+        }
+        columns.is_none_or(|range| range.contains(&0)) && self.prediction_word(row).is_some()
+    }
+    fn prediction_word(&self, slot: usize) -> Option<&str> {
+        self.predictions.as_ref()?.words.get(slot)?.as_deref()
     }
     pub(crate) fn displayed_prediction(&self) -> Option<u64> {
         self.predictions.as_ref().map(|b| b.token)
@@ -644,10 +665,12 @@ impl Keyboard {
                 if !batch.as_ref().is_some_and(|b| b.refined) {
                     self.predictions = None;
                 }
-                self.queued_predictions = batch;
+                self.queued_predictions =
+                    batch.map(|batch| (self.scan.position(&self.rows).0, batch));
             }
         } else {
             self.predictions = batch;
+            self.queued_predictions = None;
             if self.prefer_predictions
                 && !self.positioning
                 && self.scan.options.direction == crate::scan_preferences::Direction::Forward
@@ -670,32 +693,25 @@ impl Keyboard {
         self.rebuild_rows();
     }
     fn disabled(&self) -> bool {
-        if !self.prediction_row_active() || self.scan.nav.escaping() {
+        if !self.shows_predictions() || self.scan.nav.escaping() {
             return false;
         }
-        // The highlighted slots: one, a group of the row, or the whole row.
-        // A tile the user added beside the suggestions is never disabled,
-        // and a row holding one is always worth stopping at.
-        let slots = crate::prediction::SLOTS;
-        let Some(columns) = self.scan.highlight(&self.rows).1 else {
-            return self.rows[0].len() <= slots
-                && self
-                    .predictions
-                    .as_ref()
-                    .is_none_or(|b| b.words.iter().all(Option::is_none));
-        };
-        if columns.end > slots {
-            return false;
-        }
-        let columns = columns.start..columns.end.min(slots);
-        self.predictions.as_ref().is_none_or(|b| {
-            b.words
-                .get(columns)
-                .is_none_or(|slots| slots.iter().all(Option::is_none))
-        })
+        let (row, columns) = self.scan.highlight(&self.rows);
+        let keys = &self.rows[row];
+        let highlighted = columns.map_or(keys.as_slice(), |range| &keys[range]);
+        highlighted.iter().all(
+            |key| matches!(key, Key::Prediction(slot) if self.prediction_word(*slot).is_none()),
+        )
     }
     fn skip_disabled(&mut self, automatic: bool) {
         for _ in 0..self.rows.iter().map(Vec::len).sum::<usize>() + 1 {
+            if let Some((row, batch)) = self.queued_predictions.take() {
+                if self.scan.position(&self.rows).0 == row && self.prediction_row_active() {
+                    self.queued_predictions = Some((row, batch));
+                } else {
+                    self.predictions = Some(batch);
+                }
+            }
             if !self.disabled() {
                 break;
             }
@@ -703,11 +719,6 @@ impl Keyboard {
                 self.scan.skip_automatic();
             } else {
                 self.scan.skip();
-            }
-        }
-        if !self.prediction_row_active() {
-            if let Some(batch) = self.queued_predictions.take() {
-                self.predictions = Some(batch);
             }
         }
     }
@@ -1140,13 +1151,7 @@ impl Keyboard {
     }
     fn label(&self, key: Key) -> String {
         match key {
-            Key::Prediction(i) => self
-                .predictions
-                .as_ref()
-                .and_then(|b| b.words.get(i))
-                .and_then(Option::as_ref)
-                .cloned()
-                .unwrap_or_default(),
+            Key::Prediction(i) => self.prediction_word(i).unwrap_or_default().to_owned(),
             Key::RetryPrediction => "Retry predictions".into(),
             Key::Dictation => "Dictation".into(),
             Key::Character(' ', _) => "Space".into(),
@@ -1332,15 +1337,18 @@ impl Keyboard {
     }
     /// One row of keys as the keyboard draws it, with the columns beside it.
     fn drawn_row(&self, row: &[Key], repeating: Option<Key>) -> Vec<PanelKey> {
+        let (left, row) = match row.split_first() {
+            Some((&key @ Key::Prediction(_), rest)) if self.left_predictions() => {
+                (Some(self.tile(key, repeating)), rest)
+            }
+            _ => (None, row),
+        };
         let keys = row
             .iter()
             .filter(|key| !matches!(key, Key::Column(..)))
             .map(|&key| self.tile(key, repeating))
             .collect();
-        if self.left_predictions() && matches!(row.first(), Some(Key::Prediction(_))) {
-            return keys;
-        }
-        self.extras.lay_out_row(
+        let mut drawn = self.extras.lay_out_row(
             keys,
             self.widest_keys(),
             KEY_WIDTH,
@@ -1350,7 +1358,11 @@ impl Keyboard {
                     .find(|key| matches!(key, Key::Column(c, _) if *c == column))
                     .map(|&key| self.tile(key, repeating))
             },
-        )
+        );
+        if self.left_predictions() {
+            drawn.insert(0, left.unwrap_or_else(PanelKey::blank));
+        }
+        drawn
     }
 }
 
