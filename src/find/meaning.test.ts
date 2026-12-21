@@ -3,7 +3,7 @@ import { browserState } from "../api";
 import { prepareMeaning, search, searchWithMeaning, type FindContext } from "./index";
 import type { StaticModel } from "./semantic";
 const state = structuredClone(browserState);
-const ctx: FindContext = { state, settings: state.settings, config: null, scan: null, bindings: [], holdIntervalMs: null, panels: [], builtins: [], profiles: [], account: null };
+const ctx: FindContext = { state, settings: state.settings, config: null, scan: null, bindings: [], holdIntervalMs: null, panels: [], builtins: [], account: null };
 const model: StaticModel = { vocab: new Map([["[UNK]", 0], ["snail", 1], ["rate", 2], ["overlay", 3]]), dims: 2, unkId: 0, vectors: new Float32Array([0, 0, 1, 0, 1, 0, 1, 0]) };
 describe("meaning additions", () => {
   it("reaches a setting without overlapping keywords", () => {

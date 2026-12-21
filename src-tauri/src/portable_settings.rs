@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 33;
+pub const SCHEMA_VERSION: u32 = 34;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -272,7 +272,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 "panelColors",
                 Value::Bool(true),
             )?,
-            22 | 23 | 25 | 30 => upgrade_panel_actions(value, version)?,
+            22 | 23 | 25 | 30 | 33 => bump_version(value, version)?,
             24 | 29 => add_setting(
                 value,
                 version,
@@ -321,7 +321,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             )?,
         };
     }
-    let document: Document = serde_json::from_value(value.clone())
+    let mut document: Document = serde_json::from_value(value.clone())
         .map_err(|error| ParseError::Invalid(error.to_string()))?;
     if document.schema_version != SCHEMA_VERSION {
         return Err(ParseError::Invalid("version mismatch".into()));
@@ -338,7 +338,30 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             "it does not match this version's settings".into(),
         ));
     }
+    if schema_version < 34
+        && document
+            .switches
+            .bindings
+            .iter()
+            .any(|b| b.use_with_android)
+    {
+        return Err(ParseError::Invalid(
+            "Unexpected Android switch assignment.".into(),
+        ));
+    }
+    document.upgrade_switches(schema_version);
     Ok(document)
+}
+
+impl Document {
+    /// Old sync documents included the preset slots even on a fresh install.
+    /// Upgrade customized slots in both the account copy and its merge base.
+    pub(crate) fn upgrade_switches(&mut self, version: u32) {
+        if version < 34 {
+            self.switches.migrate_remote(&self.remote_switches);
+        }
+        self.schema_version = SCHEMA_VERSION;
+    }
 }
 
 /// Version 1 had no scanned key repeat, which is off unless chosen.
@@ -743,10 +766,9 @@ fn add_setting(
     Ok(value)
 }
 
-/// New panel actions need a version bump so older desktops ask for an
-/// update. Existing tiles keep their meaning. Versions 23 and 24 added
-/// menus and commands, 26 added repeat and 31 added hold.
-fn upgrade_panel_actions(mut value: Value, version: u32) -> Result<Value, ParseError> {
+/// New panel actions and Android bindings need older desktops to ask for
+/// an update. Existing documents already have the required fields.
+fn bump_version(mut value: Value, version: u32) -> Result<Value, ParseError> {
     if value.get("schemaVersion") != Some(&Value::from(version)) {
         return Err(ParseError::Invalid("version mismatch".into()));
     }
@@ -858,12 +880,9 @@ pub(crate) fn merge_profiles(
         crate::validate_profile(profile)?;
         profile.name = profile.name.trim().into();
     }
-    // A document from an install saved before built-in names were reserved
-    // on every platform may hold e.g. a custom "Grid 3" from a Mac. Rename it
-    // (as that install does on load) rather than rejecting the document.
     crate::state::rename_reserved_profiles(&mut incoming);
     let mut ids = HashSet::new();
-    // Compared like save_switch_profile does (ASCII case-insensitive).
+    // Legacy profile names are unique under ASCII case folding.
     let mut names = HashSet::new();
     let mut merged = Vec::with_capacity(incoming.len());
     for mut profile in incoming {
@@ -914,7 +933,6 @@ pub struct Applied {
     pub profiles: bool,
     pub switches: bool,
     pub point_scan: bool,
-    pub remote: bool,
     pub panels: bool,
 }
 
@@ -941,7 +959,6 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
     }
     if let Some(config) = plan.remote {
         remote_scan::save(app, config)?;
-        applied.remote = true;
     }
     if let Some(panels) = plan.panels {
         custom_panels::replace(app, panels)?;

@@ -28,16 +28,6 @@ These apply while a phone is controlling the computer. Pointer speed and repeat 
 - **Click when I stop**: a left click after the pointer stops moving, with a countdown you can set from 0.1 to 10 seconds with **−** and **+** under **Wait before clicking**.
 - **Cursor overlay**: show a high-visibility marker or crosshairs, choose its size and one of five colours, each shown with its name, and show it on input or whenever the phone is controlling. The pointer marker shows one expanding ring for a single click. For a double click, a second ring appears while the first is still expanding.
 
-## Remote scanning
+## PC Switches
 
-The phone's switches can also drive the computer's own scanning. On the phone's Forwarding screen choose **Switchify scanning** instead of a profile, start, then press Select: Switchify PC's point scanning, menus and keyboard run exactly as they do for local switches, including hold actions. Up to eight phone switches take part. The computer's own switch keys are inactive during the session, and Escape remains the emergency stop.
-
-While remote scanning runs, the Mouse, Typing and Window surfaces on the phone are unavailable. Stop Switchify scanning on the phone to use them again.
-
-The session ends when the phone disconnects, when you choose **Disconnect** on the computer, or when the computer hears nothing from the phone's switches for 5 seconds.
-
-### Set up the phone's switches on the computer
-
-Switchify PC decides what each phone switch does. On the Switches page, under **Mobile switches**, there are eight numbered slots. Slot 1 is switch 1 on the phone's Forwarding screen, slot 2 is switch 2, and so on; they are positions, not detected switches. Each slot can have a name (otherwise it is **Remote switch 1**, **Remote switch 2** and so on), a press action, and a list of hold actions, just like a switch connected to the computer. Choose **Add remote switch** to set up an empty slot.
-
-Out of the box, slots 1 to 6 are **Select**, **Next**, **Previous**, **Pause / resume**, **Reverse direction** and **Stop scanning**, and slots 7 and 8 are empty. You can change or remove any of them. Switchify PC may label these switches **Remote** or **Switchify Remote**; both mean the Switchify app on your phone.
+Choose [PC Switches](/android/switch-forwarding/) to use switches connected to your phone for point scanning, menus and the keyboard on your computer. While scanning runs, the phone's Mouse, Typing and Window controls are unavailable. Stop the session on the phone to use them again.

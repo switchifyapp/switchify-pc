@@ -1,7 +1,7 @@
 import { Dialog, ConfirmDialog } from "../ui/Dialog";
 import { FeedbackMessage, FormField } from "../ui/patterns";
 import { usePanels } from "../panels/usePanels";
-import type { Binding, CustomPanel, RemoteSlot, SwitchAction } from "../types";
+import type { Binding, CustomPanel, SwitchAction } from "../types";
 import { PageIcon } from "../ui/PageIcon";
 import { IconButton, Button, Input, Select, MoreOptions } from "../ui/controls";
 import { Demonstration, SwitchDemonstrations } from "../help/Demonstration";
@@ -10,11 +10,11 @@ import { keysNotLearned, switchInterfaceAdvice, switchKeyLabel, unavailableKeyRe
 import { SwitchPractice } from "../scanning/SwitchPractice";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Trash2 } from "lucide-react";
-import { useRemoteSwitches } from "../scanning/useRemoteSwitches";
 import { resumeSwitchesLabel, usePauseSwitchesForTyping, type TypingPause } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
 import {
   actionLabel,
+  hasLocalInput,
   actions,
   mouseActions,
   panelActions,
@@ -23,14 +23,16 @@ import {
   menuName,
   type SwitchController,
 } from "../scanning/useSwitches";
-import { SettingGroup, SettingNote, TimeStepper } from "./controls";
+import { SettingGroup, SettingNote, TimeStepper, Toggle } from "./controls";
 import { MenuOptions, MyPanelOptions } from "./panelOptions";
 import { formatSeconds, holdIntervalRange, switchAcceptRange, switchIgnoreRepeatRange } from "./timing";
 
+export const androidSwitchLimit = 8;
+const localSwitchLimit = 128;
 const newId = "new";
 
 // A new switch starts with a name, so naming it is optional: "Switch 3" when
-// two switches are saved, local or remote, or the next number none is called.
+// two switches are saved, or the next unused number.
 export function suggestedName(names: readonly string[]) {
   const taken = new Set(names.map((name) => name.trim()));
   let number = names.length + 1;
@@ -100,13 +102,11 @@ function KeyBadge({ value, unavailable }: { value: string; unavailable: boolean 
   );
 }
 
-// One saved switch in the list, local or forwarded from Switchify Remote: its
+// One saved switch in the list, with its input sources: its
 // summary, Edit and Remove, and its editor while open.
 function SwitchRow({
   binding,
   name,
-  icon,
-  where,
   summary,
   unavailable,
   open,
@@ -120,9 +120,6 @@ function SwitchRow({
 }: {
   binding: Binding;
   name: string;
-  icon: "switches" | "mobile";
-  /** Where the switch is: this computer or a Remote forwarding slot. */
-  where: string;
   summary: string;
   unavailable: boolean;
   open: boolean;
@@ -137,13 +134,13 @@ function SwitchRow({
   return (
     <article className="switch-row" data-open={open || undefined}>
       <div className="switch-row-summary">
-        <PageIcon page={icon} size={20} />
+        <PageIcon page={binding.key ? "switches" : "mobile"} size={20} />
         <div>
           <h3>{name}</h3>
-          <p>{where}</p>
+          <p>{binding.key ? binding.useWithAndroid ? "On this computer and Android" : "On this computer" : "Learn a key to use this switch"}</p>
           <p>{summary}</p>
         </div>
-        <KeyBadge value={binding.key} unavailable={unavailable} />
+        {binding.key && <KeyBadge value={binding.key} unavailable={unavailable} />}
         <Button
           type="button"
           className="secondary"
@@ -190,7 +187,9 @@ function SwitchEditor({
   onDone,
   onRemove,
   nameRef,
-  remote,
+  androidFull,
+  localFull,
+  compact,
   typing,
 }: {
   panels: CustomPanel[];
@@ -211,14 +210,14 @@ function SwitchEditor({
   onDone: () => void;
   onRemove: () => void;
   nameRef: React.RefObject<HTMLInputElement | null>;
-  /** Present for a switch forwarded from Switchify Remote: its slot and the
-   *  slots it could move to. Remote switches have a default name, so a new
-   *  one can be saved unnamed. */
-  remote?: { slot: number; free: number[]; onSlot: (slot: number) => void };
+  androidFull: boolean;
+  localFull: boolean;
+  compact: boolean;
 }) {
-  const name = binding.name || (remote ? `Remote switch ${remote.slot + 1}` : "this switch");
+  const name = binding.name || "this switch";
   const keyErrorId = useId();
-  const canSave = !isNew || (!!binding.key && (!!binding.name.trim() || !!remote));
+  const canSave = !isNew || (!!binding.name.trim() && !!binding.key
+    && !(binding.useWithAndroid && androidFull) && !localFull);
   const move = (index: number, delta: number) => {
     const holdActions = [...binding.holdActions];
     [holdActions[index], holdActions[index + delta]] = [
@@ -262,53 +261,41 @@ function SwitchEditor({
           </Button>
         </div>
         {showHow && <div id={howId} className="switch-editor-how">
-          {!remote && <Demonstration kind="learn" />}<Demonstration kind="select" />
+          <Demonstration kind="learn" /><Demonstration kind="select" />
         </div>}
         <div className="switch-identity">
-          {remote ? (
-            <label className="field">
-              <span>Remote switch</span>
-              <Select
-                aria-label={`Remote switch number for ${name}`}
-                value={remote.slot}
-                onChange={(e) => remote.onSlot(Number(e.target.value))}
+          <div className="field">
+            <span>Key</span>
+            <div className="key-row">
+              <KeyBadge value={binding.key} unavailable={unavailable} />
+              <Button
+                type="button"
+                className="secondary"
+                disabled={localFull && !binding.key}
+                aria-label={`${binding.key ? "Change key" : "Learn key"} for ${name}`}
+                aria-describedby={keyError || unavailable ? keyErrorId : undefined}
+                onClick={onLearn}
               >
-                {[remote.slot, ...remote.free]
-                  .sort((a, b) => a - b)
-                  .map((slot) => (
-                    <option key={slot} value={slot}>
-                      Switch {slot + 1} on the Forwarding screen
-                    </option>
-                  ))}
-              </Select>
-            </label>
-          ) : (
-            <div className="field">
-              <span>Key</span>
-              <div className="key-row">
-                <KeyBadge value={binding.key} unavailable={unavailable} />
-                <Button
-                  type="button"
-                  className="secondary"
-                  aria-label={`${binding.key ? "Change key" : "Learn key"} for ${name}`}
-                  aria-describedby={keyError || unavailable ? keyErrorId : undefined}
-                  onClick={onLearn}
-                >
-                  {binding.key ? "Change key" : "Learn key"}
-                </Button>
-              </div>
+                {binding.key ? "Change key" : "Learn key"}
+              </Button>
             </div>
-          )}
+          </div>
           <FormField label="Name">{(field) => <Input {...field}
               ref={nameRef}
-              aria-label={isNew ? "New switch name" : `Name for ${switchKeyLabel(binding.key)}`}
+              aria-label={isNew ? "New switch name" : binding.key ? `Name for ${switchKeyLabel(binding.key)}` : "Android switch name"}
               value={binding.name}
               maxLength={64}
               placeholder="Head switch, foot pedal, sip..."
               onChange={(e) => onChange({ ...binding, name: e.target.value })}
             />}</FormField>
         </div>
-        {!remote && (keyError || unavailable) && (
+        {!compact && <div data-setting="use-with-android">
+          <Toggle label="Use with Android" checked={!!binding.useWithAndroid}
+            disabled={!binding.key || (!binding.useWithAndroid && androidFull)}
+            onChange={(useWithAndroid) => onChange({ ...binding, useWithAndroid })} />
+          {!binding.key && <SettingNote summary="Learn a key before sharing this switch with Android." />}
+        </div>}
+        {(keyError || unavailable) && (
           <FeedbackMessage variant="inline" className="field-error" id={keyErrorId}>
             {keyError ?? unavailableReason ??
               "This key is unavailable on this computer. Learn another key."}
@@ -456,64 +443,27 @@ function SwitchConfirmation({ title, action, busy, error, cancel, confirm }: { t
   return <ConfirmDialog title={title} action={action} busy={busy} error={error ? `${error} Your switch is still available. Try again or keep it.` : null} cancelLabel="Keep switch" onCancel={cancel} onConfirm={confirm} />;
 }
 
-/** `compact` is the setup guide's version: the switch list and editing, without remote slots, timing or help. */
+/** `compact` is the setup guide's version: the switch list and editing, without Android options, timing or help. */
 export function SwitchesSection({ controller, onDraftChange, suspended = false, mobileConnected, platform, compact = false }: { controller: SwitchController; onDraftChange?: (draft: boolean) => void; suspended?: boolean; mobileConnected?: boolean; platform?: DemoPlatform; compact?: boolean }) {
   const panels = usePanels();
   const { settings, state, pending, unsaved } = controller;
   const [draft, setDraft] = useState<Binding | null>(null);
-  // A draft with a slot is a remote switch; it never learns a key.
-  const [confirmation, setConfirmation] = useState<{ kind: "local" | "remote" | "draft"; id: string; index?: number; name: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ kind: "saved" | "draft"; id: string; name: string } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const captureOpener = useRef<HTMLElement | null>(null);
   const initialDraft = useRef<Binding | null>(null);
-  const requestRemoval = (kind: "local" | "remote" | "draft", binding: Binding, index?: number) => {
+  const requestRemoval = (kind: "saved" | "draft", binding: Binding) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setConfirmError(null);
-    setConfirmation({ kind, id: binding.id, index, name: binding.name || (kind === "remote" ? `Remote switch ${(index ?? 0) + 1}` : "this switch") });
+    setConfirmation({ kind, id: binding.id, name: binding.name || "this switch" });
   };
-  const [draftSlot, setDraftSlot] = useState<number | null>(null);
   useEffect(() => { onDraftChange?.(draft !== null); }, [draft, onDraftChange]);
-  const remote = useRemoteSwitches();
-  const slots = remote.config?.slots ?? [];
-  const remoteRows = slots
-    .map((slot, index) => ({ slot, index }))
-    .filter(({ slot }) => slot.pressAction !== null);
-  const hasSwitches = settings.bindings.length > 0 || remoteRows.length > 0;
-  const freeSlots = slots
-    .map((slot, index) => (slot.pressAction === null ? index : -1))
-    .filter((index) => index >= 0);
-  const remoteId = (index: number) => `remote-${index + 1}`;
-  const remoteBinding = (slot: RemoteSlot, index: number): Binding => ({
-    id: remoteId(index),
-    name: slot.name ?? "",
-    key: `Remote ${index + 1}`,
-    pressAction: slot.pressAction ?? "select",
-    holdActions: slot.holdActions,
-  });
-  const setSlot = (index: number, slot: RemoteSlot | null) =>
-    remote.update(
-      slots.map((s, i) =>
-        i === index ? (slot ?? { pressAction: null, holdActions: [] }) : s,
-      ),
-    );
-  const slotFrom = (binding: Binding): RemoteSlot => ({
-    pressAction: binding.pressAction,
-    holdActions: binding.holdActions,
-    ...(binding.name.trim() ? { name: binding.name.trim() } : {}),
-  });
-  const moveSlot = (from: number, to: number) => {
-    if (from === to || slots[to]?.pressAction !== null) return;
-    remote.update(
-      slots.map((s, i) =>
-        i === to ? slots[from] : i === from ? { pressAction: null, holdActions: [] } : s,
-      ),
-    );
-    // The row is keyed by its number, so it remounts; keep focus on it.
-    focusAfter.current = remoteId(to);
-    setExpanded(remoteId(to));
-  };
+  const localBindings = settings.bindings.filter(hasLocalInput);
+  const visibleBindings = compact ? localBindings : settings.bindings;
+  const androidBindings = settings.bindings.filter(binding => binding.useWithAndroid);
+  const androidFull = androidBindings.length >= androidSwitchLimit;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);
   // A key error belongs to the row that was learning when it happened, not to
@@ -534,7 +484,6 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
   // the page. Remember where focus should land and move it after the render.
   const editRefs = useRef(new Map<string, HTMLButtonElement>());
   const addRef = useRef<HTMLButtonElement>(null);
-  const addRemoteRef = useRef<HTMLButtonElement>(null);
   const focusAfter = useRef<string | null>(null);
   // Consume the handoff only after its DOM commit. A pending passive effect
   // from the previous render can otherwise focus an Add button just before it
@@ -544,11 +493,11 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     const id = focusAfter.current;
     focusAfter.current = null;
     // Fall through past controls that are unmounted or disabled: while a new
-    // switch is being drafted the Add buttons are not rendered, so focus lands
+    // switch is being drafted the Add button is not rendered, so focus lands
     // on the draft's name field instead.
     const target = id === newId ? null : editRefs.current.get(id);
-    const enabled = (el: HTMLElement | null) => (el && !(el as HTMLButtonElement).disabled ? el : null);
-    (target ?? enabled(addRef.current) ?? enabled(addRemoteRef.current) ?? nameRef.current)?.focus();
+    const enabled = (el: HTMLButtonElement | null) => el?.disabled ? null : el;
+    (target ?? enabled(addRef.current) ?? nameRef.current)?.focus();
   });
   const cancel = useRef(controller.cancelCapture);
   cancel.current = controller.cancelCapture;
@@ -597,20 +546,17 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
   // Switches pause while a name field has focus, so a switch with a key
   // that types does not run its action instead. Opening an editor to change
   // what a switch does leaves them on.
-  // Remote switches are edited whatever the local switches' state.
-  const editingRemote = expanded?.startsWith("remote-") || (expanded === newId && draftSlot !== null);
   const typing = usePauseSwitchesForTyping({
     controller,
     field: expanded,
     fieldRef: nameRef,
     // Not while the editor is disabled or a key is learned, nor until a
     // learned key has been applied.
-    // A new remote switch has no key to learn, so it is ready at once.
-    ready: (editingRemote || !disabled) && target === null && !suspended && (expanded !== newId || editingRemote || !!draft?.key),
+    ready: !disabled && target === null && !suspended && (expanded !== newId || !!draft?.key),
     active: !suspended,
     // A new switch's learned key is not saved yet, but it is the switch the
     // person just pressed.
-    fieldKey: expanded === newId && draftSlot === null ? draft?.key || null : null,
+    fieldKey: expanded === newId ? draft?.key || null : null,
     platform,
   });
   // A learned key arrives while the editor is disabled; focus the name once the
@@ -639,26 +585,17 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     void controller.capture();
   };
   const startAdd = () => {
-    setDraftSlot(null);
-    initialDraft.current = { id: newId, name: suggestedName(switchNames), key: "", pressAction: "select", holdActions: [] };
+    const name = suggestedName(settings.bindings.map(binding => binding.name));
+    initialDraft.current = {
+      id: newId, name, key: "", pressAction: "select", holdActions: [],
+    };
+    setRowError(null);
     setDraft(initialDraft.current);
     setExpanded(newId);
     learn(newId);
   };
-  const switchNames = [...settings.bindings.map((binding) => binding.name), ...remoteRows.map(({ slot }) => slot.name ?? "")];
-  const startAddRemote = () => {
-    const slot = freeSlots[0];
-    if (slot === undefined) return;
-    setDraftSlot(slot);
-    initialDraft.current = { id: newId, name: suggestedName(switchNames), key: `Remote ${slot + 1}`, pressAction: "select", holdActions: [] };
-    setDraft(initialDraft.current);
-    setExpanded(newId);
-    // The Add buttons unmount while drafting; the name field takes focus.
-    focusAfter.current = newId;
-  };
   const cancelAdd = () => {
     setDraft(null);
-    setDraftSlot(null);
     setExpanded(null);
     setRowError(null);
     focusAfter.current = newId;
@@ -677,7 +614,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     if (confirmation.kind === "draft") { setConfirmation(null); cancelAdd(); return; }
     setConfirmBusy(true);
     setConfirmError(null);
-    const removed = confirmation.kind === "local" ? await controller.remove(confirmation.id) : await remote.remove(confirmation.index!);
+    const removed = await controller.remove(confirmation.id);
     setConfirmBusy(false);
     if (removed) {
       if (expanded === confirmation.id) setExpanded(null);
@@ -687,16 +624,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     else setConfirmError("Could not remove the switch.");
   };
   const add = () => {
-    if (!draft) return;
-    if (draftSlot !== null) {
-      setSlot(draftSlot, slotFrom(draft));
-      setDraft(null);
-      setDraftSlot(null);
-      setExpanded(null);
-      focusAfter.current = newId;
-      return;
-    }
-    if (!draft.name.trim() || !draft.key) return;
+    if (!draft?.name.trim() || !draft.key) return;
     controller.update({
       ...settings,
       bindings: [
@@ -709,10 +637,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     focusAfter.current = newId;
   };
   // Press timing applies to local switches only.
-  const escapeMs = Math.max(
-    escapeHoldMs(settings.bindings, settings.holdIntervalMs, settings.acceptMs ?? 0),
-    escapeHoldMs(remoteRows.map(({ slot, index }) => remoteBinding(slot, index)), settings.holdIntervalMs),
-  );
+  const escapeMs = escapeHoldMs(localBindings, settings.holdIntervalMs, settings.acceptMs ?? 0);
   const listId = useId();
   const interfaceNote = switchInterfaceAdvice(platform);
   const captureName =
@@ -720,20 +645,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
       ? "the new switch"
       : (settings.bindings.find((b) => b.id === target)?.name ?? "this switch");
   const errorFor = (id: string) => (rowError?.id === id ? rowError.message : null);
-  // Shown in the empty state or above the remote rows, never both at once.
-  const addRemoteSwitch = (
-    <div className="switch-list-actions">
-      <Button
-        type="button"
-        className="secondary"
-        ref={addRemoteRef}
-        disabled={!remote.config || !freeSlots.length}
-        onClick={startAddRemote}
-      >
-        Add remote switch
-      </Button>
-    </div>
-  );
+  const localFull = localBindings.length >= localSwitchLimit;
   return (
     <>
       {panels.error && <FeedbackMessage>Panel choices could not be loaded: {panels.error}</FeedbackMessage>}
@@ -759,29 +671,21 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
         setting="switch-list"
       >
         <div className="switch-toolbar">
-        <p className="setting-note switch-status" role="status">
-          {pending || remote.pending
-            ? "Saving switches..."
-            : unsaved || remote.unsaved
-              ? "Switch assignments have unsaved changes."
-              : "Saved automatically."}
-        </p>
-        {/* One fixed place in every state, so focus survives switches loading. */}
-        {!draft && <Button className="primary" ref={addRef} disabled={disabled || settings.bindings.length >= 128} onClick={startAdd}>Add switch</Button>}
+          <p className="setting-note switch-status" role="status">
+            {pending
+              ? "Saving switches..."
+              : unsaved
+                ? "Switch assignments have unsaved changes."
+                : "Saved automatically."}
+          </p>
+          {/* One fixed place in every state, so focus survives switches loading. */}
+          {!draft && <Button className="primary" ref={addRef} disabled={disabled || localFull} onClick={startAdd}>Add switch</Button>}
         </div>
-        {remote.error && (
-          <div className="dialog-error switch-error" role="alert">
-            <span>{remote.error}</span>
-            <Button
-              type="button"
-              className="secondary"
-              disabled={!!remote.pending}
-              onClick={remote.retry}
-            >
-              Retry save
-            </Button>
-          </div>
-        )}
+        {!compact && !expanded && <div tabIndex={-1} data-setting="use-with-android">
+          <SettingNote about="Android switches" summary="Edit a switch to turn on Use with Android."
+            detail="Learn a key or gamepad button first. Then assign the switch in PC Switches on Android." />
+        </div>}
+        {!compact && androidFull && <p role="status">You can use up to {androidSwitchLimit} switches with Android. Turn off <strong>Use with Android</strong> for one switch to add another.</p>}
         {(error || state?.error) && (
           <div className="dialog-error switch-error" role="alert">
             <span>{error || state?.error}</span>
@@ -797,7 +701,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
             )}
           </div>
         )}
-        {!hasSwitches && !draft ? (
+        {!visibleBindings.length && !draft ? (
           <div className="empty-state switch-empty">
             <PageIcon page="switches" size={28} />
             <h3>No switches yet</h3>
@@ -806,11 +710,10 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
               things. Automatic scanning needs a Select switch. Manual
               scanning also needs Next and Previous.
             </p>
-            {!compact && addRemoteSwitch}
           </div>
         ) : (
           <div className="switch-list" id={listId}>
-            {settings.bindings.map((binding) => {
+            {visibleBindings.map((binding) => {
               const open = expanded === binding.id;
               const name = binding.name || "Unnamed switch";
               const unavailable = !!state?.unavailableKeys.includes(binding.key);
@@ -819,8 +722,6 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                   key={binding.id}
                   binding={binding}
                   name={name}
-                  icon="switches"
-                  where="On this computer"
                   summary={summary(binding, panels.panels ?? [])}
                   unavailable={unavailable}
                   open={open}
@@ -832,102 +733,55 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                     setRowError(null);
                     setExpanded(open ? null : binding.id);
                   }}
-                  onRemove={() => requestRemoval("local", binding)}
+                  onRemove={() => requestRemoval("saved", binding)}
                 >
-                    <SwitchEditor
-                  panels={panels.panels ?? []}
-                      typing={typing}
-                      id={`${listId}-${binding.id}`}
-                      binding={binding}
-                      isNew={false}
-                      disabled={disabled}
-                      holdIntervalMs={settings.holdIntervalMs}
-                      acceptMs={settings.acceptMs ?? 0}
-                      unavailable={unavailable}
-                      unavailableReason={unavailable ? unavailableKeyReason(binding.key, platform) : undefined}
-                      keyError={errorFor(binding.id)}
-                      onChange={edit}
-                      onLearn={() => learn(binding.id)}
-                      onDone={() => {
-                        focusAfter.current = binding.id;
-                        setExpanded(null);
-                      }}
-                      onRemove={() => requestRemoval("local", binding)}
-                      nameRef={nameRef}
-                    />
+                  <SwitchEditor
+                    compact={compact}
+                    androidFull={androidFull}
+                    localFull={localFull}
+                    panels={panels.panels ?? []}
+                    typing={typing}
+                    id={`${listId}-${binding.id}`}
+                    binding={binding}
+                    isNew={false}
+                    disabled={disabled}
+                    holdIntervalMs={settings.holdIntervalMs}
+                    acceptMs={binding.key ? settings.acceptMs ?? 0 : 0}
+                    unavailable={unavailable}
+                    unavailableReason={unavailable ? unavailableKeyReason(binding.key, platform) : undefined}
+                    keyError={errorFor(binding.id)}
+                    onChange={edit}
+                    onLearn={() => learn(binding.id)}
+                    onDone={() => {
+                      focusAfter.current = binding.id;
+                      setExpanded(null);
+                    }}
+                    onRemove={() => requestRemoval("saved", binding)}
+                    nameRef={nameRef}
+                  />
                 </SwitchRow>
               );
             })}
-            {!compact && <MoreOptions label="Mobile switches" attention={!!remote.error || remote.unsaved || expanded?.startsWith("remote-") === true}>
-            {!draft && addRemoteSwitch}
-            {remoteRows.map(({ slot, index }) => {
-              const binding = remoteBinding(slot, index);
-              const open = expanded === binding.id;
-              const name = binding.name || `Remote switch ${index + 1}`;
-              return (
-                <SwitchRow
-                  key={binding.id}
-                  binding={binding}
-                  name={name}
-                  icon="mobile"
-                  where={`Remote forwarding slot ${index + 1}`}
-                  summary={summary(binding, panels.panels ?? [])}
-                  unavailable={false}
-                  open={open}
-                  editorId={`${listId}-${binding.id}`}
-                  editRefs={editRefs}
-                  editDisabled={!!draft}
-                  removeDisabled={!!remote.pending || remote.unsaved}
-                  onToggle={() => setExpanded(open ? null : binding.id)}
-                  onRemove={() => requestRemoval("remote", binding, index)}
-                >
-                    <SwitchEditor
-                      panels={panels.panels ?? []}
-                      typing={typing}
-                      id={`${listId}-${binding.id}`}
-                      binding={binding}
-                      isNew={false}
-                      disabled={false}
-                      holdIntervalMs={settings.holdIntervalMs}
-                      unavailable={false}
-                      keyError={null}
-                      onChange={(next) => setSlot(index, slotFrom(next))}
-                      onLearn={() => {}}
-                      onDone={() => {
-                        focusAfter.current = binding.id;
-                        setExpanded(null);
-                      }}
-                      onRemove={() => requestRemoval("remote", binding, index)}
-                      nameRef={nameRef}
-                      remote={{ slot: index, free: freeSlots, onSlot: (to) => moveSlot(index, to) }}
-                    />
-                </SwitchRow>
-              );
-            })}
-            </MoreOptions>}
             {draft && (
               <article className="switch-row" data-open>
                 <div className="switch-row-summary">
-                  {draftSlot === null ? <PageIcon page="switches" size={20} /> : <PageIcon page="mobile" size={20} />}
+                  <PageIcon page="switches" size={20} />
                   <div>
-                    <h3>{draftSlot === null ? "New switch" : "New remote switch"}</h3>
-                    <p>
-                      {draftSlot !== null
-                        ? "Choose its number and actions, then save."
-                        : draft.key
-                          ? "Name it and choose its actions, then save."
-                          : "Learn its key first."}
-                    </p>
+                    <h3>New switch</h3>
+                    <p>{draft.key ? "Name it and choose its actions, then save." : "Learn its key first."}</p>
                   </div>
                 </div>
                 <SwitchEditor
-                      panels={panels.panels ?? []}
+                  compact={compact}
+                  androidFull={androidFull}
+                  localFull={localFull}
+                  panels={panels.panels ?? []}
                   typing={typing}
                   binding={draft}
                   isNew
-                  disabled={draftSlot === null && disabled}
+                  disabled={disabled}
                   holdIntervalMs={settings.holdIntervalMs}
-                  acceptMs={draftSlot === null ? settings.acceptMs ?? 0 : 0}
+                  acceptMs={draft.key ? settings.acceptMs ?? 0 : 0}
                   unavailable={false}
                   keyError={errorFor(newId)}
                   onChange={setDraft}
@@ -938,25 +792,13 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
                     else requestRemoval("draft", draft);
                   }}
                   nameRef={nameRef}
-                  remote={
-                    draftSlot === null
-                      ? undefined
-                      : {
-                          slot: draftSlot,
-                          free: freeSlots.filter((s) => s !== draftSlot),
-                          onSlot: (slot) => {
-                            setDraftSlot(slot);
-                            setDraft({ ...draft, key: `Remote ${slot + 1}` });
-                          },
-                        }
-                  }
                 />
               </article>
             )}
 
           </div>
         )}
-        {!compact && <SwitchPractice disabled={!!state?.keyboardEntry || typing.changing || capturing || !!pending || unsaved || !!remote.pending || remote.unsaved || !!draft || suspended} />}
+        {!compact && <SwitchPractice hasLocal={localBindings.length > 0} hasAndroid={androidBindings.length > 0} disabled={!!state?.keyboardEntry || typing.changing || capturing || !!pending || unsaved || !!draft || suspended} />}
       </SettingGroup>
       {compact && <SettingNote {...interfaceNote} />}
       {!compact && <MoreOptions label="More options">
@@ -1004,26 +846,25 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
             }
           />
           {/* A live time, so it stays in view. */}
-          <p className="setting-note">Holding any switch for {formatSeconds(escapeMs)} resets the scan.</p>
+          <p className="setting-note">Holding a switch on this computer for {formatSeconds(escapeMs)} resets the scan.</p>
+          {androidBindings.length > 0 && <p className="setting-note">On Android, the reset time depends on which switches you assign. It can be up to {formatSeconds(escapeHoldMs(androidBindings, settings.holdIntervalMs))}.</p>}
         </div>
       </SettingGroup>
       <MoreOptions label="Switch help">
         <div className="switch-source-summary">
           {/* Live status, not a help note. */}
-          <p className="setting-note">{!state ? "Loading local switch configuration..." : settings.bindings.length === 0
+          <p className="setting-note">{!state ? "Loading local switch configuration..." : localBindings.length === 0
             ? "No local switches configured. Use Add switch to learn a switch."
-            : `${settings.bindings.length} local ${settings.bindings.length === 1 ? "switch configured" : "switches configured"}.`}</p>
+            : `${localBindings.length} local ${localBindings.length === 1 ? "switch configured" : "switches configured"}.`}</p>
           <p className="setting-note" role="status">{mobileConnected === true
             ? "Mobile device connected."
             : mobileConnected === false
               ? "No mobile device connected."
               : "Mobile connection status is unavailable here."}</p>
-          <SettingNote about="remote assignments" summary="Remote assignments are numbered slots, not detected switches."
-            detail="A mobile connection does not confirm that they match your physical switches, or that a switch press works. The supplied presets can be changed or removed." />
         </div>
         <SettingNote {...interfaceNote} />
         <SettingNote about="switches" summary="Press and release a switch to run its action."
-          detail="Hold it to step through its hold actions instead. Movement freezes while a switch is held. Escape resets the scan. Remote switches are numbered as on the Forwarding screen in Switchify Remote." />
+          detail="Hold it to step through its hold actions instead. Movement freezes while a switch is held. Escape resets the scan." />
         <SwitchDemonstrations />
       </MoreOptions>
       </MoreOptions>}

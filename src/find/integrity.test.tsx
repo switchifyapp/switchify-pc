@@ -36,7 +36,7 @@ describe("the index matches the rendered app", () => {
     const builtins = await api.listBuiltinPanels();
     const ctx: FindContext = {
       state: structuredClone(browserState), settings: browserState.settings, config: null, scan: null, bindings: [], holdIntervalMs: 1000,
-      panels: [], builtins, profiles: [], account: signedOut,
+      panels: [], builtins, account: signedOut,
     };
     const pages = Object.keys(pageLabels) as Page[];
     for (const page of pages) {

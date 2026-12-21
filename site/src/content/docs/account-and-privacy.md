@@ -5,7 +5,7 @@ description: Optional sign-in that carries your settings between computers, auto
 
 ## Running in the background
 
-Switchify PC lives in the system tray on Windows or the menu bar on a Mac, with live connection status. From there you can show the window, open Settings, open the Switch Forwarding profiles in **Settings** > **Mobile**, disconnect devices, pause listening for switch keys, or quit. **Start with system** launches it quietly when you sign in.
+Switchify PC lives in the system tray on Windows or the menu bar on a Mac, with live connection status. From there you can show the window, open Settings, disconnect devices, pause listening for switch keys, or quit. **Start with system** launches it quietly when you sign in.
 
 Look for the Switchify mark there: two dots joined by a curve, in one colour. It is light on a dark taskbar or menu bar and dark on a light one. With a Windows contrast theme it takes the theme's text colour.
 
@@ -27,13 +27,13 @@ Signing in is optional. Open **Account** at the bottom of the sidebar. If you al
 - Choose **Sign in with Google**. Pick your account in your usual browser, then return to Switchify PC to check the email shown. If you close the browser or change your mind, choose **Cancel sign-in** in Switchify PC. The request expires after five minutes.
 - To use email instead, enter your address, choose **Email me a code** and enter the code you receive. Your switches pause while you type in these boxes. See [Typing in other fields](/get-started/add-a-switch/#typing-in-other-fields).
 
-**What syncs** between your computers: pointer, repeat, dwell and cursor settings; your switches and what they do; scanning preferences; keyboard layout; Switch Forwarding profiles; remote switch slots; and your [panels](/using/panels/), including rearranged built-in menus and the tiles you add around the mouse panel's and the keyboard's keys.
+**What syncs** between your computers: pointer, repeat, dwell and cursor settings; your switches and what they do; scanning preferences; keyboard layout; and your [panels](/using/panels/), including rearranged built-in menus and the tiles you add around the mouse panel's and the keyboard's keys.
 
 **What never syncs:** paired devices and their pairing tokens, the **Approve phones on this account automatically** setting, the **Sync switches** setting, the **Let other apps edit my panels** setting, your diagnostics choice, setup progress, text size, update channel and start with system.
 
 ### Keep switches on one computer
 
-Each computer can have its own switch interface. If this computer uses a different one from your other computers, turn off **Sync switches** in the Settings sync card. This computer then keeps its own switches, their keys and timing, and its remote switch slots. It doesn't send them to your account, and switches from your other computers don't replace them. Everything else keeps syncing.
+Each computer can have its own switch interface. If this computer uses a different one from your other computers, turn off **Sync switches** in the Settings sync card. This computer then keeps its own switches, their keys, timing and Android sharing settings. It doesn't send them to your account, and switches from your other computers don't replace them. Everything else keeps syncing.
 
 **Sync switches** is on until you turn it off, and the choice applies only to this computer. If you turn it back on and this computer's switches differ from your account's, one set replaces the other. Usually this computer's switches go to your account and to your other computers that sync switches. If the account's switches changed since this computer last synced, the account's switches replace this computer's instead.
 

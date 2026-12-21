@@ -1,29 +1,35 @@
 ---
-title: Switch Forwarding
-description: Send presses and releases from switches connected to your Android device straight to the computer, mapped by a profile.
+title: PC Switches
+description: Choose which PC switches to share and assign switches connected to your Android device.
 ---
 
-Switch Forwarding sends the press and release of up to eight switches connected to your Android device to the computer, where a profile turns each one into a key, a shortcut, a mouse button, a scroll or a media action. Other software on the computer, such as Grid 3, sees them as if the switch were plugged into the computer.
+You can use a switch connected to your phone or tablet to scan on the computer. Choose what a press or hold does on the computer. On Android, choose which physical switch you want to press.
 
-## Start
+## Choose switches on the computer
 
-1. [Pair](/android/pairing/) the device.
-2. In Switchify on Android, assign the **Open PC Switch Forwarding** action to a switch, or open it from PC control.
-3. Pick a profile and start. Stop at any time, change profiles, or go back to normal Switchify scanning on the phone.
+1. Open **Switches** in Switchify PC.
+2. Choose **Add switch** and [learn a key or gamepad button](/get-started/add-a-switch/#learn-the-key). If you already have a switch, choose **Edit** beside it.
+3. Give the switch a name you will recognise on your phone. Choose its press and hold actions, turn on **Use with Android** and save.
 
-## Profiles
+You can share up to eight switches. To share a different one when you reach the limit, turn off **Use with Android** for one of the others first. Include **Select** for automatic scanning. For manual scanning, include **Next** and **Previous** too.
 
-Switchify PC comes with two:
+## Assign switches on Android
 
-- **Generic keyboard** maps the switches to keys such as Space, so most switch-aware software works at once.
-- **Grid 3** talks to Smartbox Grid 3 directly. Windows only.
+1. [Pair your device](/android/pairing/) and connect to the computer.
+2. In PC control, open **Remote** and choose **PC Switches**. Look for the names you chose on the computer.
+3. Choose a PC switch and assign a switch you use on Android. For example, assign your left switch to **Select** and your right switch to **Next**. Android remembers your choices for each computer.
+4. Choose **Start using PC switches**. Press and release your **Select** switch to start scanning.
 
-Built-in profiles are read-only. Duplicate one to make your own, then map each of the eight switches to:
+If you change a switch on the computer, stop the session and choose **Refresh PC switches**.
 
-- a key;
-- a shortcut of up to four keys;
-- a mouse button, held or clicked;
-- a scroll action;
-- a media action.
+During a session the computer's own switch keys are inactive. Escape still resets scanning. The Android reset time shown under **More options** on the Switches page is the longest possible time. If you assign only some of the shared switches, scanning may reset sooner. Your phone may also stop the session sooner if you hold a switch.
 
-Profiles are in **Settings** > **Mobile**, under **Switch Forwarding**. **Switch Forwarding profiles** in the tray or menu bar opens them there too. If you try to leave a profile with unsaved changes, for example by choosing the page behind it, Switchify PC asks before it discards them. Profiles sync to your other computers when you sign in. While you type a profile's name, your switches pause, so a key one of them uses types into it. The boxes that record keys pause them too when you reach them with the keyboard, so you can record a key a switch uses. See [Typing in other fields](/get-started/add-a-switch/#typing-in-other-fields).
+Stop the session on your phone when you finish. Disconnecting also ends the session. If the computer loses contact for five seconds, start a new session.
+
+## If you used Switch Forwarding
+
+Update both apps to use named switches. Older versions of the Android app cannot start PC scanning.
+
+If you changed the mobile switch presets, look for your saved switches on the main **Switches** page. Choose **Edit**, then **Learn key**. Press and release the switch on your computer, then turn on **Use with Android**. If you kept all the original presets, choose **Add switch** to set up the switches you use.
+
+PC Switches controls Switchify PC scanning. It does not send keys to other apps through forwarding profiles. The dedicated Grid 3 integration has been removed.

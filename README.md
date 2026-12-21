@@ -35,7 +35,7 @@ The promoted identity starts with new settings, a new desktop ID, and no paired 
 
 On a fresh unpaired installation, Switchify opens a five-step setup guide once. It checks Bluetooth and input access, links to Switchify on Google Play with a QR code, presents live secure-pairing approvals, and records explicit startup and anonymous-diagnostics choices. **Skip for now** dismisses the automatic prompt without marking setup complete; reopen it at any time from Home or Support. Existing paired users are never forced into the guide.
 
-Closing the main window keeps Switchify available in the system tray. The tray shows live connection status and provides direct actions for the main window, Settings, Switch Forwarding profiles, disconnecting active devices, and cleanly quitting the background service. Double-clicking the tray icon restores the window on Windows; use **Show Switchify PC** on macOS.
+Closing the main window keeps Switchify available in the system tray. The tray shows live connection status and provides direct actions for the main window, Settings, disconnecting active devices, and cleanly quitting the background service. Double-clicking the tray icon restores the window on Windows; use **Show Switchify PC** on macOS.
 
 For UI and hot-reload development only:
 
@@ -84,7 +84,7 @@ Anonymous diagnostic telemetry is disabled until the user explicitly opts in, an
 
 Signing in on the Account page (the account entry at the bottom of the sidebar) brings a user's settings to their other computers. It uses the same Supabase accounts as Switchify on Android. Users can sign in with Google or an emailed code. The schema, migrations, and database tests live in the private `switchifyapp/switchify-supabase` repository.
 
-- **What syncs:** pointer, repeat, dwell and cursor settings; custom switch profiles; switch bindings including their keys; point scan and scan preferences; keyboard layout; and remote switch slots. The document is versioned and parsed strictly; a copy written by a newer Switchify PC is never overwritten, and this install asks to be updated instead.
+- **What syncs:** pointer, repeat, dwell and cursor settings; custom switch profiles; switch bindings including local keys and Android sharing; point scan and scan preferences; keyboard layout; and remote switch slots. The document is versioned and parsed strictly; a copy written by a newer Switchify PC is never overwritten, and this install asks to be updated instead.
 - **What never syncs:** the BLE desktop ID, paired devices and pairing tokens, telemetry consent and install ID, setup progress, and start with system.
 - **How:** changes upload a few seconds after they settle, other computers' changes are checked every five minutes and on Sync now, and every write is conditional on the server-owned revision, so concurrent changes merge by section (profiles by ID) instead of overwriting each other; if both computers change the same section (or profile), the account's copy wins, though an edit is never lost to a deletion. The first sync on a computer whose settings differ from the account asks which to keep.
 - **Secrets:** requests are made from Rust, so the webview's content security policy stays closed. The refresh token is kept in the OS keychain (service `com.enaboapps.switchify.pc.account`); access tokens stay in memory. Tokens and codes are never logged or sent to the webview. The merge base is kept in `settings-sync.json` in the application configuration folder and contains no secrets.
@@ -130,5 +130,4 @@ Existing public Git history, tags, releases, update metadata, and installer down
 
 - The macOS development identity is local-only. Production Developer ID signing, notarization, Certum/SimplySign signing, and release publication run only through the credential-gated release workflow; ordinary CI remains unsigned.
 - Linux may appear in capability data but is not a supported Bluetooth target.
-- Windows Grid 3 output uses the native `Sensory_SwitchInput` broadcast contract. Grid 3 is omitted from macOS capabilities and profiles.
 - Update installation requires the credential-gated signed Tauri feed. Local development builds can only report updater configuration errors.

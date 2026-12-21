@@ -3,13 +3,12 @@ title: Pair your device
 description: Connect Switchify on Android to Switchify PC over Bluetooth by comparing a six-digit code.
 ---
 
-If you use Switchify on an Android phone or tablet, you can pair it with Switchify PC. Then you can control the computer from the phone with [PC control](/android/pc-control/), or send the switches connected to the phone to the computer with [Switch Forwarding](/android/switch-forwarding/).
+If you use Switchify on an Android phone or tablet, you can pair it with Switchify PC. Then you can control the computer from the phone with [PC control](/android/pc-control/), or send the switches connected to the phone to the computer with [PC Switches](/android/switch-forwarding/).
 
 Pairing is optional. Switchify PC works on its own with switches connected to the computer.
 
 You can pair while the setup guide is open: at **How will you connect?**, choose **Switchify on my Android phone or tablet**. Or pair at any time from **Settings**, under **Mobile**.
 
-In places, Switchify PC calls the phone **Remote** or **Switchify Remote**, for example in the Switches settings. That means the Switchify app on your phone or tablet.
 
 ## What you need
 

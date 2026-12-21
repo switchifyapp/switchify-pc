@@ -8,7 +8,7 @@ import { PageIcon } from "../ui/PageIcon";
 import { needsInputAccess } from "../inputAccess";
 import { Demonstration } from "../help/Demonstration";
 import { SwitchesSection } from "../settings/SwitchesSection";
-import type { SwitchController } from "../scanning/useSwitches";
+import { hasLocalInput, type SwitchController } from "../scanning/useSwitches";
 import type { ScanningController } from "../scanning/useScanning";
 import { SettingNote } from "../settings/controls";
 import { diagnosticsDescription } from "../settings/privacy";
@@ -76,12 +76,12 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
   const inputAccessRequired = needsInputAccess(state);
   const phoneUnavailable = bluetoothUnavailable(state.bluetooth);
   // Reopened after setup, the guide starts from what is already there.
+  const hasSwitch = !!switches.state?.settings.bindings.some(hasLocalInput);
   const [chosen, setConnection] = useState<Connection | null>(() =>
-    switches.state?.settings.bindings.length ? "computer" : state.pairedDevices.length && !phoneUnavailable ? "phone" : null);
+    hasSwitch ? "computer" : state.pairedDevices.length && !phoneUnavailable ? "phone" : null);
   // A phone choice no longer counts once Bluetooth cannot be used.
   const connection = chosen === "phone" && phoneUnavailable ? null : chosen;
-  const savedSwitches = !!switches.state?.settings.bindings.length;
-  useEffect(() => { if (savedSwitches) setConnection(current => current ?? "computer"); }, [savedSwitches]);
+  useEffect(() => { if (hasSwitch) setConnection(current => current ?? "computer"); }, [hasSwitch]);
   // On a computer the quick choices come first, so adding a switch, the hardest
   // step, is last, with Try it straight after it. The phone path keeps its order.
   const steps: Step[] = [...(inputAccessRequired ? ["access" as const] : []), "connect",
@@ -116,7 +116,6 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
   // elsewhere, an earlier failed save must not trap someone in the guide.
   const switchBusy = step === "switch" && (capturing || !!switches.pending || switches.unsaved || switchDraft);
   const paired = state.pairedDevices.length > 0;
-  const hasSwitch = !!switches.state?.settings.bindings.length;
   const missing = missingChoice(step, { connected: connection !== null, hasSwitch, paired, startup: startupChoice !== null, diagnostics: diagnosticsChoice !== null });
   const last = index === steps.length - 1;
   // Setup is saved before the ready screen, so closing it any way keeps the choices.

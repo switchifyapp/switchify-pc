@@ -68,8 +68,9 @@ export function practiceInstructions(automatic: boolean | undefined) {
     : "Use Select to start, Next and Previous to move among the blocks, then Select to choose one.";
 }
 
-export function SwitchPractice({ disabled = false }: { disabled?: boolean }) {
-  const [remote, setRemote] = useState(false);
+export function SwitchPractice({ disabled = false, hasLocal = true, hasAndroid = true }: { disabled?: boolean; hasLocal?: boolean; hasAndroid?: boolean }) {
+  const [preferAndroid, setPreferAndroid] = useState(false);
+  const remote = hasAndroid && (!hasLocal || preferAndroid);
   const trigger = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const { open, view, error, pending, begin, close } = usePractice({ onClosed: () => { restoreFocus.current = true; } });
@@ -77,14 +78,14 @@ export function SwitchPractice({ disabled = false }: { disabled?: boolean }) {
   const highlighted = view?.blocks.filter(block => block.selected).map(block => block.label).join(", ");
   return <div className="switch-practice-entry" data-section="practice" data-setting="practice">
     <p>Try your saved switches safely.</p>
-    <label>Test source <Select aria-label="Test source" value={remote ? "remote" : "local"} disabled={open || pending || disabled} onChange={e => setRemote(e.target.value === "remote")}><option value="local">Switches on this computer</option><option value="remote">Switches from Switchify Remote</option></Select></label>
-    <Button ref={trigger} type="button" className="secondary" disabled={pending || disabled || !practiceAvailable()} onClick={() => void begin(remote)}>Test switches</Button>
+    <label>Test source <Select aria-label="Test source" value={remote ? "remote" : "local"} disabled={open || pending || disabled} onChange={e => setPreferAndroid(e.target.value === "remote")}><option value="local" disabled={!hasLocal}>Switches on this computer</option><option value="remote" disabled={!hasAndroid}>Switches from Android</option></Select></label>
+    <Button ref={trigger} type="button" className="secondary" disabled={pending || disabled || !(remote ? hasAndroid : hasLocal) || !practiceAvailable()} onClick={() => void begin(remote)}>Test switches</Button>
     {!open && error && <FeedbackMessage>{error}</FeedbackMessage>}
     {open && <Dialog className="switch-practice-dialog" aria-labelledby="practice-title" onEscape={() => { if (!pending) void close(); }}>
       <h2 id="practice-title">Safe switch practice</h2>
       <p>{practiceInstructions(view?.automatic)} Nothing here clicks, types or changes settings.</p>
       <SettingNote about="stopping practice" summary="Escape or hold any switch to stop."
-        detail="Exit practice stops it too. Practice also stops by itself when Switchify loses focus, when a phone you are testing disconnects, or after two minutes. Remote forwarding stops when practice ends." />
+        detail="Exit practice stops it too. Practice also stops by itself when Switchify loses focus, when a phone you are testing disconnects, or after two minutes. Your PC Switches session stops when practice ends." />
       <p role="status" aria-live="polite">{view?.message ?? "Starting practice…"}</p>
       <p>{view?.source} · {view?.input ? `Last input: ${view.input}` : "No input received yet"}{view?.action && ` · ${actionLabel(view.action)}`} · Completed: {view?.completed ?? 0}</p>
       <ul className="switch-practice-blocks" aria-label="Practice blocks">

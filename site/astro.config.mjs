@@ -43,7 +43,7 @@ export default defineConfig({
           items: [
             { label: 'Pair your device', slug: 'android/pairing' },
             { label: 'PC control', slug: 'android/pc-control' },
-            { label: 'Switch Forwarding', slug: 'android/switch-forwarding' },
+            { label: 'PC Switches', slug: 'android/switch-forwarding' },
           ],
         },
         { label: 'Account, updates and privacy', slug: 'account-and-privacy' },

@@ -278,14 +278,11 @@ fn engine(remote: &Arc<FakeRemote>, host: &Arc<FakeHost>) -> Engine {
     Engine::new(remote.clone(), host.clone())
 }
 
-/// Switches of a different interface: other timing and a remote slot.
+/// Switches of a different interface: other timing and a named Android switch.
 fn with_switches(mut document: Document, hold_interval_ms: u64) -> Document {
     document.switches.hold_interval_ms = hold_interval_ms;
-    document.remote_switches = vec![crate::remote_scan::Slot {
-        press_action: None,
-        hold_actions: vec![],
-        name: Some(format!("Switch {hold_interval_ms}")),
-    }];
+    document.remote_switches[0].name = Some(format!("Switch {hold_interval_ms}"));
+    document.switches.migrate_remote(&document.remote_switches);
     document
 }
 

@@ -11,7 +11,7 @@ function context(overrides: Partial<FindContext> = {}): FindContext {
   return {
     state, settings: state.settings, config: structuredClone(defaultPointScanConfig), scan: null,
     bindings: [{ id: "space", name: "Space switch", key: "Space", pressAction: "select", holdActions: [] }], holdIntervalMs: 1000,
-    panels: [], builtins: [], profiles: null, account: signedOut,
+    panels: [], builtins: [], account: signedOut,
     ...overrides,
   };
 }
@@ -19,12 +19,13 @@ function context(overrides: Partial<FindContext> = {}): FindContext {
 describe("the settings index", () => {
   it("finds a card's settings by the card they are on", () => {
     const ids = (query: string) => search(query, context()).map(entry => entry.id);
+    expect(ids("mobile switches")).toContain("use-with-android");
     expect(ids("keyboard")).toContain("panel-position");
     expect(ids("point scanning")).toContain("auto-select");
     expect(entryLocation(entry("word-prediction"))).toBe("Suggestions");
   });
   it("names the Settings category a setting is inside as the menu names it", () => {
-    expect(entryLocation(entry("profiles"))).toBe("Mobile, Switch Forwarding");
+    expect(entryLocation(entry("devices"))).toBe("Mobile, Paired devices");
     expect(entryLocation(entry("startup"))).toBe("General");
     expect(entryLocation(entry("account"))).toBe("Account and licence, Account");
     expect(entryLocation(entry("licence"), context())).toBe("Account and licence, Licence");

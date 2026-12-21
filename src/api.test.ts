@@ -34,17 +34,6 @@ describe("runtime state events", () => {
     expect(listen).toHaveBeenCalledWith("app-state-changed", expect.any(Function));
   });
 
-  it("subscribes to native profile exit requests", async () => {
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
-
-    await api.onProfileExitRequested(() => undefined);
-
-    expect(listen).toHaveBeenCalledWith("profile-exit-requested", expect.any(Function));
-  });
-
   it("subscribes to tray navigation requests", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       configurable: true,
@@ -211,9 +200,6 @@ describe("feature commands", () => {
     const settings = defaultSwitchSettings;
     await api.saveSwitches(settings);
     expect(invoke).toHaveBeenLastCalledWith("save_switches", { settings });
-    const config = { schemaVersion: 1, revision: 2, slots: [] };
-    await api.saveRemoteSwitches(config);
-    expect(invoke).toHaveBeenLastCalledWith("save_remote_switches", { config });
     await api.setKeyboardLayout("simpleQwerty");
     expect(invoke).toHaveBeenLastCalledWith("set_keyboard_layout", { layout: "simpleQwerty" });
     await api.setSwitchKeyboardEntry(false);

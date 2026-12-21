@@ -13,6 +13,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 pub const PROFILE_ID: &str = "builtin.switchify-scanning";
+pub const PC_SWITCH_VERSION: u32 = 1;
 const MAX_EVENTS: usize = 64;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -68,7 +69,7 @@ impl Config {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1
             || self.revision == 0
-            || self.slots.len() != 8
+            || self.slots.len() != crate::switches::MAX_ANDROID_SWITCHES
             || self.slots.iter().any(|s| {
                 s.name.as_ref().is_some_and(|n| n.chars().count() > 64)
                     || s.hold_actions.len() > 32
@@ -84,39 +85,6 @@ impl Config {
         }
         Ok(())
     }
-    pub fn settings(&self, count: usize, interval: u64) -> Settings {
-        Settings {
-            schema_version: 1,
-            hold_interval_ms: interval,
-            // Forwarded presses arrive with Bluetooth delay, which would make
-            // press timing filters unreliable.
-            accept_ms: 0,
-            ignore_repeat_ms: 0,
-            bindings: self
-                .slots
-                .iter()
-                .take(count)
-                .enumerate()
-                .filter_map(|(i, s)| {
-                    Some(Binding {
-                        id: (i + 1).to_string(),
-                        name: s.display_name(i),
-                        key: format!("F{}", i + 1),
-                        press_action: s.press_action.clone()?,
-                        hold_actions: s.hold_actions.clone(),
-                    })
-                })
-                .collect(),
-        }
-    }
-    pub fn profile(&self) -> Value {
-        json!({"id":PROFILE_ID,"name":"Switchify scanning","version":self.revision,"kind":"scanning","bindings":self.slots.iter().enumerate().map(|(i,s)| {
-        let mut label = s.press_action.as_ref().map_or("Unassigned", Action::label).to_string();
-        if !s.hold_actions.is_empty() { label.push_str("; hold: "); label.push_str(&s.hold_actions.iter().map(|a| a.label()).collect::<Vec<_>>().join(", ")); }
-        if s.press_action.is_some() && s.name.as_deref().is_some_and(|n| !n.trim().is_empty()) { label = format!("{}: {label}", s.display_name(i)); }
-        json!({"switchId":i+1,"label":label,"behavior":if s.press_action.is_some(){"stateful"}else{"unassigned"}})
-    }).collect::<Vec<_>>()})
-    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edge {
@@ -124,7 +92,29 @@ pub enum Edge {
     Up(u8),
     Reset,
 }
+/// Wire positions are scoped to one session. Reordering or renaming a saved
+/// switch must never redirect an Android press.
+fn selected_settings(saved: &Settings, ids: &[String]) -> Result<Settings, String> {
+    let mut settings = Settings {
+        hold_interval_ms: saved.hold_interval_ms,
+        ..Settings::default()
+    };
+    for (index, id) in ids.iter().enumerate() {
+        let binding = saved
+            .bindings
+            .iter()
+            .find(|b| b.is_local() && b.use_with_android && b.id == *id)
+            .ok_or("PC switch unavailable. Refresh PC Switches.")?;
+        settings.bindings.push(Binding {
+            id: (index + 1).to_string(),
+            key: String::new(),
+            ..binding.clone()
+        });
+    }
+    Ok(settings)
+}
 struct Session {
+    switch_ids: Vec<String>,
     device: String,
     id: String,
     sequence: i64,
@@ -170,22 +160,25 @@ impl Mailbox {
         &mut self,
         device: &str,
         payload: &Value,
-        interval: u64,
+        saved: &Settings,
         automatic: bool,
         now: u64,
     ) -> Result<(), String> {
         let count = payload["switchCount"]
             .as_u64()
-            .filter(|n| (1..=8).contains(n))
+            .filter(|n| (1..=crate::switches::MAX_ANDROID_SWITCHES as u64).contains(n))
             .ok_or("Invalid remote switch count")? as u8;
         let id = payload["sessionId"]
             .as_str()
             .filter(|id| uuid::Uuid::parse_str(id).is_ok())
             .ok_or("Invalid session ID")?;
-        let settings = self.config.settings(count as usize, interval);
-        settings.validate_actions(automatic)?;
+        let switch_ids: Vec<String> = serde_json::from_value(payload["switchIds"].clone())
+            .map_err(|_| "Invalid PC switch selection.")?;
+        let settings = selected_settings(saved, &switch_ids)?;
+        settings.required_actions(automatic)?;
         self.stop();
         self.session = Some(Session {
+            switch_ids,
             device: device.into(),
             id: id.into(),
             count,
@@ -200,12 +193,15 @@ impl Mailbox {
     /// Applies the current config to a live session so edits take effect on the
     /// next press instead of ending the session. A config the mode can no longer
     /// use ends it, since scanning could not continue anyway.
-    fn apply(&mut self, interval: u64, automatic: bool) {
+    fn apply(&mut self, saved: &Settings, automatic: bool) {
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        let settings = self.config.settings(session.count as usize, interval);
-        if settings.validate_actions(automatic).is_ok() {
+        let Ok(settings) = selected_settings(saved, &session.switch_ids) else {
+            self.stop();
+            return;
+        };
+        if settings.required_actions(automatic).is_ok() {
             session.settings = settings;
         } else {
             self.stop();
@@ -303,7 +299,7 @@ fn path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         .path()
         .app_config_dir()
         .map_err(|e| e.to_string())?
-        .join("remote-switch-settings.json"))
+        .join(crate::switches::LEGACY_REMOTE_FILE))
 }
 pub fn install(app: &AppHandle) {
     let config = path(app)
@@ -335,7 +331,8 @@ pub fn save(app: &AppHandle, mut config: Config) -> Result<Config, String> {
         .checked_add(1)
         .ok_or("Scanning profile revision exhausted")?;
     let p = path(app)?;
-    std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(p.parent().ok_or("Missing switch settings folder")?)
+        .map_err(|e| e.to_string())?;
     std::fs::write(
         p,
         serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?,
@@ -352,10 +349,7 @@ pub fn apply(app: &AppHandle) {
     let Some(c) = app.try_state::<Controller>() else {
         return;
     };
-    let interval = app
-        .state::<crate::switch_runtime::Controller>()
-        .settings()
-        .hold_interval_ms;
+    let saved = app.state::<crate::switch_runtime::Controller>().settings();
     let automatic = app
         .state::<crate::point_scan_runtime::Controller>()
         .view()
@@ -365,7 +359,7 @@ pub fn apply(app: &AppHandle) {
     c.data
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .apply(interval, automatic);
+        .apply(&saved, automatic);
 }
 pub fn cancel(app: &AppHandle) {
     if let Some(c) = app.try_state::<Controller>() {
@@ -440,7 +434,7 @@ pub fn route(
     }
     if command == "switch.session.start" && crate::switch_practice::active(app) {
         return Some(Err(
-            "Exit switch practice before starting forwarding.".into()
+            "Exit switch practice before starting PC Switches.".into()
         ));
     }
     let scanning_start = command == "switch.session.start" && payload["profileId"] == PROFILE_ID;
@@ -452,10 +446,6 @@ pub fn route(
     }
     if scanning_start {
         let view = app.state::<crate::point_scan_runtime::Controller>().view();
-        let interval = app
-            .state::<crate::switch_runtime::Controller>()
-            .settings()
-            .hold_interval_ms;
         let c = app.state::<Controller>();
         let now = c.clock.elapsed().as_millis() as u64;
         if app
@@ -470,10 +460,13 @@ pub fn route(
         if let Err(error) = session() {
             return Some(Err(error));
         }
+        // Read after locking the mailbox so a concurrent save cannot finish
+        // applying a revocation before this session starts with stale IDs.
+        let saved = app.state::<crate::switch_runtime::Controller>().settings();
         return Some(data.start(
             device,
             payload,
-            interval,
+            &saved,
             view.config.switches().automatic,
             now,
         ));
@@ -507,16 +500,23 @@ pub fn route(
         "Stop Switchify scanning before using other PC controls.".into(),
     ))
 }
-pub fn catalog(app: &AppHandle, payload: &Value, response: String) -> String {
-    if payload["includeScanning"] != true {
-        return response;
+fn pc_catalog(saved: &Settings, response: &mut Value) {
+    response["payload"]["profiles"] = json!([{"id": PROFILE_ID, "version": PC_SWITCH_VERSION, "name":"PC Switches", "kind":"scanning", "bindings":[]}]);
+    response["payload"]["pcSwitches"] = Value::Array(
+        saved
+            .bindings
+            .iter()
+            .filter(|b| b.is_local() && b.use_with_android)
+            .map(|b| json!({"id":b.id,"name":b.name,"action":b.press_action.label()}))
+            .collect(),
+    );
+}
+pub fn catalog(app: &AppHandle, payload: &Value, mut response: Value) -> String {
+    if payload["includePcSwitches"] == true {
+        let saved = app.state::<crate::switch_runtime::Controller>().settings();
+        pc_catalog(&saved, &mut response);
     }
-    let mut value: Value = serde_json::from_str(&response).expect("local catalog JSON");
-    value["payload"]["profiles"]
-        .as_array_mut()
-        .expect("local catalog profiles")
-        .push(config(app).profile());
-    value.to_string()
+    response.to_string()
 }
 
 #[cfg(test)]
@@ -524,7 +524,19 @@ mod tests {
     use super::*;
     const ID: &str = "00000000-0000-4000-8000-000000000001";
     fn start(count: u8) -> Value {
-        json!({"sessionId":ID,"profileVersion":1,"switchCount":count})
+        json!({"sessionId":ID,"profileVersion":1,"switchCount":count,"switchIds":(1..=count).map(|id| id.to_string()).collect::<Vec<_>>()})
+    }
+    fn learned() -> Settings {
+        let mut settings = Settings::default();
+        let mut config = Config::default();
+        config.slots[0].name = Some("Head".into());
+        settings.migrate_remote(&config.slots);
+        for (index, binding) in settings.bindings.iter_mut().enumerate() {
+            binding.key = format!("Gamepad{}", index + 1);
+            binding.id = (index + 1).to_string();
+            binding.use_with_android = true;
+        }
+        settings
     }
     fn edge(seq: i64, id: u8, state: &str) -> Value {
         json!({"sessionId":ID,"sequence":seq,"switchId":id,"state":state})
@@ -534,10 +546,54 @@ mod tests {
     }
     fn ready() -> Mailbox {
         let mut m = Mailbox::new(Config::default());
-        m.start("peer", &start(8), 1000, true, 0).unwrap();
+        m.start("peer", &start(6), &learned(), true, 0).unwrap();
         m.accept("peer", "switch.sync", &sync(1, vec![]), 0)
             .unwrap();
         m
+    }
+    #[test]
+    fn pc_switches_only_share_enabled_names_and_actions_and_follow_ids() {
+        let mut saved = learned();
+        for binding in &mut saved.bindings {
+            binding.use_with_android = false;
+        }
+        let mut m = Mailbox::new(Config::default());
+        let mut request = start(2);
+        request["switchIds"] = json!(["2", "1"]);
+        saved.bindings[0].use_with_android = true;
+        saved.bindings[0].name = "Head".into();
+        let mut catalog = crate::protocol::switch_profile_catalog_response(
+            "id",
+            &crate::state::built_in_profiles(),
+        );
+        pc_catalog(&saved, &mut catalog);
+        assert_eq!(
+            catalog["payload"]["profiles"],
+            json!([{"id":"builtin.switchify-scanning","version":1,"name":"PC Switches","kind":"scanning","bindings":[]}])
+        );
+        assert_eq!(
+            catalog["payload"]["pcSwitches"],
+            json!([{"id":"1","name":"Head","action":"Select"}])
+        );
+        assert!(m.start("peer", &request, &saved, true, 0).is_err());
+        saved.bindings[1].use_with_android = true;
+        saved.bindings[1].key.clear();
+        assert!(m.start("peer", &request, &saved, true, 0).is_err());
+        saved.bindings[1].key = "Enter".into();
+        m.start("peer", &request, &saved, true, 0).unwrap();
+        saved.bindings.swap(0, 1);
+        saved.bindings[0].name = "Foot".into();
+        saved.bindings[0].hold_actions = vec![Action::Pause];
+        m.apply(&saved, true);
+        let bindings = &m.session.as_ref().unwrap().settings.bindings;
+        assert_eq!(bindings[0].name, "Foot");
+        assert_eq!(bindings[0].id, "1");
+        assert_eq!(bindings[0].hold_actions, vec![Action::Pause]);
+        assert_eq!(bindings[1].press_action, Action::Select);
+        saved.bindings[0].use_with_android = false;
+        m.apply(&saved, true);
+        assert!(m.session.is_none());
+        assert!(m.cleanup_required);
     }
     #[test]
     fn timeout_invalidates_polled_work_and_never_restores_a_session() {
@@ -557,20 +613,20 @@ mod tests {
             .is_err());
     }
     #[test]
-    fn defaults_validate_connected_slots_and_revision() {
+    fn legacy_scanning_cannot_start_without_an_explicit_selection() {
         let mut m = Mailbox::new(Config::default());
-        m.start("peer", &start(1), 1000, true, 0).unwrap();
-        assert!(m.start("peer", &start(1), 1000, false, 0).is_err());
-        m.start("peer", &start(3), 1000, false, 0).unwrap();
-        let mut changed = start(3);
-        changed["profileVersion"] = json!(2);
-        m.start("peer", &changed, 1000, true, 0).unwrap();
-        m.config.slots[0].name = Some("Head switch".into());
-        assert_eq!(m.config.settings(1, 1000).bindings[0].name, "Head switch");
-        assert!(m.config.profile()["bindings"][0]["label"]
-            .as_str()
-            .unwrap()
-            .starts_with("Head switch: Select"));
+        let legacy = json!({"sessionId":ID,"profileVersion":1,"switchCount":1});
+        assert!(m
+            .start("peer", &legacy, &Settings::default(), true, 0)
+            .is_err());
+        assert!(m.start("peer", &legacy, &learned(), true, 0).is_err());
+        assert!(m.session.is_none());
+        assert!(m.start("peer", &start(1), &learned(), false, 0).is_err());
+        m.start("peer", &start(3), &learned(), false, 0).unwrap();
+    }
+    #[test]
+    fn legacy_config_still_validates_for_migration() {
+        let mut m = Mailbox::new(Config::default());
         m.config.slots[0].name = Some("x".repeat(65));
         assert!(m.config.validate().is_err());
         m.config.slots[0].name = None;
@@ -578,7 +634,6 @@ mod tests {
             .unwrap()
             .validate()
             .unwrap();
-        assert_eq!(m.config.profile()["kind"], "scanning");
     }
     #[test]
     fn duplicates_wrong_owner_and_invalid_slots_do_not_select() {
@@ -661,25 +716,22 @@ mod tests {
     #[test]
     fn applying_config_updates_a_live_session_or_ends_an_unusable_one() {
         let mut m = ready();
-        m.config.slots[0].hold_actions = vec![Action::Stop];
-        m.apply(1000, true);
+        let mut saved = learned();
+        saved.bindings[0].hold_actions = vec![Action::Stop];
+        m.apply(&saved, true);
         assert_eq!(
             m.session.as_ref().unwrap().settings.bindings[0].hold_actions,
             vec![Action::Stop]
         );
-        m.config.slots[0].press_action = Some(Action::Next);
-        for slot in &mut m.config.slots[1..] {
-            slot.press_action = None;
-            slot.hold_actions.clear();
-        }
-        m.apply(1000, true);
+        saved.bindings[0].press_action = Action::Next;
+        m.apply(&saved, true);
         assert!(m.session.is_none(), "no Select left, so the session ends");
     }
     #[test]
     fn remote_edges_use_shared_release_and_hold_gestures() {
         let mut m = ready();
-        m.config.slots[0].hold_actions = vec![Action::Next];
-        let settings = m.config.settings(8, 1000);
+        let mut settings = learned();
+        settings.bindings[0].hold_actions = vec![Action::Next];
         let mut g = crate::switch_gestures::Gestures::default();
         m.accept("peer", "switch.edge", &edge(2, 1, "down"), 10)
             .unwrap();

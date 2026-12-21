@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
-import type { NamedSwitchAction, SwitchAction, SwitchSettings, SwitchState } from "../types";
+import type { Binding, NamedSwitchAction, SwitchAction, SwitchSettings, SwitchState } from "../types";
 export const actions = {
   select: "Select",
   openKeyboard: "Open keyboard",
@@ -44,6 +44,10 @@ export const defaultSwitchSettings: SwitchSettings = {
   holdIntervalMs: 1000,
   bindings: [],
 };
+export function hasLocalInput(binding: Binding) {
+  return binding.key !== "";
+}
+
 export function useSwitches() {
   const [state, setState] = useState<SwitchState | null>(null);
   const [settings, setSettings] = useState(defaultSwitchSettings);

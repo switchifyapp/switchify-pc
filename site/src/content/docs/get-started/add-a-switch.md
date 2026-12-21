@@ -5,6 +5,8 @@ description: Connect a jack or USB switch, let Switchify PC learn its key or gam
 
 Switchify PC sees a switch as a key press or a gamepad button press. Anything that sends a key or a button when you press it will work: a switch interface with a 3.5 mm socket, a USB switch, a keyboard key, or a game controller.
 
+Learn a key or gamepad button on the computer first. Then turn on **Use with Android** to share that switch. See [PC Switches](/android/switch-forwarding/) for the steps on your phone.
+
 ## Connect the switch
 
 **A jack switch.** Check which connector and socket your switch interface requires, push the plug fully into the interface, and connect the interface to the computer.
@@ -40,7 +42,7 @@ If you type with a keyboard, a key that is also one of your switches works as no
 
 If one of your switches is a gamepad button, your switches are not paused unless you choose **Pause switches to type**, because gamepad switches would stop too and cannot be held to bring them back. A switch that sends a key can still be held to resume.
 
-Your switches are not paused if none of them uses a key that types, for example when they all send F13 or higher, or gamepad buttons. They also stay on during switch practice, while Switchify Remote is forwarding switches, or if Switchify PC is not the active window. The editor says why, and **Pause switches to type** tries again.
+Your switches are not paused if none of them uses a key that types, for example when they all send F13 or higher, or gamepad buttons. They also stay on during switch practice, during a PC Switches session, or if Switchify PC is not the active window. The editor says why, and **Pause switches to type** tries again.
 
 If switches are ever left paused this way, Home shows **Paused for typing** with a **Resume switches** button, ahead of anything else it would show, and so does the Switches page. Learning a key or adding a switch ends such a pause first. This is separate from **Pause listening** below: if you paused listening, it stays paused after you close the editor.
 
@@ -49,7 +51,6 @@ If switches are ever left paused this way, Home shows **Paused for typing** with
 Your switches pause in the same way while you type in other text boxes in Switchify PC:
 
 - a panel's name and description, and a tile's label, keys, text to type and action search, on the [Panels](/using/panels/) page;
-- a Switch Forwarding profile's name and keys, in **Settings** > **Mobile**;
 - your email and sign-in code, under Account;
 - the **Auto select delay**, on the Scanning page.
 
@@ -108,7 +109,7 @@ If a switch gets pressed by accident, or one press selects twice, change these u
 - **Hold before a press counts**: off, or up to 2 seconds. A press released sooner than this does nothing, so a tremor or a brief bump is ignored. Hold action timing starts once the press counts, so each hold action takes that much longer, and the emergency stop can too; Settings shows the exact times.
 - **Ignore presses after a press**: off, or up to 3 seconds. After a press that counts, any switch pressed within this time does nothing. The time starts when you release the switch. This stops a switch that bounces, or a quick second press, from selecting again.
 
-These apply to switches connected to the computer, not to switches forwarded from Switchify Remote. Escape and the emergency stop below still work.
+These apply to switches connected to the computer, not to switches connected to Android. Escape and the emergency stop below still work.
 
 ## Emergency stop
 

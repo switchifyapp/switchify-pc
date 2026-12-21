@@ -8,6 +8,7 @@ fn binding(id: &str, key: &str, action: Action) -> switches::Binding {
         id: id.into(),
         name: action.label().into(),
         key: key.into(),
+        use_with_android: false,
         press_action: action,
         hold_actions: vec![],
     }
@@ -36,7 +37,7 @@ const PROFILE_A: &str = "6f1c1a52-6a0e-4c2b-9d0f-2f8a7b9e4c11";
 const PROFILE_B: &str = "0b7e2d4a-1c3f-4e5a-8b9c-7d6e5f4a3b22";
 
 fn local() -> Local {
-    let mut profiles = built_in_profiles(false);
+    let mut profiles = built_in_profiles();
     profiles.push(custom_profile(PROFILE_A, "Desk", "Space"));
     Local {
         settings: AppSettings {
@@ -68,6 +69,23 @@ fn local() -> Local {
         panels: vec![custom_panels::sample("greetings", "Greetings")],
         menu_overrides: BTreeMap::new(),
         panel_extras: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn version_33_migrates_custom_slots_only_once() {
+    let mut document = local().document();
+    let older = |doc: &Document| written_by(serde_json::to_value(doc).unwrap(), 33);
+    assert_eq!(parse(older(&document), 33).unwrap(), document);
+    document.remote_switches[0].name = Some("My switch".into());
+    let migrated = parse(older(&document), 33).unwrap();
+    let binding = &migrated.switches.bindings[2];
+    assert_eq!(binding.id, "legacy-remote-1");
+    assert_eq!(binding.name, "My switch");
+    assert!(!binding.use_with_android && binding.key.is_empty());
+    for current in [migrated, document] {
+        let value = serde_json::to_value(&current).unwrap();
+        assert_eq!(parse(value, SCHEMA_VERSION).unwrap(), current);
     }
 }
 
@@ -1365,41 +1383,29 @@ fn removed_profiles_are_dropped() {
 }
 
 #[test]
-fn reserved_names_cover_every_platform_built_in() {
-    let mut reserved: Vec<_> = crate::state::reserved_profile_names().collect();
-    let mut built_in: Vec<_> = built_in_profiles(true)
-        .into_iter()
-        .map(|profile| profile.name)
-        .collect();
-    reserved.sort_unstable();
-    built_in.sort_unstable();
-    assert_eq!(reserved, built_in);
-}
-
-#[test]
-fn profile_named_after_another_platforms_built_in_is_renamed() {
-    // A Mac has no built-in "Grid 3", so a custom one could exist there.
+fn profile_named_after_a_built_in_is_renamed() {
     let local = local();
     let mut incoming = local.document();
-    incoming.profiles[0].name = "grid 3".into();
+    incoming.profiles[0].name = "generic keyboard".into();
     let profiles = plan(&local, incoming).unwrap().profiles.unwrap();
     let desk = profiles.iter().find(|p| p.id == PROFILE_A).unwrap();
-    assert_eq!(desk.name, "grid 3 (custom)");
+    assert_eq!(desk.name, "generic keyboard (custom)");
 }
 
 #[test]
 fn reserved_rename_skips_names_already_in_use() {
-    // Both were valid custom names on a Mac before names were reserved.
     let local = local();
     let mut incoming = local.document();
-    incoming.profiles[0].name = "Grid 3".into();
-    incoming
-        .profiles
-        .push(custom_profile(PROFILE_B, "Grid 3 (custom)", "Tab"));
+    incoming.profiles[0].name = "Generic keyboard".into();
+    incoming.profiles.push(custom_profile(
+        PROFILE_B,
+        "Generic keyboard (custom)",
+        "Tab",
+    ));
     let profiles = plan(&local, incoming).unwrap().profiles.unwrap();
     let name = |id| &profiles.iter().find(|p| p.id == id).unwrap().name;
-    assert_eq!(name(PROFILE_A), "Grid 3 (custom 2)");
-    assert_eq!(name(PROFILE_B), "Grid 3 (custom)");
+    assert_eq!(name(PROFILE_A), "Generic keyboard (custom 2)");
+    assert_eq!(name(PROFILE_B), "Generic keyboard (custom)");
 }
 
 #[test]
@@ -1407,20 +1413,18 @@ fn load_and_merge_rename_the_same_way() {
     // An install renames on load; its next document must then plan
     // nothing on another install that renamed the same profile.
     let mut renamed = local();
-    renamed.profiles[1].name = "Grid 3".into();
+    renamed.profiles[1].name = "Generic keyboard".into();
     crate::state::rename_reserved_profiles(&mut renamed.profiles);
-    assert_eq!(renamed.profiles[1].name, "Grid 3 (custom)");
+    assert_eq!(renamed.profiles[1].name, "Generic keyboard (custom)");
     assert!(renamed.profiles[0].built_in && renamed.profiles[0].name == "Generic keyboard");
 
     let mut legacy = renamed.document();
-    legacy.profiles[0].name = "Grid 3".into();
+    legacy.profiles[0].name = "Generic keyboard".into();
     assert!(plan(&renamed, legacy).unwrap().profiles.is_none());
 }
 
 #[test]
 fn profile_names_compare_like_local_saves() {
-    // save_switch_profile compares ASCII case-insensitively, so both of
-    // these can exist on one install and must sync.
     let local = local();
     let mut incoming = local.document();
     incoming.profiles[0].name = "Été".into();

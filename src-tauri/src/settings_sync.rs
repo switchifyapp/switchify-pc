@@ -20,8 +20,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const SYNC_EVENT: &str = "settings-sync-changed";
-pub const PROFILES_EVENT: &str = "switch-profiles-changed";
-pub const REMOTE_SWITCHES_EVENT: &str = "remote-switches-changed";
 pub const PANELS_EVENT: &str = crate::custom_panels::EVENT;
 const STATE_FILE: &str = "settings-sync.json";
 /// How often local settings are compared with the last synced copy.
@@ -34,7 +32,7 @@ const MAX_ATTEMPTS: usize = 3;
 const MAX_PAYLOAD_BYTES: usize = 200 * 1024;
 /// The custom profile limit enforced when settings are applied.
 const MAX_SYNCED_PROFILES: usize = 32;
-const TOO_MANY_PROFILES: &str = "Your computers have more than 32 switch profiles between them. Delete some on this computer, then sync again.";
+const TOO_MANY_PROFILES: &str = "Settings cannot sync because your computers have more than 32 legacy switch profiles between them.";
 const TOO_MANY_PANELS: &str = "Your computers have more than 32 panels between them. Delete some on this computer, then sync again.";
 const UPDATE_REQUIRED: &str =
     "Your synced settings were saved by a newer Switchify PC. Update Switchify PC on this computer to keep syncing.";
@@ -414,13 +412,11 @@ pub struct Engine {
 impl Engine {
     pub fn new(remote: Arc<dyn Remote>, host: Arc<dyn Host>) -> Self {
         let mut state = host.load_state();
-        // A base saved by an older build has already been read into this
-        // version's settings, so it only differs by its version number.
-        // Left alone, that alone would upload a newer document and stop
-        // computers still on the older build syncing.
+        // Upgrade both sides like incoming documents so an app update alone
+        // does not trigger an upload or hide a later deletion.
         if let Some(base) = state.base.as_mut() {
-            base.cloud.schema_version = SCHEMA_VERSION;
-            base.local.schema_version = SCHEMA_VERSION;
+            base.cloud.upgrade_switches(base.cloud.schema_version);
+            base.local.upgrade_switches(base.local.schema_version);
         }
         Self {
             remote,
@@ -742,9 +738,7 @@ impl Engine {
 fn payload(document: &Document) -> Result<Value, String> {
     let value = serde_json::to_value(document).map_err(|error| error.to_string())?;
     if value.to_string().len() > MAX_PAYLOAD_BYTES {
-        return Err(
-            "Settings are too large to sync. Remove some switch profiles or panels.".into(),
-        );
+        return Err("Settings are too large to sync. Try removing unused panels.".into());
     }
     Ok(value)
 }
@@ -965,12 +959,6 @@ impl Host for AppHost {
             else {
                 return Ok(None);
             };
-            if applied.profiles {
-                let _ = self.app.emit(PROFILES_EVENT, ());
-            }
-            if applied.remote {
-                let _ = self.app.emit(REMOTE_SWITCHES_EVENT, ());
-            }
             if applied.panels {
                 let _ = self.app.emit(PANELS_EVENT, ());
             }

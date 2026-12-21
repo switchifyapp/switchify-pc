@@ -501,6 +501,7 @@ fn wanted<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<(), String>
     }
     switches
         .settings
+        .into_local()
         .validate_actions(A::switches(config).automatic)?;
     A::ready(app)
 }
@@ -539,7 +540,7 @@ fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<Armed, String>
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     d.engine = None;
     d.display = None;
-    d.switches = switches.settings();
+    d.switches = switches.settings().into_local();
     d.pressed = Gestures::default();
     d.repeat_stop.clear();
     d.input_generation = generation;
@@ -1328,7 +1329,10 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         d.remote
     };
     if remote.is_none() && was_remote {
-        disable::<A>(app, "Remote scanning stopped. Start forwarding again.");
+        disable::<A>(
+            app,
+            "Remote scanning stopped. Restart PC Switches on Android.",
+        );
         return;
     }
     if let Some((generation, settings, edges, _)) = remote {
@@ -1376,7 +1380,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 d.remote = true;
                 d.remote_starting = None;
                 d.last_tick = Instant::now();
-                d.message = "Remote scanning ready. Press Select on Remote.".into();
+                d.message = "Remote scanning ready. Press Select on Android.".into();
                 c.enabled.store(true, Ordering::SeqCst);
                 Ok(true)
             })();
@@ -2379,6 +2383,7 @@ mod ownership_tests {
                 id: "custom".into(),
                 name: "Select".into(),
                 key: "F9".into(),
+                use_with_android: false,
                 press_action: Action::Select,
                 hold_actions: vec![],
             }],

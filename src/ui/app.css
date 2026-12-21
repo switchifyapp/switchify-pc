@@ -432,7 +432,6 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 :is(.status-list, .task-list) > article > .btn.text-button { padding: 12px 20px; border-color: var(--border); background: var(--surface-muted); text-decoration: none; }
 :is(.status-list, .task-list) > article > .btn.text-button:hover { border-color: var(--text); }
 .setup-launch { flex: none; }
-.profile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 
 .empty-state { display: grid; justify-items: center; border: 1px dashed var(--border-strong); border-radius: var(--radius-card); padding: 48px 24px; color: var(--muted); text-align: center; background: transparent; }
 .empty-state :is(h2, h3, h4) { margin: 14px 0 0; color: var(--text); }
@@ -554,11 +553,6 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 @media (max-width: 1000px) { .panel-editor-layout { grid-template-columns: 1fr; } .panel-inspector { position: static; max-height: none; overflow: visible; } }
 @container page (max-width: 800px) { .panel-editor-layout { grid-template-columns: 1fr; } .panel-inspector { position: static; max-height: none; overflow: visible; } }
 
-.btn.profile-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; justify-content: stretch; gap: 16px; width: 100%; min-height: 120px; border-color: var(--border); border-radius: var(--radius-card); padding: 18px; color: inherit; background: var(--surface); font-weight: 400; text-align: left; }
-.btn.profile-row:hover { background: var(--surface-muted); }
-.profile-row p { margin-top: 2px; color: var(--muted); }
-.profile-row > span, .profile-row > svg { color: var(--muted); }
-.profile-row > .action-row-text { color: var(--text); }
 .capability-note { margin-top: 16px; color: var(--muted); }
 .subview { display: grid; gap: 12px; }
 
@@ -708,7 +702,6 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .switch-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 0; }
 .switch-empty { padding: 40px 24px; }
 .switch-empty h3 { margin-top: 12px; color: var(--text); }
-.switch-empty .switch-list-actions { justify-content: center; margin-top: 20px; }
 .switch-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .switch-list > .more-options { grid-column: 1 / -1; }
 .switch-row { display: flex; flex-direction: column; min-height: 96px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); container-type: inline-size; }
@@ -767,7 +760,7 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .hold-actions .setting-note { margin-top: 2px; }
 .switch-editor-footer { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 4px; }
 .switch-editor-footer .danger { margin-left: auto; }
-.switch-list-actions, .setup-choices { display: flex; flex-wrap: wrap; gap: 12px; }
+.setup-choices { display: flex; flex-wrap: wrap; gap: 12px; }
 .setup-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 
 /* Practice is a side trip, not the page's job, so it sits after the list as
@@ -862,20 +855,20 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
    the one moment of motion, and it is skipped under reduced motion. */
 .modal-backdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 12px; background: rgb(28 26 24 / 55%); }
 .dialog { max-height: calc(100dvh - 24px); overflow: auto; border: 1px solid var(--border-strong); border-radius: var(--radius-dialog); padding: 28px; color: var(--text); background: var(--app-background); }
-.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog, .feedback-dialog { animation: dialog-in 160ms ease-out; }
+.setup-dialog, .pairing-dialog, .standard-dialog, .switch-practice-dialog, .feedback-dialog { animation: dialog-in 160ms ease-out; }
 /* No fill mode, and never a lasting transform: the switch capture dialog
    renders inside the setup guide with position: fixed, and a transform on the
    guide would trap it inside the guide's clipped box instead of the window. */
 @keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.985); } }
-:is(.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog, .feedback-dialog):focus { outline: none; }
-:is(.setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog, .feedback-dialog):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+:is(.setup-dialog, .pairing-dialog, .standard-dialog, .switch-practice-dialog, .feedback-dialog):focus { outline: none; }
+:is(.setup-dialog, .pairing-dialog, .standard-dialog, .switch-practice-dialog, .feedback-dialog):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .pairing-dialog, .feedback-dialog { width: min(100%, 640px); }
-.profile-dialog, .switch-practice-dialog { width: min(100%, 760px); }
+.standard-dialog, .switch-practice-dialog { width: min(100%, 760px); }
 .confirm-dialog { width: min(100%, 520px); }
-:is(.setup-dialog, .pairing-dialog, .profile-dialog, .feedback-dialog) > header h2, .switch-practice-dialog > h2 { font-size: 28px; line-height: 1.25; font-weight: 800; letter-spacing: -0.025em; }
-:is(.setup-dialog, .pairing-dialog, .profile-dialog, .feedback-dialog) > header p { margin-top: 4px; color: var(--muted); }
-:is(.setup-dialog, .profile-dialog, .feedback-dialog) > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; border-top: 1px solid var(--border); padding-top: 20px; }
-:is(.setup-dialog, .profile-dialog, .feedback-dialog) > footer > span { flex: 1; }
+:is(.setup-dialog, .pairing-dialog, .standard-dialog, .feedback-dialog) > header h2, .switch-practice-dialog > h2 { font-size: 28px; line-height: 1.25; font-weight: 800; letter-spacing: -0.025em; }
+:is(.setup-dialog, .pairing-dialog, .standard-dialog, .feedback-dialog) > header p { margin-top: 4px; color: var(--muted); }
+:is(.setup-dialog, .standard-dialog, .feedback-dialog) > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; border-top: 1px solid var(--border); padding-top: 20px; }
+:is(.setup-dialog, .standard-dialog, .feedback-dialog) > footer > span { flex: 1; }
 .confirm-dialog > footer { border-top: 0; padding-top: 0; }
 
 /* The setup guide sizes to its step, up to the window, and scrolls only its
@@ -943,20 +936,9 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 .pairing-list output { border-radius: 10px; padding: 8px 14px; color: var(--text); background: var(--surface-muted); font: 700 28px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.12em; white-space: nowrap; }
 .pairing-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; grid-column: 1 / -1; }
 
-:is(.profile-dialog, .feedback-dialog) > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+:is(.standard-dialog, .feedback-dialog) > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .feedback-consent { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 20px; }
 .feedback-consent > .feedback-message { flex: 1 1 240px; margin-top: 0; }
-.binding-list { margin-top: 20px; border-top: 1px solid var(--border); }
-/* Switch label, action, then the action's value; both controls share the
-   row instead of the action squeezing into a fixed narrow column. */
-.profile-dialog { container-type: inline-size; }
-.binding-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 8px 12px; min-height: 80px; border-bottom: 1px solid var(--border); padding: 8px 0; }
-.binding-error { grid-column: 2 / -1; }
-@container (max-width: 560px) {
-  .binding-row { grid-template-columns: 80px minmax(0, 1fr); }
-  .binding-row > :nth-child(3):not(.binding-error) { grid-column: 2; }
-}
-
 .switch-practice-dialog > p { max-width: 68ch; margin-top: 8px; color: var(--muted); }
 .switch-practice-dialog > p[role="status"] { color: var(--text); font-weight: 600; }
 
@@ -969,7 +951,7 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 /* Waiting for a key: the edge breathes between soft and full red. */
 @keyframes capture-pulse { 50% { border-color: var(--brand-ink); } }
 @media (prefers-reduced-motion: reduce) {
-  .setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog, .capture-dialog { animation: none; }
+  .setup-dialog, .pairing-dialog, .standard-dialog, .switch-practice-dialog, .capture-dialog { animation: none; }
   .btn { transition: none; }
   [data-found] { animation: none; }
 }
@@ -1021,12 +1003,10 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
   .licence-banner-wrap { padding: 12px 12px 0; }
   .error-banner, .update-banner { margin: 12px 12px 0; }
   .switch-identity { grid-template-columns: minmax(0, 1fr); }
-  .btn.profile-row { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .profile-row > span:not(.status-icon):not(.action-row-text) { display: none; }
 }
 @media (max-width: 680px) {
   .page-header { padding-left: 12px; }
-  .profile-dialog > footer > span { flex-basis: 100%; height: 0; }
+  .standard-dialog > footer > span { flex-basis: 100%; height: 0; }
   .update-banner { grid-template-columns: auto 1fr; }
   .update-banner .btn.text-button { grid-column: 2; justify-self: start; padding-left: 0; }
 }
@@ -1046,8 +1026,7 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
   /* Two grid columns are too narrow for both labelled segments, so the tray takes a row of its own. */
   .nav-utility-row { grid-column: 1 / -1; }
   .grid, .strip { grid-template-columns: minmax(0, 1fr); }
-  .setup-dialog, .pairing-dialog, .profile-dialog, .switch-practice-dialog { padding: 20px; }
-  .btn.profile-row { display: flex; flex-wrap: wrap; }
+  .setup-dialog, .pairing-dialog, .standard-dialog, .switch-practice-dialog { padding: 20px; }
 }
 @media (max-width: 520px) {
   .scanner-preferences .segmented { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -6,7 +6,7 @@ import type { FindContext } from "./index";
 
 const modelState = vi.hoisted(() => ({ semantic: undefined, loading: true }));
 vi.mock("./useSemantic", () => ({ useSemantic: () => modelState }));
-const ctx: FindContext = { state: browserState, settings: browserState.settings, config: null, scan: null, bindings: [], holdIntervalMs: null, panels: [], builtins: [], profiles: [], account: null };
+const ctx: FindContext = { state: browserState, settings: browserState.settings, config: null, scan: null, bindings: [], holdIntervalMs: null, panels: [], builtins: [], account: null };
 
 it("waits for meaning search before announcing no matches, while keeping keyword results usable", () => {
   modelState.loading = true;

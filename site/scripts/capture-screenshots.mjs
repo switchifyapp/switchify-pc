@@ -50,7 +50,6 @@ const bridge = (platform) => {
     selectKey: "Space", nextKey: "Enter", backKey: "Backspace", pauseKey: "F8",
   };
   const scan = { config: scanConfig, enabled: true, phase: "idle", paused: false, message: "Ready.", supported: true };
-  const remote = { schemaVersion: 1, revision: 1, slots: Array.from({ length: 8 }, () => ({ pressAction: null, holdActions: [] })) };
   // Two made-up panels and a slice of the action library, enough for the Panels pages.
   const tile = (label, action, span = 1, color) => ({ label, action, span, ...(color ? { color } : {}) });
   const panels = [
@@ -153,7 +152,7 @@ const bridge = (platform) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
   };
   const fake = {
-    app, switches, scan, remote, emit,
+    app, switches, scan, emit,
     pushApp() { emit("app-state-changed", clone(app)); },
     pushSwitches() { emit("switches-changed", clone(switches)); },
   };
@@ -183,8 +182,6 @@ const bridge = (platform) => {
         case "set_switch_keyboard_entry": switches.keyboardEntry = args.active; return clone(switches);
         case "get_point_scan": case "set_keyboard_layout": return clone(scan);
         case "configure_point_scan": Object.assign(scan.config, args.config ?? {}); return clone(scan);
-        case "get_remote_switches": case "save_remote_switches": return clone(remote);
-        case "list_switch_profiles": return [];
         case "list_custom_panels": return clone(panels);
         case "list_builtin_panels": return clone(builtins);
         case "save_builtin_panel": case "reset_builtin_panel": return { outcome: "done", list: clone(builtins) };

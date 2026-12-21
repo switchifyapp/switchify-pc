@@ -3,7 +3,7 @@
 // Find, Home's common tasks and recently changed, each page's section strip
 // and the Also see links all read from this, so there is one map of the app.
 import { embed, similarity, type StaticModel } from "./semantic";
-import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea, SwitchProfile } from "../types";
+import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
 import { afterSelectionLabels, lastModeName, scannerAreas, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
 import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, scanProgressLabel, sharedOptions } from "../scanning/preferences";
@@ -33,7 +33,6 @@ export type FindContext = {
   ignoreRepeatMs?: number | null;
   panels: CustomPanel[] | null;
   builtins: BuiltinPanelView[];
-  profiles: SwitchProfile[] | null;
   account: AccountView | null;
 };
 
@@ -119,7 +118,7 @@ export const sections: Record<Page, Section[]> = {
     // Each category is a section, except Account and licence, whose two parts are its sections.
     ...settingsCategories.filter((category) => category.id !== accountCategory.id).map(({ id, title }) => ({ id, label: title })),
     { id: "connection", label: "Connection", category: mobileCategory.id }, { id: "pairing", label: "Pairing", category: mobileCategory.id }, { id: "devices", label: "Paired devices", category: mobileCategory.id },
-    { id: "profiles", label: "Switch Forwarding", category: mobileCategory.id }, { id: "cursor", label: "Cursor overlay", category: mobileCategory.id, when: (c) => c.state.capabilities.cursorOverlay },
+    { id: "cursor", label: "Cursor overlay", category: mobileCategory.id, when: (c) => c.state.capabilities.cursorOverlay },
     { id: "licence", label: "Licence", category: accountCategory.id }, { id: "account", label: "Account", category: accountCategory.id, when: (c) => accountsAvailable(c.account) },
   ],
   support: [{ id: "setup", label: "Setup" }, { id: "fix", label: "Fix a problem" }, { id: "feedback", label: "Feedback" }],
@@ -143,6 +142,8 @@ const catalogue = [
   // Switches
   { id: "switch-list", label: "Your switches", words: ["key", "button", "gamepad", "add switch", "remove", "select", "next", "previous", "assign", "learn", "space", "enter", "remote switch", "usb switch", "jack", "interface", "controller", "name", "edit"], page: "switches", section: "switches",
     value: (c) => c.bindings ? (c.bindings.length ? c.bindings.map((b) => `${b.name || b.key}: ${actionLabel(b.pressAction)}`).join(". ") : "None yet") : null, related: ["hold-interval", "movement", "practice"] },
+  { id: "use-with-android", label: "Use with Android", words: ["mobile switches", "remote switches", "phone switches", "forwarding", "forward"], page: "switches", section: "switches",
+    value: (c) => c.bindings ? c.bindings.filter((binding) => binding.useWithAndroid).map((binding) => binding.name || binding.key).join(", ") || "None" : null, related: ["switch-list", "connection"] },
   { id: "hold-interval", label: "Hold action interval", words: ["hold", "long press", "hold timing", "emergency exit", "escape", "reset"], page: "switches", section: "hold",
     value: (c) => c.holdIntervalMs == null ? null : seconds(c.holdIntervalMs), related: ["switch-list", "scan-rate"] },
   { id: "accept-time", label: "Hold before a press counts", words: ["acceptance time", "tremor", "accidental press", "bump", "too sensitive", "minimum press", "press length", "filter"], page: "switches", section: "timing",
@@ -226,8 +227,6 @@ const catalogue = [
     value: () => "Three steps, and the app on Google Play", related: ["connection", "devices", "auto-approve"] },
   { id: "devices", label: "Paired devices", words: ["trusted", "forget", "remove phone", "my phone", "last connected"], page: "settings", section: "devices", status: true,
     value: (c) => `${c.state.pairedDevices.length} paired`, related: ["pairing", "auto-approve"] },
-  { id: "profiles", label: "Switch Forwarding profiles", words: ["forwarding", "profile", "remote switches", "map", "phone switches", "forward"], page: "settings", section: "profiles",
-    value: (c) => c.profiles ? `${c.profiles.length} ${c.profiles.length === 1 ? "profile" : "profiles"}` : null, related: ["switch-list", "connection"] },
   { id: "overlay", label: "Cursor overlay", words: ["ring", "pointer ring", "show cursor", "mobile cursor", "crosshairs", "crosshair", "cursor size", "cursor appearance"], page: "settings", section: "cursor", when: (c) => c.state.capabilities.cursorOverlay,
     value: (c) => c.settings ? (c.settings.cursorOverlayEnabled ? `On, ${c.settings.cursorOverlaySize}${c.settings.cursorCrosshairs ? ", with crosshairs" : ""}` : "Off") : null, related: ["overlay-colour", "connection"] },
   { id: "overlay-colour", label: "Cursor overlay colour", words: ["ring colour", "cursor color", "red", "green", "blue", "yellow", "white"], page: "settings", section: "cursor", when: (c) => c.state.capabilities.cursorOverlay,

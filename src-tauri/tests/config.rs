@@ -129,7 +129,8 @@ fn main_window_has_application_commands_and_core_defaults() {
         "allow-set-keyboard-layout",
         "allow-approve-pairing",
         "allow-save-settings",
-        "allow-list-switch-profiles",
+        "allow-get-switches",
+        "allow-save-switches",
         "allow-check-for-updates",
         "allow-export-diagnostics",
     ] {
@@ -227,9 +228,8 @@ fn modifier_overlay_cannot_invoke_sensitive_application_commands() {
         "allow-download-update",
         "allow-install-update",
         "allow-export-diagnostics",
-        "allow-list-switch-profiles",
-        "allow-save-switch-profile",
-        "allow-delete-switch-profile",
+        "allow-get-switches",
+        "allow-save-switches",
     ] {
         assert!(!permissions.contains(&denied), "overlay grants {denied}");
     }
