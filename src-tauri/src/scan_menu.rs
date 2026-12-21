@@ -405,7 +405,7 @@ impl Menu {
         self.scan.continue_after_selection();
     }
     pub fn remaining(&self) -> Option<crate::scanning::ScanProgress> {
-        self.scan.remaining(self.period)
+        self.scan.remaining(self.period, &self.rows)
     }
     pub fn advance(&mut self, ms: u64) {
         self.scan.advance(ms, self.period);

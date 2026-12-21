@@ -23,9 +23,8 @@ const WHOLE: usize = AREAS - 1;
 
 /// The areas laid out as a panel's keys: the top quarters, the bottom
 /// quarters, then the whole display on a row of its own.
-fn rows() -> Vec<Vec<usize>> {
-    vec![vec![0, 1], vec![2, 3], vec![WHOLE]]
-}
+static AREA_ROWS: std::sync::LazyLock<Vec<Vec<usize>>> =
+    std::sync::LazyLock::new(|| vec![vec![0, 1], vec![2, 3], vec![WHOLE]]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -112,7 +111,7 @@ impl Radar {
             speed: [45.0, 75.0, 120.0, 180.0, 270.0][speed.min(4)],
             screen,
             units,
-            areas: ItemScanner::configured_rows(&rows(), Policy::KEYBOARD, options),
+            areas: ItemScanner::configured_rows(&AREA_ROWS, Policy::KEYBOARD, options),
             area: screen,
             origin: centre(screen),
             starts_at_pointer: false,
@@ -222,9 +221,8 @@ impl Radar {
     /// The highlighted area, or the highlighted row of areas, while one is
     /// being chosen.
     fn highlight(&self) -> Rect {
-        let rows = rows();
-        let (row, columns) = self.areas.highlight(&rows);
-        let row = &rows[row.min(rows.len() - 1)];
+        let (row, columns) = self.areas.highlight(&AREA_ROWS);
+        let row = &AREA_ROWS[row.min(AREA_ROWS.len() - 1)];
         let columns = columns.unwrap_or(0..row.len());
         row[columns]
             .iter()
@@ -286,7 +284,7 @@ impl Radar {
         if self.phase != Phase::Area {
             return None;
         }
-        self.areas.remaining(self.options.interval_ms)
+        self.areas.remaining(self.options.interval_ms, &AREA_ROWS)
     }
 
     /// Moves automatically. Only these passes count towards the pass limit,

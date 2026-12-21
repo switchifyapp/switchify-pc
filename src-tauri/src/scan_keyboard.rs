@@ -744,7 +744,7 @@ impl Keyboard {
         self.scan.restart_in_place();
     }
     pub fn remaining(&self, period: u64) -> Option<crate::scanning::ScanProgress> {
-        self.scan.remaining(period)
+        self.scan.remaining(period, &self.rows)
     }
     pub fn advance(&mut self, ms: u64, period: u64) {
         if self.scan.advance(ms, period) {

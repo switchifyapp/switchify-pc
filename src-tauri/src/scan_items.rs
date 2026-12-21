@@ -279,10 +279,10 @@ impl<T: Clone> ItemScanner<T> {
             step
         }
     }
-    pub fn remaining(&self, period: u64) -> Option<crate::scanning::ScanProgress> {
+    pub fn remaining(&self, period: u64, rows: &[Vec<T>]) -> Option<crate::scanning::ScanProgress> {
         (!self.pending && !self.suspended).then(|| crate::scanning::ScanProgress {
             remaining: self.interval.remaining(self.step_ms(period)),
-            axis: if self.row_scan() {
+            axis: if self.row_scan() || rows.iter().all(|row| row.len() <= 1) {
                 crate::scanning::ScanAxis::Vertical
             } else {
                 crate::scanning::ScanAxis::Horizontal
@@ -438,6 +438,25 @@ mod tests {
     }
 
     #[test]
+    fn linear_progress_follows_a_single_column_in_both_directions() {
+        let rows = [vec!["copy"], vec!["paste"]];
+        let mut scan = ItemScanner::configured_rows(
+            &rows,
+            Policy::MENU,
+            Resolved {
+                pattern: Pattern::Linear,
+                ..Default::default()
+            },
+        );
+        for forward in [true, false] {
+            let progress = scan.remaining(500, &rows).unwrap();
+            assert!(matches!(progress.axis, crate::scanning::ScanAxis::Vertical));
+            assert_eq!(progress.forward, forward);
+            scan.handle(Action::Reverse);
+        }
+    }
+
+    #[test]
     fn the_first_item_gets_extra_time_and_groups_their_own_rate() {
         let rows = [vec!["copy", "paste"], vec!["close"]];
         let options = Resolved {
@@ -447,9 +466,9 @@ mod tests {
         };
         let mut scan = ItemScanner::configured_rows(&rows, Policy::MENU, options);
         // The first row waits the scan rate plus the extra time.
-        assert_eq!(scan.remaining(500).unwrap().remaining, 1.0);
+        assert_eq!(scan.remaining(500, &rows).unwrap().remaining, 1.0);
         assert!(!scan.advance(750, 500));
-        assert_eq!(scan.remaining(500).unwrap().remaining, 0.5);
+        assert_eq!(scan.remaining(500, &rows).unwrap().remaining, 0.5);
         assert!(!scan.advance(749, 500));
         assert!(scan.advance(1, 500));
         assert_eq!(scan.nav.index(), 1);
@@ -461,7 +480,7 @@ mod tests {
         // of the slower rate inside the group.
         assert_eq!(scan.handle(Action::Select), None);
         assert!(!scan.advance(1000, 500));
-        assert_eq!(scan.remaining(500).unwrap().remaining, 0.5);
+        assert_eq!(scan.remaining(500, &rows).unwrap().remaining, 0.5);
         assert!(!scan.advance(999, 500));
         assert!(scan.advance(1, 500));
         assert!(!scan.advance(999, 500));

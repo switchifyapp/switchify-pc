@@ -63,7 +63,7 @@ Turn on **Show time remaining** to see how long you have to press Select during 
 
 The line starts again when the highlight moves. If you pause scanning, the line disappears. When you resume, it shows the time you had left. It includes any extra time on the first item or inside a group.
 
-This setting is off by default. It applies to automatic scanning in menus, panels, the keyboard, the point scanning grid and Radar's area selection. The bar stays hidden during manual scanning and while lines or the radar beam sweep across the screen.
+This setting is off by default. It applies to automatic scanning in menus, panels, the keyboard, the point scanning grid and Radar's area selection. The line stays hidden during manual scanning and while lines or the radar beam sweep across the screen.
 
 ## Sound
 

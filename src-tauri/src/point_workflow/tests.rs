@@ -119,7 +119,8 @@ fn grid_progress_is_drawn_on_rows_and_cells_but_not_sweeping_lines() {
                 highlight.x + highlight.width / 2.0,
                 highlight.y + highlight.height / 2.0,
             );
-            let [crate::scan_sketch::Shape::Line { from, to }] = line.shapes.as_slice() else {
+            let [crate::scan_sketch::Shape::TimeRemaining { from, to }] = line.shapes.as_slice()
+            else {
                 panic!("expected a countdown line");
             };
             assert_eq!(*from, centre);
@@ -142,7 +143,8 @@ fn grid_progress_is_drawn_on_rows_and_cells_but_not_sweeping_lines() {
 fn remaining_time_tracks_the_highlight_and_freezes_while_held() {
     fn bar(session: &Session<Workflow>) -> f64 {
         let sketch = session.frame().foreground.unwrap();
-        let Some(crate::scan_sketch::Shape::Line { from, to }) = sketch.shapes.last() else {
+        let Some(crate::scan_sketch::Shape::TimeRemaining { from, to }) = sketch.shapes.last()
+        else {
             panic!("missing scan bar");
         };
         (to.0 - from.0).hypot(to.1 - from.1)

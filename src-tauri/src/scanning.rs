@@ -256,9 +256,9 @@ impl Frame {
         self.foreground = Some(Sketch {
             bounds,
             cell: bounds.width.max(bounds.height),
-            width: thickness * 0.45,
+            width: thickness * 0.25,
             color: self.color.rgb(),
-            shapes: vec![Shape::Line {
+            shapes: vec![Shape::TimeRemaining {
                 from: point(1.0 - 2.0 * progress.remaining),
                 to: point(1.0),
             }],
