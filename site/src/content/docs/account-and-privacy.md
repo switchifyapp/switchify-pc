@@ -33,7 +33,7 @@ Signing in is optional. Open **Account** at the bottom of the sidebar. If you al
 
 ### Keep switches on one computer
 
-Each computer can have its own switch interface. If this computer uses a different one from your other computers, turn off **Sync switches** in the Settings sync card. This computer then keeps its own switches, their keys, timing and Android sharing settings. It doesn't send them to your account, and switches from your other computers don't replace them. Everything else keeps syncing.
+Each computer can have its own switch interface. If this computer uses a different one from your other computers, turn off **Sync switches** in the Settings sync card. This computer then keeps its own switches, their keys and timing. It doesn't send them to your account, and switches from your other computers don't replace them. Everything else keeps syncing.
 
 **Sync switches** is on until you turn it off, and the choice applies only to this computer. If you turn it back on and this computer's switches differ from your account's, one set replaces the other. Usually this computer's switches go to your account and to your other computers that sync switches. If the account's switches changed since this computer last synced, the account's switches replace this computer's instead.
 

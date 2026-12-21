@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashSet, VecDeque},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::Mutex,
     time::Instant,
 };
@@ -505,6 +506,12 @@ fn pc_catalog(saved: &Settings, offset: usize, response: &mut Value) {
     // Older Android clients read only the first page. Keep their saved assignments visible.
     let mut learned: Vec<_> = saved.bindings.iter().filter(|b| b.is_local()).collect();
     learned.sort_by_key(|b| !b.use_with_android);
+    // Android discards a refresh if the ordered list changes between pages.
+    let mut revision = DefaultHasher::new();
+    for binding in &learned {
+        (&binding.id, &binding.name, binding.press_action.label()).hash(&mut revision);
+    }
+    response["payload"]["catalogRevision"] = json!(revision.finish() >> 1);
     let next = offset + MAX_ANDROID_SWITCHES;
     if next < learned.len() {
         response["payload"]["nextPcSwitchOffset"] = json!(next);
@@ -578,11 +585,14 @@ mod tests {
             })
             .collect();
         saved.bindings.last_mut().unwrap().use_with_android = true;
-        let saved: Settings = serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        let mut saved: Settings =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        let revision = catalog_page(&saved, 0)["payload"]["catalogRevision"].clone();
         let mut offset = 0;
         let mut ids = HashSet::new();
         loop {
             let response = catalog_page(&saved, offset);
+            assert_eq!(response["payload"]["catalogRevision"], revision);
             assert!(response.to_string().len() <= crate::protocol::MAX_MESSAGE_BYTES);
             let page = response["payload"]["pcSwitches"].as_array().unwrap();
             assert_eq!(page.len(), MAX_ANDROID_SWITCHES);
@@ -599,6 +609,9 @@ mod tests {
             assert_eq!(offset, ids.len());
         }
         assert_eq!(ids.len(), saved.bindings.len());
+        saved.bindings.remove(0);
+        let refreshed = catalog_page(&saved, MAX_ANDROID_SWITCHES);
+        assert_ne!(refreshed["payload"]["catalogRevision"], revision);
     }
     #[test]
     fn pc_switches_share_learned_names_and_actions_and_follow_ids() {
