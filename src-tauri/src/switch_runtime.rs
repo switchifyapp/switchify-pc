@@ -88,9 +88,9 @@ fn read_optional<T: serde::de::DeserializeOwned>(
 }
 
 fn load_settings(path: &std::path::Path) -> Result<Settings, String> {
-    // The marker stays on this computer when settings sync or the last
-    // Android switch is deleted. Keep it outside the strict v1 file so a
-    // computer using only local keys can still open that file on older builds.
+    // Keep the migration marker local even when switches sync or are deleted.
+    // Older builds can read the settings only if every switch has a key
+    // and none has Android sharing enabled.
     let marker = path.with_file_name("remote-switches.migrated");
     let migrated = marker.try_exists().map_err(|e| e.to_string())?;
     let saved = read_optional::<Settings>(path)?;

@@ -22,7 +22,9 @@ You can share up to eight switches. To share a different one when you reach the 
 
 If you change a switch on the computer, stop the session and choose **Refresh PC switches**.
 
-During a session the computer's own switch keys are inactive. Escape still resets scanning. Stop the session on your phone when you finish. Disconnecting also ends the session. If the computer loses contact for five seconds, start a new session.
+During a session the computer's own switch keys are inactive. Escape still resets scanning. The Android reset time shown under **More options** on the Switches page is the longest possible time. If you assign only some of the shared switches, scanning may reset sooner. Your phone may also stop the session sooner if you hold a switch.
+
+Stop the session on your phone when you finish. Disconnecting also ends the session. If the computer loses contact for five seconds, start a new session.
 
 ## If you used Switch Forwarding
 

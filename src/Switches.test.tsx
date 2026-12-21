@@ -307,7 +307,7 @@ it("shows hold timing computed from the interval", async () => {
   expect(within(interval).getByRole("status", { name: "Hold action interval" })).toHaveTextContent("2 s");
   await screen.findByRole("button", { name: "Hold 2 s: Next" });
   expect(screen.getByRole("button", { name: "Hold 4 s: Stop scanning" })).toBeTruthy();
-  await screen.findByText("Holding any switch for 8 s resets the scan.");
+  await screen.findByText("Holding a switch on this computer for 8 s resets the scan.");
 });
 it("preserves failed switch edits until a retry succeeds", async () => {
   render(<Shell />);
@@ -1688,6 +1688,7 @@ it("shows both sources together and keeps the Android setting reachable for Find
   expect(mocks.invoke.mock.calls.some(([command]) => command.startsWith("save_"))).toBe(false);
 });
 it("saves press timing, which starts off", async () => {
+  current.settings.bindings[0].useWithAndroid = true;
   render(<Shell />);
   await screen.findByRole("heading", { name: "Head switch" });
   fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);
@@ -1709,7 +1710,8 @@ it("saves press timing, which starts off", async () => {
   open("Head switch");
   await screen.findByRole("button", { name: "Hold 1.3 s: Next" });
   expect(screen.getByRole("button", { name: "Hold 2.3 s: Stop scanning" })).toBeTruthy();
-  await screen.findByText("Holding any switch for 4.3 s resets the scan.");
+  await screen.findByText("Holding a switch on this computer for 4.3 s resets the scan.");
+  expect(screen.getByText(/On Android, the reset time/)).toHaveTextContent("up to 4 s");
 });
 
 it("assigns built-in and custom panels to local presses and holds", async () => {

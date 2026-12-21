@@ -637,10 +637,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
     focusAfter.current = newId;
   };
   // Press timing applies to local switches only.
-  const escapeMs = Math.max(
-    escapeHoldMs(localBindings, settings.holdIntervalMs, settings.acceptMs ?? 0),
-    escapeHoldMs(androidBindings, settings.holdIntervalMs),
-  );
+  const escapeMs = escapeHoldMs(localBindings, settings.holdIntervalMs, settings.acceptMs ?? 0);
   const listId = useId();
   const interfaceNote = switchInterfaceAdvice(platform);
   const captureName =
@@ -849,7 +846,8 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
             }
           />
           {/* A live time, so it stays in view. */}
-          <p className="setting-note">Holding any switch for {formatSeconds(escapeMs)} resets the scan.</p>
+          <p className="setting-note">Holding a switch on this computer for {formatSeconds(escapeMs)} resets the scan.</p>
+          {androidBindings.length > 0 && <p className="setting-note">On Android, the reset time depends on which switches you assign. It can be up to {formatSeconds(escapeHoldMs(androidBindings, settings.holdIntervalMs))}.</p>}
         </div>
       </SettingGroup>
       <MoreOptions label="Switch help">
