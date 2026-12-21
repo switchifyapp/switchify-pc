@@ -25,11 +25,13 @@ const STARTUP: Duration = Duration::from_secs(90);
 const REPLY: Duration = Duration::from_millis(1200);
 
 /// The bridge argument that keeps the neural model off.
-#[cfg(test)]
 pub(in crate::prediction) const NO_NEURAL: &str = "--no-neural";
 
 /// The command that starts the bridge with the runtime in `runtime`.
-pub(in crate::prediction) fn command(runtime: &Path) -> Result<Vec<String>, ()> {
+pub(in crate::prediction) fn command(
+    runtime: &Path,
+    model: super::Model,
+) -> Result<Vec<String>, ()> {
     #[derive(Deserialize)]
     struct Manifest {
         format_version: u32,
@@ -54,7 +56,7 @@ pub(in crate::prediction) fn command(runtime: &Path) -> Result<Vec<String>, ()> 
         return Err(());
     }
     let text = |path: &Path| path.to_str().map(str::to_owned).ok_or(());
-    let argv = vec![
+    let mut argv = vec![
         text(&python)?,
         // Isolated: no user site-packages or PYTHON* variables. No bytecode
         // is written, since the runtime may be in a read-only folder.
@@ -64,10 +66,9 @@ pub(in crate::prediction) fn command(runtime: &Path) -> Result<Vec<String>, ()> 
         "--runtime".into(),
         text(runtime)?,
     ];
-    // Tests run many bridges at once, and each would load a neural model of
-    // about 2 GB. The test of the neural model takes this out.
-    #[cfg(test)]
-    let argv = [argv, vec![NO_NEURAL.into()]].concat();
+    if matches!(model, super::Model::Small) {
+        argv.push(NO_NEURAL.into());
+    }
     Ok(argv)
 }
 

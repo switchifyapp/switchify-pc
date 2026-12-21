@@ -256,6 +256,9 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     {area === 'keyboard' && <SettingGroup section="suggestions" setting="word-prediction" title={sectionLabel("keyboard", "suggestions")} description="Word suggestions on the scanning keyboard.">
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
         note={{ summary: 'Runs on this computer.' }} />
+      <Toggle label="Use larger prediction model" checked={config.largerPredictionModel} disabled={disabled || !config.wordPrediction}
+        onChange={value => update('largerPredictionModel', value)}
+        note={{ about: 'the larger prediction model', summary: 'Uses earlier sentences and needs about 2 GB of memory.', detail: 'Suggestions come from the smaller model while the larger one loads or if this computer cannot run it.' }} />
       <OptionGroup<PointScanConfig['predictionPosition']>
         legend="Prediction position"
         disabled={disabled || !config.wordPrediction}

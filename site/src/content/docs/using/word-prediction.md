@@ -31,7 +31,9 @@ Switchify PC shows the first suggestions without waiting for the model that read
 
 ## Earlier sentences
 
-On Windows and Mac, Switchify PC also includes a larger word model that takes account of what you have typed since you last pressed Enter, clicked or switched windows, up to the last 500 or so characters, including earlier sentences. The smaller model only looks at the last few letters of the sentence you are in.
+Switchify PC uses the smaller model by default. To try the larger model, open **Keyboard** in the sidebar. Under **Suggestions**, turn on **Word prediction**, then **Use larger prediction model**. Turn the second setting off to go back to the smaller model.
+
+The larger model takes account of what you have typed since you last pressed Enter, clicked or switched windows, up to the last 500 or so characters, including earlier sentences. The smaller model only looks at the last few letters of the sentence you are in.
 
 For example, after *I'm hungry. Can I have something to*, the larger model can offer *eat*, because it reads the first sentence too.
 

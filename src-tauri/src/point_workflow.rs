@@ -862,8 +862,15 @@ impl Workflow {
         self.end_key_repeat();
         self.keyboard.typing_moved();
     }
-    pub fn prediction_enabled(&self) -> bool {
-        self.point.config.word_prediction
+    pub fn prediction_model(&self) -> Option<crate::prediction::Model> {
+        let config = &self.point.config;
+        config
+            .word_prediction
+            .then_some(if config.larger_prediction_model {
+                crate::prediction::Model::Automatic
+            } else {
+                crate::prediction::Model::Small
+            })
     }
 
     pub fn set_keyboard_area(&mut self, area: Rect) {

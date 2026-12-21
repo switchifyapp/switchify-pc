@@ -129,6 +129,7 @@ export const defaultPointScanConfig: PointScanConfig = {
   startPanel: "mouse",
   mouseRepeatStopEdge: "release",
   wordPrediction: true,
+  largerPredictionModel: false,
   predictionPosition: "above",
   keyboardLayout: "qwerty",
   keyboardWaitAfterTyping: false,

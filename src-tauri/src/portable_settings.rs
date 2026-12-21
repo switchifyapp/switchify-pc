@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 32;
+pub const SCHEMA_VERSION: u32 = 33;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -305,12 +305,19 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 "panelOpacity",
                 Value::from(100),
             )?,
-            _ => add_setting(
+            31 => add_setting(
                 value,
                 version,
                 "/pointScan",
                 "predictionPosition",
                 Value::from("above"),
+            )?,
+            _ => add_setting(
+                value,
+                version,
+                "/pointScan",
+                "largerPredictionModel",
+                Value::Bool(false),
             )?,
         };
     }
@@ -982,6 +989,12 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 33 {
+        value["pointScan"]
+            .as_object_mut()
+            .unwrap()
+            .remove("largerPredictionModel");
+    }
     if version < 32 {
         value["pointScan"]
             .as_object_mut()

@@ -9,6 +9,12 @@ pub(crate) use model::slots;
 pub(crate) use model::SLOTS;
 pub mod worker;
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Model {
+    Small,
+    Automatic,
+}
+
 use crate::scan_keyboard::{Key, Keyboard, Modifier, Page, Stroke};
 use std::{
     cell::RefCell,
@@ -189,8 +195,8 @@ struct Client {
 impl Client {
     /// A worker for the TextSlinger runtime in `runtime`. It is contained
     /// before this returns, and told to start loading the model.
-    fn start(runtime: &Path, ignored: Vec<u32>) -> Result<Self, ()> {
-        let ignored = serde_json::to_string(&ignored).map_err(|_| ())?;
+    fn start(runtime: &Path, ignored: Vec<u32>, model: Model) -> Result<Self, ()> {
+        let ignored = serde_json::to_string(&(ignored, model)).map_err(|_| ())?;
         #[cfg(target_os = "windows")]
         {
             // Through the Shell: a UIAccess build cannot start a copy of
@@ -926,7 +932,7 @@ thread_local! {
     static PRELOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// Starts a spare worker so the first keyboard open finds the model loaded.
-fn preload(app: &AppHandle, ignored: &[String]) {
+fn preload(app: &AppHandle, ignored: &[String], model: Model) {
     if PRELOADED.with(|p| p.replace(true)) || SERVICE.with(|s| s.borrow().client.is_some()) {
         return;
     }
@@ -935,7 +941,7 @@ fn preload(app: &AppHandle, ignored: &[String]) {
     };
     let ignored = ignored_keys(ignored);
     SPARE.with(|s| {
-        *s.borrow_mut() = Client::start(&runtime, ignored.clone())
+        *s.borrow_mut() = Client::start(&runtime, ignored.clone(), model)
             .ok()
             .map(|client| Spare { client, ignored });
     });
@@ -1047,8 +1053,13 @@ fn runtime_resource(
         .ok_or(())
 }
 
-pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ignored: &[String]) {
-    if !enabled {
+pub fn poll(
+    app: &AppHandle,
+    keyboard: Option<&mut Keyboard>,
+    model: Option<Model>,
+    ignored: &[String],
+) {
+    let Some(model) = model else {
         stop();
         if let Some(keyboard) = keyboard {
             keyboard.predictions(None, false);
@@ -1057,10 +1068,10 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ign
             SERVICE.with(|s| s.borrow_mut().reset = true);
         }
         return;
-    }
+    };
     let Some(keyboard) = keyboard else {
         close();
-        preload(app, ignored);
+        preload(app, ignored, model);
         return;
     };
     SERVICE.with(|slot| {
@@ -1075,7 +1086,7 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ign
             let ignored = ignored_keys(ignored);
             s.client = SPARE
                 .with(|spare| adopt(&mut spare.borrow_mut(), &ignored))
-                .or_else(|| Client::start(&runtime_folder(app).ok()?, ignored).ok());
+                .or_else(|| Client::start(&runtime_folder(app).ok()?, ignored, model).ok());
             if s.client.is_none() {
                 s.failed = true;
                 keyboard.predictions(None, true);
