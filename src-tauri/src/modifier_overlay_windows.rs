@@ -936,7 +936,9 @@ mod tests {
             keyboard.fixture_page(crate::scan_keyboard::Key::Dock);
             let mouse_frame = mouse.frame(screen, 1.0, false);
             // The Speed and more page, with Blocks on.
-            mouse.choose(crate::scan_mouse::Key::More);
+            mouse.choose(crate::scan_mouse::Key::Page(
+                crate::scan_mouse::MousePage::Speed,
+            ));
             mouse.blocks = true;
             let mouse_more_frame = mouse.frame(screen, 1.0, false);
             // One of the user's panels with a tile in every colour, an

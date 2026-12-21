@@ -69,6 +69,31 @@ pub struct PanelExtras {
 }
 
 impl PanelExtras {
+    /// Keep the page controls below the user's rows.
+    pub fn insert_rows<K>(&self, rows: &mut Vec<Vec<K>>, key: impl Fn(usize, usize) -> K) {
+        let before_controls = rows.len().saturating_sub(1);
+        rows.splice(
+            before_controls..before_controls,
+            self.rows
+                .iter()
+                .enumerate()
+                .map(|(row, cells)| (0..cells.len()).map(|column| key(row, column)).collect()),
+        );
+    }
+
+    /// Columns start at the top, after any prediction row has been added.
+    /// A column longer than the panel adds rows below the page controls.
+    pub fn append_columns<K>(&self, rows: &mut Vec<Vec<K>>, key: impl Fn(usize, usize) -> K) {
+        for (column, cells) in self.columns.iter().enumerate() {
+            if rows.len() < cells.len() {
+                rows.resize_with(cells.len(), Vec::new);
+            }
+            for (index, row) in rows.iter_mut().take(cells.len()).enumerate() {
+                row.push(key(column, index));
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn rows(rows: Rows) -> Self {
         Self {

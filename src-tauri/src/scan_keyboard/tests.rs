@@ -290,7 +290,7 @@ fn dictation_waits_like_a_typed_key_and_drops_stale_suggestions() {
     );
     assert!(keyboard.succeeded());
     assert!(keyboard.activation.is_none());
-    assert_eq!(keyboard.page, Page::Letters);
+    assert_eq!(keyboard.pages.current(), Page::Letters);
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn retry_tile_restarts_prediction_without_closing_keyboard() {
         .last()
         .unwrap()
         .contains(&Key::RetryPrediction));
-    assert_eq!(keyboard.page, Page::Letters);
+    assert_eq!(keyboard.pages.current(), Page::Letters);
 }
 
 fn context(epoch: u64) -> Option<TypingContext> {

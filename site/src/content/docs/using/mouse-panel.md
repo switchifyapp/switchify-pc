@@ -15,6 +15,12 @@ To change how the highlight moves across the mouse panel, choose **Movement**. Y
 
 ![The Mouse page shows the pointer speed slider, Move in blocks and shortcuts to Radar and panel settings.](../../../assets/screenshots/mouse-settings.png)
 
+## Switching pages
+
+The mouse panel opens on **Movement**. Choose **Movement** or **Speed and more** to switch pages. Both buttons stay in the same order, and a dot (•) marks the current page. Choosing either button restarts scanning on that page.
+
+On **Movement**, the first button in the row with **Movement** and **Speed and more** opens **Home**. On **Speed and more**, it opens **Position**. Choose a position or **Back** to return to **Speed and more**.
+
 ## What the panel offers
 
 - **Move** in eight directions.
@@ -25,7 +31,7 @@ To change how the highlight moves across the mouse panel, choose **Movement**. Y
 - **Home** to open [Home](/using/home-menu/), for editing, windows, browser, media, zoom and the rest, and **My panels** once you have made [panels](/using/panels/) of your own. Choose **Mouse** on Home to bring the panel back.
 - **Keyboard** to open the scanning [keyboard](/using/keyboard/).
 - **Close** to stop scanning. To change to [point scanning](/using/point-scanning/) instead, choose **Home**, then **Point**.
-- Rows and columns of your own tiles, if you added any in the [Panels](/using/panels/) section. Rows sit just above the bottom row; columns run down the right of the keys.
+- Rows and columns of your own tiles, if you added any in the [Panels](/using/panels/) section. Rows sit just above the page buttons. Columns run down the right and can extend below those buttons.
 
 The panel has a slim bar along its top with the name Mouse and a **Settings** button, then the buttons. The bar is green unless you turned off **Colour the built-in panels** in [Scanning settings](/using/scanning-settings/). Nothing else is written on it: the highlight shows what Select will choose. While the panel is waiting or paused, nothing is highlighted; press Select to carry on. While the pointer is moving or the page is scrolling, until you stop it, the button you chose is marked and shows **Moving** or **Scrolling**, and nothing else is highlighted. Only a failure is written out: if an action could not be done, a short message appears just above the panel, or below it when the panel is at the top of the display, and goes away when you deal with it.
 
