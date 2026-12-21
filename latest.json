@@ -1,19 +1,19 @@
 {
-  "version": "1.36.1",
-  "notes": "Switchify PC 1.36.1",
-  "pub_date": "2026-12-21T10:19:26.441Z",
+  "version": "1.37.0",
+  "notes": "Switchify PC 1.37.0",
+  "pub_date": "2026-12-21T14:02:31.477Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRajdUUHlhZklNNkZBdW5DTzQ0MEUwQXZGMENScjQxc3IwZGlEd2dVZEgxeCtqZExMR0xUQk9VTWIvWWpRbldZTCs2ZElNRC9kc1VOV3Z1SjRzeXNiNm9KdURKbzlXdVFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ2NTMxCWZpbGU6U3dpdGNoaWZ5IFBDLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjM2LjEKUVcremgyL2xoS1VxUjFnem9NQXZmQmpvQ3pkR1hkeWxRK3NmVFpEL3NaeE83SnVUeHcwZFVTVDdwclVTcmdOS1RyMXV6a1EzSEZHVWZPbEdVN0h0Q0E9PQo=",
-      "url": "https://github.com/switchifyapp/switchify-pc/releases/download/v1.36.1/Switchify.PC.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRajdUUHlhZklNNkdkVVRMcVh4ckM5eDRCeFljNEJXUDdQd2VqQVVrVFJGNEpic0plU3E5RWN5a2dmTExvNXJ2R0RXUHN5d2pGZEpOaUoyTmpFYlZ0S2dpc1A3NUVoR3c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODYwNDg1CWZpbGU6U3dpdGNoaWZ5IFBDLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjM3LjAKaWVhc3FRQUlLdkgzck4wWjVLSjBmdWJ0a08xMFhhcG9GVnlIT1R3bTFiNlZYZTMxY09IREpjV0tlMmZTeTd3OVRCbk5aY3NBL3VYSTM4UlQ4MkhTQUE9PQo=",
+      "url": "https://github.com/switchifyapp/switchify-pc/releases/download/v1.37.0/Switchify.PC.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRajdUUHlhZklNNk5XS3lLMDUvbkEwTnZlYldvNDkwbGQyZnFWRkdFNXJHOWxCbGR6bStnV1VSTHhVVFZOZE1IZTdsRXdTVFVhUXhPRlR1VFBiakJIZm40NzEwVFcvbHdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ3MTM1CWZpbGU6U3dpdGNoaWZ5IFBDXzEuMzYuMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zNi4xCjZVcWhibDdCcDdJN0MvMGVKNWNUaTJSQ241eHgxaDNuNXhKWXN2cnhXZGVNdDNmYkVNMXV6UDFTVVdEUFZyaVppNFRSajBySmVpclZabUd4QWpJb0J3PT0K",
-      "url": "https://github.com/switchifyapp/switchify-pc/releases/download/v1.36.1/Switchify.PC_1.36.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRajdUUHlhZklNNkd6Ly9NOW1EWXpBN0tnWUQ2bThEK09kMzU1MGh5c1IwVHFxenJFQ29oSjFSNEMxcS8wUDdFRmpuUjFwTnV4eDFwUm90b0tTOEFLNzg2Wlh1bkV6ZGdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODYwODEwCWZpbGU6U3dpdGNoaWZ5IFBDXzEuMzcuMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zNy4wCjNySU9ydlNGRGVJYTJLUDhId2NzeHluenQvNkV3VzcyNGN1MXdTdjUxK2NDejByQVNSMm9LaXFTYXcwZEE3bDlqK0xXQVl1SHZoK0I1Slc3NXJWcERnPT0K",
+      "url": "https://github.com/switchifyapp/switchify-pc/releases/download/v1.37.0/Switchify.PC_1.37.0_x64-setup.exe"
     },
     "windows-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRajdUUHlhZklNNkp0OTlWOWpMLzM2MFhnMFpmSVdWS3ZUVUtNZjd3SE9qSDZYR3lVUE5ib2dWZ0tvSGU4cnhjREhveWhxOWM1NjJGZWdvcHJZOUw3a2pieWJQK3l2VHdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ4MTQ2CWZpbGU6U3dpdGNoaWZ5IFBDXzEuMzYuMV9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoxLjM2LjEKS0lDbUdScis4eSsyMUkwaURHSlFTMTgxRnNwM2ZSK2trNk9wb0JnQS8yQWk0dXE2Z0lETFZ3Z3dSUFFnamVWU0N1WXM3R0pBbUwvcC81WVNJcHQwRFE9PQo=",
-      "url": "https://github.com/switchifyapp/switchify-pc/releases/download/v1.36.1/Switchify.PC_1.36.1_arm64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRajdUUHlhZklNNkxuVzM2N0UvcTZwbHFYQmg2WXlsWXBwb3RyWFJHMGRXMDh1aFZKVUF1bnZpMTdpNjl0eHEvdFptTmtEa2xNaWk4WENtN1NVMmhqUFJYRXJnYXRCYXdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODYxNTU5CWZpbGU6U3dpdGNoaWZ5IFBDXzEuMzcuMF9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoxLjM3LjAKVzFPYmhlM0NKdVNERE4wbmxLWHp5TVJxbE1DeU1WT1A2aGpicjM1bDhMbzg4ZnFpVGNqRzVuYW12NWtBOUt5ZUEwTVJ2M1I1c09EbG11T0gvK3ZhRFE9PQo=",
+      "url": "https://github.com/switchifyapp/switchify-pc/releases/download/v1.37.0/Switchify.PC_1.37.0_arm64-setup.exe"
     }
   }
 }
