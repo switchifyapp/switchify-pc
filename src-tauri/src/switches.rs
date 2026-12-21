@@ -82,6 +82,10 @@ impl Settings {
     }
 
     pub(crate) fn migrate_remote(&mut self, slots: &[crate::remote_scan::Slot]) {
+        // Older versions could save the untouched presets locally or in sync.
+        if slots == crate::remote_scan::Config::default().slots {
+            return;
+        }
         self.bindings
             .extend(slots.iter().enumerate().filter_map(|(i, slot)| {
                 Binding::from_slot(slot, i, format!("legacy-remote-{}", i + 1))

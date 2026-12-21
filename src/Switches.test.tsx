@@ -692,7 +692,7 @@ it("resumes when Switches unmounts, including while the pause is still on its wa
 it.each([
   "Finish practice before typing with the keyboard.",
   "Focus Switchify PC before typing with the keyboard.",
-  "Stop forwarding on Remote before typing with the keyboard.",
+  "Stop PC Switches on Android before typing with the keyboard.",
 ])("keeps switches on and the name draft when the pause is refused: %s", async (reason) => {
   nextCall("set_switch_keyboard_entry", () => Promise.reject(reason));
   await renderLoaded(<Shell />);

@@ -2148,7 +2148,7 @@ fn set_switch_keyboard_entry(
             return Err("Finish practice before typing with the keyboard.".into());
         }
         if remote_scan::active(&app) {
-            return Err("Stop forwarding on Remote before typing with the keyboard.".into());
+            return Err("Stop PC Switches on Android before typing with the keyboard.".into());
         }
         switches.begin_keyboard_entry(&app, || main_window_focused(&window))?;
     } else {

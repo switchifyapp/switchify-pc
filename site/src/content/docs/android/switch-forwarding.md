@@ -26,4 +26,8 @@ During a session the computer's own switch keys are inactive. Escape still reset
 
 ## If you used Switch Forwarding
 
-Update both apps to use named switches. Older versions of the Android app cannot start PC scanning. Look for your saved mobile switches on the main **Switches** page and choose **Edit**. Choose **Learn key**, press and release the switch on your computer, then turn on **Use with Android**. PC Switches controls Switchify PC scanning. It does not send keys to other apps through forwarding profiles. The dedicated Grid 3 integration has been removed.
+Update both apps to use named switches. Older versions of the Android app cannot start PC scanning.
+
+If you changed the mobile switch presets, look for your saved switches on the main **Switches** page. Choose **Edit**, then **Learn key**. Press and release the switch on your computer, then turn on **Use with Android**. If you kept all the original presets, choose **Add switch** to set up the switches you use.
+
+PC Switches controls Switchify PC scanning. It does not send keys to other apps through forwarding profiles. The dedicated Grid 3 integration has been removed.

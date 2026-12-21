@@ -357,7 +357,7 @@ impl Document {
     /// Old sync documents included the preset slots even on a fresh install.
     /// Upgrade customized slots in both the account copy and its merge base.
     pub(crate) fn upgrade_switches(&mut self, version: u32) {
-        if version < 34 && self.remote_switches != remote_scan::Config::default().slots {
+        if version < 34 {
             self.switches.migrate_remote(&self.remote_switches);
         }
         self.schema_version = SCHEMA_VERSION;

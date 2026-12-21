@@ -173,7 +173,7 @@ impl Mailbox {
             .filter(|id| uuid::Uuid::parse_str(id).is_ok())
             .ok_or("Invalid session ID")?;
         let switch_ids: Vec<String> = serde_json::from_value(payload["switchIds"].clone())
-            .map_err(|_| "Update Switchify on Android to use PC Switches.")?;
+            .map_err(|_| "Invalid PC switch selection.")?;
         let settings = selected_settings(saved, &switch_ids)?;
         settings.required_actions(automatic)?;
         self.stop();
@@ -528,7 +528,9 @@ mod tests {
     }
     fn learned() -> Settings {
         let mut settings = Settings::default();
-        settings.migrate_remote(&Config::default().slots);
+        let mut config = Config::default();
+        config.slots[0].name = Some("Head".into());
+        settings.migrate_remote(&config.slots);
         for (index, binding) in settings.bindings.iter_mut().enumerate() {
             binding.key = format!("Gamepad{}", index + 1);
             binding.id = (index + 1).to_string();

@@ -1305,14 +1305,22 @@ mod tests {
         let mut edited = local;
         edited.bindings[0].name = "Edited".into();
         persist_path(&f.path(), &edited).unwrap();
-        std::fs::write(
-            path,
-            serde_json::to_vec(&crate::remote_scan::Config::default()).unwrap(),
-        )
-        .unwrap();
+        let mut repaired = crate::remote_scan::Config::default();
+        repaired.slots[0].name = Some("Restored".into());
+        std::fs::write(path, serde_json::to_vec(&repaired).unwrap()).unwrap();
         let saved = load_settings(&f.path()).unwrap();
         assert!(saved.bindings.iter().any(|b| b.migrated_slot()));
         assert_eq!(saved.into_local(), edited);
+    }
+    #[test]
+    fn untouched_mobile_presets_do_not_create_switches() {
+        let f = Files::new();
+        std::fs::write(
+            f.0.join(crate::switches::LEGACY_REMOTE_FILE),
+            serde_json::to_vec(&crate::remote_scan::Config::default()).unwrap(),
+        )
+        .unwrap();
+        check_empty_after_restart(&f);
     }
     #[test]
     fn saved_slots_join_existing_keys_once_and_keep_their_slot_numbers() {
