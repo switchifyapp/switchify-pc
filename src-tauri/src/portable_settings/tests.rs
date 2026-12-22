@@ -69,6 +69,8 @@ fn local() -> Local {
         panels: vec![custom_panels::sample("greetings", "Greetings")],
         menu_overrides: BTreeMap::new(),
         panel_extras: BTreeMap::new(),
+        abbreviations: Default::default(),
+        abbreviation_generation: 0,
     }
 }
 
@@ -1856,4 +1858,32 @@ fn version_twenty_one_documents_read_with_built_in_panel_colours_on() {
     );
     let parsed = parse(value, SCHEMA_VERSION).unwrap();
     assert!(!parsed.point_scan.scan_preferences.panel_colors);
+}
+
+#[test]
+fn older_documents_upgrade_without_shortcuts_and_new_documents_validate_them() {
+    let settings = local();
+    let mut value = serde_json::to_value(settings.document()).unwrap();
+    let mut old = written_by(value.clone(), 37);
+    assert!(old.get("abbreviations").is_none());
+    assert_eq!(parse(old.clone(), 37).unwrap(), settings.document());
+    old["abbreviations"] = json!({});
+    assert!(parse(old, 37).is_err());
+    value["abbreviations"] = json!({"brb":"Be right back!"});
+    let incoming = parse(value.clone(), SCHEMA_VERSION).unwrap();
+    assert_eq!(
+        plan(&settings, incoming).unwrap().abbreviations.unwrap()["brb"],
+        "Be right back!"
+    );
+    for invalid in [
+        json!({"BRB":"secret"}),
+        json!({"brb":"secret\n"}),
+        json!({"a b":"secret"}),
+        json!({"brb":["secret"]}),
+        json!(null),
+    ] {
+        value["abbreviations"] = invalid;
+        let error = parse(value.clone(), SCHEMA_VERSION).unwrap_err();
+        assert!(!error.to_string().contains("secret"));
+    }
 }

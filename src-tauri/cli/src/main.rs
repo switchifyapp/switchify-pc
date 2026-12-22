@@ -49,7 +49,7 @@ USAGE
 ABBREVIATIONS
   Create and update take a JSON string such as "Be right back".
   Use the version from get for update and delete. Abbreviations need
-  the same permission as panels and stay on this computer.
+  the same permission as panels. Shortcuts and full text sync when signed in.
 
 VERSIONS
   Every panel and menu has a version that rises each time it is saved.

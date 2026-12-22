@@ -11,8 +11,9 @@ import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
 // The page names only the kinds of thing that sync. The full list, and what
 // stays on this computer, is on the docs site's Account page.
-const syncedWithSwitches = ["Settings", "Switches", "Panels"];
-const syncedWithoutSwitches = ["Settings", "Panels"];
+const syncedContent = ["Panels", "Abbreviations"];
+const syncedWithSwitches = ["Settings", "Switches", ...syncedContent];
+const syncedWithoutSwitches = ["Settings", ...syncedContent];
 
 type FocusTarget = "email" | "code" | "signOut" | "deleteAccount" | "keepAccount";
 type Screen = "loading" | "unavailable" | "keychain" | "signedIn" | "google" | "pending" | "signedOut";

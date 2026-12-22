@@ -103,6 +103,8 @@ Leave out `--file` to read the panel from standard input. `reference`, `panels v
 
 ## Abbreviations
 
+When you sign in, shortcuts and their full text sync to other computers on your account. Deleting a shortcut removes it there too. Versions are local to each computer. Read the version on the computer you want to edit.
+
 Run `switchify reference` and check for `abbreviations`. If it is missing, update Switchify PC. It lists the limits for the shortcut, the full text and the number of entries.
 
 Save the full text as a JSON string in a file such as `phrase.json`. Include the quotation marks.

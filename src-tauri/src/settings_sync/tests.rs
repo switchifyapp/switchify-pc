@@ -12,6 +12,8 @@ fn untouched() -> Document {
         panels: Vec::new(),
         menu_overrides: Default::default(),
         panel_extras: Default::default(),
+        abbreviations: Default::default(),
+        abbreviation_generation: 0,
     }
     .document()
 }
@@ -148,6 +150,7 @@ type Normalize = fn(Document) -> Document;
 struct FakeHost {
     user: Mutex<Option<String>>,
     local: Mutex<Document>,
+    abbreviation_generation: Mutex<u32>,
     state: Mutex<State>,
     applied: Mutex<Vec<Document>>,
     published: Mutex<Vec<SyncView>>,
@@ -167,6 +170,7 @@ impl FakeHost {
         Self {
             user: Mutex::new(Some("user-1".into())),
             local: Mutex::new(local),
+            abbreviation_generation: Mutex::default(),
             state: Mutex::default(),
             applied: Mutex::default(),
             published: Mutex::default(),
@@ -191,8 +195,13 @@ impl Host for FakeHost {
     fn authorize(&self) -> BoxFuture<'_, Result<Option<Authorized>, String>> {
         Box::pin(async move { Ok(self.user.lock().unwrap().as_deref().map(auth)) })
     }
-    fn local(&self) -> BoxFuture<'_, Result<Document, String>> {
-        Box::pin(async move { Ok(self.local_now()) })
+    fn local(&self) -> BoxFuture<'_, Result<LocalCopy, String>> {
+        Box::pin(async move {
+            Ok(LocalCopy {
+                document: self.local_now(),
+                abbreviation_generation: *self.abbreviation_generation.lock().unwrap(),
+            })
+        })
     }
     fn apply(
         &self,
@@ -274,6 +283,10 @@ impl Host for FakeHost {
     }
 }
 
+async fn changed_since_sync(engine: &Engine) -> bool {
+    engine.changed_since_sync(&engine.host.local().await.unwrap())
+}
+
 fn engine(remote: &Arc<FakeRemote>, host: &Arc<FakeHost>) -> Engine {
     Engine::new(remote.clone(), host.clone())
 }
@@ -316,7 +329,7 @@ async fn kept_switches_survive_the_account_settings() {
 
     // Changing switches here is not a change to sync.
     host.set_local(with_speed(with_switches(untouched(), 2500), 4));
-    assert!(!engine.changed_since_sync().await);
+    assert!(!changed_since_sync(&engine).await);
     engine.sync(None).await;
     assert!(remote.writes.lock().unwrap().is_empty());
 
@@ -325,7 +338,7 @@ async fn kept_switches_survive_the_account_settings() {
         with_speed(with_switches(untouched(), 2500), 4),
         true,
     ));
-    assert!(engine.changed_since_sync().await);
+    assert!(changed_since_sync(&engine).await);
     engine.sync(None).await;
     assert_eq!(remote.document(), Some(with_dwell(cloud.clone(), true)));
 
@@ -371,7 +384,7 @@ async fn turning_switch_sync_back_on_shares_this_computers_switches() {
     engine.sync(None).await;
     assert_eq!(remote.document(), Some(cloud));
     *host.sync_switches.lock().unwrap() = true;
-    assert!(engine.changed_since_sync().await);
+    assert!(changed_since_sync(&engine).await);
     engine.sync(None).await;
     assert_eq!(remote.document(), Some(local.clone()));
     assert_eq!(host.local_now(), local);
@@ -509,12 +522,12 @@ async fn local_change_uploads_on_the_last_seen_revision() {
     let engine = engine(&remote, &host);
     engine.sync(None).await;
     host.set_local(with_dwell(untouched(), true));
-    assert!(engine.changed_since_sync().await);
+    assert!(changed_since_sync(&engine).await);
     engine.sync(None).await;
     let last = remote.writes.lock().unwrap().last().cloned().unwrap();
     assert_eq!((last.0, last.1), ("update", Some(1)));
     assert_eq!(remote.revision(), Some(2));
-    assert!(!engine.changed_since_sync().await);
+    assert!(!changed_since_sync(&engine).await);
 }
 
 #[tokio::test]
@@ -863,7 +876,7 @@ async fn a_failed_upload_after_apply_keeps_local_changes_pending() {
         with_speed(with_dwell(untouched(), true), 4)
     );
     assert!(
-        engine.changed_since_sync().await,
+        changed_since_sync(&engine).await,
         "speed change still to upload"
     );
     *remote.fail_update.lock().unwrap() = false;
@@ -1005,7 +1018,7 @@ async fn updating_from_an_older_version_uploads_nothing_until_a_change() {
         }
         let writes = remote.writes.lock().unwrap().len();
         let updated = engine(&remote, &host);
-        assert!(!updated.changed_since_sync().await);
+        assert!(!changed_since_sync(&updated).await);
         assert_eq!(updated.sync(None).await.status, Status::UpToDate);
         assert_eq!(remote.writes.lock().unwrap().len(), writes);
     }
@@ -1022,7 +1035,7 @@ async fn normalized_apply_becomes_the_base_so_nothing_ping_pongs() {
     let engine = engine(&remote, &host);
     engine.sync(None).await;
     assert_eq!(host.base().unwrap().local, host.local_now());
-    assert!(!engine.changed_since_sync().await);
+    assert!(!changed_since_sync(&engine).await);
     engine.sync(None).await;
     assert!(remote.writes.lock().unwrap().is_empty());
 }
@@ -1146,4 +1159,98 @@ async fn local_stack_round_trips_the_document_and_enforces_revisions() {
         None
     );
     assert_eq!(remote.fetch(me).await.unwrap().unwrap().payload, changed);
+}
+
+fn with_shortcuts(pairs: &[(&str, &str)]) -> Document {
+    let mut document = untouched();
+    document.abbreviations = pairs
+        .iter()
+        .map(|(key, text)| (key.to_string(), text.to_string()))
+        .collect();
+    document
+}
+
+#[tokio::test]
+async fn abbreviations_sync_by_shortcut_even_with_switch_sync_off() {
+    let remote = Arc::new(FakeRemote::default());
+    let original = with_shortcuts(&[
+        ("brb", "Be right back"),
+        ("ty", "Thanks"),
+        ("omw", "On my way"),
+    ]);
+    let first = Arc::new(FakeHost::new(original.clone()));
+    let second = Arc::new(FakeHost::new(untouched()));
+    *second.sync_switches.lock().unwrap() = false;
+    let a = engine(&remote, &first);
+    let b = engine(&remote, &second);
+    assert_eq!(a.sync(None).await.status, Status::UpToDate);
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    assert_eq!(second.local_now(), original);
+    // Different additions survive, the account wins conflicting edits to brb,
+    // ty is deleted, and the change to omw beats its deletion.
+    first.set_local(with_shortcuts(&[
+        ("brb", "Back soon"),
+        ("gn", "Good night"),
+    ]));
+    second.set_local(with_shortcuts(&[
+        ("brb", "Later"),
+        ("ty", "Thanks"),
+        ("omw", "Nearly there"),
+        ("gm", "Good morning"),
+    ]));
+    for client in [&a, &b, &a] {
+        assert_eq!(client.sync(None).await.status, Status::UpToDate);
+    }
+    let expected = with_shortcuts(&[
+        ("brb", "Back soon"),
+        ("gn", "Good night"),
+        ("omw", "Nearly there"),
+        ("gm", "Good morning"),
+    ]);
+    assert_eq!(first.local_now(), expected);
+    assert_eq!(second.local_now(), expected);
+    assert_eq!(remote.document(), Some(expected));
+    let revision = remote.revision();
+    b.sync(None).await;
+    assert_eq!(remote.revision(), revision);
+}
+
+#[tokio::test]
+async fn lost_book_is_restored_but_an_intentional_clear_syncs() {
+    let original = with_shortcuts(&[("ty", "Thank you")]);
+    let remote = Arc::new(FakeRemote::holding(&original, 1));
+    let host = Arc::new(FakeHost::new(untouched()));
+    let client = engine(&remote, &host);
+    client.sync(None).await;
+    host.set_local(untouched());
+    *host.abbreviation_generation.lock().unwrap() = 1;
+    assert_eq!(client.sync(None).await.status, Status::UpToDate);
+    assert_eq!(host.local_now(), original);
+    assert_eq!(remote.revision(), Some(1));
+    host.set_local(untouched());
+    assert_eq!(
+        engine(&remote, &host).sync(None).await.status,
+        Status::UpToDate
+    );
+    assert_eq!(remote.document(), Some(untouched()));
+}
+
+#[tokio::test]
+async fn too_many_merged_abbreviations_leave_both_copies_alone() {
+    let remote = Arc::new(FakeRemote::default());
+    let host = Arc::new(FakeHost::new(untouched()));
+    let client = engine(&remote, &host);
+    client.sync(None).await;
+    let mut full = untouched();
+    for index in 0..crate::abbreviations::LIMITS.max_entries {
+        full.abbreviations.insert(index.to_string(), "Text".into());
+    }
+    host.set_local(full.clone());
+    let other = with_shortcuts(&[("ty", "Thanks")]);
+    *remote.row.lock().unwrap() = FakeRemote::holding(&other, 2).row.into_inner().unwrap();
+    let view = client.sync(None).await;
+    assert_eq!(view.status, Status::Error);
+    assert!(view.message.unwrap().contains("abbreviations"));
+    assert_eq!(host.local_now(), full);
+    assert_eq!(remote.document(), Some(other));
 }

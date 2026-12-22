@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 37;
+pub const SCHEMA_VERSION: u32 = 38;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +43,9 @@ pub struct Document {
     /// default rule as `panels`.
     #[serde(default)]
     pub panel_extras: crate::panel_extras::Extras,
+    /// Version 38 adds shortcut text. Editor versions belong to one computer.
+    #[serde(default)]
+    pub abbreviations: crate::abbreviations::Shortcuts,
 }
 
 /// `AppSettings` without `start_with_system` (registered with this OS),
@@ -155,10 +158,12 @@ pub struct Local {
     pub panels: Vec<CustomPanel>,
     pub menu_overrides: BTreeMap<String, CustomPanel>,
     pub panel_extras: crate::panel_extras::Extras,
+    pub abbreviations: crate::abbreviations::Shortcuts,
+    pub abbreviation_generation: u32,
 }
 
 impl Local {
-    pub fn read(app: &AppHandle) -> Self {
+    pub fn read(app: &AppHandle) -> Result<Self, String> {
         let model = app.state::<crate::state::AppModel>();
         let (settings, profiles) = {
             let data = model
@@ -167,7 +172,8 @@ impl Local {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             (data.state.settings.clone(), data.profiles.clone())
         };
-        Self {
+        let (abbreviations, abbreviation_generation) = crate::abbreviations::snapshot()?;
+        Ok(Self {
             settings,
             profiles,
             switches: app.state::<crate::switch_runtime::Controller>().settings(),
@@ -179,7 +185,9 @@ impl Local {
             panels: custom_panels::list(app),
             menu_overrides: custom_panels::overrides(app),
             panel_extras: custom_panels::extras(app),
-        }
+            abbreviations,
+            abbreviation_generation,
+        })
     }
 
     pub fn document(&self) -> Document {
@@ -198,6 +206,7 @@ impl Local {
             panels: self.panels.clone(),
             menu_overrides: self.menu_overrides.clone(),
             panel_extras: self.panel_extras.clone(),
+            abbreviations: self.abbreviations.clone(),
         }
     }
 }
@@ -313,6 +322,13 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 Value::from("above"),
             )?,
             35 => upgrade_v35(value)?,
+            37 => add_setting(
+                value,
+                version,
+                "",
+                "abbreviations",
+                Value::Object(Default::default()),
+            )?,
             36 => add_tile_field(value, version, "showIcon")?,
             34 => add_setting(
                 value,
@@ -329,6 +345,14 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 Value::Bool(false),
             )?,
         };
+    }
+    // Reject malformed entries without including personal text in a serde error.
+    if !value
+        .get("abbreviations")
+        .and_then(Value::as_object)
+        .is_some_and(|entries| entries.values().all(Value::is_string))
+    {
+        return Err(ParseError::Invalid("Invalid abbreviations.".into()));
     }
     let mut document: Document = serde_json::from_value(value.clone())
         .map_err(|error| ParseError::Invalid(error.to_string()))?;
@@ -358,6 +382,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             "Unexpected Android switch assignment.".into(),
         ));
     }
+    crate::abbreviations::validate(&document.abbreviations).map_err(ParseError::Invalid)?;
     document.upgrade_switches(schema_version);
     Ok(document)
 }
@@ -831,6 +856,7 @@ pub struct Plan {
     pub panels: Option<Vec<CustomPanel>>,
     pub menu_overrides: Option<BTreeMap<String, CustomPanel>>,
     pub panel_extras: Option<crate::panel_extras::Extras>,
+    pub abbreviations: Option<crate::abbreviations::Shortcuts>,
 }
 
 impl Plan {
@@ -873,7 +899,10 @@ pub fn plan(local: &Local, incoming: Document) -> Result<Plan, String> {
     let panel_extras =
         crate::panel_extras::plan_replacement(&local.panel_extras, incoming.panel_extras)?;
 
+    crate::abbreviations::validate(&incoming.abbreviations)?;
     Ok(Plan {
+        abbreviations: (local.abbreviations != incoming.abbreviations)
+            .then_some(incoming.abbreviations),
         settings: (settings != local.settings).then_some(settings),
         profiles,
         switches: (incoming.switches != local.switches).then_some(incoming.switches),
@@ -960,7 +989,7 @@ pub struct Applied {
     pub panels: bool,
 }
 
-/// Reads this install, plans the incoming document against it and applies
+/// Plans the incoming document against the current local snapshot and applies
 /// the differences. Must run on the main thread, like the settings commands
 /// it shares paths with (dispatch with `run_on_main_thread`).
 ///
@@ -968,11 +997,14 @@ pub struct Applied {
 /// write, an active switch capture). Sections applied before the failure
 /// stay applied; because each call re-plans from current state, retrying
 /// the same document converges.
-pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
+pub fn apply(app: &AppHandle, local: &Local, incoming: Document) -> Result<Applied, String> {
     if crate::switch_practice::active(app) {
         return Err("Finish practice before synced settings can be applied.".into());
     }
-    let plan = plan(&Local::read(app), incoming)?;
+    let plan = plan(local, incoming)?;
+    if let Some(shortcuts) = plan.abbreviations {
+        crate::abbreviations::replace(&local.abbreviations, shortcuts)?;
+    }
     let mut applied = Applied::default();
     if let Some(settings) = plan.switches {
         crate::point_scan_runtime::pause(app);
@@ -1033,6 +1065,9 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 38 {
+        value.as_object_mut().unwrap().remove("abbreviations");
+    }
     if version < 36 {
         let model = &mut value["pointScan"]["largerPredictionModel"];
         *model = Value::Bool(*model == "automatic");

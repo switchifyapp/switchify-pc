@@ -17,7 +17,7 @@ use tauri::Manager;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Limits {
-    max_entries: usize,
+    pub(crate) max_entries: usize,
     max_shortcut: usize,
     max_text: usize,
 }
@@ -87,8 +87,35 @@ pub(crate) struct Entry {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Book {
+    /// Last issued version before a lost book was recreated. A normal
+    /// deletion leaves the book on disk and does not change this value.
+    #[serde(default)]
+    generation: u32,
     version: u32,
     entries: BTreeMap<String, Entry>,
+}
+
+/// Only these pairs travel between computers. Editor versions stay local.
+pub(crate) type Shortcuts = BTreeMap<String, String>;
+
+pub(crate) fn validate(shortcuts: &Shortcuts) -> Result<(), String> {
+    if shortcuts.len() > LIMITS.max_entries {
+        let limit = LIMITS.max_entries;
+        return Err(format!(
+            "Your computers have more than {limit} abbreviations between them. Delete some, then sync again."
+        ));
+    }
+    if shortcuts
+        .iter()
+        .any(|(shortcut, text)| !canonical(shortcut, text))
+    {
+        return Err("Invalid abbreviation in synced settings.".into());
+    }
+    Ok(())
+}
+
+fn canonical(shortcut: &str, text: &str) -> bool {
+    valid(shortcut, text) && !shortcut.bytes().any(|c| c.is_ascii_uppercase())
 }
 
 fn valid(shortcut: &str, text: &str) -> bool {
@@ -119,21 +146,40 @@ impl Book {
     pub(crate) fn read(folder: &Path) -> Result<Self, ReadError> {
         let bytes = match std::fs::read(folder.join(FILE)) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let generation = highest_version(folder, 0).map_err(|_| ReadError::Unavailable)?;
+                return Ok(Self {
+                    generation,
+                    ..Self::default()
+                });
+            }
             Err(_) => return Err(ReadError::Unavailable),
         };
         let book: Self = serde_json::from_slice(&bytes).map_err(|_| ReadError::Damaged)?;
         if book.entries.len() > LIMITS.max_entries
             || book.entries.iter().any(|(key, e)| {
-                key != &e.shortcut
-                    || key != &key.to_ascii_lowercase()
-                    || !valid(key, &e.text)
-                    || e.version > book.version
+                key != &e.shortcut || !canonical(key, &e.text) || e.version > book.version
             })
         {
             return Err(ReadError::Damaged);
         }
         Ok(book)
+    }
+
+    fn shortcuts(&self) -> Shortcuts {
+        self.entries
+            .iter()
+            .map(|(key, entry)| (key.clone(), entry.text.clone()))
+            .collect()
+    }
+
+    fn save(&self, folder: &Path) -> Result<(), Failure> {
+        // Reserve the version first. A failed book write can skip a version but never reuse it.
+        crate::storage::write_json(folder, VERSION_FILE, &self.version)
+            .map_err(|_| unavailable())?;
+        crate::storage::write_json(folder, FILE, self).map_err(|_| unavailable())?;
+        REVISION.fetch_add(1, Ordering::Release);
+        Ok(())
     }
 
     pub(crate) fn expansion(&self, prefix: &str) -> Option<&str> {
@@ -145,7 +191,7 @@ impl Book {
 
 // The book may be set aside after damage. Keep the highest issued version
 // independently so a stale editor cannot change a newly recreated shortcut.
-fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
+fn highest_version(folder: &Path, current: u32) -> Result<u32, Failure> {
     let highest: u32 = match std::fs::read(folder.join(VERSION_FILE)) {
         // A valid book records the last committed version. A malformed
         // counter can be rebuilt from it on the next successful edit.
@@ -153,7 +199,13 @@ fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
         Err(_) => return Err(unavailable()),
     };
-    current.max(highest).checked_add(1).ok_or_else(unavailable)
+    Ok(current.max(highest))
+}
+
+fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
+    highest_version(folder, current)?
+        .checked_add(1)
+        .ok_or_else(unavailable)
 }
 
 pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> {
@@ -239,15 +291,64 @@ pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> 
             },
         );
     }
-    // Reserve the version first. A failed book write can skip a version but never reuse it.
-    crate::storage::write_json(folder, VERSION_FILE, &book.version).map_err(|_| unavailable())?;
-    crate::storage::write_json(folder, FILE, &book).map_err(|_| unavailable())?;
-    REVISION.fetch_add(1, Ordering::Release);
+    book.save(folder)?;
     Ok(book.entries.remove(&shortcut).into_iter().collect())
 }
 
 fn missing() -> Failure {
     fail(Code::NotFound, "No abbreviation has that shortcut.")
+}
+
+fn sync_folder() -> Result<&'static Path, String> {
+    FOLDER
+        .get()
+        .map(PathBuf::as_path)
+        .ok_or_else(|| unavailable().message)
+}
+
+pub(crate) fn snapshot() -> Result<(Shortcuts, u32), String> {
+    let folder = sync_folder()?;
+    let _guard = EDIT.lock().map_err(|_| unavailable().message)?;
+    // An unreadable file must never be uploaded as a request to delete every shortcut.
+    Book::read(folder)
+        .map(|book| (book.shortcuts(), book.generation))
+        .map_err(|_| {
+            "Open Manage abbreviations to check your saved abbreviations before syncing.".into()
+        })
+}
+
+pub(crate) fn replace(expected: &Shortcuts, incoming: Shortcuts) -> Result<(), String> {
+    replace_at(sync_folder()?, expected, incoming).map_err(|failure| failure.message)
+}
+
+fn replace_at(folder: &Path, expected: &Shortcuts, incoming: Shortcuts) -> Result<(), Failure> {
+    validate(&incoming).map_err(|message| fail(Code::Invalid, message))?;
+    let _guard = EDIT.lock().map_err(|_| unavailable())?;
+    let mut book = Book::read(folder).map_err(|_| unavailable())?;
+    if &book.shortcuts() != expected {
+        return Err(fail(
+            Code::Conflict,
+            "Abbreviations changed on this computer. Sync again.",
+        ));
+    }
+    if &incoming == expected {
+        return Ok(());
+    }
+    book.version = next_version(folder, book.version)?;
+    book.entries.retain(|key, _| incoming.contains_key(key));
+    for (shortcut, text) in incoming {
+        if book.expansion(&shortcut) != Some(text.as_str()) {
+            book.entries.insert(
+                shortcut.clone(),
+                Entry {
+                    shortcut,
+                    text,
+                    version: book.version,
+                },
+            );
+        }
+    }
+    book.save(folder)
 }
 
 pub(crate) fn execute(action: Action) -> Result<Vec<Entry>, Failure> {
@@ -286,6 +387,52 @@ mod tests {
     }
 
     #[test]
+    fn books_saved_before_sync_keep_their_text_and_versions() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let original = serde_json::json!({"version":4,"entries":{"ty":{"shortcut":"ty","text":"Thank you","version":3}}});
+        crate::storage::write_json(path, FILE, &original).unwrap();
+        let old = Book::read(path).unwrap();
+        assert_eq!(old.generation, 0);
+        assert_eq!(
+            old.shortcuts(),
+            Shortcuts::from([("ty".into(), "Thank you".into())])
+        );
+        assert!(create(path, "brb", "Back soon") > 4);
+        assert_eq!(Book::read(path).unwrap().entries["ty"].version, 3);
+    }
+
+    #[test]
+    fn synced_changes_preserve_unchanged_versions_and_reject_stale_edits() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let unchanged = create(path, "ty", "Thanks");
+        let edited = create(path, "brb", "Be right back");
+        create(path, "bye", "Bye");
+        let original = Book::read(path).unwrap();
+        let incoming = Shortcuts::from([
+            ("ty".into(), "Thanks".into()),
+            ("brb".into(), "Back soon".into()),
+            ("gn".into(), "Good night".into()),
+        ]);
+        replace_at(path, &original.shortcuts(), incoming.clone()).unwrap();
+        let saved = Book::read(path).unwrap();
+        assert_eq!(saved.shortcuts(), incoming);
+        assert_eq!(saved.entries["ty"].version, unchanged);
+        assert!(saved.entries["brb"].version > edited);
+        assert_eq!(saved.generation, original.generation);
+        assert!(replace_at(path, &original.shortcuts(), Shortcuts::new()).is_err());
+        assert!(run(
+            path,
+            Action::Delete {
+                shortcut: "brb".into(),
+                if_version: edited
+            }
+        )
+        .is_err());
+        assert_eq!(Book::read(path).unwrap().shortcuts(), incoming);
+    }
+    #[test]
     fn malformed_counter_is_rebuilt_from_the_saved_book() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path();
@@ -311,7 +458,10 @@ mod tests {
         let old = create(path, "brb", "Be right back");
         std::fs::write(path.join(FILE), b"broken").unwrap();
         assert!(run(path, Action::List).is_err());
+        let recovered = Book::read(path).unwrap().generation;
+        assert_eq!(recovered, old);
         let new = create(path, "brb", "Back soon");
+        assert_eq!(Book::read(path).unwrap().generation, recovered);
         assert!(new > old);
         for stale in [
             Action::Update {
@@ -360,6 +510,7 @@ mod tests {
             path,
             FILE,
             &Book {
+                generation: 0,
                 version: 1,
                 entries,
             },

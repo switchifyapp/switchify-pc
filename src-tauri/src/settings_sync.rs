@@ -12,6 +12,7 @@ use crate::portable_settings::{self, Document, Local, ParseError, SCHEMA_VERSION
 use crate::state::SwitchProfile;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -128,11 +129,18 @@ pub trait Remote: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<Row>, String>>;
 }
 
+/// A portable document and local recovery information that never leaves this computer.
+#[derive(PartialEq)]
+pub struct LocalCopy {
+    document: Document,
+    abbreviation_generation: u32,
+}
+
 /// This install: its account, settings and sync state.
 pub trait Host: Send + Sync {
     /// `Ok(None)` when no one is signed in.
     fn authorize(&self) -> BoxFuture<'_, Result<Option<Authorized>, String>>;
-    fn local(&self) -> BoxFuture<'_, Result<Document, String>>;
+    fn local(&self) -> BoxFuture<'_, Result<LocalCopy, String>>;
     /// Applies `document` if this install still matches `expected` (the
     /// settings the merge was computed from), returning the resulting local
     /// document, which can differ (e.g. profile versions). `Ok(None)` means
@@ -161,6 +169,8 @@ pub struct State {
     /// Random per install, sent as `updated_by`. Never the BLE desktop id.
     #[serde(default)]
     install_id: String,
+    #[serde(default)]
+    abbreviation_generation: u32,
     #[serde(default)]
     base: Option<Base>,
     #[serde(default)]
@@ -193,6 +203,7 @@ fn decide(
     base: Option<&Base>,
     remote: Option<(&Row, &Document)>,
     choice: Option<Choice>,
+    recovered: bool,
 ) -> Step {
     let Some((row, cloud)) = remote else {
         return Step::Create(local.clone());
@@ -211,7 +222,7 @@ fn decide(
         };
     }
     match base {
-        Some(base) if base.revision == row.revision => {
+        Some(base) if !recovered && base.revision == row.revision => {
             if *local == base.local {
                 Step::InSync
             } else {
@@ -285,6 +296,30 @@ fn pick<T: Clone + PartialEq>(base_local: &T, base_cloud: &T, local: &T, cloud: 
     }
 }
 
+/// Merge independent keys. The account wins simultaneous edits, and an
+/// edit on either side wins over a concurrent removal.
+pub(crate) fn merge_by_key<T: Clone + PartialEq>(
+    base_local: &BTreeMap<String, T>,
+    base_cloud: &BTreeMap<String, T>,
+    local: &BTreeMap<String, T>,
+    cloud: &BTreeMap<String, T>,
+) -> BTreeMap<String, T> {
+    let keys: std::collections::BTreeSet<&String> = local.keys().chain(cloud.keys()).collect();
+    keys.into_iter()
+        .filter_map(|key| {
+            let (l, c) = (local.get(key), cloud.get(key));
+            let local_changed = l != base_local.get(key);
+            let cloud_changed = c != base_cloud.get(key);
+            let chosen = match (local_changed, cloud_changed) {
+                (false, _) => c,
+                (true, false) => l,
+                (true, true) => c.or(l),
+            }?;
+            Some((key.clone(), chosen.clone()))
+        })
+        .collect()
+}
+
 /// Three-way merge by section; profiles merge one by one.
 fn merge(base: &Base, local: &Document, cloud: &Document) -> Document {
     let (bl, bc) = (&base.local, &base.cloud);
@@ -312,7 +347,13 @@ fn merge(base: &Base, local: &Document, cloud: &Document) -> Document {
             &local.menu_overrides,
             &cloud.menu_overrides,
         ),
-        panel_extras: crate::panel_extras::merge(
+        abbreviations: merge_by_key(
+            &bl.abbreviations,
+            &bc.abbreviations,
+            &local.abbreviations,
+            &cloud.abbreviations,
+        ),
+        panel_extras: merge_by_key(
             &bl.panel_extras,
             &bc.panel_extras,
             &local.panel_extras,
@@ -510,12 +551,26 @@ impl Engine {
             self.save(&state)?;
         }
         for _ in 0..MAX_ATTEMPTS {
+            let mut state = self.state();
             // A base from another account is never merged with this one.
-            let base = state
+            let mut base = state
                 .base
                 .clone()
                 .filter(|base| base.user_id == auth.user_id);
-            let own = self.host.local().await?;
+            let LocalCopy {
+                document: own,
+                abbreviation_generation,
+            } = self.host.local().await?;
+            // A missing or quarantined book is not a request to delete the
+            // account's shortcuts. Merge from an empty shortcut base even
+            // when the account revision hasn't moved.
+            let recovered = abbreviation_generation != state.abbreviation_generation;
+            if recovered {
+                if let Some(base) = base.as_mut() {
+                    base.local.abbreviations.clear();
+                    base.cloud.abbreviations.clear();
+                }
+            }
             let row = self.remote.fetch(auth).await?;
             let cloud = match &row {
                 None => None,
@@ -535,12 +590,14 @@ impl Engine {
             // shares untouched ones.
             let account = cloud.as_ref().unwrap_or(&untouched);
             let local = shared(&own, sync_switches, account);
+            state.abbreviation_generation = abbreviation_generation;
             let step = decide(
                 &local,
                 &shared(&untouched, sync_switches, account),
                 base.as_ref(),
                 remote,
                 choice,
+                recovered,
             );
             let synced = match step {
                 Step::InSync => true,
@@ -580,6 +637,7 @@ impl Engine {
                     if document.profiles.len() > MAX_SYNCED_PROFILES {
                         return Err(TOO_MANY_PROFILES.into());
                     }
+                    crate::abbreviations::validate(&document.abbreviations)?;
                     if document.panels.len() > crate::custom_panels::MAX_PANELS {
                         return Err(TOO_MANY_PANELS.into());
                     }
@@ -673,15 +731,13 @@ impl Engine {
     }
 
     /// Whether this install has changed since its last sync.
-    async fn changed_since_sync(&self) -> bool {
-        let Some(base) = self.state().base else {
+    fn changed_since_sync(&self, local: &LocalCopy) -> bool {
+        let state = self.state();
+        let Some(base) = state.base else {
             return false;
         };
-        let sync_switches = self.host.sync_switches();
-        matches!(
-            self.host.local().await,
-            Ok(local) if shared(&local, sync_switches, &base.cloud) != base.local
-        )
+        local.abbreviation_generation != state.abbreviation_generation
+            || shared(&local.document, self.host.sync_switches(), &base.cloud) != base.local
     }
 
     /// Background loop: syncs at start, after `wake`, when local settings
@@ -691,7 +747,7 @@ impl Engine {
         let mut next_remote_check = Instant::now();
         let mut retry_at: Option<Instant> = None;
         let mut backoff = POLL;
-        let mut previous: Option<Document> = None;
+        let mut previous: Option<LocalCopy> = None;
         loop {
             let woken = tokio::select! {
                 () = self.wake.notified() => true,
@@ -711,8 +767,10 @@ impl Engine {
                 self.host.local().await.ok()
             };
             // Upload once local changes have settled for one poll.
-            let settled_change =
-                local.is_some() && local == previous && self.changed_since_sync().await;
+            let settled_change = local == previous
+                && local
+                    .as_ref()
+                    .is_some_and(|copy| self.changed_since_sync(copy));
             previous = local;
             let retry_due = status == Status::Error && retry_at.is_some_and(|at| now >= at);
             let due = woken
@@ -738,7 +796,9 @@ impl Engine {
 fn payload(document: &Document) -> Result<Value, String> {
     let value = serde_json::to_value(document).map_err(|error| error.to_string())?;
     if value.to_string().len() > MAX_PAYLOAD_BYTES {
-        return Err("Settings are too large to sync. Try removing unused panels.".into());
+        return Err(
+            "Settings are too large to sync. Try removing unused panels or abbreviations.".into(),
+        );
     }
     Ok(value)
 }
@@ -917,8 +977,18 @@ impl Host for AppHost {
         })
     }
 
-    fn local(&self) -> BoxFuture<'_, Result<Document, String>> {
-        Box::pin(async move { Ok(Local::read(&self.app).document()) })
+    fn local(&self) -> BoxFuture<'_, Result<LocalCopy, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            tauri::async_runtime::spawn_blocking(move || {
+                Local::read(&app).map(|local| LocalCopy {
+                    document: local.document(),
+                    abbreviation_generation: local.abbreviation_generation,
+                })
+            })
+            .await
+            .map_err(|_| "Reading local settings was cancelled.".to_string())?
+        })
     }
 
     fn apply(
@@ -941,15 +1011,15 @@ impl Host for AppHost {
                     // so no edit can slip in between the check and the apply.
                     // The result is read here too, before any later command
                     // can change settings and have its edit taken as synced.
-                    let current = Local::read(&handle);
-                    let result = if current.document() == expected {
+                    let result = Local::read(&handle).and_then(|current| {
+                        if current.document() != expected {
+                            return Ok(None);
+                        }
                         let document =
                             to_apply(document, &expected, current.settings.sync_switches);
-                        portable_settings::apply(&handle, document)
-                            .map(|applied| Some((applied, Local::read(&handle).document())))
-                    } else {
-                        Ok(None)
-                    };
+                        let applied = portable_settings::apply(&handle, &current, document)?;
+                        Ok(Some((applied, Local::read(&handle)?.document())))
+                    });
                     let _ = tx.send(result);
                 })
                 .map_err(|error| error.to_string())?;
@@ -976,6 +1046,8 @@ impl Host for AppHost {
             panels: Vec::new(),
             menu_overrides: Default::default(),
             panel_extras: Default::default(),
+            abbreviations: Default::default(),
+            abbreviation_generation: 0,
         }
         .document()
     }

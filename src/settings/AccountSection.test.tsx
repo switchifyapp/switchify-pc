@@ -351,22 +351,22 @@ describe("AccountSection", () => {
     const toggle = await screen.findByRole("checkbox", { name: "Sync switches" });
     expect(toggle).toBeChecked();
     expect(toggle).toHaveAccessibleDescription(/different switch interface/);
-    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels"]);
+    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels", "Abbreviations"]);
     fireEvent.click(toggle);
     expect(onSettingsChange).toHaveBeenCalledWith({ ...browserState.settings, syncSwitches: false });
     rerender(<AccountSection settings={{ ...browserState.settings, syncSwitches: false }} onSettingsChange={onSettingsChange} />);
     expect(screen.getByRole("checkbox", { name: "Sync switches" })).not.toBeChecked();
-    expect(syncedKinds()).toEqual(["Settings", "Panels"]);
+    expect(syncedKinds()).toEqual(["Settings", "Panels", "Abbreviations"]);
   });
 
   it("names what syncs, signed in or out", async () => {
     start(signedIn);
     await screen.findByRole("button", { name: "Sync now" });
-    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels"]);
+    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels", "Abbreviations"]);
     cleanup();
     start(signedOut);
     await screen.findByLabelText("Email");
-    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels"]);
+    expect(syncedKinds()).toEqual(["Settings", "Switches", "Panels", "Abbreviations"]);
   });
 
   it("hides automatic pairing while signed out", async () => {
@@ -383,7 +383,7 @@ describe("AccountSection", () => {
     vi.spyOn(api, "onAccount").mockResolvedValue(() => undefined);
     render(<AccountSection settings={{ ...browserState.settings, syncSwitches: false }} onSettingsChange={vi.fn()} />);
     await screen.findByLabelText("Email");
-    expect(syncedKinds()).toEqual(["Settings", "Panels"]);
+    expect(syncedKinds()).toEqual(["Settings", "Panels", "Abbreviations"]);
   });
 
 });
