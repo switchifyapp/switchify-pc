@@ -616,7 +616,14 @@ fn ask(request: &Value) -> Result<Value, (Exit, Value)> {
 }
 
 fn print_error(error: &Value) {
-    let _ = writeln!(io::stderr(), "{}", json!({ "error": error }));
+    // stderr may share the same full pipe as stdout. Never let a diagnostic
+    // prevent the watchdog (or an ordinary failure) from ending the process.
+    let diagnostic = json!({ "error": error });
+    let (sent, delivery) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(writeln!(io::stderr(), "{diagnostic}"));
+    });
+    let _ = delivery.recv_timeout(Duration::from_secs(1));
 }
 
 fn write_line(mut writer: impl Write, text: &str) -> io::Result<()> {
@@ -754,23 +761,37 @@ fn main() {
 mod tests {
     use super::*;
 
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    const CHILD: &str = "SWITCHIFY_TEST_UNREAD_PIPE";
+
     #[test]
     fn unread_pipe_times_out() {
-        use std::process::{Command, Stdio};
-        use std::time::Instant;
-
-        const CHILD: &str = "SWITCHIFY_TEST_UNREAD_PIPE";
         if std::env::var_os(CHILD).is_some() {
             let text = "x".repeat(4 * 1024 * 1024);
             std::process::exit(output_with_timeout(&text, Duration::from_millis(200)) as i32);
         }
 
         // Leave stdout open and unread. Bound the test even if the watchdog breaks.
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        let separate = run_with_unread_pipe(Stdio::piped(), Stdio::piped());
+        let error: Value = serde_json::from_slice(&separate.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "failed");
+        assert!(error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("output timed out"));
+
+        let (_reader, writer) = io::pipe().unwrap();
+        run_with_unread_pipe(writer.try_clone().unwrap().into(), writer.into());
+    }
+
+    fn run_with_unread_pipe(stdout: Stdio, stderr: Stdio) -> std::process::Output {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "tests::unread_pipe_times_out", "--nocapture"])
             .env(CHILD, "1")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(stdout)
+            .stderr(stderr)
             .spawn()
             .unwrap();
         let start = Instant::now();
@@ -784,12 +805,7 @@ mod tests {
         }
         let result = child.wait_with_output().unwrap();
         assert_eq!(result.status.code(), Some(1));
-        let error: Value = serde_json::from_slice(&result.stderr).unwrap();
-        assert_eq!(error["error"]["code"], "failed");
-        assert!(error["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("output timed out"));
+        result
     }
 
     #[test]
