@@ -357,6 +357,12 @@ pub enum TileRole {
     Character,
     Utility,
     Toolbar,
+    /// A page the panel can turn to. Neighbouring page keys join into a strip.
+    Page,
+    /// The page the panel is showing, filled with the panel's colour. It takes
+    /// its place in the strip but is never highlighted or scanned, since
+    /// choosing it would change nothing.
+    CurrentPage,
     /// A tile the user gave a colour, which replaces the face its action
     /// would have had.
     Tinted(crate::panel_theme::TileColor),
@@ -375,7 +381,11 @@ pub struct TileStyle {
     pub role: TileRole,
     pub active: bool,
     pub row_scan: Option<RowJoin>,
+    /// The edges a page key shares with the page keys beside it.
+    pub strip: RowJoin,
 }
+/// Where a tile is drawn out to meet the tile beside it; None at an edge that
+/// stands alone.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct RowJoin {
     pub left: Option<f64>,
@@ -389,8 +399,9 @@ pub struct FrameTile {
     /// setting, so a change redraws every tile.
     pub appearance: crate::panel_theme::Appearance,
     /// The colour of the panel this tile belongs to, which tints the band
-    /// along the panel's top. Set on the background and the two tiles on
-    /// the band; None for keys and for panels without one.
+    /// along the panel's top and fills the current page's key. Set on the
+    /// background, the two tiles on the band and that key; None for other
+    /// keys and for panels without one.
     pub band: Option<crate::panel_theme::TileColor>,
     pub text: String,
     pub rect: Rect,
@@ -400,11 +411,18 @@ pub struct FrameTile {
 }
 impl FrameTile {
     pub fn paint_rect(&self) -> Rect {
-        let Some(join) = self.style.and_then(|style| style.row_scan) else {
+        let Some(style) = self
+            .style
+            .filter(|style| style.row_scan.is_some() || style.strip != RowJoin::default())
+        else {
             return self.rect;
         };
-        let left = join.left.unwrap_or(self.rect.x);
-        let right = join.right.unwrap_or(self.rect.x + self.rect.width);
+        let join = style.row_scan.unwrap_or_default();
+        let left = join.left.or(style.strip.left).unwrap_or(self.rect.x);
+        let right = join
+            .right
+            .or(style.strip.right)
+            .unwrap_or(self.rect.x + self.rect.width);
         Rect {
             x: left.round(),
             width: (right.round() - left.round()).max(1.0),
@@ -429,6 +447,7 @@ impl FrameTile {
                 role: TileRole::Panel,
                 active: false,
                 row_scan: None,
+                strip: Default::default(),
             }),
             rect,
             scale,

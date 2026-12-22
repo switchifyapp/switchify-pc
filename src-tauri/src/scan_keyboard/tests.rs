@@ -1169,6 +1169,127 @@ fn everyday_keys_are_unique_and_space_is_wide() {
     assert_eq!(k.rows.last().unwrap()[0], Key::Close);
 }
 #[test]
+fn page_keys_keep_their_places_and_the_scan_passes_over_the_current_one() {
+    let screen = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+    };
+    let mut keyboard = Keyboard::new(false);
+    for page in [Page::Symbols, Page::Functions, Page::Letters] {
+        keyboard.choose(Key::Page(page));
+        let last = keyboard.rows.len() - 1;
+        for _ in 0..last {
+            keyboard.handle(Action::Next);
+        }
+        keyboard.handle(Action::Select);
+        let mut highlighted = Vec::new();
+        for _ in 0..keyboard.rows[last].len() {
+            let frame = keyboard.frame(screen, 1.0);
+            let pages: Vec<_> = frame.tiles[frame.tiles.len() - 7..][1..4]
+                .iter()
+                .map(|tile| tile.text.as_str())
+                .collect();
+            assert_eq!(pages, ["Letters", "Navigation", "Symbols"], "{page:?}");
+            let selected: Vec<_> = frame.tiles.iter().filter(|tile| tile.selected).collect();
+            assert_eq!(selected.len(), 1);
+            highlighted.push(selected[0].text.clone());
+            // What is highlighted is what Select would choose.
+            let (row, column) = keyboard.scan.position(&keyboard.rows);
+            assert_eq!(
+                selected[0].text,
+                keyboard.display(keyboard.rows[row][column.unwrap()])
+            );
+            keyboard.handle(Action::Next);
+        }
+        let expected: Vec<_> = [
+            "Close keyboard",
+            "Letters",
+            "Navigation",
+            "Symbols",
+            "Show numbers",
+            "Position",
+            "Use simple QWERTY",
+        ]
+        .into_iter()
+        .filter(|&text| text != page.name())
+        .collect();
+        assert_eq!(highlighted, expected);
+    }
+}
+#[test]
+fn the_highlight_shows_what_is_scanned_in_every_pattern_and_never_the_current_page() {
+    use crate::scan_preferences::{Direction, Pattern, Resolved};
+    let screen = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+    };
+    for (pattern, row_groups) in [
+        (Pattern::Linear, false),
+        (Pattern::Grouped, false),
+        (Pattern::Grouped, true),
+    ] {
+        for direction in [Direction::Forward, Direction::Reverse] {
+            let mut keyboard = Keyboard::configured(
+                false,
+                Resolved {
+                    pattern,
+                    row_groups,
+                    direction,
+                    ..Default::default()
+                },
+            );
+            // A key beside the first row, and a retry key after the pages.
+            keyboard.configure_predictions(true, PredictionPosition::Left);
+            keyboard.predictions(None, true);
+            // Reach the page row, then go into it, and into its first group.
+            for entered in 0..3 {
+                for _ in 0..keyboard.rows.iter().map(Vec::len).sum() {
+                    let (row, columns) = keyboard.scan.highlight(&keyboard.rows);
+                    let scanned = &keyboard.rows[row];
+                    let scanned = columns.map_or(scanned.as_slice(), |range| &scanned[range]);
+                    // Empty suggestion slots are never lit.
+                    let expected: Vec<_> = scanned
+                        .iter()
+                        .map(|&key| keyboard.display(key))
+                        .filter(|text| !text.is_empty())
+                        .collect();
+                    let frame = keyboard.frame(screen, 1.0);
+                    let lit: Vec<_> = frame
+                        .tiles
+                        .iter()
+                        .filter(|tile| tile.selected)
+                        .map(|tile| tile.text.clone())
+                        .collect();
+                    assert_eq!(lit, expected, "{pattern:?} {row_groups} {direction:?}");
+                    assert!(!lit.contains(&"Letters".to_owned()));
+                    keyboard.handle(Action::Next);
+                }
+                if pattern == Pattern::Linear {
+                    break;
+                }
+                if entered == 0 {
+                    while keyboard.scan.position(&keyboard.rows).0 != keyboard.rows.len() - 1 {
+                        keyboard.handle(Action::Next);
+                    }
+                }
+                if entered == 1 && row_groups {
+                    while !keyboard.scan.group_scan() {
+                        keyboard.handle(Action::Next);
+                    }
+                }
+                if entered == 0 || (entered == 1 && row_groups) {
+                    keyboard.handle(Action::Select);
+                    assert_eq!(keyboard.scan.nav.path().len(), entered + 1);
+                }
+            }
+        }
+    }
+}
+#[test]
 fn row_escape_highlights_its_row_and_modifier_state_is_separate() {
     let screen = Rect {
         x: 0.0,
@@ -1324,10 +1445,12 @@ fn symbols_page_shows_every_symbol_once_on_every_layout() {
         KeyboardLayout::CommonLetters,
     ] {
         for page in [Page::Letters, Page::Functions, Page::Symbols] {
-            assert!(rows_for(page, true, layout)
-                .last()
-                .unwrap()
-                .contains(&Key::Page(Page::Symbols)));
+            // Every page is a key away, except the one already showing.
+            let rows = rows_for(page, true, layout);
+            let pages = rows.last().unwrap();
+            for other in [Page::Letters, Page::Functions, Page::Symbols] {
+                assert_eq!(pages.contains(&Key::Page(other)), other != page);
+            }
         }
         assert_eq!(
             rows_for(Page::Symbols, false, layout)[..4],

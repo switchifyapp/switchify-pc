@@ -141,20 +141,23 @@ impl MousePanel {
         }
     }
     /// The built-in keys of the Movement page, for a picture of the panel.
-    pub fn fixed_picture() -> Vec<Vec<(String, f64)>> {
+    pub fn fixed_picture() -> Vec<Vec<PanelKey>> {
         let panel = Self::new(Resolved::default(), 1, 100);
         panel
             .rows
             .iter()
             .map(|row| {
-                row.iter()
-                    .map(|&key| {
-                        let tile = panel.tile(key);
-                        (tile.text, tile.weight)
-                    })
+                panel
+                    .drawn_keys(row)
+                    .into_iter()
+                    .map(|key| panel.tile(key))
                     .collect()
             })
             .collect()
+    }
+    /// A row with the current page's key, which is drawn but not scanned.
+    fn drawn_keys(&self, row: &[Key]) -> Vec<Key> {
+        self.pages.current().drawn_row(row, Key::Page)
     }
     /// The tile a key the user added stands for.
     pub fn cell(&self, key: Key) -> Option<&Cell> {
@@ -230,8 +233,8 @@ impl MousePanel {
             _ => tile,
         }
     }
-    fn page_row(first: Key) -> Vec<Key> {
-        MousePage::row(first, Key::Page, [Key::Keyboard, Key::Close])
+    fn page_row(page: MousePage, first: Key) -> Vec<Key> {
+        page.row(first, Key::Page, [Key::Keyboard, Key::Close])
     }
     fn rows(
         pages: Pages<MousePage>,
@@ -253,7 +256,7 @@ impl MousePanel {
                     },
                     vec![Move(-1, 1), Move(0, 1), Move(1, 1), Scroll(-1)],
                 ];
-                rows.push(Self::page_row(Home));
+                rows.push(Self::page_row(MousePage::Movement, Home));
                 extras.insert_rows(&mut rows, Extra);
                 extras.append_columns(&mut rows, Column);
                 rows
@@ -268,7 +271,7 @@ impl MousePanel {
                         Monitor(1, 0),
                     ]);
                 }
-                rows.push(Self::page_row(Dock));
+                rows.push(Self::page_row(MousePage::Speed, Dock));
                 rows
             }
         }
@@ -415,7 +418,7 @@ impl MousePanel {
             Monitor(1, 0) => "Monitor right".into(),
             Monitor(..) => "Monitor".into(),
             Blocks => format!("Blocks\n{}", if self.blocks { "On" } else { "Off" }),
-            Page(page) => self.pages.label(page),
+            Page(page) => page.name().into(),
             Home => "Home".into(),
             MoreClicks => "More clicks".into(),
             Keyboard => "Keyboard".into(),
@@ -435,9 +438,8 @@ impl MousePanel {
                 .cell(key)
                 .map_or(TileRole::Utility, crate::panel_extras::role),
             Key::Move(..) => TileRole::Character,
-            Key::Page(_) | Key::Home | Key::Keyboard | Key::Dock | Key::Back | Key::Close => {
-                TileRole::Toolbar
-            }
+            Key::Page(page) => self.pages.current().role_of(page),
+            Key::Home | Key::Keyboard | Key::Dock | Key::Back | Key::Close => TileRole::Toolbar,
             _ => TileRole::Utility,
         }
     }
@@ -476,7 +478,8 @@ impl MousePanel {
     /// One row of keys as the panel draws it, with the columns beside it.
     fn drawn_row(&self, row: &[Key], repeating: Option<Key>) -> Vec<PanelKey> {
         let mut keys: Vec<PanelKey> = Vec::new();
-        for &key in row.iter().filter(|key| !matches!(key, Key::Column(..))) {
+        let drawn = self.drawn_keys(row);
+        for &key in drawn.iter().filter(|key| !matches!(key, Key::Column(..))) {
             keys.push(self.tile_repeating(key, repeating));
             if key == Key::Move(1, 0)
                 || (key == Key::Move(-1, 0) && self.radar_start == RadarStart::Off)
@@ -592,13 +595,7 @@ mod tests {
                 vec![Move(-1, -1), Move(0, -1), Move(1, -1), Scroll(1)],
                 vec![Move(-1, 0), Radar, Move(1, 0)],
                 vec![Move(-1, 1), Move(0, 1), Move(1, 1), Scroll(-1)],
-                vec![
-                    Home,
-                    Page(MousePage::Movement),
-                    Page(MousePage::Speed),
-                    Keyboard,
-                    Close
-                ],
+                vec![Home, Page(MousePage::Speed), Keyboard, Close],
             ]
         );
         panel.choose(Key::Page(MousePage::Speed));
@@ -617,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn scanning_the_page_row_marks_the_current_page_and_restarts_at_the_top() {
+    fn scanning_the_page_row_skips_the_current_page_and_restarts_at_the_top() {
         let screen = Rect {
             x: 0.0,
             y: 0.0,
@@ -625,18 +622,30 @@ mod tests {
             height: 720.0,
         };
         let mut panel = MousePanel::new(Resolved::default(), 1, 100);
-        for (next, column, active) in [
-            (MousePage::Speed, 2, "Speed and more •"),
-            (MousePage::Movement, 1, "Movement •"),
-            (MousePage::Movement, 1, "Movement •"),
+        for (next, active, texts) in [
+            (
+                MousePage::Speed,
+                "Speed and more",
+                [
+                    "Position",
+                    "Movement",
+                    "Speed and more",
+                    "Keyboard",
+                    "Close",
+                ],
+            ),
+            (
+                MousePage::Movement,
+                "Movement",
+                ["Home", "Movement", "Speed and more", "Keyboard", "Close"],
+            ),
         ] {
             for _ in 1..panel.rows.len() {
                 panel.handle(Action::Next);
             }
             panel.handle(Action::Select);
-            for _ in 0..column {
-                panel.handle(Action::Next);
-            }
+            // Straight from the first key to the other page.
+            panel.handle(Action::Next);
             let key = panel.handle(Action::Select).expect("a page key");
             assert_eq!(key, Key::Page(next));
             panel.choose(key);
@@ -649,6 +658,17 @@ mod tests {
                 .map(|tile| tile.text.as_str())
                 .collect();
             assert_eq!(marked, [active]);
+            assert!(!panel
+                .rows
+                .iter()
+                .flatten()
+                .any(|&key| key == Key::Page(next)));
+            // Both page keys are drawn, always in the same order.
+            let last: Vec<_> = frame.tiles[frame.tiles.len() - 5..]
+                .iter()
+                .map(|tile| tile.text.as_str())
+                .collect();
+            assert_eq!(last, texts);
         }
     }
 

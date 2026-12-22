@@ -253,7 +253,7 @@ pub fn rows(page: Page, mac: bool) -> Vec<Vec<Key>> {
             Key::Caps,
         ]
     });
-    result.push(page_row());
+    result.push(page_row(page));
     result
 }
 
@@ -273,9 +273,9 @@ impl PanelPage for Page {
     }
 }
 
-fn page_row() -> Vec<Key> {
+fn page_row(page: Page) -> Vec<Key> {
     // Numbers is not a page, so it comes after them.
-    Page::row(Key::Close, Key::Page, [Key::Numbers, Key::Dock])
+    page.row(Key::Close, Key::Page, [Key::Numbers, Key::Dock])
 }
 
 /// The digits in the order they are read, then a full stop for decimals.
@@ -316,7 +316,7 @@ fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) ->
             Key::Modifier(3),
             Key::Dictation,
         ];
-        let mut pages = page_row();
+        let mut pages = page_row(page);
         pages.push(Key::Layout);
         return vec![top, middle, bottom, modifiers, pages];
     }
@@ -327,7 +327,7 @@ fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) ->
     second.push(N("Enter"));
     let mut fourth = letters("gkjqxz");
     fourth.extend([N("Tab"), Key::Caps]);
-    let mut pages = page_row();
+    let mut pages = page_row(page);
     pages.push(Key::Layout);
     vec![
         first,
@@ -474,20 +474,22 @@ impl Keyboard {
     }
     /// The built-in keys of the QWERTY Letters page, for a picture of the
     /// keyboard.
-    pub fn fixed_picture(mac: bool) -> Vec<Vec<(String, f64)>> {
+    pub fn fixed_picture(mac: bool) -> Vec<Vec<PanelKey>> {
         Self::layout_picture(mac, crate::point_scan::KeyboardLayout::Qwerty)
     }
     pub(crate) fn layout_picture(
         mac: bool,
         layout: crate::point_scan::KeyboardLayout,
-    ) -> Vec<Vec<(String, f64)>> {
+    ) -> Vec<Vec<PanelKey>> {
         let keyboard = Self::configured(mac, Default::default()).with_layout(layout);
         keyboard
             .rows
             .iter()
             .map(|row| {
-                row.iter()
-                    .map(|&key| (keyboard.display(key), keyboard.weight(key)))
+                keyboard
+                    .drawn_keys(row)
+                    .into_iter()
+                    .map(|key| keyboard.tile(key, None))
                     .collect()
             })
             .collect()
@@ -500,6 +502,10 @@ impl Keyboard {
             _ => None,
         }
     }
+    /// A row with the current page's key, which is drawn but not scanned.
+    fn drawn_keys(&self, row: &[Key]) -> Vec<Key> {
+        self.pages.current().drawn_row(row, Key::Page)
+    }
     /// The widest row of keys, in key widths, with the gaps between them.
     /// The user's tiles are left out: they take their width from the keys.
     /// The suggestion row fits itself to this width, so it is not counted.
@@ -508,9 +514,9 @@ impl Keyboard {
         self.rows
             .iter()
             .map(|keys| {
-                let fixed: Vec<Key> = keys
-                    .iter()
-                    .copied()
+                let fixed: Vec<Key> = self
+                    .drawn_keys(keys)
+                    .into_iter()
                     .filter(|key| {
                         !matches!(key, Key::Extra(..) | Key::Column(..) | Key::Prediction(_))
                     })
@@ -1233,7 +1239,7 @@ impl Keyboard {
                 "Caps lock"
             }
             .into(),
-            Key::Page(page) => self.pages.label(page),
+            Key::Page(page) => page.name().into(),
             // Named for what it does, so it does not read as a page.
             Key::Numbers => if self.shows_number_line() {
                 "Hide numbers"
@@ -1303,8 +1309,8 @@ impl Keyboard {
                     .cell(key)
                     .map_or(TileRole::Utility, crate::panel_extras::role),
                 Key::Character(..) | Key::DecimalPoint => TileRole::Character,
-                Key::Page(_)
-                | Key::Numbers
+                Key::Page(page) => self.pages.current().role_of(page),
+                Key::Numbers
                 | Key::Layout
                 | Key::Dock
                 | Key::Back
@@ -1320,6 +1326,7 @@ impl Keyboard {
                 _ => false,
             },
             row_scan: None,
+            strip: Default::default(),
         }
     }
     pub fn frame(&self, screen: Rect, units: f64) -> Frame {
@@ -1389,10 +1396,11 @@ impl Keyboard {
             }
             _ => (None, row),
         };
-        let keys = row
-            .iter()
+        let keys = self
+            .drawn_keys(row)
+            .into_iter()
             .filter(|key| !matches!(key, Key::Column(..)))
-            .map(|&key| self.tile(key, repeating))
+            .map(|key| self.tile(key, repeating))
             .collect();
         let mut drawn = self.extras.lay_out_row(
             keys,

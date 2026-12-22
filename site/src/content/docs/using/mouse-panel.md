@@ -17,7 +17,7 @@ To change how the highlight moves across the mouse panel, choose **Movement**. Y
 
 ## Switching pages
 
-The mouse panel opens on **Movement**. Choose **Movement** or **Speed and more** to switch pages. Both buttons stay in the same order, and a dot (•) marks the current page. Choosing either button restarts scanning on that page.
+The mouse panel opens on **Movement**. **Movement** and **Speed and more** are joined in one strip in the bottom row. The page you are on is filled with the panel's green, or with grey if you turned off **Colour the built-in panels** in [Scanning settings](/using/scanning-settings/). Choose the other one to switch pages; scanning restarts on that page. The highlight passes over the page you are on, so there is one step less to scan. Both stay in the same place on each page.
 
 On **Movement**, the first button in the row with **Movement** and **Speed and more** opens **Home**. On **Speed and more**, it opens **Position**. Choose a position or **Back** to return to **Speed and more**.
 

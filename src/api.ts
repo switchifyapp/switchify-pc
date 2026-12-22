@@ -1,7 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PanelImportMode, PanelReview, PointScanConfig, PointScanState, PracticeView, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PictureCell, PanelImportMode, PanelReview, PointScanConfig, PointScanState, PracticeView, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 /** Whether this window runs in the app. A plain browser build has no backend. */
 export const hasBackend = () => "__TAURI_INTERNALS__" in window;
@@ -100,6 +100,7 @@ for (const menu of browserBuiltinDefaults) {
 let browserBuiltins: BuiltinPanelView[] = structuredClone(browserBuiltinDefaults);
 // The mouse panel's and the keyboard's keys, enough for a plain browser to draw them.
 const browserKey = (label: string, weight = 1) => ({ label, weight });
+const browserPage = (label: string, weight: number, page: PictureCell["page"] = "other") => ({ label, weight, page });
 const browserKeys = (labels: string, weight = 1) => labels.split("").map((label) => browserKey(label, weight));
 const browserExtrasDefaults: PanelExtrasView[] = [
   { target: "mouse", name: "Mouse panel", title: "Mouse", color: "green", rows: [], columns: [], fixed: [
@@ -107,14 +108,14 @@ const browserExtrasDefaults: PanelExtrasView[] = [
     ["↖", "↑", "↗", "Scroll up"].map((label) => browserKey(label)),
     ["←", "Radar", "→"].map((label) => browserKey(label)),
     ["↙", "↓", "↘", "Scroll down"].map((label) => browserKey(label)),
-    [browserKey("Home", 0.64), browserKey("Movement •", 0.84), browserKey("Speed and more", 1.04), browserKey("Keyboard", 0.84), browserKey("Close", 0.64)],
+    [browserKey("Home", 0.64), browserPage("Movement", 0.84, "current"), browserPage("Speed and more", 1.04), browserKey("Keyboard", 0.84), browserKey("Close", 0.64)],
   ] },
   { target: "keyboard", name: "Keyboard", title: "Keyboard", color: "blue", rows: [], columns: [], fixed: [
     [browserKey("⇥", 1.6), ...browserKeys("qwertyuiop"), browserKey("⌫", 1.9)],
     [browserKey("Caps lock", 1.6), ...browserKeys("asdfghjkl'"), browserKey("↩", 1.9)],
     [browserKey("⬆", 1.6), ...browserKeys("zxcvbnm,./")],
     [browserKey("Ctrl", 1.6), browserKey("Alt", 1.6), browserKey("Space", 4), browserKey("Windows", 1.6), browserKey("Dictation", 1.5)],
-    [browserKey("Close keyboard", 1.5), browserKey("Letters •", 1.3), browserKey("Navigation", 1.3), browserKey("Symbols", 1.3), browserKey("Show numbers", 1.5), browserKey("Position", 1.5), browserKey("Use simple QWERTY", 1.5)],
+    [browserKey("Close keyboard", 1.5), browserPage("Letters", 1.3, "current"), browserPage("Navigation", 1.3), browserPage("Symbols", 1.3), browserKey("Show numbers", 1.5), browserKey("Position", 1.5), browserKey("Use simple QWERTY", 1.5)],
   ] },
 ];
 let browserExtras: PanelExtrasView[] = structuredClone(browserExtrasDefaults);
