@@ -1550,7 +1550,7 @@ fn footer_layout_key_is_reachable_by_switches_and_failure_keeps_keyboard_running
             )
             .label
             .map(|label| label.text),
-        Some("Could not save layout".into())
+        Some("Could not save keyboard setting".into())
     );
     keyboard.handle(Action::Next);
     assert!(!keyboard.layout_save_error);

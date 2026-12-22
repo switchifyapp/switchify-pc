@@ -876,20 +876,11 @@ impl Keyboard {
             return None;
         }
         let mark = stroke.character()?;
-        // Colon and semicolon stay literal for times, links and code. The
-        // number line's full stop never gets here: it is a decimal point.
-        let supported = matches!(mark, '.' | ',' | '!' | '?');
-        let prose = matches!(self.pages.current(), Page::Letters | Page::Symbols);
-        (supported && prose).then_some(mark)
+        // Colon and semicolon stay literal for times, links and code.
+        matches!(mark, '.' | ',' | '!' | '?').then_some(mark)
     }
     fn choose_with_context(&mut self, key: Key, context: Option<TypingContext>) -> Option<Output> {
         self.discard_stale_context(context);
-        let decimal_point = key == Key::DecimalPoint;
-        let key = if decimal_point {
-            Key::Character('.', '.')
-        } else {
-            key
-        };
         match key {
             Key::RetryPrediction if self.prediction_failed => {
                 self.retry_predictions();
@@ -997,7 +988,12 @@ impl Keyboard {
                 return Some(Output::Tile(key));
             }
             Key::Character(..) | Key::DecimalPoint | Key::Named(_) => {
-                let stroke = self.stroke(key);
+                let decimal_point = key == Key::DecimalPoint;
+                let stroke = self.stroke(if decimal_point {
+                    Key::Character('.', '.')
+                } else {
+                    key
+                });
                 if stroke.character() == Some(' ')
                     && self.owned_space.is_some()
                     && self.owned_space == context
@@ -1339,7 +1335,7 @@ impl Keyboard {
                 None => "Input failed · Select to try again".to_owned(),
             })
         } else if self.layout_save_error {
-            Some("Could not save layout".to_owned())
+            Some("Could not save keyboard setting".to_owned())
         } else {
             None
         };
