@@ -203,8 +203,9 @@ export type BuiltinPanelView = {
   override: CustomPanel | null;
 };
 
-/** One of a native panel's built-in keys, as a picture of the panel draws it. */
-export type PictureCell = { label: string; weight: number };
+/** One of a native panel's built-in keys, as a picture of the panel draws it.
+ *  `page` is set on the page keys, "current" on the page the picture shows. */
+export type PictureCell = { label: string; weight: number; page?: "current" | "other" };
 
 /** The Mouse panel or the Keyboard as the Panels page shows it: its keys, the
  *  rows the user added below them and the columns beside them. */

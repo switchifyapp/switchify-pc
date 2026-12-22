@@ -29,6 +29,8 @@ Open **Keyboard** in the sidebar and choose **Layout**. You can also change the 
 - **Navigation**: Escape, F1 to F12, arrows, Home, End, Page Up, Page Down, Delete and more.
 - **Symbols**: each symbol from the main keys of a UK keyboard gets a key of its own, so nothing is hidden behind Shift. Each key types what it shows. Common punctuation such as `@` `.` `,` `?` `!` comes first, then brackets, then maths signs such as `+` `-` `*`, then `£` `$` `&` `#` and the rarer symbols.
 
+The three pages are joined in one strip in the bottom row. The page you are on is filled with the keyboard's blue, or with grey if you turned off **Colour the built-in panels** in [Scanning settings](/using/scanning-settings/). The highlight passes over the page you are on, so there is one step less to scan.
+
 ## Numbers
 
 Choose **Show numbers** in the bottom row, just after the page keys, to show a line of digits above the letters on the Letters page: 1 to 9, then 0, then a full stop. The key then says **Hide numbers**; choose it again to hide the line.

@@ -63,7 +63,7 @@ pub fn text_rgb(tile: &FrameTile) -> [u8; 3] {
 }
 
 pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
-    use crate::scanning::TileRole;
+    use crate::{panel_theme::TileColor, scanning::TileRole};
     let style = tile.style;
     let palette = tile.appearance.palette();
     // A panel with a colour of its own wears it on the band along its top.
@@ -153,6 +153,9 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
         Some(TileRole::Utility) => palette.utility,
         Some(TileRole::MenuBar) => palette.menu_bar,
         Some(TileRole::Tinted(color)) => tile.appearance.tile_fill(color),
+        Some(TileRole::CurrentPage) => tile
+            .appearance
+            .tile_fill(tile.band.unwrap_or(TileColor::Grey)),
         _ => palette.other,
     };
     bitmap.fill(if on_band {
@@ -182,7 +185,22 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
     let radius = (if on_band { 6.0 } else { 8.0 } * tile.scale) as f32;
     let width = bitmap.width() as f32;
     let height = bitmap.height() as f32;
-    let outline = |inset, radius| joined_outline(width, height, inset, radius, join);
+    // Where page keys meet, a single line divides them: the right edge of the
+    // key on the left. A highlighted one is outlined all round.
+    let strip = style.map(|style| style.strip).unwrap_or_default();
+    let divider = Side::Square(stroke_width / 2.0);
+    let side = |joined: Option<f64>, shared: Option<f64>, meeting| match (joined, shared) {
+        (Some(_), _) => Side::Open,
+        (None, Some(_)) => meeting,
+        (None, None) => Side::Rounded,
+    };
+    let left = side(
+        join.left,
+        strip.left,
+        if tile.selected { divider } else { Side::Open },
+    );
+    let right = side(join.right, strip.right, divider);
+    let outline = |inset, radius| joined_outline(width, height, inset, radius, left, right);
     let path = outline(inset.min(width.min(height) / 4.0), radius);
     let mut paint = Paint::default();
     paint.set_color(rgb(fill));
@@ -348,7 +366,28 @@ fn band_outline(width: f32, height: f32, radius: f32) -> tiny_skia::Path {
     p.finish().unwrap()
 }
 fn key_outline(width: f32, height: f32, inset: f32, radius: f32) -> tiny_skia::Path {
-    joined_outline(width, height, inset, radius, Default::default())
+    joined_outline(width, height, inset, radius, Side::Rounded, Side::Rounded)
+}
+
+/// How the left or right side of a key is outlined.
+#[derive(Clone, Copy)]
+enum Side {
+    /// Closed with round corners, as a key on its own is.
+    Rounded,
+    /// Closed with square corners, this far in from the bitmap's edge.
+    Square(f32),
+    /// Left open, running on into the key beside it.
+    Open,
+}
+impl Side {
+    /// How far in the side is, and the radius of its corners.
+    fn edge(self, inset: f32, radius: f32) -> (f32, f32) {
+        match self {
+            Self::Rounded => (inset, radius),
+            Self::Square(seam) => (seam, 0.0),
+            Self::Open => (-radius - inset, radius),
+        }
+    }
 }
 
 fn joined_outline(
@@ -356,30 +395,25 @@ fn joined_outline(
     height: f32,
     inset: f32,
     radius: f32,
-    join: crate::scanning::RowJoin,
+    left: Side,
+    right: Side,
 ) -> tiny_skia::Path {
-    let left = if join.left.is_some() {
-        -radius - inset
-    } else {
-        inset
-    };
-    let right = if join.right.is_some() {
-        width + radius + inset
-    } else {
-        width - inset
-    };
+    let (left, left_radius) = left.edge(inset, radius);
+    let (right, right_radius) = right.edge(inset, radius);
+    let right = width - right;
     let (top, bottom) = (inset, height - inset);
-    let r = radius.min((right - left) / 2.0).min((bottom - top) / 2.0);
+    let largest = ((right - left) / 2.0).min((bottom - top) / 2.0);
+    let (l, r) = (left_radius.min(largest), right_radius.min(largest));
     let mut p = PathBuilder::new();
-    p.move_to(left + r, top);
+    p.move_to(left + l, top);
     p.line_to(right - r, top);
     p.quad_to(right, top, right, top + r);
     p.line_to(right, bottom - r);
     p.quad_to(right, bottom, right - r, bottom);
-    p.line_to(left + r, bottom);
-    p.quad_to(left, bottom, left, bottom - r);
-    p.line_to(left, top + r);
-    p.quad_to(left, top, left + r, top);
+    p.line_to(left + l, bottom);
+    p.quad_to(left, bottom, left, bottom - l);
+    p.line_to(left, top + l);
+    p.quad_to(left, top, left + l, top);
     p.close();
     p.finish().unwrap()
 }
@@ -451,6 +485,7 @@ mod tests {
                 role,
                 active: false,
                 row_scan: None,
+                strip: Default::default(),
             }),
             color: ScannerColor::default(),
             text: text.into(),
@@ -556,6 +591,7 @@ mod tests {
                 role: TileRole::Placeholder,
                 active: false,
                 row_scan: None,
+                strip: Default::default(),
             }),
             color: ScannerColor::Red,
             text: String::new(),
@@ -611,6 +647,7 @@ mod tests {
                     role: TileRole::Utility,
                     active: false,
                     row_scan: None,
+                    strip: Default::default(),
                 }),
                 color,
                 text: "Left click".into(),
@@ -655,6 +692,7 @@ mod tests {
                 role,
                 active: false,
                 row_scan: row_scan.then(crate::scanning::RowJoin::default),
+                strip: Default::default(),
             }),
             color: ScannerColor::Red,
             appearance,
@@ -723,6 +761,7 @@ mod tests {
                 role,
                 active: false,
                 row_scan: None,
+                strip: Default::default(),
             }),
             color: ScannerColor::White,
             appearance,

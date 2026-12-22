@@ -108,6 +108,7 @@ const bridge = (platform) => {
   }
   // The mouse panel and the keyboard, the keyboard with a row added below its keys.
   const key = (label, weight = 1) => ({ label, weight });
+  const page = (label, weight, page = "other") => ({ label, weight, page });
   const keys = (labels, weight = 1) => labels.split("").map((label) => key(label, weight));
   const extras = [
     { target: "mouse", name: "Mouse panel", title: "Mouse", color: "green", rows: [], columns: [], fixed: [
@@ -115,14 +116,14 @@ const bridge = (platform) => {
       ["↖", "↑", "↗", "Scroll up"].map((label) => key(label)),
       ["←", "Radar", "→"].map((label) => key(label)),
       ["↙", "↓", "↘", "Scroll down"].map((label) => key(label)),
-      ["Home", "Speed and more", "Keyboard", "Close"].map((label) => key(label)),
+      [key("Home", 0.64), page("Movement", 0.84, "current"), page("Speed and more", 1.04), key("Keyboard", 0.84), key("Close", 0.64)],
     ] },
     { target: "keyboard", name: "Keyboard", title: "Keyboard", color: "blue", rows: [[tile("Hello", { type: "text", text: "Hello, how are you?" }, 2), tile("My panels", { type: "myPanels" })]], columns: [[tile("Hi", { type: "text", text: "Hi there" }), tile("Pause", { type: "pause" })]], fixed: [
       [key("⇥", 1.6), ...keys("qwertyuiop"), key("⌫", 1.9)],
       [key("Caps lock", 1.6), ...keys("asdfghjkl'"), key("↩", 1.9)],
       [key("⬆", 1.6), ...keys("zxcvbnm,./")],
       [key("Ctrl", 1.6), key("Alt", 1.6), key("Space", 4), key("Windows", 1.6), key("Dictation", 1.5)],
-      [key("Close keyboard", 1.5), key("Letters •", 1.3), key("Navigation", 1.3), key("Symbols", 1.3), key("Show numbers", 1.5), key("Position", 1.5), key("Use simple QWERTY", 1.5)],
+      [key("Close keyboard", 1.5), page("Letters", 1.3, "current"), page("Navigation", 1.3), page("Symbols", 1.3), key("Show numbers", 1.5), key("Position", 1.5), key("Use simple QWERTY", 1.5)],
     ] },
   ];
   const entry = (id, name, category, categoryLabel, action, keywords = [], parameter) => ({ id, name, category, categoryLabel, keywords, action, needsPoint: false, ...(parameter ? { parameter } : {}) });

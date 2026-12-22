@@ -5,7 +5,8 @@ use crate::{
     scan_items::ItemScanner,
     scan_preferences::{PanelSize, Thickness},
     scanning::{
-        Frame, FrameLabel, FrameTile, HudPresentation, Rect, ScannerColor, TileRole, TileStyle,
+        Frame, FrameLabel, FrameTile, HudPresentation, Rect, RowJoin, ScannerColor, TileRole,
+        TileStyle,
     },
 };
 
@@ -41,6 +42,10 @@ impl PanelKey {
             blank: true,
             hidden: false,
         }
+    }
+    /// A key that turns the panel to a page, or stands for the page it shows.
+    fn is_page(&self) -> bool {
+        matches!(self.role, TileRole::Page | TileRole::CurrentPage)
     }
     /// The key while it keeps acting until a switch stops it: marked active,
     /// with what it is doing written under its label.
@@ -278,13 +283,11 @@ pub fn move_frame(frame: &mut Frame, to: Dock, screen: Rect) {
     for tile in &mut frame.tiles {
         tile.rect.x += shift;
         tile.rect.y += to.y - from.y;
-        if let Some(join) = tile
-            .style
-            .as_mut()
-            .and_then(|style| style.row_scan.as_mut())
-        {
-            for edge in join.left.iter_mut().chain(&mut join.right) {
-                *edge += shift;
+        if let Some(style) = &mut tile.style {
+            for join in style.row_scan.iter_mut().chain([&mut style.strip]) {
+                for edge in join.left.iter_mut().chain(&mut join.right) {
+                    *edge += shift;
+                }
             }
         }
     }
@@ -300,11 +303,42 @@ pub trait PanelPage: Copy + Eq + 'static {
     const ORDER: &'static [Self];
     fn name(self) -> &'static str;
 
-    fn row<K>(first: K, key: impl Fn(Self) -> K, last: impl IntoIterator<Item = K>) -> Vec<K> {
+    /// The scanned row of page keys while this page shows. Its own key is left
+    /// out, since choosing it would change nothing.
+    fn row<K>(
+        self,
+        first: K,
+        key: impl Fn(Self) -> K,
+        last: impl IntoIterator<Item = K>,
+    ) -> Vec<K> {
+        let others = Self::ORDER.iter().copied().filter(|&page| page != self);
         std::iter::once(first)
-            .chain(Self::ORDER.iter().copied().map(key))
+            .chain(others.map(key))
             .chain(last)
             .collect()
+    }
+
+    /// A scanned row as it is drawn: this page's key back in its place among
+    /// the other page keys. Rows without page keys are unchanged.
+    fn drawn_row<K: Copy + PartialEq>(self, row: &[K], key: impl Fn(Self) -> K) -> Vec<K> {
+        let mut drawn = row.to_vec();
+        let first = row
+            .iter()
+            .position(|&k| Self::ORDER.iter().any(|&page| key(page) == k));
+        let place = Self::ORDER.iter().position(|&page| page == self);
+        if let (Some(first), Some(place)) = (first, place) {
+            drawn.insert(first + place, key(self));
+        }
+        drawn
+    }
+
+    /// How the key for `page` is drawn while this page shows.
+    fn role_of(self, page: Self) -> TileRole {
+        if page == self {
+            TileRole::CurrentPage
+        } else {
+            TileRole::Page
+        }
     }
 }
 
@@ -334,14 +368,6 @@ impl<P: PanelPage> Pages<P> {
             Self::Showing(self.current())
         };
     }
-
-    pub fn label(self, page: P) -> String {
-        marked_label(page.name(), self == Self::Showing(page))
-    }
-}
-
-fn marked_label(name: &str, active: bool) -> String {
-    format!("{name}{}", if active { " •" } else { "" })
 }
 
 /// Position page shared by panels: the nine docks as a 3×3 grid, then a back key.
@@ -358,7 +384,8 @@ pub fn position_rows<K>(position: impl Fn(Dock) -> K, back: K) -> Vec<Vec<K>> {
     rows
 }
 pub fn position_label(dock: Dock, current: Dock) -> String {
-    marked_label(dock.label(), dock == current)
+    let mark = if dock == current { " •" } else { "" };
+    format!("{}{mark}", dock.label())
 }
 
 pub struct Panel {
@@ -500,6 +527,7 @@ impl Panel {
                 role: TileRole::Title,
                 active: false,
                 row_scan: None,
+                strip: Default::default(),
             }),
             rect: Rect {
                 x,
@@ -520,6 +548,7 @@ impl Panel {
                 role: TileRole::MenuBar,
                 active: false,
                 row_scan: None,
+                strip: Default::default(),
             }),
             rect: Rect {
                 x: x + width - item_width,
@@ -543,12 +572,14 @@ impl Panel {
             let is_selected = |key: &PanelKey, column| {
                 !key.blank
                     && !key.hidden
+                    && key.role != TileRole::CurrentPage
                     && self.selected.as_ref().is_some_and(|(active_row, columns)| {
                         r == *active_row
                             && columns.as_ref().is_none_or(|keys| keys.contains(&column))
                     })
             };
             let mut shared_edge = None;
+            let mut strip_edge = None;
             for (index, key) in row.iter().enumerate() {
                 let key_width = if index < fixed {
                     column_width - gap
@@ -557,18 +588,27 @@ impl Panel {
                 };
                 if key.blank {
                     shared_edge = None;
+                    strip_edge = None;
                     left += key_width + gap;
                     continue;
                 }
                 let selected = is_selected(key, c);
-                let row_scan = (self.row_scan && selected).then(|| crate::scanning::RowJoin {
+                let next = row.get(index + 1);
+                let middle_of_gap = left + key_width + gap / 2.0;
+                let row_scan = (self.row_scan && selected).then(|| RowJoin {
                     left: shared_edge,
-                    right: row
-                        .get(index + 1)
+                    right: next
                         .filter(|next| is_selected(next, c + 1))
-                        .map(|_| left + key_width + gap / 2.0),
+                        .map(|_| middle_of_gap),
                 });
                 shared_edge = row_scan.and_then(|join| join.right);
+                let strip = RowJoin {
+                    left: strip_edge,
+                    right: next
+                        .filter(|next| key.is_page() && next.is_page())
+                        .map(|_| middle_of_gap),
+                };
+                strip_edge = strip.right;
                 // A hidden key is still a slot: it draws a faint placeholder
                 // outline in its cell and keeps its scanner column, but the
                 // highlight never lands on it.
@@ -576,7 +616,7 @@ impl Panel {
                     thickness: self.thickness,
                     color,
                     appearance: self.appearance,
-                    band: None,
+                    band: self.accent.filter(|_| key.role == TileRole::CurrentPage),
                     text: if key.hidden {
                         String::new()
                     } else {
@@ -590,6 +630,7 @@ impl Panel {
                         },
                         active: key.active && !key.hidden,
                         row_scan,
+                        strip,
                     }),
                     rect: Rect {
                         x: left,
@@ -601,7 +642,10 @@ impl Panel {
                     selected,
                 });
                 left += key_width + gap;
-                c += 1;
+                // The current page is not a column the scanner knows.
+                if key.role != TileRole::CurrentPage {
+                    c += 1;
+                }
             }
         }
         if let Some(message) = &self.message {
@@ -899,6 +943,93 @@ mod tests {
         check_edges(&frame);
         move_frame(&mut frame, Dock { column: 0, row: 0 }, screen);
         check_edges(&frame);
+    }
+
+    #[test]
+    fn page_keys_join_into_a_strip_the_highlight_passes_over_the_current_page_in() {
+        use crate::panel_theme::TileColor;
+        let page = |text: &str, role| PanelKey {
+            role,
+            ..key(text, 1.0)
+        };
+        let panel = |accent, columns| Panel {
+            key_width: 128.0,
+            size: PanelSize::Medium,
+            rows: vec![vec![
+                key("Close", 1.0),
+                page("One", TileRole::Page),
+                page("Two", TileRole::CurrentPage),
+                page("Three", TileRole::Page),
+                key("Position", 1.0),
+            ]],
+            message: None,
+            dock: Dock::default(),
+            selected: Some((0, columns)),
+            row_scan: true,
+            thickness: Thickness::Thick,
+            appearance: Appearance::Dark,
+            title: MENU_BAR_TITLE.into(),
+            accent,
+            color: ScannerColor::default(),
+        };
+        let screen = Rect {
+            x: -1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let selected = |frame: &Frame| -> Vec<String> {
+            let tiles = frame.tiles.iter().filter(|tile| tile.selected);
+            tiles.map(|tile| tile.text.clone()).collect()
+        };
+        // The scanner knows four columns: the third is the key after the
+        // current page.
+        let third = panel(None, Some(2..3)).frame(screen, 1.0);
+        assert_eq!(selected(&third), ["Three"]);
+        for scale in [1.0, 1.17, 1.5] {
+            let mut frame = panel(Some(TileColor::Blue), None).frame(screen, scale);
+            assert_eq!(selected(&frame), ["Close", "One", "Three", "Position"]);
+            for docked in [false, true] {
+                if docked {
+                    move_frame(&mut frame, Dock { column: 0, row: 0 }, screen);
+                }
+                let [_, _, _, close, one, two, three, position] = frame.tiles.as_slice() else {
+                    panic!("expected five keys");
+                };
+                // The page keys meet, and the outer edges stay as they were.
+                for (left, right) in [(one, two), (two, three)] {
+                    let (left, right) = (left.paint_rect(), right.paint_rect());
+                    assert_eq!(left.x + left.width, right.x, "{scale} {docked}");
+                }
+                for tile in [close, one, two, three, position] {
+                    let image = crate::scan_tile::bitmap(tile).unwrap();
+                    assert_eq!(f64::from(image.width()), tile.paint_rect().width.round());
+                }
+                assert_eq!(close.style.unwrap().strip, RowJoin::default());
+                assert_eq!(position.style.unwrap().strip, RowJoin::default());
+                assert_eq!(two.band, Some(TileColor::Blue));
+                assert!([close, one, three, position]
+                    .iter()
+                    .all(|t| t.band.is_none()));
+            }
+        }
+        // Filled with the panel's colour, or grey when it has none.
+        for (accent, fill) in [
+            (Some(TileColor::Blue), TileColor::Blue),
+            (None, TileColor::Grey),
+        ] {
+            let frame = panel(accent, None).frame(screen, 1.0);
+            let image = crate::scan_tile::bitmap(&frame.tiles[5]).unwrap();
+            let at = |x: u32, y: u32| {
+                let pixel = image.pixel(x, y).unwrap();
+                [pixel.red(), pixel.green(), pixel.blue()]
+            };
+            let fill = Appearance::Dark.tile_fill(fill);
+            assert_eq!(at(image.width() / 2, 28), fill);
+            // It runs up to the key before it, with a line before the next.
+            assert_eq!(at(0, 28), fill);
+            assert_eq!(at(image.width() - 1, 28), Appearance::Dark.palette().border);
+        }
     }
 
     #[test]
@@ -1399,15 +1530,12 @@ mod tests {
             mouse.choose(key);
             assert_eq!(
                 active_texts(mouse.frame(screen, 1.0, true)),
-                [text, "Movement •"]
+                [text, "Movement"]
             );
-            assert_eq!(
-                active_texts(mouse.frame(screen, 1.0, false)),
-                ["Movement •"]
-            );
+            assert_eq!(active_texts(mouse.frame(screen, 1.0, false)), ["Movement"]);
         }
         // Only a move or scroll repeats.
         mouse.choose(MouseKey::Click);
-        assert_eq!(active_texts(mouse.frame(screen, 1.0, true)), ["Movement •"]);
+        assert_eq!(active_texts(mouse.frame(screen, 1.0, true)), ["Movement"]);
     }
 }

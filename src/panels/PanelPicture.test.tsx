@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PanelPicture, picturePalette } from "./PanelPicture";
-import type { CustomPanel } from "../types";
+import type { CustomPanel, PictureCell } from "../types";
 
 const panel: CustomPanel = {
   id: "greetings",
@@ -53,6 +53,17 @@ describe("PanelPicture", () => {
     render(<PanelPicture panel={coloured} theme="light" />);
     expect(screen.getByText("Copy")).toHaveStyle({ background: picturePalette("light").tiles.green });
     expect(picturePalette("light").tiles.green).not.toBe(picturePalette("dark").tiles.green);
+  });
+
+  it("fills the current page's key with the panel's colour, or grey without one", () => {
+    const fixed: PictureCell[][] = [[{ label: "Close", weight: 1 }, { label: "Letters", weight: 1, page: "current" }, { label: "Symbols", weight: 1, page: "other" }]];
+    const { rerender } = render(<PanelPicture panel={panel} fixed={fixed} theme="dark" accent="blue" />);
+    const { tiles, utility } = picturePalette("dark");
+    expect(screen.getByText("Letters")).toHaveStyle({ background: tiles.blue });
+    expect(screen.getByText("Symbols")).toHaveStyle({ background: utility });
+    expect(screen.getByText("Close")).not.toHaveAttribute("data-page");
+    rerender(<PanelPicture panel={panel} fixed={fixed} theme="dark" />);
+    expect(screen.getByText("Letters")).toHaveStyle({ background: tiles.grey });
   });
 
   it("draws a native panel's keys faintly before the rows added below them", () => {

@@ -170,6 +170,7 @@ mod tests {
                 role,
                 active: true,
                 row_scan: None,
+                strip: Default::default(),
             });
             tile
         };

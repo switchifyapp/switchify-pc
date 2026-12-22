@@ -477,6 +477,9 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 .panel-picture-tile { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 30px; border: 1px solid; border-radius: 4px; padding: 2px 6px; overflow: hidden; text-align: center; overflow-wrap: anywhere; }
 /* A native panel's own keys: there to place the user's rows, not to read. */
 .panel-picture-tile[data-fixed] { opacity: 0.55; min-height: 22px; padding: 1px 2px; font-size: 0.8em; white-space: nowrap; }
+/* Page keys meet in one strip, as they do on the panel; each closes the row's gap and shares a border. */
+.panel-picture-tile[data-page]:has(+ [data-page]) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.panel-picture-tile[data-page] + .panel-picture-tile[data-page] { margin-left: -5px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .panel-picture-spacer { min-width: 0; }
 .panel-picture-slot { display: flex; min-width: 0; }
 .panel-picture-slot > * { flex: 1 1 0; min-width: 0; }
@@ -507,6 +510,7 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 .panel-picture-large .panel-picture-rows { gap: 8px; padding: 12px; }
 .panel-picture-large .panel-picture-row { gap: 8px; }
 .panel-picture-large .panel-picture-tile { min-height: 56px; border-radius: 8px; padding: 6px 10px; }
+.panel-picture-large .panel-picture-tile[data-page] + .panel-picture-tile[data-page] { margin-left: -9px; }
 /* The editor: name and tiles on the left, the chosen tile's settings on the
    right. Tiles in the grid are buttons the width they will scan at. */
 .panel-editor .panel-back { justify-self: start; margin: 0 0 8px -12px; }

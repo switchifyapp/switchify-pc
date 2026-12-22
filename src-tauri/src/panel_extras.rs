@@ -205,6 +205,17 @@ pub struct PictureCell {
     pub label: String,
     /// Width relative to a normal key of that panel.
     pub weight: f64,
+    /// Set on the page keys, which are drawn as one strip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<PicturePage>,
+}
+
+/// Whether a page key in a picture is for the page the picture shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PicturePage {
+    Current,
+    Other,
 }
 
 /// The built-in keys of a panel, for a picture of it with its extra tiles.
@@ -218,7 +229,15 @@ pub fn fixed_picture(target: Target) -> Vec<Vec<PictureCell>> {
     rows.into_iter()
         .map(|row| {
             row.into_iter()
-                .map(|(label, weight)| PictureCell { label, weight })
+                .map(|key| PictureCell {
+                    page: match key.role {
+                        TileRole::CurrentPage => Some(PicturePage::Current),
+                        TileRole::Page => Some(PicturePage::Other),
+                        _ => None,
+                    },
+                    label: key.text,
+                    weight: key.weight,
+                })
                 .collect()
         })
         .collect()
@@ -543,5 +562,30 @@ mod tests {
             .iter()
             .flatten()
             .any(|cell| cell.label == "Space" && cell.weight > 1.0));
+        let pages = |rows: &[Vec<PictureCell>]| -> Vec<(String, PicturePage)> {
+            rows.iter()
+                .flatten()
+                .filter_map(|cell| Some((cell.label.clone(), cell.page?)))
+                .collect()
+        };
+        assert_eq!(
+            pages(&mouse),
+            [
+                ("Movement".into(), PicturePage::Current),
+                ("Speed and more".into(), PicturePage::Other)
+            ]
+        );
+        assert_eq!(
+            pages(&keyboard),
+            [
+                ("Letters".into(), PicturePage::Current),
+                ("Navigation".into(), PicturePage::Other),
+                ("Symbols".into(), PicturePage::Other)
+            ]
+        );
+        // The app window reads this name, and finds it only on page keys.
+        let json = |cell| serde_json::to_value(cell).unwrap();
+        assert_eq!(json(&mouse[4][1])["page"], "current");
+        assert!(json(&mouse[0][0]).get("page").is_none());
     }
 }

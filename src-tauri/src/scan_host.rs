@@ -455,6 +455,7 @@ mod platform {
                     role,
                     active: false,
                     row_scan: None,
+                    strip: Default::default(),
                 }),
                 selected: false,
             };
