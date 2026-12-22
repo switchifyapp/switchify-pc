@@ -31,13 +31,13 @@ Open **Keyboard** in the sidebar and choose **Layout**. You can also change the 
 
 ## Numbers
 
-Choose **Numbers** in the bottom row to show a line of digits at the top of the Letters page: 1 to 9, then 0, then a full stop. Choose **Numbers** again to hide it. A dot beside its name shows that the line is on.
+Choose **Numbers** in the bottom row to show a line of digits above the letters on the Letters page: 1 to 9, then 0, then a full stop. Choose **Numbers** again to hide it. A dot beside its name shows that the line is on.
 
-The letters stay where you can see them, so you can mix numbers and words without changing page. When the line appears, scanning starts again from the top, so the digits come first. Word suggestions sit below it, or beside the keys if you chose that.
+The letters stay where you can see them, so you can mix numbers and words without changing page. When the line appears, scanning starts again from the top. Word suggestions stay above the line, or beside the keys if you chose that. When there are no suggestions, scanning goes straight to the digits.
 
 The full stop in this line types with no space after it, for decimals such as 3.14.
 
-Switchify PC remembers your choice, so the line is still there the next time you open the keyboard. If you often type numbers, leave it on: that saves showing and hiding it, though every other row is then one step further away.
+Switchify PC remembers your choice, so the line is still there the next time you open the keyboard. If you often type numbers, leave it on: that saves showing and hiding it, though the rows below it are then one step further away.
 
 If you choose **Numbers** on the Navigation or Symbols page, the keyboard goes to the Letters page with the line showing.
 

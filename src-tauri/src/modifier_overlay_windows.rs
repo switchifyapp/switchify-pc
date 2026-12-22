@@ -926,9 +926,9 @@ mod tests {
             });
             let columns_frame = keyboard.frame(screen, 1.0);
             keyboard.set_extras(crate::panel_extras::PanelExtras::default());
-            keyboard.predictions(None, false);
             keyboard.set_number_line(true);
             let numbers_frame = keyboard.frame(screen, 1.0);
+            keyboard.predictions(None, false);
             keyboard.fixture_page(crate::scan_keyboard::Key::Page(
                 crate::scan_keyboard::Page::Symbols,
             ));

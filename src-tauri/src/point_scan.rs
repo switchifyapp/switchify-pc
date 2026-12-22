@@ -103,7 +103,7 @@ pub struct Config {
     pub larger_prediction_model: bool,
     pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
-    /// Shows a line of digits at the top of the keyboard's Letters page.
+    /// Shows a line of digits above the letters on the keyboard.
     pub keyboard_number_line: bool,
     pub keyboard_wait_after_typing: bool,
     /// Moves the keyboard or mouse panel away while the pointer is over it.
@@ -253,7 +253,7 @@ pub struct PointSettings {
     pub larger_prediction_model: bool,
     pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
-    /// Shows a line of digits at the top of the keyboard's Letters page.
+    /// Shows a line of digits above the letters on the keyboard.
     pub keyboard_number_line: bool,
     pub panel_avoids_pointer: bool,
     pub scanner_color: crate::scanning::ScannerColor,

@@ -51,7 +51,7 @@ pub enum Key {
     Modifier(usize),
     Caps,
     Page(Page),
-    /// Shows or hides the number line at the top of the Letters page.
+    /// Shows or hides the number line above the letters.
     Numbers,
     Layout,
     Dock,
@@ -596,7 +596,6 @@ impl Keyboard {
             self.extras.insert_rows(&mut self.rows, Key::Extra);
         }
         if self.shows_number_line() {
-            // Above the suggestions too, so digits are the first keys scanned.
             self.rows.insert(0, number_line());
         }
         if self.left_predictions() {
@@ -610,7 +609,7 @@ impl Keyboard {
             }
         } else if self.shows_predictions() {
             self.rows.insert(
-                self.prediction_row(),
+                0,
                 (0..crate::prediction::SLOTS).map(Key::Prediction).collect(),
             );
         }
@@ -630,10 +629,6 @@ impl Keyboard {
     fn shows_number_line(&self) -> bool {
         self.number_line && self.pages == Pages::Showing(Page::Letters)
     }
-    /// The row of suggestions above the letters, below any number line.
-    fn prediction_row(&self) -> usize {
-        usize::from(self.shows_number_line())
-    }
     fn shows_predictions(&self) -> bool {
         self.prediction_enabled
             && self.pages.current() == Page::Letters
@@ -651,7 +646,7 @@ impl Keyboard {
         }
         let (row, columns) = self.scan.highlight(&self.rows);
         if !self.left_predictions() {
-            return row == self.prediction_row();
+            return row == 0;
         }
         // An invalidated word must stay unavailable until the scanner moves.
         if columns.as_ref().is_some_and(|range| range == &(0..1)) {

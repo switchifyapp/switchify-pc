@@ -12,7 +12,7 @@ Pages:
 - **Functions:** Esc, F1–F12, arrows, Home, End, Page Up, Page Down and Delete. Windows also has Insert, Print Screen, Scroll Lock and Pause.
 - **Symbols:** every symbol on a UK keyboard, each with its own key, then Enter and Backspace.
 
-Numbers is not a page. It shows or hides a line of digits and a decimal point at the top of the Letters page, above any suggestions. The choice is saved in the point scan settings as `keyboardNumberLine` and synced like the layout. From another page it opens Letters with the line showing. Digits are independent of hardware Num Lock.
+Numbers is not a page. It shows or hides a line of digits and a decimal point above the letters on the Letters page, below any suggestions. The choice is saved in the point scan settings as `keyboardNumberLine` and synced like the layout. From another page it opens Letters with the line showing. Digits are independent of hardware Num Lock.
 
 Backspace, Enter, Tab and Delete keys show the standard symbols ⌫, ↩, ⇥ and ⌦, drawn with the system font. Shift shows ⇧ on macOS and ⬆ on Windows, where Segoe UI Symbol draws ⇧ too small. Arrow keys and the Backspace, Enter, Tab and Delete symbols use the same large size as letters; the Shift symbol keeps the utility key size so the key does not change size when its state text appears. The status line still names the key in words, such as "Select Backspace".
 

@@ -503,7 +503,7 @@ fn prose_marks_use_smart_spacing_but_numeric_period_is_literal() {
     assert!(!keyboard.capitalize_next);
 }
 #[test]
-fn numbers_shows_and_hides_a_line_at_the_top_of_every_letters_layout() {
+fn numbers_shows_and_hides_a_line_above_the_letters_on_every_layout() {
     use crate::point_scan::KeyboardLayout;
     for layout in [
         KeyboardLayout::Qwerty,
@@ -560,7 +560,7 @@ fn numbers_on_another_page_opens_letters_with_the_line() {
     }
 }
 #[test]
-fn suggestions_sit_below_the_number_line_and_wait_for_the_scan_to_leave_them() {
+fn suggestions_sit_above_the_number_line_and_are_skipped_while_empty() {
     let batch = |token, word| {
         Some(crate::prediction::worker::Batch {
             token,
@@ -570,19 +570,15 @@ fn suggestions_sit_below_the_number_line_and_wait_for_the_scan_to_leave_them() {
     };
     let mut keyboard = Keyboard::new(false).with_number_line(true);
     keyboard.enable_predictions(true);
-    assert_eq!(keyboard.rows[0], number_line());
-    assert_eq!(keyboard.rows[1][0], Key::Prediction(0));
-    // On the number line, new suggestions show at once.
+    assert_eq!(keyboard.rows[0][0], Key::Prediction(0));
+    assert_eq!(keyboard.rows[1], number_line());
+    // With nothing suggested, the digits are scanned first.
+    assert_eq!(keyboard.scan.position(&keyboard.rows), (1, None));
+    // Suggestions that arrive are scanned first, and the digits next.
     keyboard.predictions(batch(1, "one"), false);
-    keyboard.predictions(batch(2, "two"), false);
-    assert_eq!(keyboard.label(Key::Prediction(0)), "two");
-    // On the suggestions, they wait.
+    assert_eq!(keyboard.scan.position(&keyboard.rows), (0, None));
     keyboard.handle(Action::Next);
     assert_eq!(keyboard.scan.position(&keyboard.rows), (1, None));
-    keyboard.predictions(batch(3, "three"), false);
-    assert_eq!(keyboard.label(Key::Prediction(0)), "two");
-    keyboard.handle(Action::Next);
-    assert_eq!(keyboard.label(Key::Prediction(0)), "three");
     // Beside the keys, the first suggestion joins the number line.
     keyboard.configure_predictions(true, PredictionPosition::Left);
     assert_eq!(
