@@ -431,8 +431,7 @@ describe("Switchify PC shell", () => {
   });
 
   it.each(["navigation", "find"])("returns focus after keeping panel edits from %s", async (source) => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "New panel" }));
     fireEvent.change(await screen.findByLabelText("Panel name"), { target: { value: "Unsaved panel" } });
     const opener = source === "navigation" ? screen.getByRole("button", { name: "Home" }) : screen.getByRole("searchbox", { name: "Find a setting" });
@@ -1039,10 +1038,31 @@ describe("Switchify PC shell", () => {
     expect(screen.queryByLabelText("Verification code for Galaxy")).not.toBeInTheDocument();
   });
 
-  it("lists panels with pictures and makes a starter panel", async () => {
-    vi.spyOn(api, "panelActions").mockResolvedValue(panelCatalogue);
+  async function openPanels() {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+  }
+
+  it("retries a failed library request in the editor without losing the draft", async () => {
+    vi.spyOn(api, "panelActions").mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValue(panelCatalogue);
+    await openPanels();
+    await screen.findByRole("button", { name: "Retry loading actions" });
+    await screen.findByRole("region", { name: "No panels yet" });
+    fireEvent.click(screen.getByRole("button", { name: "New panel" }));
+    const tile = await screen.findByRole("button", { name: /^Row 1, tile 1: Keyboard/ });
+    fireEvent.click(tile);
+    expect(screen.queryByText("The action library is loading.")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Label" }), { target: { value: "Write" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading actions" }));
+    await screen.findByRole("button", { name: "Copy" });
+    expect(screen.getByRole("textbox", { name: "Label" })).toHaveValue("Write");
+    expect(tile.querySelector(".lucide-keyboard")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry loading actions" })).not.toBeInTheDocument();
+  });
+
+  it("lists panels with pictures and makes a starter panel", async () => {
+    vi.spyOn(api, "panelActions").mockResolvedValue(panelCatalogue);
+    await openPanels();
     expect(await screen.findByRole("heading", { name: "Panels", level: 1 })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "No panels yet" })).toBeInTheDocument();
 
@@ -1062,8 +1082,7 @@ describe("Switchify PC shell", () => {
   });
 
   it("renames, validates and deletes a panel", async () => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "New panel" }));
     await screen.findByRole("heading", { name: "New panel", level: 1 });
     fireEvent.click(screen.getByRole("button", { name: "All panels" }));
@@ -1091,15 +1110,13 @@ describe("Switchify PC shell", () => {
 
   it("says so when the built-in menus cannot be listed", async () => {
     vi.spyOn(api, "listBuiltinPanels").mockRejectedValue(new Error("Menu storage unavailable"));
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     expect(await screen.findByRole("alert")).toHaveTextContent("Menu storage unavailable");
   });
 
   it("rearranges a built-in menu and puts it back", async () => {
     const saveBuiltin = vi.spyOn(api, "saveBuiltinPanel");
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "Home, not changed" }));
     expect(await screen.findByRole("heading", { name: "Home", level: 1 })).toBeInTheDocument();
     // The name is fixed, and Reset is off until the menu has been rearranged.
@@ -1135,8 +1152,7 @@ describe("Switchify PC shell", () => {
     // Off, Home as shipped and every band are plain, as they scan.
     const scanning: scanHooks.ScanningController = { config: { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, panelColors: false } }, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "Home, not changed" }));
     expect(await screen.findByRole("button", { name: /^Row 1, tile 3: Keyboard/ })).not.toHaveAttribute("data-color");
     // Nothing to save: the plain Home is the menu as it scans.
@@ -1147,8 +1163,7 @@ describe("Switchify PC shell", () => {
   });
 
   it("lists the built-in menus and panels under the menu that opens them", async () => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     // The user's panels come first; the built-ins are one list per opener.
     const builtins = await screen.findByRole("region", { name: "Built-in menus and panels" });
     expect(screen.getByRole("heading", { name: "Panels", level: 1 }).compareDocumentPosition(builtins) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -1170,16 +1185,14 @@ describe("Switchify PC shell", () => {
   it("keeps a menu it does not know where to place", async () => {
     const stray = { kind: "later", name: "Later", override: null, default: { id: "builtin-later", version: 1, name: "Later", description: "", rows: [[{ label: "Back", action: { type: "back" as const }, span: 1 }]] } };
     vi.spyOn(api, "listBuiltinPanels").mockResolvedValue([stray]);
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     const other = await screen.findByRole("list", { name: "Other menus" });
     expect(within(other).getByRole("button", { name: "Later, not changed" })).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "After choosing a point" })).not.toBeInTheDocument();
   });
 
   it("keeps a way out of a built-in menu", async () => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "Editing, not changed" }));
     await screen.findByRole("heading", { name: "Editing", level: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Remove row 4" }));
@@ -1190,8 +1203,7 @@ describe("Switchify PC shell", () => {
   it.each(["save", "remove"])("refuses a stale keyboard extras editor %s after another app changes its tiles", async (operation) => {
     const original = [[{ label: "Copy", action: { type: "command" as const, command: "copy" as const }, span: 1 }]];
     await api.savePanelExtras("keyboard", original, []);
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "Keyboard, 1 extra row" }));
     await screen.findByRole("heading", { name: "Keyboard", level: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Add column" }));
@@ -1212,8 +1224,7 @@ describe("Switchify PC shell", () => {
 
   it("adds rows of tiles below the keyboard's keys and removes them again", async () => {
     const saveExtras = vi.spyOn(api, "savePanelExtras");
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "Keyboard, keys only" }));
     expect(await screen.findByRole("heading", { name: "Keyboard", level: 1 })).toBeInTheDocument();
     // No name to edit, nothing to remove yet, and no rows is fine as it is.
@@ -1239,8 +1250,7 @@ describe("Switchify PC shell", () => {
 
   it("adds a column of tiles beside the mouse panel's keys", async () => {
     const saveExtras = vi.spyOn(api, "savePanelExtras");
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "Mouse panel, keys only" }));
     await screen.findByRole("heading", { name: "Mouse panel", level: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Add column" }));
@@ -1284,8 +1294,7 @@ describe("Switchify PC shell", () => {
   });
 
   it("says what stops a panel saving and goes to the tile", async () => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "New panel" }));
     await screen.findByRole("heading", { name: "New panel", level: 1 });
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
@@ -1307,8 +1316,7 @@ describe("Switchify PC shell", () => {
 
   it("tries a saved panel in the scanner, but not one with unsaved changes", async () => {
     const tryPanel = vi.spyOn(api, "tryPanel").mockResolvedValue(undefined);
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "New panel" }));
     await screen.findByRole("heading", { name: "New panel", level: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Try it" }));
@@ -1326,8 +1334,7 @@ describe("Switchify PC shell", () => {
   });
 
   it("takes only a few rows below the mouse panel's keys", async () => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "Mouse panel, keys only" }));
     await screen.findByRole("heading", { name: "Mouse panel", level: 1 });
     for (let added = 0; added < 4; added++) fireEvent.click(screen.getByRole("button", { name: "Add row" }));
@@ -1336,8 +1343,7 @@ describe("Switchify PC shell", () => {
   });
 
   it("asks before leaving a panel with unsaved changes", async () => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
+    await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "New panel" }));
     await screen.findByRole("heading", { name: "New panel", level: 1 });
     fireEvent.change(screen.getByRole("textbox", { name: "Panel name" }), { target: { value: "Changed" } });
