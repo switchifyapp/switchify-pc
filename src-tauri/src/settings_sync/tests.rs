@@ -1070,8 +1070,14 @@ async fn forget_clears_the_base_and_turns_off() {
     let host = Arc::new(FakeHost::new(untouched()));
     let engine = engine(&remote, &host);
     engine.sync(None).await;
+    let download = with_switches(with_shortcuts(&[("ty", "Thank you")]), 1700);
+    *remote.row.lock().unwrap() = FakeRemote::holding(&download, 2).row.into_inner().unwrap();
+    *host.fail_switch_save.lock().unwrap() = true;
+    assert_eq!(engine.sync(None).await.status, Status::Error);
+    assert!(host.state.lock().unwrap().pending.is_some());
     engine.forget().await;
     assert!(host.base().is_none());
+    assert!(host.state.lock().unwrap().pending.is_none());
     assert_eq!(engine.view().status, Status::Off);
     assert!(
         !host.state.lock().unwrap().install_id.is_empty(),

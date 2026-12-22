@@ -41,7 +41,9 @@ const EDITOR_VERSION: &str = "editor-abbreviation-version.json";
 const RESERVATIONS: [&str; 2] = [VERSION_FILE, EDITOR_VERSION];
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 static REVISION: AtomicU64 = AtomicU64::new(1);
-static EDIT: Mutex<()> = Mutex::new(());
+// An open editor can outlive every file in its settings folder. Keep the
+// highest issued version under the edit lock for the life of this process.
+static EDIT: Mutex<BTreeMap<PathBuf, u32>> = Mutex::new(BTreeMap::new());
 
 pub(crate) fn install(app: &tauri::AppHandle) {
     if let Ok(folder) = app.path().app_config_dir() {
@@ -181,12 +183,13 @@ impl Book {
             .collect()
     }
 
-    fn save(&self, folder: &Path) -> Result<(), Failure> {
+    fn save(&self, folder: &Path, issued: &mut u32) -> Result<(), Failure> {
         // Reserve the version first. A failed book write can skip a version but never reuse it.
         for file in RESERVATIONS {
             crate::storage::write_json(folder, file, &self.version).map_err(|_| unavailable())?;
         }
         crate::storage::write_json(folder, FILE, self).map_err(|_| unavailable())?;
+        *issued = self.version;
         REVISION.fetch_add(1, Ordering::Release);
         Ok(())
     }
@@ -217,7 +220,8 @@ fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
 }
 
 pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> {
-    let _guard = EDIT.lock().map_err(|_| unavailable())?;
+    let mut versions = EDIT.lock().map_err(|_| unavailable())?;
+    let issued = versions.entry(folder.to_owned()).or_default();
     let mut book = match Book::read(folder) {
         Ok(book) => book,
         Err(ReadError::Unavailable) => return Err(unavailable()),
@@ -229,6 +233,7 @@ pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> 
             return Err(fail(Code::Failed,"Switchify PC kept a backup of an unreadable abbreviations file. Reload the list to start again."));
         }
     };
+    *issued = (*issued).max(book.version);
     // Older books only have the original counter. Reserve their versions
     // before returning them to an editor, even if it never writes a change.
     if matches!(action, Action::List | Action::Get { .. })
@@ -285,7 +290,7 @@ pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> 
             format!("You can save up to {} abbreviations.", LIMITS.max_entries),
         ));
     }
-    book.version = next_version(folder, book.version)?;
+    book.version = next_version(folder, book.version.max(*issued))?;
     if let Some(text) = text {
         if !valid(&shortcut, &text) {
             let Limits {
@@ -307,7 +312,7 @@ pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> 
             },
         );
     }
-    book.save(folder)?;
+    book.save(folder, issued)?;
     Ok(book.entries.remove(&shortcut).into_iter().collect())
 }
 
@@ -364,7 +369,8 @@ fn replace_at(
     generation: uuid::Uuid,
 ) -> Result<(), Failure> {
     validate(&incoming).map_err(|message| fail(Code::Invalid, message))?;
-    let _guard = EDIT.lock().map_err(|_| unavailable())?;
+    let mut versions = EDIT.lock().map_err(|_| unavailable())?;
+    let issued = versions.entry(folder.to_owned()).or_default();
     let mut book = Book::read(folder).map_err(|_| unavailable())?;
     if &book.shortcuts() != expected {
         return Err(fail(
@@ -375,7 +381,7 @@ fn replace_at(
     if &incoming == expected {
         return Ok(());
     }
-    book.version = next_version(folder, book.version)?;
+    book.version = next_version(folder, book.version.max(*issued))?;
     book.generation = generation;
     book.entries.retain(|key, _| incoming.contains_key(key));
     for (shortcut, text) in incoming {
@@ -390,7 +396,7 @@ fn replace_at(
             );
         }
     }
-    book.save(folder)
+    book.save(folder, issued)
 }
 
 pub(crate) fn execute(action: Action) -> Result<Vec<Entry>, Failure> {
@@ -546,6 +552,23 @@ mod tests {
         for file in [FILE, VERSION_FILE] {
             std::fs::remove_file(path.join(file)).unwrap();
         }
+        // Simulate a restart so this case relies on the persisted reservation.
+        EDIT.lock().unwrap().remove(path);
+        restore_and_check_stale(path, old);
+    }
+
+    #[test]
+    fn open_editor_survives_loss_of_all_version_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let old = create(path, "brb", "Be right back");
+        for file in [FILE, VERSION_FILE, EDITOR_VERSION] {
+            std::fs::remove_file(path.join(file)).unwrap();
+        }
+        restore_and_check_stale(path, old);
+    }
+
+    fn restore_and_check_stale(path: &Path, old: u32) {
         let (empty, _) = snapshot_at(path).unwrap();
         let generation = uuid::Uuid::new_v4();
         replace_at(

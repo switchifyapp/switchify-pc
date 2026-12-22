@@ -473,6 +473,9 @@ impl Engine {
             base.cloud.upgrade_switches(base.cloud.schema_version);
             base.local.upgrade_switches(base.local.schema_version);
         }
+        if let Some(pending) = state.pending.as_mut() {
+            pending.cloud.upgrade_switches(pending.cloud.schema_version);
+        }
         Self {
             remote,
             host,
@@ -532,6 +535,7 @@ impl Engine {
         let _running = self.running.lock().await;
         let mut state = self.state();
         state.base = None;
+        state.pending = None;
         state.last_synced_at = None;
         let _ = self.save(&state);
         self.set(Status::Off, None);
@@ -581,8 +585,8 @@ impl Engine {
                         local: pending.cloud.clone(),
                         cloud: pending.cloud,
                     });
-                    self.save(&state)?;
                 }
+                self.save(&state)?;
             }
             // A base from another account is never merged with this one.
             let mut base = state
