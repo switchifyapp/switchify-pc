@@ -200,7 +200,7 @@ impl MousePanel {
     /// key is marked active and says what it is doing.
     fn tile_repeating(&self, key: Key, repeating: Option<Key>) -> PanelKey {
         let tile = PanelKey {
-            icon: self.cell(key).and_then(Cell::icon),
+            icon: self.cell(key).map(Cell::icon),
             text: self.label(key),
             weight: match key {
                 Key::Extra(row, column) => {

@@ -437,7 +437,7 @@ impl Menu {
                         .map(|(c, item)| {
                             let key = PanelKey {
                                 icon: match item {
-                                    Item::Custom(index) => self.cell(*index).and_then(Cell::icon),
+                                    Item::Custom(index) => self.cell(*index).map(Cell::icon),
                                     _ => crate::action_icons::item_icon(*item),
                                 },
                                 text: self.item_label(*item),

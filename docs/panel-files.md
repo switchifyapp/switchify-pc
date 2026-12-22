@@ -7,7 +7,7 @@ The `.switchifypanel` document is UTF-8 JSON, at most 24 MiB. Its media type is 
 - `format` is `switchify.panel`. `schemaVersion` is the integer `1`.
 - `roots` is a nonempty ordered list of unique IDs selected by the sender.
 - `panels` contains each root and every custom panel reachable by following `openCustomPanel` actions, once each. Shared targets and cycles are valid. Unreachable panels and missing targets are not.
-- A panel has a file-local `id`, `name`, `description` and `rows`. Rows contain the existing Switchify PC tile objects with `label`, `action`, `span` and optional `color` and `showIcon` fields. Set `showIcon` to `true` to show the action icon. Switchify omits it for text-only tiles. Older versions cannot open files with this field. The normal panel and action limits apply. The file has no store revisions or settings.
+- A panel has a file-local `id`, `name`, `description` and `rows`. Rows contain the existing Switchify PC tile objects with `label`, `action`, `span` and optional `color` and `showIcon` fields. Switchify always shows action icons, even when `showIcon` is missing or false. Versions before 1.38.0 cannot open files with this field. The normal panel and action limits apply. The file has no store revisions or settings.
 
 A tile with action type `sequence` stores two to eight actions in its `steps` array, in execution order. Each step is a single action. A middle click in a sequence requires `count` of 1. Older versions of Switchify PC cannot open files with sequences or files larger than 8 MiB.
 

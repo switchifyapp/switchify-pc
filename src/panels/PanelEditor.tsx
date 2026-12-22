@@ -18,10 +18,9 @@ import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme,
  *  columns, where `row` is the column's index. */
 type Selection = TilePlace;
 
-/** Omit inactive appearance options, just as the saved tile does. */
-function withAppearance<Key extends "color" | "showIcon">(cell: PanelCell, key: Key, value: PanelCell[Key]): PanelCell {
+function withColor(cell: PanelCell, color: PanelCell["color"]): PanelCell {
   const next = { ...cell };
-  if (value) next[key] = value; else delete next[key];
+  if (color) next.color = color; else delete next.color;
   return next;
 }
 
@@ -56,7 +55,7 @@ function sameTiles(left: PanelCell[][], right: PanelCell[][]) {
     return line.length === other.length && line.every((cell, place) => {
       const saved = other[place];
       return cell === saved || (cell.label === saved.label && cell.span === saved.span &&
-        cell.color === saved.color && Boolean(cell.showIcon) === Boolean(saved.showIcon) &&
+        cell.color === saved.color &&
         sameAction(cell.action, saved.action));
     });
   });
@@ -481,9 +480,8 @@ function TileInspector({ pick, selection, cell, library, panels, self, problem, 
     <h2>{selection.column ? "Column" : "Row"} {selection.row + 1}, tile {selection.cell + 1}</h2>
     <label className="field"><span>Label</span><Input value={cell.label} aria-invalid={labelProblem ? true : undefined} aria-describedby={labelProblem ? `${ids}-label-error` : undefined} onChange={(event) => onChange({ ...cell, label: event.target.value })} /></label>
     {labelProblem && <p id={`${ids}-label-error`} className="field-error">{labelProblem}</p>}
-    <Toggle label="Show action icon" checked={cell.showIcon === true} onChange={(showIcon) => onChange(withAppearance(cell, "showIcon", showIcon))} />
     <label className="field"><span>Width</span><Select value={cell.span} aria-label="Tile width" onChange={(event) => onChange({ ...cell, span: Number(event.target.value) })}>{Array.from({ length: maxSpan }, (_, index) => index + 1).map((span) => <option key={span} value={span}>{span === 1 ? "Normal" : `${span} tiles wide`}</option>)}</Select></label>
-    <label className="field"><span>Colour</span><Select value={cell.color ?? ""} aria-label="Tile colour" onChange={(event) => onChange(withAppearance(cell, "color", tileColors.find((colour) => colour.value === event.target.value)?.value))}><option value="">Default</option>{tileColors.map((colour) => <option key={colour.value} value={colour.value}>{colour.label}</option>)}</Select></label>
+    <label className="field"><span>Colour</span><Select value={cell.color ?? ""} aria-label="Tile colour" onChange={(event) => onChange(withColor(cell, tileColors.find((colour) => colour.value === event.target.value)?.value))}><option value="">Default</option>{tileColors.map((colour) => <option key={colour.value} value={colour.value}>{colour.label}</option>)}</Select></label>
     <label className="field"><span>{selection.column ? "Column" : "Row"}</span><Select value={String(selection.row)} aria-label={`Move tile to ${lineNoun}`} onChange={(event) => { const value = event.target.value; if (value === "new") onMoveTo("new"); else if (Number(value) !== selection.row) onMoveTo(Number(value)); }}>
       {lines.map((line, index) => <option key={index} value={index} disabled={index !== selection.row && line.length >= tileLimit}>{selection.column ? "Column" : "Row"} {index + 1}{index === selection.row ? " (here)" : line.length >= tileLimit ? " (full)" : ""}</option>)}
       <option value="new" disabled={lines.length >= lineLimit}>New {lineNoun}{lines.length >= lineLimit ? " (no room)" : ""}</option>

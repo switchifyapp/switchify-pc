@@ -146,7 +146,7 @@ export type PanelActionEntry = {
 
 /** One tile on a custom panel. */
 export type PanelCell = {
-  /** Missing on older tiles and when the icon is switched off. */
+  /** Kept for compatibility with versions that let users hide icons. */
   showIcon?: boolean;
   label: string;
   action: PanelAction;

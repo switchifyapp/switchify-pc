@@ -35,7 +35,7 @@ pub struct Cell {
     /// A colour for the tile's face. Left out of the saved tile when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<crate::panel_theme::TileColor>,
-    /// Existing tiles keep their label-only appearance.
+    /// Preserve the visibility flag for older readers. All actions now show icons.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub show_icon: bool,
 }
@@ -1352,7 +1352,7 @@ mod tests {
     }
 
     #[test]
-    fn only_visible_icons_need_store_version_four() {
+    fn only_serialized_icon_flags_need_store_version_four() {
         let folder = test_folder();
         let mut contents = Contents::with_panels(vec![sample("a", "A")]);
         contents.panels[0].rows[0][0].show_icon = true;
@@ -1413,7 +1413,7 @@ mod tests {
             let tile = frame.tiles.iter().find(|tile| tile.text == text).unwrap();
             tile.style.unwrap()
         };
-        assert_eq!(style("Copy").icon, None);
+        assert_eq!(style("Copy").icon, Some("Copy"));
         assert_eq!(style("Hello").icon, Some("TextCursorInput"));
         use crate::scanning::TileRole;
         assert_eq!(style("Copy").role, TileRole::Utility);
