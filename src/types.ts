@@ -376,6 +376,10 @@ export type PointScanState = {
 };
 
 export type Abbreviation = { shortcut: string; text: string; version: number };
+export type AbbreviationResult = {
+  entries: Abbreviation[];
+  limits: { maxEntries: number; maxShortcut: number; maxText: number };
+};
 export type AbbreviationAction =
   | { kind: "list" }
   | { kind: "create"; shortcut: string; text: string }

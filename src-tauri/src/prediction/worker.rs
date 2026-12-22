@@ -153,6 +153,7 @@ enum Asked {
 pub struct Engine {
     abbreviations: crate::abbreviations::Book,
     abbreviation_revision: u64,
+    retry_abbreviations: Option<(u64, std::time::Instant)>,
     database: Database,
     status: Status,
     foreground: fn() -> Result<usize, ()>,
@@ -211,6 +212,7 @@ impl Engine {
             case: (Shift::Off, false, false),
             abbreviations: Default::default(),
             abbreviation_revision: 0,
+            retry_abbreviations: None,
             layout: None,
             keys: Vec::new(),
             displayed: None,
@@ -485,6 +487,35 @@ impl Engine {
         });
         self.batch.clone()
     }
+    fn refresh_abbreviations(
+        &mut self,
+        folder: &std::path::Path,
+        revision: u64,
+        now: std::time::Instant,
+    ) {
+        if self.abbreviation_revision == revision
+            || self
+                .retry_abbreviations
+                .is_some_and(|(failed, until)| failed == revision && now < until)
+        {
+            return;
+        }
+        match crate::abbreviations::Book::read(folder) {
+            Ok(book) => {
+                self.abbreviations = book;
+                self.abbreviation_revision = revision;
+                self.retry_abbreviations = None;
+            }
+            Err(_) => {
+                // Hide potentially deleted entries until the new copy is readable.
+                self.abbreviations = Default::default();
+                self.retry_abbreviations =
+                    Some((revision, now + std::time::Duration::from_secs(1)));
+            }
+        }
+        self.snapshot = None;
+    }
+
     /// Works out where the letters are when the layout changes. Shown words
     /// were for the old keys, so the next query predicts afresh.
     fn set_layout(&mut self, layout: Option<KeyboardLayout>) {
@@ -583,13 +614,8 @@ impl Engine {
                 {
                     self.displayed = None;
                 }
-                if let Some((folder, revision)) =
-                    abbreviations.filter(|(_, revision)| *revision != self.abbreviation_revision)
-                {
-                    self.abbreviations =
-                        crate::abbreviations::Book::read(&folder).unwrap_or_default();
-                    self.abbreviation_revision = revision;
-                    self.snapshot = None;
+                if let Some((folder, revision)) = abbreviations {
+                    self.refresh_abbreviations(&folder, revision, std::time::Instant::now());
                 }
                 self.set_layout(layout);
                 let batch = self.query(edits, revision, shift, caps, sentence_start);
@@ -1229,6 +1255,30 @@ mod tests {
             layout,
         }
     }
+    #[test]
+    fn transient_read_failure_retries_without_another_save() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut e = engine();
+        let now = std::time::Instant::now();
+        let file = folder.path().join(crate::abbreviations::FILE);
+        crate::abbreviations::run(
+            folder.path(),
+            crate::abbreviations::Action::Create {
+                shortcut: "ty".into(),
+                text: "Thank you".into(),
+            },
+        )
+        .unwrap();
+        let saved = std::fs::read(&file).unwrap();
+        std::fs::write(&file, b"").unwrap();
+        e.refresh_abbreviations(folder.path(), 1, now);
+        std::fs::write(&file, saved).unwrap();
+        e.refresh_abbreviations(folder.path(), 1, now);
+        assert_eq!(e.abbreviations.expansion("ty"), None);
+        e.refresh_abbreviations(folder.path(), 1, now + std::time::Duration::from_secs(2));
+        assert_eq!(e.abbreviations.expansion("ty"), Some("Thank you"));
+    }
+
     #[test]
     fn abbreviation_reloads_and_replaces_exactly_the_owned_shortcut() {
         use crate::abbreviations::{run, Action};

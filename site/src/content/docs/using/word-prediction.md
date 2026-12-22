@@ -15,7 +15,7 @@ For a phrase you type often, open **Keyboard**, choose **Suggestions** and turn 
 
 Type the whole shortcut on the scanning keyboard. Select the first suggestion to replace the shortcut with your saved text and a space. You can also keep typing. The shortcut matches capitals and lowercase letters. Your full text keeps the capitals and punctuation you saved.
 
-Use 1 to 32 letters (A-Z) or digits for the shortcut. The full text can be one line of up to 63 characters. A long phrase may only partly fit on the key.
+You can save up to 256 abbreviations. Use 1 to 32 letters (A-Z) or digits for the shortcut. The full text can be one line of up to 63 characters. A long phrase may only partly fit on the key.
 
 Select a saved abbreviation to change its shortcut or text, or choose **Delete** and confirm. **Reload list** shows changes made through the [command line](/using/other-apps/#abbreviations). Abbreviations stay on this computer. If **Let other apps edit my panels** is on, other apps can read and change them.
 

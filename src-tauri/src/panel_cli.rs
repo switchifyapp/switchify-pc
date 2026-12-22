@@ -161,11 +161,11 @@ impl Failure {
 
 /// What the handler needs from the app, so tests can run it without one.
 pub(crate) trait Store: Send + Sync {
-    /// Whether the user lets other apps read and change panels.
     fn abbreviations(
         &self,
         action: crate::abbreviations::Action,
     ) -> Result<Vec<crate::abbreviations::Entry>, Failure>;
+    /// Whether the user lets other apps read and change panels and abbreviations.
     fn allowed(&self) -> bool;
     fn app_version(&self) -> String;
     fn panels(&self) -> Vec<CustomPanel>;
@@ -681,6 +681,7 @@ pub(crate) fn reference() -> Value {
     json!({
         "protocol": PROTOCOL,
         "limits": limits,
+        "abbreviations": crate::abbreviations::LIMITS,
         "panel": panel,
         "extras": {
             "targets": panel_extras::ALL.map(|target| target.key()),

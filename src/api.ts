@@ -1,7 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Abbreviation, AbbreviationAction, AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PictureCell, PanelImportMode, PanelReview, PointScanConfig, PointScanState, PracticeView, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
+import type { AbbreviationResult, AbbreviationAction, AccountView, AppSettings, AppState, Feedback, BuiltinPanelView, CommandLineToolChange, CommandLineToolView, CustomPanel, EditorOutcome, KeyboardLayout, LicenceView, ModifierOverlaySnapshot, OutsideChanges, PanelAction, PanelActionEntry, PanelCell, PanelExtrasView, PictureCell, PanelImportMode, PanelReview, PointScanConfig, PointScanState, PracticeView, SwitchSettings, SwitchState, SyncView, TileColor, TrialTarget, UpdateProgress } from "./types";
 
 /** Whether this window runs in the app. A plain browser build has no backend. */
 export const hasBackend = () => "__TAURI_INTERNALS__" in window;
@@ -158,8 +158,8 @@ function savePanelExpecting(panel: CustomPanel, expectedVersion: number | null) 
 
 export const api = {
   manageAbbreviations: (action: AbbreviationAction) => hasBackend()
-    ? call<Abbreviation[]>("manage_abbreviations", { action })
-    : Promise.reject<Abbreviation[]>(new Error("Open Switchify PC to manage abbreviations.")),
+    ? call<AbbreviationResult>("manage_abbreviations", { action })
+    : Promise.reject<AbbreviationResult>("Open Switchify PC to manage abbreviations."),
   openUrl,
   /** Writes only on an explicit copy action; never reads clipboard contents. */
   copyText: (text: string): Promise<void> => hasBackend()

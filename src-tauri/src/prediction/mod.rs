@@ -1174,13 +1174,12 @@ pub fn poll(
                                     failure = InsertFailure::classify(false, !left);
                                     return Err(());
                                 }
-                                if !may_delete(backspaces, s.accept_activity, activity::snapshot())
-                                {
+                                let started = activity::snapshot();
+                                if !may_delete(backspaces, s.accept_activity, started) {
                                     return Err(());
                                 }
                                 // A click or key from outside Switchify may
                                 // have moved the caret between characters.
-                                let started = activity::snapshot();
                                 let undisturbed =
                                     || still_undisturbed(started, activity::snapshot());
                                 crate::scan_executor::prediction_replace(backspaces, &text, || {

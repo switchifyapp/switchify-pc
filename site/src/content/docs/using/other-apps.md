@@ -103,6 +103,8 @@ Leave out `--file` to read the panel from standard input. `reference`, `panels v
 
 ## Abbreviations
 
+Run `switchify reference` and check for `abbreviations`. If it is missing, update Switchify PC. It lists the limits for the shortcut, the full text and the number of entries.
+
 Save the full text as a JSON string in a file such as `phrase.json`. Include the quotation marks.
 
 ```json

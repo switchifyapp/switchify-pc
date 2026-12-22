@@ -846,8 +846,12 @@ fn platform_dwell_click(_app: &AppHandle, _session: u64) -> Result<(), String> {
 #[tauri::command]
 fn manage_abbreviations(
     action: abbreviations::Action,
-) -> Result<Vec<abbreviations::Entry>, String> {
-    abbreviations::execute(action).map_err(|e| e.message)
+) -> Result<abbreviations::EditorResult, String> {
+    let entries = abbreviations::execute(action).map_err(|e| e.message)?;
+    Ok(abbreviations::EditorResult {
+        entries,
+        limits: abbreviations::LIMITS,
+    })
 }
 
 #[tauri::command]
