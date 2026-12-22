@@ -37,7 +37,7 @@ Signing in is optional. Open **Account** at the bottom of the sidebar. If you al
 
 **What never syncs:** paired devices and their pairing tokens, the **Approve phones on this account automatically** setting, the **Sync switches** setting, the **Let other apps edit my panels** setting, your diagnostics choice, setup progress, text size, update channel and start with system.
 
-If sync asks you to open **Manage abbreviations**, go to **Keyboard** ? **Suggestions** and open it. Switchify PC sets the damaged list aside. Sync can then resume and restore saved shortcuts from your account.
+If sync asks you to open **Manage abbreviations**, choose **Keyboard**, then **Suggestions**, then **Manage abbreviations**. Switchify PC sets the damaged list aside. Sync can then resume and restore saved shortcuts from your account.
 
 ### Keep switches on one computer
 

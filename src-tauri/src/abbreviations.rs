@@ -37,7 +37,8 @@ pub(crate) struct EditorResult {
 pub(crate) const FILE: &str = "abbreviations.json";
 const VERSION_FILE: &str = "abbreviations-version.json";
 // An editor may outlive the loss of both the book and its counter.
-const RESERVATIONS: [&str; 2] = [VERSION_FILE, "editor-abbreviation-version.json"];
+const EDITOR_VERSION: &str = "editor-abbreviation-version.json";
+const RESERVATIONS: [&str; 2] = [VERSION_FILE, EDITOR_VERSION];
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 static REVISION: AtomicU64 = AtomicU64::new(1);
 static EDIT: Mutex<()> = Mutex::new(());
@@ -197,16 +198,20 @@ impl Book {
     }
 }
 
+fn reserved_version(folder: &Path, file: &str) -> Result<u32, Failure> {
+    match std::fs::read(folder.join(file)) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(_) => Err(unavailable()),
+    }
+}
+
 // The book may be set aside after damage. Keep the highest issued version
 // independently so a stale editor cannot change a newly recreated shortcut.
 fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
     let mut highest = current;
     for file in RESERVATIONS {
-        match std::fs::read(folder.join(file)) {
-            Ok(bytes) => highest = highest.max(serde_json::from_slice(&bytes).unwrap_or(current)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(unavailable()),
-        }
+        highest = highest.max(reserved_version(folder, file)?);
     }
     highest.checked_add(1).ok_or_else(unavailable)
 }
@@ -224,6 +229,14 @@ pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> 
             return Err(fail(Code::Failed,"Switchify PC kept a backup of an unreadable abbreviations file. Reload the list to start again."));
         }
     };
+    // Older books only have the original counter. Reserve their versions
+    // before returning them to an editor, even if it never writes a change.
+    if matches!(action, Action::List | Action::Get { .. })
+        && book.version > reserved_version(folder, EDITOR_VERSION)?
+    {
+        crate::storage::write_json(folder, EDITOR_VERSION, &book.version)
+            .map_err(|_| unavailable())?;
+    }
     let (shortcut, replacement, text, expected) = match action {
         Action::List => return Ok(book.entries.into_values().collect()),
         Action::Get { shortcut } => {
@@ -526,7 +539,10 @@ mod tests {
     fn restoring_after_both_files_disappear_rejects_stale_editors() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path();
-        let old = create(path, "brb", "Be right back");
+        let legacy = serde_json::json!({"version":1,"entries":{"brb":{"shortcut":"brb","text":"Be right back","version":1}}});
+        crate::storage::write_json(path, FILE, &legacy).unwrap();
+        crate::storage::write_json(path, VERSION_FILE, &1).unwrap();
+        let old = run(path, Action::List).unwrap()[0].version;
         for file in [FILE, VERSION_FILE] {
             std::fs::remove_file(path.join(file)).unwrap();
         }
