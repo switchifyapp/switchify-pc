@@ -654,7 +654,7 @@ fn redirected_stdout(stdout: &io::Stdout) -> io::Result<std::fs::File> {
 
 fn with_timeout<T>(limit: Duration, message: &'static str, action: impl FnOnce() -> T) -> T {
     let (finished, waiting) = std::sync::mpsc::channel::<()>();
-    std::thread::spawn(move || {
+    let watchdog = std::thread::spawn(move || {
         if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(limit) {
             print_error(&problem(Exit::Failed, message).to_json());
             std::process::exit(Exit::Failed as i32);
@@ -662,6 +662,10 @@ fn with_timeout<T>(limit: Duration, message: &'static str, action: impl FnOnce()
     });
     let result = action();
     drop(finished);
+    // Once the deadline wins, a late write cannot race the diagnostic to exit 0.
+    if watchdog.join().is_err() {
+        std::process::exit(Exit::Failed as i32);
+    }
     result
 }
 
@@ -766,15 +770,20 @@ mod tests {
 
     const CHILD: &str = "SWITCHIFY_TEST_UNREAD_PIPE";
 
+    const LATE_READER: &str = "late-reader";
+    const TEST_WAIT: Duration = Duration::from_millis(200);
+
     #[test]
     fn unread_pipe_times_out() {
-        if std::env::var_os(CHILD).is_some() {
+        if let Ok(mode) = std::env::var(CHILD) {
+            // Hold stderr so the watchdog cannot finish its diagnostic immediately.
+            let _blocked = (mode == LATE_READER).then(|| io::stderr().lock());
             let text = "x".repeat(4 * 1024 * 1024);
-            std::process::exit(output_with_timeout(&text, Duration::from_millis(200)) as i32);
+            std::process::exit(output_with_timeout(&text, TEST_WAIT) as i32);
         }
 
         // Leave stdout open and unread. Bound the test even if the watchdog breaks.
-        let separate = run_with_unread_pipe(Stdio::piped(), Stdio::piped());
+        let separate = run_with_unread_pipe(Stdio::piped(), Stdio::piped(), "separate");
         let error: Value = serde_json::from_slice(&separate.stderr).unwrap();
         assert_eq!(error["error"]["code"], "failed");
         assert!(error["error"]["message"]
@@ -783,17 +792,27 @@ mod tests {
             .contains("output timed out"));
 
         let (_reader, writer) = io::pipe().unwrap();
-        run_with_unread_pipe(writer.try_clone().unwrap().into(), writer.into());
+        run_with_unread_pipe(writer.try_clone().unwrap().into(), writer.into(), "shared");
+        run_with_unread_pipe(Stdio::piped(), Stdio::piped(), LATE_READER);
     }
 
-    fn run_with_unread_pipe(stdout: Stdio, stderr: Stdio) -> std::process::Output {
+    fn run_with_unread_pipe(stdout: Stdio, stderr: Stdio, mode: &str) -> std::process::Output {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "tests::unread_pipe_times_out", "--nocapture"])
-            .env(CHILD, "1")
+            .env(CHILD, mode)
             .stdout(stdout)
             .stderr(stderr)
             .spawn()
             .unwrap();
+        let reader = (mode == LATE_READER).then(|| {
+            let mut pipe = child.stdout.take().unwrap();
+            std::thread::spawn(move || {
+                // Wait for the large write to begin, then unblock it after expiry.
+                pipe.read_exact(&mut [0; 1024]).unwrap();
+                std::thread::sleep(TEST_WAIT * 2);
+                io::copy(&mut pipe, &mut io::sink()).unwrap()
+            })
+        });
         let start = Instant::now();
         while child.try_wait().unwrap().is_none() {
             if start.elapsed() > Duration::from_secs(10) {
@@ -804,6 +823,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         let result = child.wait_with_output().unwrap();
+        if let Some(reader) = reader {
+            assert!(reader.join().unwrap() > 1024 * 1024);
+        }
         assert_eq!(result.status.code(), Some(1));
         result
     }
