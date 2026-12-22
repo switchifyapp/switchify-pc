@@ -11,6 +11,7 @@ use std::sync::{
 struct Fake {
     allowed: AtomicBool,
     contents: Mutex<Contents>,
+    deferred: Option<tokio::sync::mpsc::UnboundedSender<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Fake {
@@ -30,6 +31,13 @@ impl Fake {
 }
 
 impl Store for Fake {
+    fn dispatch(&self, job: Box<dyn FnOnce() + Send>) -> bool {
+        if let Some(queue) = &self.deferred {
+            return queue.send(job).is_ok();
+        }
+        job();
+        true
+    }
     fn allowed(&self) -> bool {
         self.allowed.load(Ordering::SeqCst)
     }
@@ -77,9 +85,9 @@ impl Store for Fake {
         *contents = contents.saving_extras(target, extras, Some(expected))?;
         Ok(())
     }
-    fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal> {
+    fn reset_menu(&self, kind: Kind, expected: u32) -> Result<(), Refusal> {
         let mut contents = self.contents.lock().unwrap();
-        *contents = contents.resetting_override(kind, expected)?.0;
+        *contents = contents.resetting_override(kind, Some(expected))?.0;
         Ok(())
     }
 }
@@ -135,7 +143,7 @@ fn reading_or_changing_panels_needs_permission_and_changes_nothing() {
         json!({ "op": "listMenus" }),
         json!({ "op": "getMenu", "kind": "editing" }),
         json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0, "panel": simple_panel("Editing") }),
-        json!({ "op": "resetMenu", "kind": "editing" }),
+        json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 0 }),
     ];
     for request in requests {
         let reply = call(&fake, request.clone());
@@ -616,7 +624,13 @@ fn menus_are_read_rearranged_and_put_back_with_versions() {
     let read = ok(call(&fake, json!({ "op": "getMenu", "kind": "editing" })));
     assert_eq!(read["panel"]["rows"], json!(rows));
 
-    // Put back, guarded and not.
+    // Older clients could omit the version. Never discard changes in that case.
+    for request in [
+        json!({ "op": "resetMenu", "kind": "editing" }),
+        json!({ "op": "resetMenu", "kind": "editing", "ifVersion": null }),
+    ] {
+        assert_eq!(code(&call(&fake, request)), "badRequest");
+    }
     let stale = call(
         &fake,
         json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 0 }),
@@ -628,7 +642,10 @@ fn menus_are_read_rearranged_and_put_back_with_versions() {
     ));
     assert_eq!(reset["version"], 0);
     assert!(fake.overrides().is_empty());
-    ok(call(&fake, json!({ "op": "resetMenu", "kind": "editing" })));
+    ok(call(
+        &fake,
+        json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 0 }),
+    ));
 }
 
 #[test]
@@ -707,6 +724,47 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, request: &[
     serde_json::from_slice(&reply).unwrap()
 }
 
+fn create_request() -> Vec<u8> {
+    frame(
+        &serde_json::to_vec(&json!({ "op": "createPanel", "panel": simple_panel("Mine") }))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_buffered_change_from_a_disconnected_client_is_discarded() {
+    let store = Arc::new(Fake::allowed());
+    let (mut client, server) = tokio::io::duplex(4096);
+    client.write_all(&create_request()).await.unwrap();
+    drop(client);
+    let error = serve_connection(server, store.clone(), REQUEST_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    assert!(store.saved().is_empty());
+}
+
+#[tokio::test]
+async fn a_queued_change_cannot_run_after_timeout() {
+    let (queue, mut jobs) = tokio::sync::mpsc::unbounded_channel();
+    let store = Arc::new(Fake {
+        deferred: Some(queue),
+        ..Fake::allowed()
+    });
+    let (mut client, server) = tokio::io::duplex(4096);
+    let served = tokio::spawn(serve_connection(
+        server,
+        store.clone(),
+        Duration::from_millis(50),
+    ));
+    let request = create_request();
+    assert_eq!(code(&exchange(&mut client, &request).await), "failed");
+    served.await.unwrap().unwrap();
+    jobs.try_recv().unwrap()();
+    assert!(store.saved().is_empty());
+}
+
 #[tokio::test]
 async fn a_connection_carries_one_request_and_one_reply() {
     let store: Arc<dyn Store> = Arc::new(Fake::allowed());
@@ -716,11 +774,7 @@ async fn a_connection_carries_one_request_and_one_reply() {
         store.clone(),
         Duration::from_secs(5),
     ));
-    let request = frame(
-        &serde_json::to_vec(&json!({ "op": "createPanel", "panel": simple_panel("Mine") }))
-            .unwrap(),
-    )
-    .unwrap();
+    let request = create_request();
     let reply = exchange(&mut client, &request).await;
     assert_eq!(reply["result"]["name"], "Mine");
     served.await.unwrap().unwrap();

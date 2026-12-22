@@ -10,13 +10,14 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::time::Duration;
 
 use switchify_panel_ipc::{frame, frame_length, Code, MAX_REPLY, MAX_REQUEST, PROTOCOL};
-/// How long to wait for the app before giving up.
+/// Maximum wait for each of the app reply and output delivery.
 const WAIT: Duration = Duration::from_secs(60);
 
 const HELP: &str = r#"switchify - read and change Switchify PC panels from the command line
 
-Switchify PC must be running, and "Let other apps edit my panels" must be on
-in Switchify PC (Settings, Other apps). Results are JSON on stdout. Failures
+Switchify PC must be running. Reading or changing saved panels needs
+"Let other apps edit my panels" (Settings, Other apps). Status, reference
+and validation work without it. Results are JSON on stdout. Failures
 are JSON on stderr: {"error":{"code":"...","message":"..."}}.
 
 USAGE
@@ -36,13 +37,13 @@ USAGE
   switchify menus list                The built-in menus that can be rearranged
   switchify menus get <kind>
   switchify menus set <kind> --if-version <n> [--file <panel.json>]
-  switchify menus reset <kind> [--if-version <n>]
+  switchify menus reset <kind> --if-version <n>
 
   Without --file, or with --file -, the panel is read from stdin.
 
 VERSIONS
   Every panel and menu has a version that rises each time it is saved.
-  update, delete and menus set need --if-version with the version you read
+  update, delete, menus set and menus reset need --if-version with the version you read
   (a menu as shipped is version 0). If anything changed it since, the change
   is refused with exit code 7 and the current version; read it again, then
   make your change.
@@ -266,13 +267,9 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
             request: json!({ "op": "setMenu", "kind": kind, "ifVersion": needs_version(if_version.take())? }),
             panel: Some(source(file.take())),
         },
-        ["menus", "reset", kind] => {
-            let mut request = json!({ "op": "resetMenu", "kind": kind });
-            if let Some(version) = if_version.take() {
-                request["ifVersion"] = json!(version);
-            }
-            ask(request)
-        }
+        ["menus", "reset", kind] => ask(
+            json!({ "op": "resetMenu", "kind": kind, "ifVersion": needs_version(if_version.take())? }),
+        ),
         _ => {
             return Err(problem(
                 Exit::Usage,
@@ -619,7 +616,90 @@ fn ask(request: &Value) -> Result<Value, (Exit, Value)> {
 }
 
 fn print_error(error: &Value) {
-    let _ = writeln!(io::stderr(), "{}", json!({ "error": error }));
+    // stderr may share the same full pipe as stdout. Never let a diagnostic
+    // prevent the watchdog (or an ordinary failure) from ending the process.
+    let diagnostic = json!({ "error": error });
+    let (sent, delivery) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(writeln!(io::stderr(), "{diagnostic}"));
+    });
+    let _ = delivery.recv_timeout(Duration::from_secs(1));
+}
+
+fn write_line(mut writer: impl Write, text: &str) -> io::Result<()> {
+    writeln!(writer, "{text}")?;
+    writer.flush()
+}
+
+// Stdout silently accepts invalid handles. Use a File for redirected output
+// so a missing or read-only destination cannot turn into a successful write.
+#[cfg(windows)]
+fn redirected_stdout(stdout: &io::Stdout) -> io::Result<std::fs::File> {
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    let raw = stdout.as_raw_handle();
+    if raw.is_null() || raw == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+        return Err(io::Error::other("No output handle."));
+    }
+    stdout
+        .as_handle()
+        .try_clone_to_owned()
+        .map(std::fs::File::from)
+}
+
+#[cfg(target_os = "macos")]
+fn redirected_stdout(stdout: &io::Stdout) -> io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    stdout.as_fd().try_clone_to_owned().map(std::fs::File::from)
+}
+
+fn with_timeout<T>(limit: Duration, message: &'static str, action: impl FnOnce() -> T) -> T {
+    let (finished, waiting) = std::sync::mpsc::channel::<()>();
+    let watchdog = std::thread::spawn(move || {
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(limit) {
+            print_error(&problem(Exit::Failed, message).to_json());
+            std::process::exit(Exit::Failed as i32);
+        }
+    });
+    let result = action();
+    drop(finished);
+    // Once the deadline wins, a late write cannot race the diagnostic to exit 0.
+    if watchdog.join().is_err() {
+        std::process::exit(Exit::Failed as i32);
+    }
+    result
+}
+
+fn output(text: &str) -> Exit {
+    output_with_timeout(text, WAIT)
+}
+
+fn output_with_timeout(text: &str, limit: Duration) -> Exit {
+    with_timeout(
+        limit,
+        "Command output timed out. Check saved changes before retrying.",
+        || deliver(text),
+    )
+}
+
+fn deliver(text: &str) -> Exit {
+    let stdout = io::stdout();
+    let result = if cfg!(windows) && stdout.is_terminal() {
+        // Keep Rust's Unicode console handling on Windows.
+        write_line(stdout, text)
+    } else {
+        redirected_stdout(&stdout).and_then(|file| write_line(file, text))
+    };
+    if result.is_err() {
+        print_error(
+            &problem(
+                Exit::Failed,
+                "Could not write command output. Check saved changes before retrying.",
+            )
+            .to_json(),
+        );
+        return Exit::Failed;
+    }
+    Exit::Done
 }
 
 fn run(args: &[String]) -> Exit {
@@ -631,16 +711,12 @@ fn run(args: &[String]) -> Exit {
         }
     };
     let (mut request, panel) = match command {
-        Command::Help => {
-            print!("{HELP}");
-            return Exit::Done;
-        }
+        Command::Help => return output(HELP.trim_end()),
         Command::Version => {
-            println!(
+            return output(&format!(
                 "switchify {} (protocol {PROTOCOL})",
                 env!("CARGO_PKG_VERSION")
-            );
-            return Exit::Done;
+            ))
         }
         Command::Ask { request, panel } => (request, panel),
     };
@@ -663,19 +739,15 @@ fn run(args: &[String]) -> Exit {
             }
         }
     }
-    // Never wait on the app for ever.
-    std::thread::spawn(|| {
-        std::thread::sleep(WAIT);
-        print_error(
-            &json!({ "code": "failed", "message": "Switchify PC did not answer in time." }),
-        );
-        std::process::exit(Exit::Failed as i32);
-    });
-    match ask(&request) {
+    let result = with_timeout(
+        WAIT,
+        "Switchify PC did not answer in time. Check saved changes before retrying.",
+        || ask(&request),
+    );
+    match result {
         Ok(result) => {
             let text = serde_json::to_string_pretty(&result).expect("a result is JSON");
-            let _ = writeln!(io::stdout(), "{text}");
-            Exit::Done
+            output(&text)
         }
         Err((exit, error)) => {
             print_error(&error);
@@ -692,6 +764,81 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    const CHILD: &str = "SWITCHIFY_TEST_UNREAD_PIPE";
+
+    const LATE_READER: &str = "late-reader";
+    const TEST_WAIT: Duration = Duration::from_millis(200);
+
+    #[test]
+    fn unread_pipe_times_out() {
+        if let Ok(mode) = std::env::var(CHILD) {
+            // Hold stderr so the watchdog cannot finish its diagnostic immediately.
+            let _blocked = (mode == LATE_READER).then(|| io::stderr().lock());
+            let text = "x".repeat(4 * 1024 * 1024);
+            std::process::exit(output_with_timeout(&text, TEST_WAIT) as i32);
+        }
+
+        // Leave stdout open and unread. Bound the test even if the watchdog breaks.
+        let separate = run_with_unread_pipe(Stdio::piped(), Stdio::piped(), "separate");
+        let error: Value = serde_json::from_slice(&separate.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "failed");
+        assert!(error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("output timed out"));
+
+        let (_reader, writer) = io::pipe().unwrap();
+        run_with_unread_pipe(writer.try_clone().unwrap().into(), writer.into(), "shared");
+        run_with_unread_pipe(Stdio::piped(), Stdio::piped(), LATE_READER);
+    }
+
+    fn run_with_unread_pipe(stdout: Stdio, stderr: Stdio, mode: &str) -> std::process::Output {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::unread_pipe_times_out", "--nocapture"])
+            .env(CHILD, mode)
+            .stdout(stdout)
+            .stderr(stderr)
+            .spawn()
+            .unwrap();
+        let reader = (mode == LATE_READER).then(|| {
+            let mut pipe = child.stdout.take().unwrap();
+            std::thread::spawn(move || {
+                // Wait for the large write to begin, then unblock it after expiry.
+                pipe.read_exact(&mut [0; 1024]).unwrap();
+                std::thread::sleep(TEST_WAIT * 2);
+                io::copy(&mut pipe, &mut io::sink()).unwrap()
+            })
+        });
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(10) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("CLI stalled on an unread pipe");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let result = child.wait_with_output().unwrap();
+        if let Some(reader) = reader {
+            assert!(reader.join().unwrap() > 1024 * 1024);
+        }
+        assert_eq!(result.status.code(), Some(1));
+        result
+    }
+
+    #[test]
+    fn output_requires_a_successful_write_and_flush() {
+        let mut bytes = Vec::new();
+        write_line(&mut bytes, "{}").unwrap();
+        assert_eq!(bytes, b"{}\n");
+        assert!(write_line(&mut [0u8; 1][..], "{}").is_err());
+        let buffered = io::BufWriter::new(&mut [][..]);
+        assert!(write_line(buffered, "{}").is_err());
+    }
 
     fn args(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_string).collect()
@@ -747,10 +894,7 @@ mod tests {
             request("menus set editing --if-version 0"),
             json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0 })
         );
-        assert_eq!(
-            request("menus reset editing"),
-            json!({ "op": "resetMenu", "kind": "editing" })
-        );
+        assert!(usage("menus reset editing").contains("--if-version"));
         assert_eq!(
             request("menus reset editing --if-version 4"),
             json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 4 })
