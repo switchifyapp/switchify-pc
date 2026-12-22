@@ -10,6 +10,9 @@ use crate::{
     scanning::{Action, Frame, Rect, TileRole, TileStyle},
 };
 
+const MORE_WORDS: &str = "More words";
+const FINDING_WORDS: &str = "Finding more words\u{2026}";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Letters,
@@ -42,6 +45,7 @@ impl Modifier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Prediction(usize),
+    PreviousWords,
     /// Asks the larger word model for words not offered yet.
     MoreWords,
     RetryPrediction,
@@ -65,6 +69,14 @@ pub enum Key {
     Extra(usize, usize),
     /// A tile the user added beside the keys: its column and place in it.
     Column(usize, usize),
+}
+impl Key {
+    fn in_prediction_area(self) -> bool {
+        matches!(
+            self,
+            Self::Prediction(_) | Self::PreviousWords | Self::MoreWords
+        )
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stroke {
@@ -387,6 +399,10 @@ pub struct Keyboard {
     /// Whether More words has a place among the keys. It follows `more` once
     /// the rows can change without moving the highlight.
     more_key: bool,
+    previous_key: bool,
+    /// The worker keeps returning the newest page while we browse earlier ones.
+    previous: Vec<Batch>,
+    next: Vec<Batch>,
     prefer_predictions: bool,
     wait_after_typing: bool,
     waiting_after_typing: bool,
@@ -451,6 +467,9 @@ impl Keyboard {
             queued_predictions: None,
             more: More::Unavailable,
             more_key: false,
+            previous_key: false,
+            previous: Vec::new(),
+            next: Vec::new(),
             prefer_predictions: true,
             wait_after_typing: false,
             waiting_after_typing: false,
@@ -532,10 +551,8 @@ impl Keyboard {
                     .drawn_keys(keys)
                     .into_iter()
                     .filter(|key| {
-                        !matches!(
-                            key,
-                            Key::Extra(..) | Key::Column(..) | Key::Prediction(_) | Key::MoreWords
-                        )
+                        !key.in_prediction_area()
+                            && !matches!(key, Key::Extra(..) | Key::Column(..))
                     })
                     .collect();
                 if fixed.is_empty() {
@@ -585,6 +602,7 @@ impl Keyboard {
     }
     pub fn configure_predictions(&mut self, enabled: bool, position: PredictionPosition) {
         if self.prediction_enabled != enabled {
+            self.clear_pages();
             self.prediction_enabled = enabled;
             self.prediction_loading = enabled;
             self.prediction_failed = false;
@@ -606,6 +624,7 @@ impl Keyboard {
     }
     fn rebuild_rows(&mut self) {
         self.more_key = self.more != More::Unavailable;
+        self.previous_key = self.more_key && self.browsing();
         self.lay_out_rows();
         self.scan.replace_rows(&self.rows);
         self.scan.restart();
@@ -628,9 +647,10 @@ impl Keyboard {
         if self.shows_predictions() {
             let suggestions = (0..crate::prediction::SLOTS)
                 .map(Key::Prediction)
+                .chain(self.previous_key.then_some(Key::PreviousWords))
                 .chain(self.shows_more().then_some(Key::MoreWords));
             if self.left_predictions() {
-                // Five-row layouts need one more row for the action.
+                // Short layouts need extra rows for the paging keys.
                 for (index, key) in suggestions.enumerate() {
                     if let Some(row) = self.rows.get_mut(index) {
                         row.insert(0, key);
@@ -658,23 +678,29 @@ impl Keyboard {
     /// suggestions it adds to: until they arrive, the scan passes over an
     /// otherwise empty row, as it always has.
     fn can_ask_more(&self) -> bool {
-        self.more == More::Offered && self.predictions.is_some()
+        self.accepts_predictions()
+            && (self.more == More::Offered || !self.next.is_empty())
+            && self.predictions.is_some()
     }
     pub(crate) fn finding_more(&self) -> bool {
         self.activation.is_some() && self.pending_typed == Some(PendingTyped::MoreWords)
     }
-    /// Highlights a suggestion in the row above the keys, which was chosen to
-    /// get here, however the scan divides that row.
+    /// Start on the word itself, even inside a group or a left-hand column.
     fn highlight_suggestion(&mut self, slot: usize) {
+        let (target, column) = if self.left_predictions() {
+            (slot, 0)
+        } else {
+            (0, slot)
+        };
         self.scan.nav.reset();
         for _ in 0..self.rows.iter().map(Vec::len).sum::<usize>() {
             let (row, columns) = self.scan.highlight(&self.rows);
-            if row == 0 && columns == Some(slot..slot + 1) {
+            if row == target && columns == Some(column..column + 1) {
                 break;
             }
-            if row == 0
+            if row == target
                 && !self.scan.nav.escaping()
-                && columns.is_none_or(|columns| columns.contains(&slot))
+                && columns.is_none_or(|columns| columns.contains(&column))
             {
                 self.scan.handle(Action::Select);
             } else {
@@ -696,10 +722,15 @@ impl Keyboard {
         // not change under a key being typed, and a change to the row being
         // scanned could move the highlight to another key, so both wait for a
         // later reply. Until then the key is an outline the scan passes over.
-        if self.more_key == available || self.scan.pending() || self.scanning_more_row() {
+        let previous = available && self.browsing();
+        if (self.more_key == available && self.previous_key == previous)
+            || self.scan.pending()
+            || self.scanning_more_row()
+        {
             return;
         }
         self.more_key = available;
+        self.previous_key = previous;
         self.lay_out_rows();
         self.scan.replace_rows(&self.rows);
     }
@@ -711,7 +742,7 @@ impl Keyboard {
         if self.left_predictions() {
             // The sixth row can be a single key. Adding or removing More
             // words can turn that leaf into a group or remove it entirely.
-            row == crate::prediction::SLOTS
+            (crate::prediction::SLOTS..=crate::prediction::SLOTS + 1).contains(&row)
         } else {
             row == 0 && !self.scan.row_scan()
         }
@@ -727,19 +758,27 @@ impl Keyboard {
             self.restart();
             return;
         };
-        self.predictions = Some(found.clone());
+        if let Some(current) = self.predictions.take() {
+            self.previous.push(current);
+        }
+        if !self.previous_key && self.browsing() {
+            self.previous_key = true;
+            self.lay_out_rows();
+            self.scan.replace_rows(&self.rows);
+        }
+        self.show_page(found.clone());
+    }
+    fn show_page(&mut self, found: Batch) {
+        let first = if self.scan.options.direction == crate::scan_preferences::Direction::Forward {
+            found.words.iter().position(Option::is_some)
+        } else {
+            found.words.iter().rposition(Option::is_some)
+        };
+        self.predictions = Some(found);
         self.queued_predictions = None;
         self.restart();
-        if !self.left_predictions() {
-            let first =
-                if self.scan.options.direction == crate::scan_preferences::Direction::Forward {
-                    found.words.iter().position(Option::is_some)
-                } else {
-                    found.words.iter().rposition(Option::is_some)
-                };
-            if let Some(slot) = first {
-                self.highlight_suggestion(slot);
-            }
+        if let Some(slot) = first {
+            self.highlight_suggestion(slot);
         }
         self.prefer_predictions = false;
     }
@@ -777,7 +816,24 @@ impl Keyboard {
     pub(crate) fn displayed_prediction(&self) -> Option<u64> {
         self.predictions.as_ref().map(|b| b.token)
     }
+    fn browsing(&self) -> bool {
+        !self.previous.is_empty() || !self.next.is_empty()
+    }
+    fn clear_pages(&mut self) {
+        self.previous.clear();
+        self.next.clear();
+    }
     pub fn predictions(&mut self, batch: Option<Batch>, failed: bool) {
+        let latest = self.next.first().or(self.predictions.as_ref());
+        if !failed
+            && self.browsing()
+            && latest
+                .zip(batch.as_ref())
+                .is_some_and(|(a, b)| a.token == b.token)
+        {
+            return;
+        }
+        self.clear_pages();
         let retry_changed = self.prediction_failed != failed;
         self.prediction_failed = failed;
         self.prediction_loading = false;
@@ -843,6 +899,7 @@ impl Keyboard {
         let highlighted = columns.map_or(keys.as_slice(), |range| &keys[range]);
         highlighted.iter().all(|key| match key {
             Key::Prediction(slot) => self.prediction_word(*slot).is_none(),
+            Key::PreviousWords => self.previous.is_empty() || !self.accepts_predictions(),
             Key::MoreWords => !self.can_ask_more(),
             _ => false,
         })
@@ -1006,6 +1063,7 @@ impl Keyboard {
                 self.activation = self.scan.begin_activation();
                 self.activation?;
                 // What is dictated outdates the suggestions, as typing does.
+                self.clear_pages();
                 self.predictions = None;
                 self.queued_predictions = None;
                 self.pending_typed = Some(PendingTyped::Dictation);
@@ -1024,8 +1082,20 @@ impl Keyboard {
                     index,
                 });
             }
+            Key::PreviousWords if self.accepts_predictions() => {
+                let prior = self.previous.pop()?;
+                self.next.push(self.predictions.take()?);
+                self.show_page(prior);
+                return None;
+            }
+            Key::PreviousWords => return None,
             Key::MoreWords => {
                 if !self.can_ask_more() {
+                    return None;
+                }
+                if let Some(next) = self.next.pop() {
+                    self.previous.push(self.predictions.take()?);
+                    self.show_page(next);
                     return None;
                 }
                 self.activation = self.scan.begin_activation();
@@ -1105,6 +1175,7 @@ impl Keyboard {
                     return Some(Output::Tile(key));
                 }
                 // Typed or run like a key: the scan waits for the result.
+                self.clear_pages();
                 self.predictions = None;
                 self.queued_predictions = None;
                 self.activation = self.scan.begin_activation();
@@ -1126,6 +1197,7 @@ impl Keyboard {
                     self.restart();
                     return None;
                 }
+                self.clear_pages();
                 self.predictions = None;
                 self.queued_predictions = None;
                 self.activation = self.scan.begin_activation();
@@ -1296,7 +1368,7 @@ impl Keyboard {
     /// glyph; `label` keeps the readable name for the status line.
     fn display(&self, key: Key) -> String {
         match key {
-            Key::MoreWords if self.more == More::Offered && self.accepts_predictions() => {
+            Key::MoreWords if self.can_ask_more() && !self.browsing() => {
                 format!("\u{22EF} {}", self.label(key))
             }
             Key::Named("Backspace") => "\u{232B}".into(),
@@ -1329,11 +1401,21 @@ impl Keyboard {
         match key {
             Key::Prediction(i) => self.prediction_word(i).unwrap_or_default().to_owned(),
             // Paused with the suggestions, as while Ctrl is on.
+            Key::PreviousWords if self.accepts_predictions() && !self.previous.is_empty() => {
+                "Previous words".into()
+            }
+            Key::PreviousWords => String::new(),
             Key::MoreWords if !self.accepts_predictions() => String::new(),
+            Key::MoreWords
+                if !self.next.is_empty()
+                    || (self.more == More::Offered && !self.previous.is_empty()) =>
+            {
+                "Next words".into()
+            }
             Key::MoreWords => match self.more {
                 More::Unavailable | More::NothingToRead => "",
-                More::Offered => "More words",
-                More::Finding => "Finding words\u{2026}",
+                More::Offered => MORE_WORDS,
+                More::Finding => FINDING_WORDS,
                 More::Exhausted => "No more words",
             }
             .into(),
@@ -1426,7 +1508,7 @@ impl Keyboard {
             | Key::Dictation => 1.5,
             // Room for "Navigation" on the narrow pages.
             Key::Page(_) => 1.3,
-            Key::Prediction(_) | Key::MoreWords => self.prediction_weight(),
+            Key::Prediction(_) | Key::PreviousWords | Key::MoreWords => self.prediction_weight(),
             _ => 1.0,
         }
     }
@@ -1440,7 +1522,9 @@ impl Keyboard {
         }
         // Above the keys, More words is one more slot in the row.
         let more = self.shows_more() && !self.left_predictions();
-        let slots = (crate::prediction::SLOTS + usize::from(more)) as f64;
+        let slots = (crate::prediction::SLOTS
+            + usize::from(more)
+            + usize::from(more && self.previous_key)) as f64;
         let gaps = (slots - 1.0) * crate::scan_panel::KEY_GAP / KEY_WIDTH;
         ((self.widest_keys() - gaps) / slots).max(1.0)
     }
@@ -1453,6 +1537,9 @@ impl Keyboard {
                 Key::Extra(..) | Key::Column(..) => self
                     .cell(key)
                     .map_or(TileRole::Utility, crate::panel_extras::role),
+                Key::Prediction(_) if !self.previous.is_empty() => {
+                    TileRole::Tinted(crate::panel_theme::TileColor::Blue)
+                }
                 Key::Character(..) | Key::DecimalPoint => TileRole::Character,
                 Key::Page(page) => self.pages.current().role_of(page),
                 Key::Numbers
@@ -1461,6 +1548,7 @@ impl Keyboard {
                 | Key::Back
                 | Key::Close
                 | Key::MoreWords
+                | Key::PreviousWords
                 | Key::RetryPrediction => TileRole::Toolbar,
                 _ => TileRole::Utility,
             },
@@ -1496,7 +1584,13 @@ impl Keyboard {
             &self.scan,
             &self.rows,
             repeating.is_none() && !self.scan.suspended && !self.disabled(),
-            crate::panel_extras::Target::Keyboard.title(),
+            if self.finding_more() {
+                FINDING_WORDS
+            } else if self.accepts_predictions() && !self.previous.is_empty() {
+                MORE_WORDS
+            } else {
+                crate::panel_extras::Target::Keyboard.title()
+            },
             crate::builtin_panels::panel_color(crate::panel_actions::BuiltInPanel::Keyboard),
         );
         Panel {
@@ -1518,6 +1612,20 @@ impl Keyboard {
     }
     /// A key as the keyboard draws it, marked when it is `repeating`.
     fn tile(&self, key: Key, repeating: Option<Key>) -> PanelKey {
+        if self.finding_more() && key.in_prediction_area() {
+            let center = key == Key::Prediction(crate::prediction::SLOTS / 2);
+            return PanelKey {
+                weight: self.weight(key),
+                text: if center {
+                    "\u{231B}".into()
+                } else {
+                    String::new()
+                },
+                blank: !center,
+                active: center,
+                ..PanelKey::blank()
+            };
+        }
         let style = self.style(key);
         let tile = PanelKey {
             icon: style.icon,
@@ -1529,8 +1637,7 @@ impl Keyboard {
             // An empty suggestion slot keeps its place so the others do
             // not move under the scan, and so does More words when it
             // cannot help.
-            hidden: matches!(key, Key::Prediction(_) | Key::MoreWords)
-                && self.label(key).is_empty(),
+            hidden: key.in_prediction_area() && self.label(key).is_empty(),
         };
         if repeating == Some(key) {
             tile.repeating(Repeat::for_key(self.cell(key).map(|cell| &cell.action)))
@@ -1541,9 +1648,7 @@ impl Keyboard {
     /// One row of keys as the keyboard draws it, with the columns beside it.
     fn drawn_row(&self, row: &[Key], repeating: Option<Key>) -> Vec<PanelKey> {
         let (left, row) = match row.split_first() {
-            Some((&key @ (Key::Prediction(_) | Key::MoreWords), rest))
-                if self.left_predictions() =>
-            {
+            Some((&key, rest)) if self.left_predictions() && key.in_prediction_area() => {
                 (Some(self.tile(key, repeating)), rest)
             }
             _ => (None, row),

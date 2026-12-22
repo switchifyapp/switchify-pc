@@ -2383,18 +2383,23 @@ fn with_more(options: crate::scan_preferences::Resolved, position: PredictionPos
 }
 /// Moves the highlight on until More words alone is highlighted.
 fn reach_more(k: &mut Keyboard) {
+    reach_paging_key(k, Key::MoreWords);
+}
+fn reach_paging_key(k: &mut Keyboard, target: Key) {
     for _ in 0..200 {
         let (row, columns) = k.scan.highlight(&k.rows);
         let highlighted = columns.map_or(&k.rows[row][..], |columns| &k.rows[row][columns]);
-        if !k.scan.nav.escaping() && highlighted == [Key::MoreWords] {
+        if !k.scan.nav.escaping() && highlighted == [target] {
             return;
         }
-        let enter = !k.scan.nav.escaping()
-            && highlighted.len() > 1
-            && highlighted.contains(&Key::MoreWords);
+        let enter = if k.scan.nav.escaping() {
+            !k.rows[row].contains(&target)
+        } else {
+            highlighted.len() > 1 && highlighted.contains(&target)
+        };
         k.handle(if enter { Action::Select } else { Action::Next });
     }
-    panic!("More words was never highlighted");
+    panic!("{target:?} was never highlighted");
 }
 
 #[test]
@@ -2411,7 +2416,7 @@ fn more_words_waits_for_the_larger_model_then_starts_at_the_first_new_word() {
             assert_eq!(k.rows[0].last(), Some(&Key::MoreWords));
             reach_more(&mut k);
             assert_eq!(k.handle(Action::Select), Some(Output::MoreWords));
-            assert_eq!(k.label(Key::MoreWords), "Finding words\u{2026}");
+            assert_eq!(k.label(Key::MoreWords), FINDING_WORDS);
             // The scan waits, and the words shown stay.
             k.advance(60_000, 1000);
             assert_eq!(k.handle(Action::Select), None);
@@ -2420,7 +2425,7 @@ fn more_words_waits_for_the_larger_model_then_starts_at_the_first_new_word() {
             assert_eq!(k.label(Key::Prediction(0)), "one");
             suggest(&mut k, Some(words(2, &["three", "four"])), More::Offered);
             assert!(!k.finding_more() && !k.suspended());
-            assert_eq!(k.label(Key::MoreWords), "More words");
+            assert_eq!(k.label(Key::MoreWords), "Next words");
             assert_eq!(k.label(Key::Prediction(1)), "four");
             // In reverse the last word comes first, as it does in the row.
             let index = usize::from(direction == Direction::Reverse);
@@ -2430,6 +2435,46 @@ fn more_words_waits_for_the_larger_model_then_starts_at_the_first_new_word() {
                 Some(Output::Prediction { token: 2, index })
             );
         }
+    }
+}
+
+#[test]
+fn browse_words_without_polling_away_an_earlier_page() {
+    for position in [PredictionPosition::Above, PredictionPosition::Left] {
+        let mut k = with_more(Default::default(), position);
+        let screen = Rect {
+            x: 0.,
+            y: 0.,
+            width: 1920.,
+            height: 1080.,
+        };
+        let latest = words(2, &["three", "four"]);
+        reach_more(&mut k);
+        assert_eq!(k.handle(Action::Select), Some(Output::MoreWords));
+        let waiting = k.frame(screen, 1.);
+        assert!(waiting.tiles.iter().any(|t| t.text == FINDING_WORDS));
+        assert!(!waiting.tiles.iter().any(|t| t.text == "one"));
+        suggest(&mut k, Some(latest.clone()), More::Exhausted);
+        let frame = k.frame(screen, 1.);
+        assert!(frame.tiles.iter().any(|t| t.text == MORE_WORDS));
+        assert!(frame.tiles.iter().any(|t| t.text == "three"
+            && t.selected
+            && matches!(t.style.unwrap().role, TileRole::Tinted(_))));
+        for _ in 0..2 {
+            assert_eq!(k.label(Key::MoreWords), "No more words");
+            reach_paging_key(&mut k, Key::PreviousWords);
+            assert_eq!(k.handle(Action::Select), None);
+            suggest(&mut k, Some(latest.clone()), More::Exhausted);
+            assert_eq!(k.displayed_prediction(), Some(1));
+            assert_eq!(k.label(Key::MoreWords), "Next words");
+            reach_more(&mut k);
+            assert_eq!(k.handle(Action::Select), None);
+            assert_eq!(k.displayed_prediction(), Some(2));
+        }
+        k.typing_moved();
+        assert!(!k.browsing());
+        assert_eq!(k.choose(Key::PreviousWords), None);
+        assert_eq!(k.displayed_prediction(), None);
     }
 }
 
@@ -2523,8 +2568,7 @@ fn more_words_follows_the_last_suggestion_on_the_left() {
     assert_eq!(k.handle(Action::Select), Some(Output::MoreWords));
     suggest(&mut k, Some(words(2, &["three", "four"])), More::Offered);
     // The first new word is in the first row.
-    assert_eq!(k.scan.highlight(&k.rows), (0, None));
-    k.handle(Action::Select);
+    assert_eq!(k.scan.highlight(&k.rows), (0, Some(0..1)));
     assert_eq!(
         k.handle(Action::Select),
         Some(Output::Prediction { token: 2, index: 0 })

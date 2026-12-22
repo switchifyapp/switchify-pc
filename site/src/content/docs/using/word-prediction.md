@@ -61,11 +61,11 @@ On a Mac, the larger model needs macOS 14 or later. On macOS 13, suggestions alw
 
 If you choose **When I ask**, the Letters page gets a **More words** key once the larger model is ready. Look for the three dots beside **More words**. The key comes after the last suggestion, at the right end of the row or at the bottom of the left column.
 
-1. If none of the suggestions fit, select **More words**. The key says **Finding words…** and the scan waits, for about three seconds at most.
-2. The suggestions change to words you have not been shown yet, and the scan starts from the first new word. In reverse scanning with suggestions above the keys, it starts from the last one.
-3. Select a word, or select **More words** again.
+1. Select **More words**. The scan pauses for up to about three seconds. An hourglass replaces the suggestions and the keyboard says **Finding more words…**.
+2. When new suggestions appear, look for the **More words** heading and blue keys. The scan starts on the first new word, or the last one if you scan in reverse.
+3. Choose a word, select **Next words** for another set, or select **Previous words** to go back. You can go all the way back to the original suggestions.
 
-If the larger model has nothing new, the key says **No more words**, the suggestions stay as they were and the scan carries on. If the model runs out of time, the key goes back to **More words**, so you can try again. When you type a letter or choose a word, the quick suggestions come back.
+**No more words** means you have reached the last set. You can still choose a word or go back if there was an earlier set. If the search times out, select **More words** or **Next words** to try again. Typing a letter or choosing a word brings back the quick suggestions and clears the earlier sets.
 
 The larger model needs some text to read, so the key is an empty outline until you have typed a word and a space. The outline also shows while suggestions are paused, and while you type a word that starts after a bracket, a quote or a hyphen. The scan skips it. If there is no **More words** key at all, the model is still loading or this computer cannot run it.
 
