@@ -183,6 +183,8 @@ pub struct Engine {
     /// Every word shown since the text last changed, so asking for more never
     /// repeats one.
     seen: Vec<String>,
+    /// Earlier pages for this context only, bounded by SEEN_LIMIT.
+    earlier: Vec<(u64, Inserts)>,
 }
 impl Engine {
     pub fn new(database: Database, tracked: bool) -> Self {
@@ -211,6 +213,7 @@ impl Engine {
             readable: false,
             asked: Asked::No,
             seen: Vec::new(),
+            earlier: Vec::new(),
         }
     }
     fn clear(&mut self) {
@@ -228,6 +231,7 @@ impl Engine {
     fn forget_seen(&mut self) {
         self.asked = Asked::No;
         self.seen.clear();
+        self.earlier.clear();
     }
     /// What the keyboard can offer for the text of the last query.
     fn more(&mut self) -> More {
@@ -444,6 +448,10 @@ impl Engine {
                 self.asked = Asked::NoneLeft;
                 return self.batch.clone();
             }
+            if let Some(batch) = &self.batch {
+                self.earlier
+                    .push((batch.token, std::mem::take(&mut self.inserts)));
+            }
             self.asked = Asked::No;
         }
         self.token = self.token.wrapping_add(1);
@@ -476,6 +484,8 @@ impl Engine {
         }
         let inserts = if self.batch.as_ref().is_some_and(|b| b.token == token) {
             &self.inserts
+        } else if let Some((_, inserts)) = self.earlier.iter().find(|(id, _)| *id == token) {
+            inserts
         } else if let Some((batch, inserts)) = &self.displayed {
             if batch.token != token {
                 return None;
@@ -485,6 +495,7 @@ impl Engine {
             return None;
         };
         let insert = inserts.get(index)?.clone()?;
+        self.forget_seen();
         self.database.reset();
         self.batch = None;
         self.displayed = None;
@@ -1025,6 +1036,32 @@ mod tests {
         assert_eq!(more, More::Offered);
         assert_eq!(e.seen, ["walk"]);
         assert_eq!(batch.words[0].as_deref(), Some("walk"));
+    }
+    #[test]
+    fn earlier_pages_keep_their_own_insert_only_until_the_text_changes() {
+        for edit in [false, true] {
+            let mut e = engine();
+            e.database = Database::with_predictor(Box::new(OnRequest {
+                answers: vec![vec!["wander"], vec!["wave"]],
+                ..Default::default()
+            }));
+            let first = response_batch(e.respond(request(vec![append("Hi. We wa")], 1, None)));
+            let mut shown = first.token;
+            for _ in 0..2 {
+                ask(&mut e);
+                while e.more() == More::Finding {
+                    shown = response_batch(e.respond(request_at(&e, Some(shown)))).token;
+                }
+            }
+            e.respond(request_at(&e, Some(shown)));
+            if edit {
+                e.respond(request(vec![append("l")], 2, None));
+                assert!(e.accept(first.token, 0).is_none());
+            } else {
+                assert_eq!(e.accept(first.token, 0), Some((0, "ter ".into())));
+                assert!(e.accept(shown, 0).is_none());
+            }
+        }
     }
     #[test]
     fn more_words_need_text_a_ready_model_and_an_undisturbed_window() {
