@@ -321,7 +321,8 @@ pub(crate) fn snapshot_at(folder: &Path) -> Result<(Shortcuts, uuid::Uuid), Stri
             REVISION.fetch_add(1, Ordering::Release);
             book
         }
-        Err(_) => {
+        Err(ReadError::Unavailable) => return Err(unavailable().message),
+        Err(ReadError::Damaged) => {
             return Err(
                 "Open Manage abbreviations to check your saved abbreviations before syncing."
                     .into(),
@@ -398,6 +399,22 @@ mod tests {
         )
         .unwrap();
         saved[0].version
+    }
+
+    #[test]
+    fn sync_only_recommends_opening_the_editor_for_damaged_data() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(FILE);
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(
+            snapshot_at(folder.path()).unwrap_err(),
+            unavailable().message
+        );
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, b"broken").unwrap();
+        assert!(snapshot_at(folder.path())
+            .unwrap_err()
+            .contains("Manage abbreviations"));
     }
 
     #[test]
