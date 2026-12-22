@@ -136,7 +136,7 @@ function FixedTile({ cell, colours, accent, hidden }: { cell: PictureCell; colou
 }
 
 export function TileIcon({ cell, catalogue }: { cell: PanelCell; catalogue: PanelActionEntry[] }) {
-  return cell.showIcon ? <ActionIcon name={actionIcon(cell.action, catalogue)} /> : null;
+  return <ActionIcon name={actionIcon(cell.action, catalogue)} />;
 }
 
 function PictureTile({ cell, catalogue, colours, width, "data-column": column }: { cell: PanelCell; catalogue: PanelActionEntry[]; colours: Palette; width?: number; "data-column"?: number }) {

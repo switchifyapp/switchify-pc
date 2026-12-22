@@ -38,16 +38,15 @@ describe("PanelEditor", () => {
     expect(note !== null).toBe(added);
   });
 
-  it("keeps older tiles text-only until enabled and omits the option when turned off", async () => {
-    const { onSave } = mount();
+  it.each([{}, { showIcon: false }])("shows icons on saved and new tiles without a toggle (%j)", async (legacy) => {
+    const panel = starter();
+    Object.assign(panel.rows[0][0], legacy);
+    mount(panel);
     const keyboard = screen.getByRole("button", { name: /Row 1, tile 1: Keyboard/ });
     fireEvent.click(keyboard);
     const copy = await screen.findByRole("button", { name: "Copy" });
     expect(copy.querySelector(".action-icon")).toHaveAttribute("aria-hidden", "true");
-    const toggle = screen.getByRole("checkbox", { name: "Show action icon" });
-    expect(toggle).not.toBeChecked();
-    expect(keyboard.querySelector("svg")).toBeNull();
-    fireEvent.click(toggle);
+    expect(screen.queryByRole("checkbox", { name: "Show action icon" })).not.toBeInTheDocument();
     expect(keyboard.querySelector(".lucide-keyboard")).toHaveAttribute("aria-hidden", "true");
     fireEvent.click(copy);
     expect(keyboard.querySelector(".lucide-copy")).toBeInTheDocument();
@@ -55,13 +54,6 @@ describe("PanelEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add tile to row 1" }));
     const added = screen.getByRole("button", { name: /Row 1, tile 3: Back/ });
     expect(added.querySelector(".lucide-arrow-left")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show action icon", checked: true }));
-    expect(added.querySelector("svg")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Save panel" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalled());
-    const row = onSave.mock.calls[0][0].rows[0];
-    expect(row[0].showIcon).toBe(true);
-    expect(row[2]).not.toHaveProperty("showIcon");
   });
 
   it("edits a tile's label, width and action from the searchable library", async () => {

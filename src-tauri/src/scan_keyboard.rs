@@ -1536,7 +1536,7 @@ impl Keyboard {
     /// row scanned.
     fn style(&self, key: Key) -> TileStyle {
         TileStyle {
-            icon: self.cell(key).and_then(Cell::icon),
+            icon: self.cell(key).map(Cell::icon),
             role: match key {
                 Key::Extra(..) | Key::Column(..) => self
                     .cell(key)

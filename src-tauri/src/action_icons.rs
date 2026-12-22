@@ -96,8 +96,8 @@ fn menu_icon(kind: Kind) -> &'static str {
 }
 
 impl crate::custom_panels::Cell {
-    pub fn icon(&self) -> Option<&'static str> {
-        self.show_icon.then(|| self.action.icon())
+    pub fn icon(&self) -> &'static str {
+        self.action.icon()
     }
 }
 
