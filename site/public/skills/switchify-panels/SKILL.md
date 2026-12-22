@@ -55,7 +55,7 @@ Without `--file`, or with `--file -`, the panel JSON is read from stdin. Writing
 
 ## Abbreviations
 
-Check `switchify reference` for `abbreviations` and its limits. If it is missing, update Switchify PC first. Use 1 to 32 ASCII letters or digits for a shortcut. Case does not matter. Create and update take a JSON string such as `"Be right back!"` on stdin or in a file. Keep it to one line of at most 63 characters. Use the version from get for update or delete. The keyboard offers the saved text as the first prediction when the person types the whole shortcut. They choose it to replace the shortcut and add a space. Abbreviations stay on this computer.
+Check `switchify reference` for `abbreviations` and its limits. If it is missing, update Switchify PC first. Use 1 to 32 ASCII letters or digits for a shortcut. Case does not matter. Create and update take a JSON string such as `"Be right back!"` on stdin or in a file. Keep it to one line of at most 63 characters. Use the version from get for update or delete. The keyboard offers the saved text as the first prediction when the person types the whole shortcut. They choose it to replace the shortcut and add a space. When signed in, shortcuts and full text sync to other computers on the account.
 
 ## Exit codes
 

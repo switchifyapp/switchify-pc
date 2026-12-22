@@ -12,6 +12,8 @@ fn untouched() -> Document {
         panels: Vec::new(),
         menu_overrides: Default::default(),
         panel_extras: Default::default(),
+        abbreviations: Default::default(),
+        abbreviation_generation: uuid::Uuid::nil(),
     }
     .document()
 }
@@ -148,6 +150,7 @@ type Normalize = fn(Document) -> Document;
 struct FakeHost {
     user: Mutex<Option<String>>,
     local: Mutex<Document>,
+    abbreviation_generation: Mutex<uuid::Uuid>,
     state: Mutex<State>,
     applied: Mutex<Vec<Document>>,
     published: Mutex<Vec<SyncView>>,
@@ -160,6 +163,8 @@ struct FakeHost {
     sync_switches: Mutex<bool>,
     /// Turns switch sync off just before the next apply.
     switch_sync_off_on_apply: Mutex<bool>,
+    fail_switch_save: Mutex<bool>,
+    fail_record: Mutex<bool>,
 }
 
 impl FakeHost {
@@ -167,6 +172,7 @@ impl FakeHost {
         Self {
             user: Mutex::new(Some("user-1".into())),
             local: Mutex::new(local),
+            abbreviation_generation: Mutex::default(),
             state: Mutex::default(),
             applied: Mutex::default(),
             published: Mutex::default(),
@@ -174,6 +180,8 @@ impl FakeHost {
             edits: Mutex::default(),
             sync_switches: Mutex::new(true),
             switch_sync_off_on_apply: Mutex::default(),
+            fail_switch_save: Mutex::default(),
+            fail_record: Mutex::default(),
         }
     }
     fn local_now(&self) -> Document {
@@ -191,13 +199,19 @@ impl Host for FakeHost {
     fn authorize(&self) -> BoxFuture<'_, Result<Option<Authorized>, String>> {
         Box::pin(async move { Ok(self.user.lock().unwrap().as_deref().map(auth)) })
     }
-    fn local(&self) -> BoxFuture<'_, Result<Document, String>> {
-        Box::pin(async move { Ok(self.local_now()) })
+    fn local(&self) -> BoxFuture<'_, Result<LocalCopy, String>> {
+        Box::pin(async move {
+            Ok(LocalCopy {
+                document: self.local_now(),
+                abbreviation_generation: *self.abbreviation_generation.lock().unwrap(),
+            })
+        })
     }
     fn apply(
         &self,
         expected: Document,
         document: Document,
+        generation: uuid::Uuid,
     ) -> BoxFuture<'_, Result<Option<Document>, String>> {
         Box::pin(async move {
             if let Some(edit) = self.edits.lock().unwrap().pop_front() {
@@ -210,6 +224,11 @@ impl Host for FakeHost {
                 return Ok(None);
             }
             let document = to_apply(document, &expected, self.sync_switches());
+            if expected.switches != document.switches
+                && std::mem::take(&mut *self.fail_switch_save.lock().unwrap())
+            {
+                return Err("Switch settings could not be saved.".into());
+            }
             self.applied.lock().unwrap().push(document.clone());
             // Profiles are stored the way the app stores them (version
             // rules included), which is what can make computers drift.
@@ -252,6 +271,7 @@ impl Host for FakeHost {
             }
             let transform = self.transform.lock().unwrap().take();
             let stored = transform.map_or(document.clone(), |t| t(document));
+            *self.abbreviation_generation.lock().unwrap() = generation;
             self.set_local(stored.clone());
             Ok(Some(stored))
         })
@@ -266,12 +286,19 @@ impl Host for FakeHost {
         self.state.lock().unwrap().clone()
     }
     fn save_state(&self, state: &State) -> Result<(), String> {
+        if state.pending.is_none() && std::mem::take(&mut *self.fail_record.lock().unwrap()) {
+            return Err("Failed to save sync progress".into());
+        }
         *self.state.lock().unwrap() = state.clone();
         Ok(())
     }
     fn publish(&self, view: &SyncView) {
         self.published.lock().unwrap().push(view.clone());
     }
+}
+
+async fn changed_since_sync(engine: &Engine) -> bool {
+    engine.changed_since_sync(&engine.host.local().await.unwrap())
 }
 
 fn engine(remote: &Arc<FakeRemote>, host: &Arc<FakeHost>) -> Engine {
@@ -316,7 +343,7 @@ async fn kept_switches_survive_the_account_settings() {
 
     // Changing switches here is not a change to sync.
     host.set_local(with_speed(with_switches(untouched(), 2500), 4));
-    assert!(!engine.changed_since_sync().await);
+    assert!(!changed_since_sync(&engine).await);
     engine.sync(None).await;
     assert!(remote.writes.lock().unwrap().is_empty());
 
@@ -325,7 +352,7 @@ async fn kept_switches_survive_the_account_settings() {
         with_speed(with_switches(untouched(), 2500), 4),
         true,
     ));
-    assert!(engine.changed_since_sync().await);
+    assert!(changed_since_sync(&engine).await);
     engine.sync(None).await;
     assert_eq!(remote.document(), Some(with_dwell(cloud.clone(), true)));
 
@@ -371,7 +398,7 @@ async fn turning_switch_sync_back_on_shares_this_computers_switches() {
     engine.sync(None).await;
     assert_eq!(remote.document(), Some(cloud));
     *host.sync_switches.lock().unwrap() = true;
-    assert!(engine.changed_since_sync().await);
+    assert!(changed_since_sync(&engine).await);
     engine.sync(None).await;
     assert_eq!(remote.document(), Some(local.clone()));
     assert_eq!(host.local_now(), local);
@@ -509,12 +536,12 @@ async fn local_change_uploads_on_the_last_seen_revision() {
     let engine = engine(&remote, &host);
     engine.sync(None).await;
     host.set_local(with_dwell(untouched(), true));
-    assert!(engine.changed_since_sync().await);
+    assert!(changed_since_sync(&engine).await);
     engine.sync(None).await;
     let last = remote.writes.lock().unwrap().last().cloned().unwrap();
     assert_eq!((last.0, last.1), ("update", Some(1)));
     assert_eq!(remote.revision(), Some(2));
-    assert!(!engine.changed_since_sync().await);
+    assert!(!changed_since_sync(&engine).await);
 }
 
 #[tokio::test]
@@ -863,7 +890,7 @@ async fn a_failed_upload_after_apply_keeps_local_changes_pending() {
         with_speed(with_dwell(untouched(), true), 4)
     );
     assert!(
-        engine.changed_since_sync().await,
+        changed_since_sync(&engine).await,
         "speed change still to upload"
     );
     *remote.fail_update.lock().unwrap() = false;
@@ -1005,7 +1032,7 @@ async fn updating_from_an_older_version_uploads_nothing_until_a_change() {
         }
         let writes = remote.writes.lock().unwrap().len();
         let updated = engine(&remote, &host);
-        assert!(!updated.changed_since_sync().await);
+        assert!(!changed_since_sync(&updated).await);
         assert_eq!(updated.sync(None).await.status, Status::UpToDate);
         assert_eq!(remote.writes.lock().unwrap().len(), writes);
     }
@@ -1022,7 +1049,7 @@ async fn normalized_apply_becomes_the_base_so_nothing_ping_pongs() {
     let engine = engine(&remote, &host);
     engine.sync(None).await;
     assert_eq!(host.base().unwrap().local, host.local_now());
-    assert!(!engine.changed_since_sync().await);
+    assert!(!changed_since_sync(&engine).await);
     engine.sync(None).await;
     assert!(remote.writes.lock().unwrap().is_empty());
 }
@@ -1043,8 +1070,14 @@ async fn forget_clears_the_base_and_turns_off() {
     let host = Arc::new(FakeHost::new(untouched()));
     let engine = engine(&remote, &host);
     engine.sync(None).await;
+    let download = with_switches(with_shortcuts(&[("ty", "Thank you")]), 1700);
+    *remote.row.lock().unwrap() = FakeRemote::holding(&download, 2).row.into_inner().unwrap();
+    *host.fail_switch_save.lock().unwrap() = true;
+    assert_eq!(engine.sync(None).await.status, Status::Error);
+    assert!(host.state.lock().unwrap().pending.is_some());
     engine.forget().await;
     assert!(host.base().is_none());
+    assert!(host.state.lock().unwrap().pending.is_none());
     assert_eq!(engine.view().status, Status::Off);
     assert!(
         !host.state.lock().unwrap().install_id.is_empty(),
@@ -1146,4 +1179,151 @@ async fn local_stack_round_trips_the_document_and_enforces_revisions() {
         None
     );
     assert_eq!(remote.fetch(me).await.unwrap().unwrap().payload, changed);
+}
+
+fn with_shortcuts(pairs: &[(&str, &str)]) -> Document {
+    let mut document = untouched();
+    document.abbreviations = pairs
+        .iter()
+        .map(|(key, text)| (key.to_string(), text.to_string()))
+        .collect();
+    document
+}
+
+#[tokio::test]
+async fn abbreviations_sync_by_shortcut_even_with_switch_sync_off() {
+    let remote = Arc::new(FakeRemote::default());
+    let original = with_shortcuts(&[
+        ("brb", "Be right back"),
+        ("ty", "Thanks"),
+        ("omw", "On my way"),
+    ]);
+    let first = Arc::new(FakeHost::new(original.clone()));
+    let second = Arc::new(FakeHost::new(untouched()));
+    *second.sync_switches.lock().unwrap() = false;
+    let a = engine(&remote, &first);
+    let b = engine(&remote, &second);
+    assert_eq!(a.sync(None).await.status, Status::UpToDate);
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    assert_eq!(second.local_now(), original);
+    // Different additions survive, the account wins conflicting edits to brb,
+    // ty is deleted, and the change to omw beats its deletion.
+    first.set_local(with_shortcuts(&[
+        ("brb", "Back soon"),
+        ("gn", "Good night"),
+    ]));
+    second.set_local(with_shortcuts(&[
+        ("brb", "Later"),
+        ("ty", "Thanks"),
+        ("omw", "Nearly there"),
+        ("gm", "Good morning"),
+    ]));
+    for client in [&a, &b, &a] {
+        assert_eq!(client.sync(None).await.status, Status::UpToDate);
+    }
+    let expected = with_shortcuts(&[
+        ("brb", "Back soon"),
+        ("gn", "Good night"),
+        ("omw", "Nearly there"),
+        ("gm", "Good morning"),
+    ]);
+    assert_eq!(first.local_now(), expected);
+    assert_eq!(second.local_now(), expected);
+    assert_eq!(remote.document(), Some(expected));
+    let revision = remote.revision();
+    b.sync(None).await;
+    assert_eq!(remote.revision(), revision);
+}
+
+#[tokio::test]
+async fn lost_book_is_restored_but_an_intentional_clear_syncs() {
+    let original = with_shortcuts(&[("ty", "Thank you")]);
+    let remote = Arc::new(FakeRemote::holding(&original, 1));
+    let host = Arc::new(FakeHost::new(untouched()));
+    let client = engine(&remote, &host);
+    client.sync(None).await;
+    // The local book and its counter are both gone, but the sync base survives.
+    let folder = tempfile::tempdir().unwrap();
+    let (shortcuts, generation) = crate::abbreviations::snapshot_at(folder.path()).unwrap();
+    assert!(shortcuts.is_empty());
+    assert_eq!(
+        crate::abbreviations::snapshot_at(folder.path()).unwrap().1,
+        generation
+    );
+    host.set_local(untouched());
+    *host.abbreviation_generation.lock().unwrap() = generation;
+    assert_eq!(client.sync(None).await.status, Status::UpToDate);
+    assert_eq!(host.local_now(), original);
+    assert_eq!(remote.revision(), Some(1));
+    host.set_local(untouched());
+    assert_eq!(
+        engine(&remote, &host).sync(None).await.status,
+        Status::UpToDate
+    );
+    assert_eq!(remote.document(), Some(untouched()));
+}
+
+#[tokio::test]
+async fn failed_record_after_download_respects_cloud_deletion_on_restart() {
+    let remote = Arc::new(FakeRemote::default());
+    let first = Arc::new(FakeHost::new(untouched()));
+    let other = Arc::new(FakeHost::new(untouched()));
+    let a = engine(&remote, &first);
+    let b = engine(&remote, &other);
+    a.sync(None).await;
+    b.sync(None).await;
+    other.set_local(with_switches(with_shortcuts(&[("ty", "Thank you")]), 1700));
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    *first.fail_record.lock().unwrap() = true;
+    assert_eq!(a.sync(None).await.status, Status::Error);
+    assert_eq!(first.local_now().abbreviations["ty"], "Thank you");
+    first.set_local(with_shortcuts(&[("ty", "Thank you"), ("hi", "Hello")]));
+    other.set_local(untouched());
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    let restarted = engine(&remote, &first);
+    assert_eq!(restarted.sync(None).await.status, Status::UpToDate);
+    let expected = with_shortcuts(&[("hi", "Hello")]);
+    assert_eq!(first.local_now(), expected);
+    assert_eq!(remote.document(), Some(expected));
+}
+
+#[tokio::test]
+async fn a_failed_switch_save_does_not_resurrect_a_later_cloud_deletion() {
+    let remote = Arc::new(FakeRemote::default());
+    let first = Arc::new(FakeHost::new(untouched()));
+    let other = Arc::new(FakeHost::new(untouched()));
+    let a = engine(&remote, &first);
+    let b = engine(&remote, &other);
+    a.sync(None).await;
+    b.sync(None).await;
+    other.set_local(with_switches(with_shortcuts(&[("ty", "Thank you")]), 1700));
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    *first.fail_switch_save.lock().unwrap() = true;
+    assert_eq!(a.sync(None).await.status, Status::Error);
+    assert!(first.local_now().abbreviations.is_empty());
+    other.set_local(with_switches(untouched(), 1700));
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    assert_eq!(a.sync(None).await.status, Status::UpToDate);
+    assert!(first.local_now().abbreviations.is_empty());
+    assert!(remote.document().unwrap().abbreviations.is_empty());
+}
+
+#[tokio::test]
+async fn too_many_merged_abbreviations_leave_both_copies_alone() {
+    let remote = Arc::new(FakeRemote::default());
+    let host = Arc::new(FakeHost::new(untouched()));
+    let client = engine(&remote, &host);
+    client.sync(None).await;
+    let mut full = untouched();
+    for index in 0..crate::abbreviations::LIMITS.max_entries {
+        full.abbreviations.insert(index.to_string(), "Text".into());
+    }
+    host.set_local(full.clone());
+    let other = with_shortcuts(&[("ty", "Thanks")]);
+    *remote.row.lock().unwrap() = FakeRemote::holding(&other, 2).row.into_inner().unwrap();
+    let view = client.sync(None).await;
+    assert_eq!(view.status, Status::Error);
+    assert!(view.message.unwrap().contains("abbreviations"));
+    assert_eq!(host.local_now(), full);
+    assert_eq!(remote.document(), Some(other));
 }

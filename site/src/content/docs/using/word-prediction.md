@@ -1,6 +1,6 @@
 ---
 title: Word prediction
-description: Show up to five word suggestions above the keys or to their left. Nothing you type is sent anywhere.
+description: Show up to five word suggestions above the keys or to their left. Save shortcuts for words and phrases you use often.
 ---
 
 The Letters page of the scanning [keyboard](/using/keyboard/) shows up to five word suggestions. Select one to insert it and a space.
@@ -17,7 +17,9 @@ Type the whole shortcut on the scanning keyboard. Select the first suggestion to
 
 You can save up to 256 abbreviations. Use 1 to 32 letters (A-Z) or digits for the shortcut. The full text can be one line of up to 63 characters. A long phrase may only partly fit on the key.
 
-Select a saved abbreviation to change its shortcut or text, or choose **Delete** and confirm. **Reload list** shows changes made through the [command line](/using/other-apps/#abbreviations). Abbreviations stay on this computer. If **Let other apps edit my panels** is on, other apps can read and change them.
+Select a saved abbreviation to change its shortcut or text, or choose **Delete** and confirm. **Reload list** shows changes made on another computer or through the [command line](/using/other-apps/#abbreviations).
+
+When you [sign in](/account-and-privacy/#account), Switchify PC syncs your shortcuts and their full text to your other computers. This includes deletions. If two computers change the same shortcut, the account's text wins. An edit takes priority over a deletion. Turning off **Sync switches** leaves abbreviation sync on. If **Let other apps edit my panels** is on, other apps can read and change them.
 
 ## Choose where suggestions appear
 
@@ -93,7 +95,7 @@ Suggestions come from the model alone. It does not learn from your typing. It ca
 
 ## It stays on the computer
 
-Prediction runs entirely on the computer. Nothing you type leaves it, and no model has to be downloaded. Switchify PC keeps no copy of what you type.
+Prediction runs on your computer. The models come with Switchify PC. The text used to predict your next word stays on this computer. Saved abbreviations and their full text sync when you sign in.
 
 Switchify PC only looks at what you type with its own keyboard. It never reads text fields, documents or other apps.
 

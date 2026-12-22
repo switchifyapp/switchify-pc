@@ -27,9 +27,17 @@ Signing in is optional. Open **Account** at the bottom of the sidebar. If you al
 - Choose **Sign in with Google**. Pick your account in your usual browser, then return to Switchify PC to check the email shown. If you close the browser or change your mind, choose **Cancel sign-in** in Switchify PC. The request expires after five minutes.
 - To use email instead, enter your address, choose **Email me a code** and enter the code you receive. Your switches pause while you type in these boxes. See [Typing in other fields](/get-started/add-a-switch/#typing-in-other-fields).
 
-**What syncs** between your computers: pointer, repeat, dwell and cursor settings; your switches and what they do; scanning preferences; keyboard layout; and your [panels](/using/panels/), including rearranged built-in menus and the tiles you add around the mouse panel's and the keyboard's keys.
+**What syncs between your computers**
+
+- Pointer, repeat, dwell and cursor settings
+- Your switches and what they do, if **Sync switches** is on
+- Scanning preferences and keyboard layout
+- Saved [abbreviations](/using/word-prediction/#save-an-abbreviation) and their full text
+- Your [panels](/using/panels/), including rearranged built-in menus and tiles around the mouse panel and keyboard
 
 **What never syncs:** paired devices and their pairing tokens, the **Approve phones on this account automatically** setting, the **Sync switches** setting, the **Let other apps edit my panels** setting, your diagnostics choice, setup progress, text size, update channel and start with system.
+
+If sync asks you to open **Manage abbreviations**, choose **Keyboard**, then **Suggestions**, then **Manage abbreviations**. Switchify PC sets the damaged list aside. Sync can then resume and restore saved shortcuts from your account.
 
 ### Keep switches on one computer
 
@@ -39,7 +47,7 @@ Each computer can have its own switch interface. If this computer uses a differe
 
 Changes upload a few seconds after they settle. If two computers change the same thing, the account's copy wins, but an edit is never lost to a deletion. The first sync on a computer whose settings differ asks which to keep. Some updates change how settings are saved. After a computer with one of those updates saves a change to your account, computers on your account running an older version ask you to update Switchify PC before they sync again.
 
-Choose **Account** in the sidebar, or open **Settings**, then **Account and licence**, for signing in and settings sync. When you are signed in, the sidebar shows your email under Account. The Settings sync card there names what syncs: **Settings**, **Switches** and **Panels**, or just **Settings** and **Panels** with **Sync switches** off. The full lists are above. Under **Remove account** at the end of the Account section, **Delete account…** deletes the account and its saved settings from every device after you confirm.
+Choose **Account** in the sidebar, or open **Settings**, then **Account and licence**, for signing in and settings sync. When you are signed in, the sidebar shows your email under Account. The Settings sync card lists **Settings**, **Panels** and **Abbreviations**. It also lists **Switches** when **Sync switches** is on. The full lists are above. Under **Remove account** at the end of the Account section, **Delete account…** deletes the account and its saved settings from every device after you confirm.
 
 ## Updates
 
@@ -114,7 +122,7 @@ Separately, you can **export** a local diagnostics file of up to 500 recent sani
 
 ## What stays on the computer
 
-- Typed text. Switchify PC never logs it, and word prediction runs on the computer. The only typed text it sends is feedback you choose to send: your message, and your email if you add one.
+- The text used for word prediction stays on your computer. Switchify PC never logs what you type. When you sign in, saved abbreviations and their full text sync to your account. If you send feedback, Switchify PC sends your message and any email address you include.
 - Pairing tokens, stored in the Windows credential store or the macOS Keychain.
 
 Commands from a paired phone travel only over Bluetooth.

@@ -343,29 +343,10 @@ pub fn plan_replacement(local: &Extras, incoming: Extras) -> Result<Option<Extra
     Ok(Some(incoming))
 }
 
-/// Three-way merge, one panel at a time: a panel changed on one side wins,
-/// changed on both the account wins, and tiles added on one side are never
-/// lost to a removal on the other.
-pub fn merge(base_local: &Extras, base_cloud: &Extras, local: &Extras, cloud: &Extras) -> Extras {
-    let keys: std::collections::BTreeSet<&String> = local.keys().chain(cloud.keys()).collect();
-    keys.into_iter()
-        .filter_map(|key| {
-            let (l, c) = (local.get(key), cloud.get(key));
-            let local_changed = l != base_local.get(key);
-            let cloud_changed = c != base_cloud.get(key);
-            let chosen = match (local_changed, cloud_changed) {
-                (false, _) => c,
-                (true, false) => l,
-                (true, true) => c.or(l),
-            }?;
-            Some((key.clone(), chosen.clone()))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings_sync::merge_by_key as merge;
 
     pub(crate) fn tile(label: &str, action: PanelAction) -> Cell {
         Cell {
