@@ -358,7 +358,7 @@ const KEY_WIDTH: f64 = 68.0;
 pub struct Keyboard {
     pub pages: Pages<Page>,
     pub layout: crate::point_scan::KeyboardLayout,
-    /// The Letters page starts with a line of digits.
+    /// Shows a line of digits above the letters.
     number_line: bool,
     pub modifiers: [Modifier; 4],
     pub caps: bool,
