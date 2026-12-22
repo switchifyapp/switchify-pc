@@ -170,7 +170,7 @@ To reset a menu, run `switchify menus get <kind>` first. Use the version at the 
 | 6 | No panel or menu has that id |
 | 7 | It changed since it was read; see [Versions](#versions) |
 
-If a command times out or cannot write its result, it returns exit code 1. Switchify PC skips requests that wait more than 10 seconds in its main thread queue. A change that already started can still finish. Check the saved panels, menu or extra tiles before trying again.
+If a command times out or cannot write its result, it returns exit code 1. The tool waits up to 60 seconds for the app to reply and up to 60 seconds to write the result. Switchify PC skips requests that wait more than 10 seconds in its main thread queue. A change that already started can still finish. Check the saved panels, menu or extra tiles before trying again.
 
 ## Privacy
 

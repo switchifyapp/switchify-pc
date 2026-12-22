@@ -10,7 +10,7 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::time::Duration;
 
 use switchify_panel_ipc::{frame, frame_length, Code, MAX_REPLY, MAX_REQUEST, PROTOCOL};
-/// How long to wait for the app before giving up.
+/// Maximum wait for each of the app reply and output delivery.
 const WAIT: Duration = Duration::from_secs(60);
 
 const HELP: &str = r#"switchify - read and change Switchify PC panels from the command line
@@ -645,7 +645,32 @@ fn redirected_stdout(stdout: &io::Stdout) -> io::Result<std::fs::File> {
     stdout.as_fd().try_clone_to_owned().map(std::fs::File::from)
 }
 
+fn with_timeout<T>(limit: Duration, message: &'static str, action: impl FnOnce() -> T) -> T {
+    let (finished, waiting) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(limit) {
+            print_error(&problem(Exit::Failed, message).to_json());
+            std::process::exit(Exit::Failed as i32);
+        }
+    });
+    let result = action();
+    drop(finished);
+    result
+}
+
 fn output(text: &str) -> Exit {
+    output_with_timeout(text, WAIT)
+}
+
+fn output_with_timeout(text: &str, limit: Duration) -> Exit {
+    with_timeout(
+        limit,
+        "Command output timed out. Check saved changes before retrying.",
+        || deliver(text),
+    )
+}
+
+fn deliver(text: &str) -> Exit {
     let stdout = io::stdout();
     let result = if cfg!(windows) && stdout.is_terminal() {
         // Keep Rust's Unicode console handling on Windows.
@@ -703,19 +728,11 @@ fn run(args: &[String]) -> Exit {
             }
         }
     }
-    // Never wait on the app for ever.
-    let (finished, waiting) = std::sync::mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        if waiting.recv_timeout(WAIT) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-            return;
-        }
-        print_error(
-            &json!({ "code": "failed", "message": "Switchify PC did not answer in time. Check saved changes before retrying." }),
-        );
-        std::process::exit(Exit::Failed as i32);
-    });
-    let result = ask(&request);
-    drop(finished);
+    let result = with_timeout(
+        WAIT,
+        "Switchify PC did not answer in time. Check saved changes before retrying.",
+        || ask(&request),
+    );
     match result {
         Ok(result) => {
             let text = serde_json::to_string_pretty(&result).expect("a result is JSON");
@@ -736,6 +753,44 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unread_pipe_times_out() {
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+
+        const CHILD: &str = "SWITCHIFY_TEST_UNREAD_PIPE";
+        if std::env::var_os(CHILD).is_some() {
+            let text = "x".repeat(4 * 1024 * 1024);
+            std::process::exit(output_with_timeout(&text, Duration::from_millis(200)) as i32);
+        }
+
+        // Leave stdout open and unread. Bound the test even if the watchdog breaks.
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::unread_pipe_times_out", "--nocapture"])
+            .env(CHILD, "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(10) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("CLI stalled on an unread pipe");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "failed");
+        assert!(error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("output timed out"));
+    }
 
     #[test]
     fn output_requires_a_successful_write_and_flush() {
