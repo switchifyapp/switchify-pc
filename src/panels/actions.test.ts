@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionProblem, canChain, canonicalKey, chordFromEvent, defaultLabel, describeAction, keyAction, keysRepeat, panelProblems, repeatProblem, searchActions } from "./actions";
+import { actionIcon, actionProblem, canChain, canonicalKey, chordFromEvent, defaultLabel, describeAction, keyAction, keysRepeat, panelProblems, repeatProblem, searchActions } from "./actions";
 import type { CustomPanel, PanelActionEntry } from "../types";
 
 const catalogue: PanelActionEntry[] = [
@@ -11,6 +11,29 @@ const catalogue: PanelActionEntry[] = [
 const panel = (id: string, name: string): CustomPanel => ({ id, version: 1, name, description: "", rows: [[{ label: "Back", action: { type: "back" }, span: 1 }]] });
 
 describe("panel action helpers", () => {
+  it("matches key presets in every mode and falls back to generic keys and text", () => {
+    const entries: PanelActionEntry[] = [
+      { ...catalogue[2], icon: "Keyboard" },
+      { ...catalogue[0], action: { type: "key", keys: ["ArrowUp"] }, icon: "ArrowUp" },
+      { ...catalogue[0], action: { type: "text", text: "" }, parameter: { kind: "text", maxChars: 200 }, icon: "TextCursorInput" },
+    ];
+    for (const mode of ["once", "repeat", "hold"] as const) {
+      expect(actionIcon(keyAction(["ArrowUp"], mode), entries)).toBe("ArrowUp");
+    }
+    expect(actionIcon(keyAction(["Ctrl", "ArrowUp"], "repeat"), entries)).toBe("Keyboard");
+    expect(actionIcon({ type: "text", text: "Hello" }, entries)).toBe("TextCursorInput");
+    expect(actionIcon({ type: "sequence", steps: entries.map((entry) => entry.action) }, entries)).toBe("ListOrdered");
+  });
+
+  it("uses the native click icons for imported combinations outside the library", () => {
+    const entries: PanelActionEntry[] = [
+      { ...catalogue[0], action: { type: "click", button: "left", count: 2 }, icon: "MousePointerClick" },
+      { ...catalogue[0], action: { type: "click", button: "right", count: 1 }, icon: "Mouse" },
+    ];
+    expect(actionIcon({ type: "click", button: "middle", count: 1 }, entries)).toBe("MousePointerClick");
+    expect(actionIcon({ type: "click", button: "right", count: 3 }, entries)).toBe("Mouse");
+  });
+
   it("names keys the backend can press and rejects the rest", () => {
     expect(canonicalKey(" ")).toBe("Space");
     expect(canonicalKey("a")).toBe("A");
@@ -70,8 +93,9 @@ describe("panel action helpers", () => {
     expect(defaultLabel({ type: "openPanel", panel: { menu: "editing" } }, open, panels)).toBe("Editing");
     expect(describeAction({ type: "openPanel", panel: { menu: "editing" } }, open, panels)).toBe("Open Editing");
     // A saved alias names the panel it opens.
-    const home: PanelActionEntry[] = [{ ...open[0], parameter: { kind: "panel", choices: [{ id: "menu.home", name: "Home", action: { type: "openPanel", panel: { menu: "home" } }, aliases: [{ type: "openPanel", panel: { menu: "more" } }] }] } }];
+    const home: PanelActionEntry[] = [{ ...open[0], parameter: { kind: "panel", choices: [{ id: "menu.home", name: "Home", icon: "House", action: { type: "openPanel", panel: { menu: "home" } }, aliases: [{ type: "openPanel", panel: { menu: "more" } }] }] } }];
     expect(defaultLabel({ type: "openPanel", panel: { menu: "more" } }, home, panels)).toBe("Home");
+    expect(actionIcon({ type: "openPanel", panel: { menu: "more" } }, home)).toBe("House");
     // Names come from the catalogue alone; without it the tile is just a panel.
     expect(defaultLabel({ type: "openPanel", panel: { menu: "editing" } }, [], panels)).toBe("Panel");
     expect(describeAction({ type: "key", keys: ["Ctrl", "ArrowUp"] }, catalogue, panels)).toBe("Press Ctrl + Up Arrow");

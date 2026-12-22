@@ -20,7 +20,20 @@ pub fn fit_scale(screen: Rect, units: f64, size: PanelSize, width: f64, height: 
 /// The space between keys in a row, before scaling.
 pub const KEY_GAP: f64 = 8.0;
 
+/// Give the whole row room for its icons so adjacent scan highlights line up.
+fn key_height(row: &[PanelKey]) -> f64 {
+    if row
+        .iter()
+        .any(|key| !key.blank && !key.hidden && key.icon.is_some())
+    {
+        62.0
+    } else {
+        56.0
+    }
+}
+
 pub struct PanelKey {
+    pub icon: Option<&'static str>,
     pub text: String,
     pub weight: f64,
     pub role: TileRole,
@@ -35,6 +48,7 @@ pub struct PanelKey {
 impl PanelKey {
     pub fn blank() -> Self {
         Self {
+            icon: None,
             text: String::new(),
             weight: 1.0,
             role: TileRole::Utility,
@@ -477,7 +491,7 @@ impl Panel {
             + 32.0;
         let preferred_height = 32.0
             + MENU_BAR_HEIGHT
-            + row_count as f64 * 56.0
+            + self.rows.iter().map(|row| key_height(row)).sum::<f64>()
             + row_count.saturating_sub(1) as f64 * KEY_GAP;
         let scale = fit_scale(screen, units, self.size, preferred_width, preferred_height);
         let Rect {
@@ -491,7 +505,6 @@ impl Panel {
         let padding = 16.0 * scale;
         let content_width = width - padding * 2.0;
         let gap = KEY_GAP * scale;
-        let row_height = 64.0 * scale;
         let menu_bar_height = MENU_BAR_HEIGHT * scale;
         let mut frame = Frame::default();
         let mut background = FrameTile::panel_background(
@@ -524,6 +537,7 @@ impl Panel {
             band: self.accent,
             text: title,
             style: Some(TileStyle {
+                icon: None,
                 role: TileRole::Title,
                 active: false,
                 row_scan: None,
@@ -545,6 +559,7 @@ impl Panel {
             band: self.accent,
             text: SETTINGS_ITEM.into(),
             style: Some(TileStyle {
+                icon: None,
                 role: TileRole::MenuBar,
                 active: false,
                 row_scan: None,
@@ -559,9 +574,10 @@ impl Panel {
             scale,
             selected: false,
         });
-        let y = y + menu_bar_height + padding;
+        let mut row_y = y + menu_bar_height + padding;
         let column_width = column_width * scale;
         for (r, row) in self.rows.iter().enumerate() {
+            let height = key_height(row) * scale;
             let flexible = &row[fixed..];
             let total_weight: f64 = flexible.iter().map(|key| key.weight).sum();
             let cell_unit = (width - column_width - gap * flexible.len().saturating_sub(1) as f64)
@@ -623,6 +639,7 @@ impl Panel {
                         key.text.clone()
                     },
                     style: Some(TileStyle {
+                        icon: if key.hidden { None } else { key.icon },
                         role: if key.hidden {
                             TileRole::Placeholder
                         } else {
@@ -634,9 +651,9 @@ impl Panel {
                     }),
                     rect: Rect {
                         x: left,
-                        y: y + r as f64 * row_height,
+                        y: row_y,
                         width: key_width,
-                        height: (row_height - gap).max(1.0),
+                        height: height.max(1.0),
                     },
                     scale,
                     selected,
@@ -647,6 +664,7 @@ impl Panel {
                     c += 1;
                 }
             }
+            row_y += height + gap;
         }
         if let Some(message) = &self.message {
             frame.label = Some(message_label(message, frame.tiles[0].rect, screen, scale));
@@ -690,6 +708,7 @@ mod tests {
 
     fn key(text: &str, weight: f64) -> PanelKey {
         PanelKey {
+            icon: None,
             text: text.into(),
             weight,
             role: TileRole::Utility,
@@ -1037,7 +1056,16 @@ mod tests {
         let panel = Panel {
             key_width: 380.0,
             size: PanelSize::Medium,
-            rows: vec![vec![key("a", 1.0), key("b", 2.0)], vec![key("c", 1.0)]],
+            rows: vec![
+                vec![
+                    PanelKey {
+                        icon: Some(crate::panel_actions::PanelAction::Close.icon()),
+                        ..key("Close", 1.0)
+                    },
+                    key("b", 2.0),
+                ],
+                vec![key("c", 1.0)],
+            ],
             message: None,
             dock: Dock::default(),
             selected: Some((1, None)),
@@ -1083,6 +1111,16 @@ mod tests {
         assert!(menu_bar.rect.x > title.rect.x + title.rect.width);
         assert!(menu_bar.rect.y > band.y);
         assert!(menu_bar.rect.y + menu_bar.rect.height < band.y + band.height);
+        assert_eq!(a.style.unwrap().icon, panel.rows[0][0].icon);
+        assert_eq!(b.style.unwrap().icon, None);
+        assert_eq!(a.rect.height, 62.0);
+        assert_eq!(b.rect.height, a.rect.height);
+        assert_eq!(c.rect.height, 56.0);
+        assert_eq!(c.rect.y, a.rect.y + a.rect.height + KEY_GAP);
+        assert_eq!(
+            c.rect.y + c.rect.height + 16.0,
+            background.rect.y + background.rect.height
+        );
         assert_eq!(a.rect.x, left);
         assert!((b.rect.x + b.rect.width - right).abs() < 1e-9);
         assert!((c.rect.x + c.rect.width - right).abs() < 1e-9);

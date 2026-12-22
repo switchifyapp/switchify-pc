@@ -3,29 +3,27 @@ import { FeedbackMessage, PageHeader, FormField } from "../ui/patterns";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, Play, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { Textarea, IconButton, Button, Input, Select } from "../ui/controls";
-import { api } from "../api";
-import { PanelPicture, tileColors, toolbarAction, type TilePlace } from "./PanelPicture";
+import { ActionIcon } from "./ActionIcon";
+import { ActionLibraryError, usePanelActions, type ActionLibrary } from "./usePanelActions";
+import { PanelPicture, TileIcon, tileColors, toolbarAction, type TilePlace } from "./PanelPicture";
 import { PanelChooser } from "./PanelChooser";
 import { Toggle } from "../settings/controls";
 import { hasAWayOut } from "../scanning/useScanning";
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
-import { actionProblem, canChain, canHoldKey, maxSteps, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, limitCharacters, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
+import { customPanelIcon, newTile, actionProblem, canChain, canHoldKey, maxSteps, chordFromEvent, columnProblems, defaultLabel, describeAction, friendlyKey, keyAction, keysRepeat, limitCharacters, maxColumnTiles, maxExtraColumns, maxExtraRows, maxLabelChars, maxRows, maxSpan, maxTilesPerRow, openedPanelName, opensPanel, panelChoices, panelProblems, sameAction, searchActions } from "./actions";
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
 
 /** A tile in a row, or (`column` set) a tile in one of a native panel's
  *  columns, where `row` is the column's index. */
 type Selection = TilePlace;
 
-const blankTile = (): PanelCell => ({ label: "Back", action: { type: "back" }, span: 1 });
-
-/** The tile in another colour, or (no colour) with its usual face. An unset
- *  colour is left out, as the saved tile leaves it out. */
-const withColor = (cell: PanelCell, color: TileColor | ""): PanelCell => {
+/** Omit inactive appearance options, just as the saved tile does. */
+function withAppearance<Key extends "color" | "showIcon">(cell: PanelCell, key: Key, value: PanelCell[Key]): PanelCell {
   const next = { ...cell };
-  if (color) next.color = color; else delete next.color;
+  if (value) next[key] = value; else delete next[key];
   return next;
-};
+}
 
 /** Edits one panel: its name, its rows of tiles, and what each tile does.
  *  Nothing is saved until Save; leaving with changes asks first. */
@@ -51,14 +49,29 @@ function savedCopy(change: PanelChange): SavedCopy | null {
   }
 }
 
+/** Restoring an optional field can change its position in the saved object. */
+function sameTiles(left: PanelCell[][], right: PanelCell[][]) {
+  return left.length === right.length && left.every((line, index) => {
+    const other = right[index];
+    return line.length === other.length && line.every((cell, place) => {
+      const saved = other[place];
+      return cell === saved || (cell.label === saved.label && cell.span === saved.span &&
+        cell.color === saved.color && Boolean(cell.showIcon) === Boolean(saved.showIcon) &&
+        sameAction(cell.action, saved.action));
+    });
+  });
+}
+
 /** Whether two copies scan the same, whatever their versions. */
-const sameContent = (a: CustomPanel, b: CustomPanel) => JSON.stringify([a.name, a.description, a.rows]) === JSON.stringify([b.name, b.description, b.rows]);
+const sameContent = (a: CustomPanel, b: CustomPanel) =>
+  a.name === b.name && a.description === b.description && sameTiles(a.rows, b.rows);
 /** The tiles around a native panel's keys being edited: the keys are shown
  *  but fixed, there may be no rows or columns, and Remove tiles replaces
  *  Delete. */
 export type ExtrasEditing = { revision?: string; target: string; title: string; fixed: PictureCell[][]; columns: PanelCell[][]; hasTiles: boolean };
 
-export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin, extras, onClose, onSave, onSaveExtras, onDelete, onLoad, onTry, onExport, onDirtyChange, onClearError }: {
+export function PanelEditor({ panel, panels, library: suppliedLibrary, theme, accent, busy, error, builtin, extras, onClose, onSave, onSaveExtras, onDelete, onLoad, onTry, onExport, onDirtyChange, onClearError }: {
+  library?: ActionLibrary;
   onExport?: () => void;
   panel: CustomPanel; panels: CustomPanel[]; theme?: PanelTheme;
   /** The colour a built-in panel shows on its band, when built-in colours are on. */
@@ -89,7 +102,8 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   const [pick, setPick] = useState(0);
   const choose = (selection: Selection) => { setSelected(selection); setPick((count) => count + 1); };
   const [confirmation, setConfirmation] = useState<"discard" | "delete" | null>(null);
-  const [catalogue, setCatalogue] = useState<PanelActionEntry[]>([]);
+  const library = usePanelActions(suppliedLibrary);
+  const { catalogue } = library;
   const backRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
@@ -102,7 +116,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   const typingDetails = useTypingPauseField({ field: named ? panel.id : null, fieldRef: detailsRef });
   const rowsRef = useRef<HTMLElement>(null);
   const ids = useId();
-  const dirty = JSON.stringify(draft) !== JSON.stringify(panel) || JSON.stringify(columns) !== JSON.stringify(extras?.columns ?? []);
+  const dirty = !sameContent(draft, panel) || !sameTiles(columns, extras?.columns ?? []);
   const problems = { ...panelProblems(draft, panels, builtin?.kind, extras !== undefined), ...(extras ? columnProblems(columns, panels, draft.id) : {}) };
   const canSave = dirty && Object.keys(problems).length === 0;
   const rowLimit = extras ? maxExtraRows : maxRows;
@@ -131,7 +145,6 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   });
 
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
-  useEffect(() => { void api.panelActions().then(setCatalogue).catch(() => setCatalogue([])); }, []);
 
   const update = (next: CustomPanel) => setDraft(next);
   const updateRows = (rows: PanelCell[][]) => update({ ...draft, rows });
@@ -149,12 +162,12 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
 
   const addTile = (rowIndex: number) => {
     if (draft.rows[rowIndex].length >= maxTilesPerRow) return;
-    updateRows(draft.rows.map((row, r) => r === rowIndex ? [...row, blankTile()] : row));
+    updateRows(draft.rows.map((row, r) => r === rowIndex ? [...row, newTile()] : row));
     choose({ row: rowIndex, cell: draft.rows[rowIndex].length });
   };
   const addRow = () => {
     if (draft.rows.length >= rowLimit) return;
-    updateRows([...draft.rows, [blankTile()]]);
+    updateRows([...draft.rows, [newTile()]]);
     choose({ row: draft.rows.length, cell: 0 });
   };
   const removeTile = (selection: Selection) => {
@@ -167,12 +180,12 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
   };
   const addColumnTile = (columnIndex: number) => {
     if (columns[columnIndex].length >= maxColumnTiles) return;
-    setColumns(columns.map((column, c) => c === columnIndex ? [...column, blankTile()] : column));
+    setColumns(columns.map((column, c) => c === columnIndex ? [...column, newTile()] : column));
     choose({ row: columnIndex, cell: columns[columnIndex].length, column: true });
   };
   const addColumn = () => {
     if (columns.length >= maxExtraColumns) return;
-    setColumns([...columns, [blankTile()]]);
+    setColumns([...columns, [newTile()]]);
     choose({ row: columns.length, cell: 0, column: true });
   };
   const removeColumn = (columnIndex: number) => {
@@ -334,6 +347,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
           : <Button ref={deleteRef} className="secondary danger" disabled={busy} onClick={requestDelete}><Trash2 size={16} aria-hidden="true" />Delete panel</Button>}<Button ref={saveRef} className="primary" disabled={busy || !canSave} onClick={save}><Save size={16} aria-hidden="true" />{saveLabel}</Button></div>} />
       {/* Always present, so screen readers hear a problem appear. */}
       <p className="save-hint" role="status" data-empty={attention.length === 0 || undefined}>{attention.length > 0 && <Button className="text-button" onClick={attention[0].go}>{attention.length === 1 ? attention[0].label : `${attention.length} things need attention. Go to the first`}</Button>}</p>
+      <ActionLibraryError library={library} />
       {error && !confirmation && !conflict && <FeedbackMessage>{error}</FeedbackMessage>}
       <div className="panel-editor-layout">
         <div className="panel-editor-main">
@@ -358,7 +372,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
                 const where = `${place.column ? "Column" : "Row"} ${place.row + 1}, tile ${place.cell + 1}`;
                 const colour = tileColors.find((candidate) => candidate.value === cell.color);
                 // A coloured tile is drawn as the panel will draw it, in the panel theme's shade and text colour.
-                return <Button id={tileId(place)} className="panel-editor-tile" data-selected={here || undefined} data-toolbar={toolbarAction(cell.action) || undefined} data-color={cell.color} data-invalid={problem ? true : undefined} style={cell.color ? { background: colours.tiles[cell.color], color: colours.text } : undefined} aria-pressed={here} aria-label={`${where}: ${cell.label.trim() || "no label"}, ${describeAction(cell.action, catalogue, panels)}${colour ? `, ${colour.label.toLowerCase()}` : ""}${problem ? `, ${problem}` : ""}`} onClick={() => choose(place)}>{cell.label.trim() || <em>No label</em>}</Button>;
+                return <Button id={tileId(place)} className="panel-editor-tile" data-selected={here || undefined} data-toolbar={toolbarAction(cell.action) || undefined} data-color={cell.color} data-invalid={problem ? true : undefined} style={cell.color ? { background: colours.tiles[cell.color], color: colours.text } : undefined} aria-pressed={here} aria-label={`${where}: ${cell.label.trim() || "no label"}, ${describeAction(cell.action, catalogue, panels)}${colour ? `, ${colour.label.toLowerCase()}` : ""}${problem ? `, ${problem}` : ""}`} onClick={() => choose(place)}><TileIcon cell={cell} catalogue={catalogue} />{cell.label.trim() || <em>No label</em>}</Button>;
               },
               rowEnd: (rowIndex) => draft.rows[rowIndex].length < maxTilesPerRow && addButton(addId(false, rowIndex), `Add tile to row ${rowIndex + 1}`, () => addTile(rowIndex)),
               columnEnd: (columnIndex) => columns[columnIndex].length < maxColumnTiles && addButton(addId(true, columnIndex), `Add tile to column ${columnIndex + 1}`, () => addColumnTile(columnIndex)),
@@ -380,7 +394,7 @@ export function PanelEditor({ panel, panels, theme, accent, busy, error, builtin
         </div>
         <aside className="panel-inspector" aria-label="Selected tile">
           {selected && current
-            ? <TileInspector pick={pick} selection={selected} cell={current} catalogue={catalogue} panels={panels} self={draft.id} problem={problemOf(selected)} lines={selected.column ? columns : draft.rows} lineLimit={selected.column ? maxExtraColumns : rowLimit} tileLimit={selected.column ? maxColumnTiles : maxTilesPerRow}
+            ? <TileInspector pick={pick} selection={selected} cell={current} library={library} panels={panels} self={draft.id} problem={problemOf(selected)} lines={selected.column ? columns : draft.rows} lineLimit={selected.column ? maxExtraColumns : rowLimit} tileLimit={selected.column ? maxColumnTiles : maxTilesPerRow}
               onChange={(cell) => setCell(selected, cell)} onAction={(action) => chooseAction(selected, current, action)} onMove={(direction) => moveTile(selected, direction)} onMoveTo={(target) => moveTileTo(selected, target)} onRemove={() => removeTile(selected)} />
             : <div className="panel-inspector-empty"><h2>No tile chosen</h2><p>Choose a tile on the left to change its label, width, colour and action, or a + to add one.</p></div>}
         </aside>
@@ -401,12 +415,13 @@ function conflictWords({ action, change }: Conflict, name: string, menu: boolean
   return { title: `${name} has changed`, description: `${who} saved a newer copy of this ${what} while you were editing it. Save your changes over it, or load the newer copy. Loading it loses your changes.`, action: "Save my changes", alternative: "Load newer copy" };
 }
 
-function TileInspector({ pick, selection, cell, catalogue, panels, self, problem, lines, lineLimit, tileLimit, onChange, onAction: updateAction, onMove, onMoveTo, onRemove }: {
-  pick: number; selection: Selection; cell: PanelCell; catalogue: PanelActionEntry[]; panels: CustomPanel[]; self: string; problem: string | null;
+function TileInspector({ pick, selection, cell, library, panels, self, problem, lines, lineLimit, tileLimit, onChange, onAction: updateAction, onMove, onMoveTo, onRemove }: {
+  pick: number; selection: Selection; cell: PanelCell; library: ActionLibrary; panels: CustomPanel[]; self: string; problem: string | null;
   /** The rows, or the columns when the tile is in one, and how many of each may exist. */
   lines: PanelCell[][]; lineLimit: number; tileLimit: number;
   onChange: (cell: PanelCell) => void; onAction: (action: PanelAction) => void; onMove: (direction: -1 | 1) => void; onMoveTo: (target: number | "new") => void; onRemove: () => void;
 }) {
+  const { catalogue } = library;
   const rowLength = lines[selection.row].length;
   const lineNoun = selection.column ? "column" : "row";
   const [query, setQuery] = useState("");
@@ -466,8 +481,9 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
     <h2>{selection.column ? "Column" : "Row"} {selection.row + 1}, tile {selection.cell + 1}</h2>
     <label className="field"><span>Label</span><Input value={cell.label} aria-invalid={labelProblem ? true : undefined} aria-describedby={labelProblem ? `${ids}-label-error` : undefined} onChange={(event) => onChange({ ...cell, label: event.target.value })} /></label>
     {labelProblem && <p id={`${ids}-label-error`} className="field-error">{labelProblem}</p>}
+    <Toggle label="Show action icon" checked={cell.showIcon === true} onChange={(showIcon) => onChange(withAppearance(cell, "showIcon", showIcon))} />
     <label className="field"><span>Width</span><Select value={cell.span} aria-label="Tile width" onChange={(event) => onChange({ ...cell, span: Number(event.target.value) })}>{Array.from({ length: maxSpan }, (_, index) => index + 1).map((span) => <option key={span} value={span}>{span === 1 ? "Normal" : `${span} tiles wide`}</option>)}</Select></label>
-    <label className="field"><span>Colour</span><Select value={cell.color ?? ""} aria-label="Tile colour" onChange={(event) => onChange(withColor(cell, event.target.value as TileColor | ""))}><option value="">Default</option>{tileColors.map((colour) => <option key={colour.value} value={colour.value}>{colour.label}</option>)}</Select></label>
+    <label className="field"><span>Colour</span><Select value={cell.color ?? ""} aria-label="Tile colour" onChange={(event) => onChange(withAppearance(cell, "color", tileColors.find((colour) => colour.value === event.target.value)?.value))}><option value="">Default</option>{tileColors.map((colour) => <option key={colour.value} value={colour.value}>{colour.label}</option>)}</Select></label>
     <label className="field"><span>{selection.column ? "Column" : "Row"}</span><Select value={String(selection.row)} aria-label={`Move tile to ${lineNoun}`} onChange={(event) => { const value = event.target.value; if (value === "new") onMoveTo("new"); else if (Number(value) !== selection.row) onMoveTo(Number(value)); }}>
       {lines.map((line, index) => <option key={index} value={index} disabled={index !== selection.row && line.length >= tileLimit}>{selection.column ? "Column" : "Row"} {index + 1}{index === selection.row ? " (here)" : line.length >= tileLimit ? " (full)" : ""}</option>)}
       <option value="new" disabled={lines.length >= lineLimit}>New {lineNoun}{lines.length >= lineLimit ? " (no room)" : ""}</option>
@@ -493,7 +509,7 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
         note={{ about: "holding this key", summary: "Holds the key down until you use a switch.", detail: "For example, hold W to walk forward in a game. Scanning waits until you stop. Choose whether to stop on switch press or release under Mouse, Mouse pointer, Stop repeating." }} />}
       {currentAction.type === "text" && <label className="field"><span>Text to type</span><Textarea rows={3} value={currentAction.text} aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onChange={(event) => onAction({ type: "text", text: event.target.value })} /></label>}
       {opensPanel(currentAction) && <div className="field"><span>Panel to open</span><Button className="secondary" aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} disabled={catalogue.length === 0} aria-label={`Panel to open: ${openedPanelName(currentAction, catalogue, panels) ?? "none chosen"}. Change`} onClick={(event) => setChoosing(event.currentTarget)}>{openedPanelName(currentAction, catalogue, panels) ?? "Choose a panel"}</Button></div>}
-      {choosing && <PanelChooser choices={panelChoices(catalogue)} panels={panels} self={self} current={currentAction} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}
+      {choosing && <PanelChooser choices={panelChoices(catalogue)} customPanelIcon={customPanelIcon(catalogue)} panels={panels} self={self} current={currentAction} returnFocus={choosing} onCancel={() => setChoosing(null)} onChoose={(action) => { setChoosing(null); onAction(action); }} />}
       {parameterProblem && <p id={`${ids}-parameter-error`} className="field-error">{parameterProblem}</p>}
       {!parameterProblem && sequenceProblem && <p className="field-error">{sequenceProblem}</p>}
       <div className="tile-inspector-actions">
@@ -506,9 +522,9 @@ function TileInspector({ pick, selection, cell, catalogue, panels, self, problem
       </div>
       <label className="field"><span>Change action</span><Input type="search" placeholder="Search actions, for example copy or volume" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <div className="action-list" aria-label="Actions">
-        {grouped.length === 0 && <p className="capability-note">{catalogue.length === 0 ? "The action library is loading." : "No actions match. Try another word."}</p>}
+        {grouped.length === 0 && library.status !== "failed" && <p className="capability-note">{library.status === "loading" ? "The action library is loading." : "No actions match. Try another word."}</p>}
         {grouped.map(([category, entries]) => <div className="action-group" role="group" aria-label={category} key={category}><h4>{category}</h4>
-          {entries.map((entry) => <Button key={entry.id} className="action-option" aria-pressed={chosenEntry?.id === entry.id} onClick={(event) => { if (entry.parameter?.kind === "panel") setChoosing(event.currentTarget); else onAction(entry.parameter && entry.action.type === currentAction.type ? currentAction : entry.action); }}>{entry.name}{entry.needsPoint && <small>at the pointer</small>}</Button>)}
+          {entries.map((entry) => <Button key={entry.id} className="action-option" aria-pressed={chosenEntry?.id === entry.id} onClick={(event) => { if (entry.parameter?.kind === "panel") setChoosing(event.currentTarget); else onAction(entry.parameter && entry.action.type === currentAction.type ? currentAction : entry.action); }}><ActionIcon name={entry.icon} />{entry.name}{entry.needsPoint && <small>at the pointer</small>}</Button>)}
         </div>)}
       </div>
     </section>

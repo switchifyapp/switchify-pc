@@ -129,12 +129,13 @@ export type PanelActionParameter =
   | { kind: "panel"; choices: PanelChoice[] };
 
 /** A built-in panel or menu a tile can open. `name` is also the tile's default label. Matches `panel_actions::PanelChoice`. */
-export type PanelChoice = { id: string; name: string; action: PanelAction; aliases?: PanelAction[] };
+export type PanelChoice = { id: string; name: string; icon?: string; action: PanelAction; aliases?: PanelAction[] };
 
 /** One row of the action library. `parameter` is set when the action needs a value first. */
 export type PanelActionEntry = {
   id: string;
   name: string;
+  icon?: string;
   category: PanelActionCategory;
   categoryLabel: string;
   keywords: string[];
@@ -145,6 +146,8 @@ export type PanelActionEntry = {
 
 /** One tile on a custom panel. */
 export type PanelCell = {
+  /** Missing on older tiles and when the icon is switched off. */
+  showIcon?: boolean;
   label: string;
   action: PanelAction;
   /** Width in units of a normal tile, 1 to 4. */

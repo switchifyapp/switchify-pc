@@ -1,4 +1,6 @@
-import type { CustomPanel, PanelAction, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
+import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelTheme, PictureCell, TileColor } from "../types";
+import { ActionIcon } from "./ActionIcon";
+import { actionIcon } from "./actions";
 import { lightPanels } from "../scanning/preferences";
 
 /** The colours a tile can be given, in the order they are offered. */
@@ -56,7 +58,7 @@ export type PictureEditing = {
  *  (`fixed`) are drawn faintly, with the user's rows above the last of
  *  them, where the panel scans them, and the user's columns down the right.
  *  Purely visual unless `editing` is given. */
-export function PanelPicture({ panel, fixed, columns = [], editing, theme, accent, title = panel.name, className = "" }: { panel: CustomPanel; fixed?: PictureCell[][]; columns?: PanelCell[][]; editing?: PictureEditing; theme?: PanelTheme; accent?: TileColor | null; title?: string; className?: string }) {
+export function PanelPicture({ panel, catalogue = [], fixed, columns = [], editing, theme, accent, title = panel.name, className = "" }: { panel: CustomPanel; catalogue?: PanelActionEntry[]; fixed?: PictureCell[][]; columns?: PanelCell[][]; editing?: PictureEditing; theme?: PanelTheme; accent?: TileColor | null; title?: string; className?: string }) {
   const colours = picturePalette(theme);
   // The name says what is on the panel, row by row, since the tiles are decoration here.
   const label = (cell: PanelCell) => cell.label.trim() || "unlabelled";
@@ -70,7 +72,7 @@ export function PanelPicture({ panel, fixed, columns = [], editing, theme, accen
   const columnWidth = (column: PanelCell[]) => Math.max(1, ...column.map((cell) => cell.span));
   const userTile = (cell: PanelCell, place: TilePlace, width?: number) => editing
     ? editing.tile(cell, place, colours)
-    : <PictureTile cell={cell} colours={colours} width={width} data-column={place.column ? place.row + 1 : undefined} />;
+    : <PictureTile catalogue={catalogue} cell={cell} colours={colours} width={width} data-column={place.column ? place.row + 1 : undefined} />;
   type Line = { key: string; keys: React.ReactNode[]; blank: boolean; row?: number };
   // A row's add button sits after its tiles at a fixed width, so the tiles keep their shares of the row.
   const rowEnd = (row: number) => {
@@ -133,7 +135,11 @@ function FixedTile({ cell, colours, accent, hidden }: { cell: PictureCell; colou
   return <span className="panel-picture-tile" data-fixed="true" data-page={cell.page} aria-hidden={hidden || undefined} style={{ flexGrow: cell.weight, flexBasis: 0, background: face, borderColor: colours.border }}>{cell.label}</span>;
 }
 
-function PictureTile({ cell, colours, width, "data-column": column }: { cell: PanelCell; colours: Palette; width?: number; "data-column"?: number }) {
+export function TileIcon({ cell, catalogue }: { cell: PanelCell; catalogue: PanelActionEntry[] }) {
+  return cell.showIcon ? <ActionIcon name={actionIcon(cell.action, catalogue)} /> : null;
+}
+
+function PictureTile({ cell, catalogue, colours, width, "data-column": column }: { cell: PanelCell; catalogue: PanelActionEntry[]; colours: Palette; width?: number; "data-column"?: number }) {
   const toolbar = toolbarAction(cell.action);
-  return <span className="panel-picture-tile" data-toolbar={toolbar || undefined} data-color={cell.color} data-column={column} style={{ flexGrow: width ?? cell.span, flexBasis: 0, background: tileFace(cell, colours), borderColor: colours.border }}>{cell.label}</span>;
+  return <span className="panel-picture-tile" data-toolbar={toolbar || undefined} data-color={cell.color} data-column={column} style={{ flexGrow: width ?? cell.span, flexBasis: 0, background: tileFace(cell, colours), borderColor: colours.border }}><TileIcon cell={cell} catalogue={catalogue} />{cell.label}</span>;
 }

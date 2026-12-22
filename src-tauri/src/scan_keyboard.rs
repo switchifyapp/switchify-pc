@@ -1448,6 +1448,7 @@ impl Keyboard {
     /// row scanned.
     fn style(&self, key: Key) -> TileStyle {
         TileStyle {
+            icon: self.cell(key).and_then(Cell::icon),
             role: match key {
                 Key::Extra(..) | Key::Column(..) => self
                     .cell(key)
@@ -1519,6 +1520,7 @@ impl Keyboard {
     fn tile(&self, key: Key, repeating: Option<Key>) -> PanelKey {
         let style = self.style(key);
         let tile = PanelKey {
+            icon: style.icon,
             text: self.display(key),
             weight: self.weight(key),
             role: style.role,

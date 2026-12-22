@@ -1,6 +1,6 @@
 //! Menu rows and navigation are independent of native windows and input.
 use crate::{
-    custom_panels::CustomPanel,
+    custom_panels::{Cell, CustomPanel},
     panel_actions::{Category, PanelAction},
     scan_items::{ItemScanner, Policy},
     scan_panel::{Dock, Panel, PanelKey},
@@ -159,15 +159,6 @@ pub enum PageRef {
     Custom(String),
 }
 
-/// A tile of a custom panel, as the menu scans it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CustomCell {
-    pub label: String,
-    pub span: u8,
-    pub action: PanelAction,
-    pub color: Option<crate::panel_theme::TileColor>,
-}
-
 pub struct Menu {
     pub kind: Kind,
     /// Set while one of the user's panels is open.
@@ -177,7 +168,7 @@ pub struct Menu {
     disconnect_label: Option<String>,
     rows: Vec<Vec<Item>>,
     /// The open custom panel's tiles, indexed by `Item::Custom`.
-    cells: Vec<CustomCell>,
+    cells: Vec<Cell>,
     /// Panel names and ids on the list page, indexed by `Item::OpenCustom`.
     names: Vec<String>,
     ids: Vec<String>,
@@ -288,12 +279,7 @@ impl Menu {
             .map(|row| {
                 row.iter()
                     .map(|cell| {
-                        cells.push(CustomCell {
-                            label: cell.label.clone(),
-                            span: cell.span,
-                            action: cell.action.clone(),
-                            color: cell.color,
-                        });
+                        cells.push(cell.clone());
                         Item::Custom(cells.len() - 1)
                     })
                     .collect()
@@ -303,10 +289,11 @@ impl Menu {
         // in a row of its own rather than leave a Select-only user stuck.
         if !panel.has_a_way_out() {
             let back = crate::panel_actions::PanelAction::Back;
-            cells.push(CustomCell {
+            cells.push(Cell {
                 label: back.label(),
                 span: 1,
                 action: back,
+                show_icon: true,
                 color: None,
             });
             rows.push(vec![Item::Custom(cells.len() - 1)]);
@@ -340,7 +327,7 @@ impl Menu {
     pub fn listed_panel_id(&self, index: usize) -> Option<&str> {
         self.ids.get(index).map(String::as_str)
     }
-    pub fn cell(&self, index: usize) -> Option<&CustomCell> {
+    pub fn cell(&self, index: usize) -> Option<&Cell> {
         self.cells.get(index)
     }
     fn item_label(&self, item: Item) -> String {
@@ -449,6 +436,10 @@ impl Menu {
                         .enumerate()
                         .map(|(c, item)| {
                             let key = PanelKey {
+                                icon: match item {
+                                    Item::Custom(index) => self.cell(*index).and_then(Cell::icon),
+                                    _ => crate::action_icons::item_icon(*item),
+                                },
                                 text: self.item_label(*item),
                                 weight: self.item_weight(*item),
                                 role: self.item_role(*item),
@@ -560,6 +551,9 @@ impl Command {
             _ => spec.label,
         }
     }
+    pub fn icon(self) -> &'static str {
+        self.spec().icon
+    }
     /// Where the command sits in the panel action picker.
     pub fn category(self) -> Category {
         self.spec().category
@@ -601,6 +595,7 @@ const PRIMARY: &str = "Primary";
 /// Everything fixed about one [`Command`]. See [`COMMANDS`].
 struct CommandSpec {
     command: Command,
+    icon: &'static str,
     label: &'static str,
     /// The label on macOS, when it differs.
     mac_label: Option<&'static str>,
@@ -618,12 +613,14 @@ struct CommandSpec {
 impl CommandSpec {
     const fn new(
         command: Command,
+        icon: &'static str,
         label: &'static str,
         category: Category,
         keywords: &'static [&'static str],
     ) -> Self {
         Self {
             command,
+            icon,
             label,
             mac_label: None,
             category,
@@ -676,31 +673,80 @@ const COMMANDS: &[CommandSpec] = {
     const SNAP: &[&str] = &["snap", "move window", "split screen"];
     const QUARTER: &[&str] = &["snap", "move window", "quarter", "corner"];
     &[
-        S::new(C::MiddleClick, "Middle click", Mouse, MODIFIER_CLICK).acts_at_point(),
-        S::new(C::TripleClick, "Triple click", Mouse, MODIFIER_CLICK).acts_at_point(),
-        S::new(C::ShiftClick, "Shift-click", Mouse, MODIFIER_CLICK).acts_at_point(),
-        S::new(C::CtrlClick, "Ctrl-click", Mouse, MODIFIER_CLICK).acts_at_point(),
-        S::new(C::AltClick, "Alt-click", Mouse, MODIFIER_CLICK)
+        S::new(
+            C::MiddleClick,
+            "Mouse",
+            "Middle click",
+            Mouse,
+            MODIFIER_CLICK,
+        )
+        .acts_at_point(),
+        S::new(
+            C::TripleClick,
+            "MousePointerClick",
+            "Triple click",
+            Mouse,
+            MODIFIER_CLICK,
+        )
+        .acts_at_point(),
+        S::new(
+            C::ShiftClick,
+            "ArrowBigUp",
+            "Shift-click",
+            Mouse,
+            MODIFIER_CLICK,
+        )
+        .acts_at_point(),
+        S::new(
+            C::CtrlClick,
+            "ChevronUp",
+            "Ctrl-click",
+            Mouse,
+            MODIFIER_CLICK,
+        )
+        .acts_at_point(),
+        S::new(C::AltClick, "Option", "Alt-click", Mouse, MODIFIER_CLICK)
             .on_mac_called("Option-click")
             .acts_at_point(),
-        S::new(C::MetaClick, "Windows-click", Mouse, MODIFIER_CLICK)
-            .on_mac_called("Command-click")
-            .acts_at_point(),
-        S::new(C::Copy, "Copy", Editing, &["clipboard", "ctrl c"]).keys(&[P, "C"]),
-        S::new(C::Cut, "Cut", Editing, &["clipboard", "ctrl x"]).keys(&[P, "X"]),
-        S::new(C::Paste, "Paste", Editing, &["clipboard", "ctrl v"]).keys(&[P, "V"]),
-        S::new(C::SelectAll, "Select all", Editing, &["ctrl a"]).keys(&[P, "A"]),
-        S::new(C::Undo, "Undo", Editing, &["ctrl z"]).keys(&[P, "Z"]),
-        S::new(C::Redo, "Redo", Editing, &["ctrl y"])
+        S::new(
+            C::MetaClick,
+            "Command",
+            "Windows-click",
+            Mouse,
+            MODIFIER_CLICK,
+        )
+        .on_mac_called("Command-click")
+        .acts_at_point(),
+        S::new(C::Copy, "Copy", "Copy", Editing, &["clipboard", "ctrl c"]).keys(&[P, "C"]),
+        S::new(C::Cut, "Scissors", "Cut", Editing, &["clipboard", "ctrl x"]).keys(&[P, "X"]),
+        S::new(
+            C::Paste,
+            "ClipboardPaste",
+            "Paste",
+            Editing,
+            &["clipboard", "ctrl v"],
+        )
+        .keys(&[P, "V"]),
+        S::new(
+            C::SelectAll,
+            "TextSelect",
+            "Select all",
+            Editing,
+            &["ctrl a"],
+        )
+        .keys(&[P, "A"]),
+        S::new(C::Undo, "Undo2", "Undo", Editing, &["ctrl z"]).keys(&[P, "Z"]),
+        S::new(C::Redo, "Redo2", "Redo", Editing, &["ctrl y"])
             .mac_keys(&[P, "Shift", "Z"])
             .other_keys(&[P, "Y"]),
-        S::new(C::Save, "Save", Editing, &["ctrl s"]).keys(&[P, "S"]),
-        S::new(C::Find, "Find", Editing, &["search", "ctrl f"]).keys(&[P, "F"]),
+        S::new(C::Save, "Save", "Save", Editing, &["ctrl s"]).keys(&[P, "S"]),
+        S::new(C::Find, "Search", "Find", Editing, &["search", "ctrl f"]).keys(&[P, "F"]),
         // macOS has no fixed dictation shortcut, so it presses the front
         // app's menu item instead. The menu stays open to choose it again
         // and stop.
         S::new(
             C::Dictation,
+            "Mic",
             "Dictation",
             Editing,
             &["voice typing", "speech", "dictate", "talk", "windows h"],
@@ -709,6 +755,7 @@ const COMMANDS: &[CommandSpec] = {
         .keeps_menu_open(),
         S::new(
             C::SwitchNext,
+            "ArrowRightToLine",
             "Switch app forward",
             Windows,
             &["alt tab", "application"],
@@ -717,6 +764,7 @@ const COMMANDS: &[CommandSpec] = {
         .other_keys(&["Alt", "Tab"]),
         S::new(
             C::SwitchPrevious,
+            "ArrowLeftToLine",
             "Switch app backward",
             Windows,
             &["alt tab", "application"],
@@ -725,18 +773,26 @@ const COMMANDS: &[CommandSpec] = {
         .other_keys(&["Alt", "Shift", "Tab"]),
         S::new(
             C::Overview,
+            "LayoutGrid",
             "App overview",
             Windows,
             &["task view", "mission control"],
         )
         .mac_keys(&["Ctrl", "ArrowUp"])
         .other_keys(&["Meta", "Tab"]),
-        S::new(C::Desktop, "Show desktop", Windows, &["minimise all"])
-            .mac_keys(&["Meta", "F3"])
-            .other_keys(&["Meta", "D"]),
+        S::new(
+            C::Desktop,
+            "Monitor",
+            "Show desktop",
+            Windows,
+            &["minimise all"],
+        )
+        .mac_keys(&["Meta", "F3"])
+        .other_keys(&["Meta", "D"]),
         // Windows minimizes through the window adapter instead.
         S::new(
             C::Minimize,
+            "Minimize2",
             "Minimize",
             Windows,
             &["minimise", "hide window"],
@@ -745,6 +801,7 @@ const COMMANDS: &[CommandSpec] = {
         // Windows maximizes through the window adapter instead.
         S::new(
             C::Maximize,
+            "Maximize2",
             "Maximize / restore",
             Windows,
             &["maximise", "full screen", "restore"],
@@ -752,20 +809,48 @@ const COMMANDS: &[CommandSpec] = {
         .on_mac_called("Toggle full screen")
         .mac_keys(&["Ctrl", "Meta", "F"]),
         // macOS closes through the window adapter instead.
-        S::new(C::CloseWindow, "Close window", Windows, &["alt f4", "quit"])
-            .other_keys(&["Alt", "F4"]),
+        S::new(
+            C::CloseWindow,
+            "SquareX",
+            "Close window",
+            Windows,
+            &["alt f4", "quit"],
+        )
+        .other_keys(&["Alt", "F4"]),
         // The window adapter places the window on every platform. The menu
         // stays open so the user can try another place.
-        S::new(C::SnapLeft, "Left half", Windows, SNAP).keeps_menu_open(),
-        S::new(C::SnapRight, "Right half", Windows, SNAP).keeps_menu_open(),
-        S::new(C::SnapTop, "Top half", Windows, SNAP).keeps_menu_open(),
-        S::new(C::SnapBottom, "Bottom half", Windows, SNAP).keeps_menu_open(),
-        S::new(C::SnapTopLeft, "Top left", Windows, QUARTER).keeps_menu_open(),
-        S::new(C::SnapTopRight, "Top right", Windows, QUARTER).keeps_menu_open(),
-        S::new(C::SnapBottomLeft, "Bottom left", Windows, QUARTER).keeps_menu_open(),
-        S::new(C::SnapBottomRight, "Bottom right", Windows, QUARTER).keeps_menu_open(),
+        S::new(C::SnapLeft, "PanelLeft", "Left half", Windows, SNAP).keeps_menu_open(),
+        S::new(C::SnapRight, "PanelRight", "Right half", Windows, SNAP).keeps_menu_open(),
+        S::new(C::SnapTop, "PanelTop", "Top half", Windows, SNAP).keeps_menu_open(),
+        S::new(C::SnapBottom, "PanelBottom", "Bottom half", Windows, SNAP).keeps_menu_open(),
+        S::new(C::SnapTopLeft, "ArrowUpLeft", "Top left", Windows, QUARTER).keeps_menu_open(),
+        S::new(
+            C::SnapTopRight,
+            "ArrowUpRight",
+            "Top right",
+            Windows,
+            QUARTER,
+        )
+        .keeps_menu_open(),
+        S::new(
+            C::SnapBottomLeft,
+            "ArrowDownLeft",
+            "Bottom left",
+            Windows,
+            QUARTER,
+        )
+        .keeps_menu_open(),
+        S::new(
+            C::SnapBottomRight,
+            "ArrowDownRight",
+            "Bottom right",
+            Windows,
+            QUARTER,
+        )
+        .keeps_menu_open(),
         S::new(
             C::CenterWindow,
+            "AlignCenterHorizontal",
             "Centre",
             Windows,
             &["center", "middle", "move window"],
@@ -773,62 +858,90 @@ const COMMANDS: &[CommandSpec] = {
         .keeps_menu_open(),
         S::new(
             C::WindowToNextDisplay,
+            "MonitorUp",
             "Move to next display",
             Windows,
             &["monitor", "screen", "move window"],
         )
         .keeps_menu_open(),
-        S::new(C::BrowserBack, "Back", Browser, &["history", "navigate"])
-            .mac_keys(&[P, "["])
-            .other_keys(&["Alt", "ArrowLeft"]),
+        S::new(
+            C::BrowserBack,
+            "ArrowLeft",
+            "Back",
+            Browser,
+            &["history", "navigate"],
+        )
+        .mac_keys(&[P, "["])
+        .other_keys(&["Alt", "ArrowLeft"]),
         S::new(
             C::BrowserForward,
+            "ArrowRight",
             "Forward",
             Browser,
             &["history", "navigate"],
         )
         .mac_keys(&[P, "]"])
         .other_keys(&["Alt", "ArrowRight"]),
-        S::new(C::Reload, "Reload", Browser, &["refresh"]).keys(&[P, "R"]),
-        S::new(C::NewTab, "New tab", Browser, TABS).keys(&[P, "T"]),
-        S::new(C::CloseTab, "Close tab", Browser, TABS).keys(&[P, "W"]),
-        S::new(C::ReopenTab, "Reopen closed tab", Browser, TABS).keys(&[P, "Shift", "T"]),
-        S::new(C::NextTab, "Next tab", Browser, TABS).keys(&["Ctrl", "Tab"]),
-        S::new(C::PreviousTab, "Previous tab", Browser, TABS).keys(&["Ctrl", "Shift", "Tab"]),
+        S::new(C::Reload, "RotateCw", "Reload", Browser, &["refresh"]).keys(&[P, "R"]),
+        S::new(C::NewTab, "SquarePlus", "New tab", Browser, TABS).keys(&[P, "T"]),
+        S::new(C::CloseTab, "SquareX", "Close tab", Browser, TABS).keys(&[P, "W"]),
+        S::new(C::ReopenTab, "History", "Reopen closed tab", Browser, TABS)
+            .keys(&[P, "Shift", "T"]),
+        S::new(C::NextTab, "ChevronRight", "Next tab", Browser, TABS).keys(&["Ctrl", "Tab"]),
+        S::new(C::PreviousTab, "ChevronLeft", "Previous tab", Browser, TABS)
+            .keys(&["Ctrl", "Shift", "Tab"]),
         S::new(
             C::Address,
+            "Link",
             "Address bar",
             Browser,
             &["url", "location", "address bar"],
         )
         .keys(&[P, "L"]),
-        S::new(C::ZoomIn, "Zoom in", Browser, ZOOM).keys(&[P, "="]),
-        S::new(C::ZoomOut, "Zoom out", Browser, ZOOM).keys(&[P, "-"]),
-        S::new(C::ZoomReset, "Reset zoom", Browser, ZOOM).keys(&[P, "0"]),
-        S::new(C::PlayPause, "Play / pause", Media, &["music", "video"]).keeps_menu_open(),
-        S::new(C::NextTrack, "Next track", Media, &["music", "skip"]).keeps_menu_open(),
+        S::new(C::ZoomIn, "ZoomIn", "Zoom in", Browser, ZOOM).keys(&[P, "="]),
+        S::new(C::ZoomOut, "ZoomOut", "Zoom out", Browser, ZOOM).keys(&[P, "-"]),
+        S::new(C::ZoomReset, "Scan", "Reset zoom", Browser, ZOOM).keys(&[P, "0"]),
+        S::new(
+            C::PlayPause,
+            "Play",
+            "Play / pause",
+            Media,
+            &["music", "video"],
+        )
+        .keeps_menu_open(),
+        S::new(
+            C::NextTrack,
+            "SkipForward",
+            "Next track",
+            Media,
+            &["music", "skip"],
+        )
+        .keeps_menu_open(),
         S::new(
             C::PreviousTrack,
+            "SkipBack",
             "Previous track",
             Media,
             &["music", "skip"],
         )
         .keeps_menu_open(),
-        S::new(C::VolumeUp, "Volume up", Media, SOUND).keeps_menu_open(),
-        S::new(C::VolumeDown, "Volume down", Media, SOUND).keeps_menu_open(),
-        S::new(C::Mute, "Mute", Media, SOUND).keeps_menu_open(),
+        S::new(C::VolumeUp, "Volume2", "Volume up", Media, SOUND).keeps_menu_open(),
+        S::new(C::VolumeDown, "Volume1", "Volume down", Media, SOUND).keeps_menu_open(),
+        S::new(C::Mute, "VolumeX", "Mute", Media, SOUND).keeps_menu_open(),
         S::new(
             C::ShutDown,
+            "Power",
             "Shut down now",
             Power,
             &["power off", "turn off"],
         ),
-        S::new(C::Restart, "Restart now", Power, &["reboot"]),
+        S::new(C::Restart, "RotateCw", "Restart now", Power, &["reboot"]),
         // The Windows key on its own opens Start. A Mac has no Start menu, so
         // it opens Spotlight to find an app. It stays open to move through
         // what opens with the arrow keys.
         S::new(
             C::Start,
+            "AppWindow",
             "Start",
             Windows,
             &["windows key", "start menu", "launcher", "search"],

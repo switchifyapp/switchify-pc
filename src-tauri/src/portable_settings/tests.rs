@@ -89,16 +89,21 @@ fn version_33_migrates_custom_slots_only_once() {
     }
 }
 
-#[test]
-fn version_eight_documents_read_with_no_extra_rows() {
-    let hello = custom_panels::Cell {
+fn hello_tile() -> custom_panels::Cell {
+    custom_panels::Cell {
         label: "Hello".into(),
         action: crate::panel_actions::PanelAction::Text {
             text: "Hello".into(),
         },
         span: 1,
         color: None,
-    };
+        show_icon: false,
+    }
+}
+
+#[test]
+fn version_eight_documents_read_with_no_extra_rows() {
+    let hello = hello_tile();
     let mut local = local();
     local.panel_extras.insert(
         "keyboard".into(),
@@ -143,22 +148,19 @@ fn version_eight_documents_read_with_no_extra_rows() {
     assert!(plan(&local, bad).is_err());
 }
 
-#[test]
-fn version_twenty_documents_read_with_no_tile_colours_and_colours_sync() {
-    use crate::panel_theme::TileColor;
-    let hello = custom_panels::Cell {
-        label: "Hello".into(),
-        action: crate::panel_actions::PanelAction::Text {
-            text: "Hello".into(),
-        },
-        span: 1,
-        color: None,
-    };
+const TILE_PATHS: [&str; 4] = [
+    "/panels/0/rows/0/0",
+    "/menuOverrides/home/rows/0/0",
+    "/panelExtras/keyboard/rows/0/0",
+    "/panelExtras/keyboard/columns/0/0",
+];
+
+fn plain_tiles() -> Local {
+    let hello = hello_tile();
     let mut plain = local();
-    plain.menu_overrides.insert(
-        "home".into(),
-        crate::builtin_panels::document(crate::scan_menu::Kind::Home, &Default::default(), false),
-    );
+    plain
+        .menu_overrides
+        .insert("home".into(), custom_panels::plain_home());
     plain.panel_extras.insert(
         "keyboard".into(),
         crate::panel_extras::PanelExtras {
@@ -166,6 +168,41 @@ fn version_twenty_documents_read_with_no_tile_colours_and_colours_sync() {
             columns: vec![vec![hello]],
         },
     );
+    plain
+}
+
+#[test]
+fn version_36_tiles_keep_labels_only_and_icons_sync_in_version_37() {
+    let plain = plain_tiles();
+    let mut current = serde_json::to_value(plain.document()).unwrap();
+    let older = written_by(current.clone(), 36);
+    assert_eq!(parse(older.clone(), 36).unwrap(), plain.document());
+    for path in TILE_PATHS {
+        assert!(older.pointer(path).unwrap().get("showIcon").is_none());
+        let mut early = older.clone();
+        early.pointer_mut(path).unwrap()["showIcon"] = json!(true);
+        assert!(
+            matches!(parse(early, 36), Err(ParseError::Invalid(_))),
+            "{path}"
+        );
+        current.pointer_mut(path).unwrap()["showIcon"] = json!(true);
+    }
+    let parsed = parse(current.clone(), SCHEMA_VERSION).unwrap();
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), current);
+    let planned = plan(&plain, parsed).unwrap();
+    assert!(planned.panels.unwrap()[0].rows[0][0].show_icon);
+    assert!(planned.menu_overrides.is_some() && planned.panel_extras.is_some());
+    current["panels"][0]["rows"][0][0]["showIcon"] = json!("true");
+    assert!(matches!(
+        parse(current, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+}
+
+#[test]
+fn version_twenty_documents_read_with_no_tile_colours_and_colours_sync() {
+    use crate::panel_theme::TileColor;
+    let plain = plain_tiles();
     // A document without colours is, tile for tile, what version 20 wrote.
     let current = serde_json::to_value(plain.document()).unwrap();
     assert!(current["panels"][0]["rows"][0][0].get("color").is_none());
@@ -201,12 +238,7 @@ fn version_twenty_documents_read_with_no_tile_colours_and_colours_sync() {
     assert!(planned.menu_overrides.is_some() && planned.panel_extras.is_some());
     // Version 20 had no colours, so a version 20 document with one, wherever
     // it is, is refused, as is a colour that is not on the list.
-    for pointer in [
-        "/panels/0/rows/0/0",
-        "/menuOverrides/home/rows/0/0",
-        "/panelExtras/keyboard/rows/0/0",
-        "/panelExtras/keyboard/columns/0/0",
-    ] {
+    for pointer in TILE_PATHS {
         let mut early = version_twenty.clone();
         early.pointer_mut(pointer).unwrap()["color"] = json!("red");
         assert!(
@@ -224,14 +256,7 @@ fn version_twenty_documents_read_with_no_tile_colours_and_colours_sync() {
 
 #[test]
 fn version_nine_documents_keep_their_rows_and_gain_no_columns() {
-    let hello = custom_panels::Cell {
-        label: "Hello".into(),
-        action: crate::panel_actions::PanelAction::Text {
-            text: "Hello".into(),
-        },
-        span: 1,
-        color: None,
-    };
+    let hello = hello_tile();
     let mut local = local();
     local.panel_extras.insert(
         "mouse".into(),

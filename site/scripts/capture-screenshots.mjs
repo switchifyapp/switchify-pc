@@ -51,7 +51,7 @@ const bridge = (platform) => {
   };
   const scan = { config: scanConfig, enabled: true, phase: "idle", paused: false, message: "Ready.", supported: true };
   // Two made-up panels and a slice of the action library, enough for the Panels pages.
-  const tile = (label, action, span = 1, color) => ({ label, action, span, ...(color ? { color } : {}) });
+  const tile = (label, action, span = 1, color) => ({ label, action, span, showIcon: true, ...(color ? { color } : {}) });
   const panels = [
     { id: "greetings", version: 3, name: "Greetings", description: "Things I say a lot", rows: [
       [tile("Hello", { type: "text", text: "Hello, how are you?" }, 1, "blue"), tile("Thank you", { type: "text", text: "Thank you very much." }, 1, "blue"), tile("Yes", { type: "text", text: "Yes" }, 1, "green"), tile("No", { type: "text", text: "No" }, 1, "red")],
@@ -126,7 +126,18 @@ const bridge = (platform) => {
       [key("Close keyboard", 1.5), page("Letters", 1.3, "current"), page("Navigation", 1.3), page("Symbols", 1.3), key("Show numbers", 1.5), key("Position", 1.5), key("Use simple QWERTY", 1.5)],
     ] },
   ];
-  const entry = (id, name, category, categoryLabel, action, keywords = [], parameter) => ({ id, name, category, categoryLabel, keywords, action, needsPoint: false, ...(parameter ? { parameter } : {}) });
+  const icons = {
+    key: "Keyboard", text: "TextCursorInput", "key.Enter": "CornerDownLeft",
+    "command.copy": "Copy", "command.paste": "ClipboardPaste", "command.undo": "Undo2",
+    "command.switchNext": "ArrowRightToLine", "command.playPause": "Play", "click.left": "MousePointer2",
+    "panel.open": "PanelsTopLeft", "panel.list": "LayoutGrid", back: "ArrowLeft", close: "X", pause: "Pause",
+    "panel.keyboard": "Keyboard", "panel.mouse": "Mouse", "panel.point": "Crosshair", "panel.switchify": "AppWindow",
+    "menu.home": "House", "menu.mouse": "MousePointerClick", "menu.editing": "Pencil", "menu.windows": "AppWindow",
+    "menu.moveWindow": "MoveDiagonal", "menu.browser": "Globe", "menu.tabs": "PanelsTopLeft", "menu.zoom": "ZoomIn",
+    "menu.media": "Music", "menu.displays": "Monitor", "menu.scanning": "ScanLine", "menu.navigation": "Move",
+    "menu.shutDown": "Power", "menu.restart": "RotateCw", "menu.power": "Power",
+  };
+  const entry = (id, name, category, categoryLabel, action, keywords = [], parameter) => ({ id, name, icon: icons[id], category, categoryLabel, keywords, action, needsPoint: false, ...(parameter ? { parameter } : {}) });
   const actions = [
     entry("key", "Press keys", "typing", "Typing", { type: "key", keys: [] }, ["shortcut"], { kind: "keys", min: 1, max: 4 }),
     entry("text", "Type text", "typing", "Typing", { type: "text", text: "" }, ["phrase"], { kind: "text", maxChars: 200 }),
@@ -140,7 +151,8 @@ const bridge = (platform) => {
     entry("panel.open", "Open a panel", "panels", "Panels and menus", { type: "openCustomPanel", id: "" }, ["link", "keyboard", "menu"], { kind: "panel", choices: [
       ["panel.keyboard", "Keyboard", "keyboard"], ["panel.mouse", "Mouse", "mouse"], ["panel.point", "Point", "point"], ["panel.switchify", "Switchify", "switchify"],
       ...["home", "mouse", "editing", "windows", "moveWindow", "browser", "tabs", "zoom", "media", "displays", "scanning", "navigation", "shutDown", "restart", "power"].map((menu) => [`menu.${menu}`, { mouse: "More clicks", windows: "Apps and windows", moveWindow: "Move window", shutDown: "Shut down" }[menu] ?? menu[0].toUpperCase() + menu.slice(1), { menu }]),
-    ].map(([id, name, panel]) => ({ id, name, action: { type: "openPanel", panel } })) }),
+    ].map(([id, name, panel]) => ({ id, name, icon: icons[id], action: { type: "openPanel", panel } })) }),
+    entry("panel.list", "Open my panels", "panels", "Panels and menus", { type: "myPanels" }),
     entry("back", "Back", "panels", "Panels and menus", { type: "back" }),
     entry("close", "Close panel", "panels", "Panels and menus", { type: "close" }),
     entry("pause", "Pause scanning", "scanning", "Scanning", { type: "pause" }),

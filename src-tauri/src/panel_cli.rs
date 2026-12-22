@@ -641,6 +641,7 @@ pub(crate) fn reference() -> Value {
             "action": { "type": "object", "required": ["type"], "description": "Choose an entry under actions and fill in its parameter, or use a sequence." },
             "span": { "type": "integer", "minimum": 1, "maximum": custom_panels::MAX_SPAN, "description": "Width in normal tiles. Left out, 1." },
             "color": { "enum": colors, "description": "Left out, the panel's usual colour." },
+            "showIcon": { "type": "boolean", "default": false, "description": "Show the action icon with the label." },
         },
     });
     let panel = json!({

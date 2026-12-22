@@ -1,5 +1,9 @@
 import type { CustomPanel, PanelAction, PanelActionEntry, PanelCell, PanelChoice } from "../types";
 
+export function newTile(label = "Back", action: PanelAction = { type: "back" }): PanelCell {
+  return { label, action, span: 1, showIcon: true };
+}
+
 export const maxSteps = 8;
 const standaloneCommands = new Set(["volumeUp", "volumeDown", "dictation", "shutDown", "restart"]);
 
@@ -175,11 +179,48 @@ export function opensPanel(action: PanelAction): action is Extract<PanelAction, 
   return action.type === "openPanel" || action.type === "openCustomPanel";
 }
 
+function openedChoice(action: PanelAction, catalogue: PanelActionEntry[]) {
+  return panelChoices(catalogue).find((choice) => choiceOpens(choice, action));
+}
+
+function catalogueEntry(action: PanelAction, catalogue: PanelActionEntry[]) {
+  return catalogue.find((entry) => entry.action.type === action.type && sameAction(entry.action, action));
+}
+
+export function customPanelIcon(catalogue: PanelActionEntry[]) {
+  return catalogue.find((entry) => entry.parameter?.kind === "panel")?.icon;
+}
+
+export function actionIcon(action: PanelAction, catalogue: PanelActionEntry[]) {
+  switch (action.type) {
+    case "sequence": return "ListOrdered";
+    case "openCustomPanel": return customPanelIcon(catalogue);
+    case "openPanel": return openedChoice(action, catalogue)?.icon;
+    case "key": {
+      const preset = catalogue.find(({ action: candidate, parameter }) =>
+        !parameter && candidate.type === "key" && candidate.keys.length === action.keys.length &&
+        candidate.keys.every((key, index) => key === action.keys[index]));
+      return preset?.icon ?? catalogue.find((entry) => entry.parameter?.kind === "keys")?.icon;
+    }
+    case "text": return catalogue.find((entry) => entry.parameter?.kind === "text")?.icon;
+    case "click": {
+      // Files can also contain middle and triple clicks. Native tiles use
+      // the right-click or double-click glyph for these extra combinations.
+      const exact = catalogueEntry(action, catalogue);
+      if (exact) return exact.icon;
+      return catalogueEntry(action.button === "right"
+        ? { type: "click", button: "right", count: 1 }
+        : { type: "click", button: "left", count: 2 }, catalogue)?.icon;
+    }
+    default: return catalogueEntry(action, catalogue)?.icon;
+  }
+}
+
 /** The name of the panel an action opens, or null when it opens none or one
  *  that no longer exists. */
 export function openedPanelName(action: PanelAction, catalogue: PanelActionEntry[], panels: CustomPanel[]): string | null {
   if (action.type === "openCustomPanel") return panels.find((panel) => panel.id === action.id)?.name ?? null;
-  if (action.type === "openPanel") return panelChoices(catalogue).find((choice) => choiceOpens(choice, action))?.name ?? null;
+  if (action.type === "openPanel") return openedChoice(action, catalogue)?.name ?? null;
   return null;
 }
 
@@ -196,11 +237,11 @@ export function defaultLabel(action: PanelAction, catalogue: PanelActionEntry[],
     case "myPanels": return "My panels";
     case "setting": {
       if (typeof action.setting === "object") return { qwerty: "QWERTY", simpleQwerty: "Simple QWERTY", commonLetters: "Common letters" }[action.setting.keyboardLayout];
-      const entry = catalogue.find((candidate) => sameAction(candidate.action, action));
+      const entry = catalogueEntry(action, catalogue);
       return entry?.name ?? "Setting";
     }
     default: {
-      const entry = catalogue.find((candidate) => sameAction(candidate.action, action));
+      const entry = catalogueEntry(action, catalogue);
       return entry?.name ?? action.type;
     }
   }

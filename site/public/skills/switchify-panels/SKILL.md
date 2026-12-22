@@ -132,6 +132,7 @@ Deleting a panel that other panels open still succeeds. The reply lists the pane
 - Scanning usually starts at the top of a panel, so tiles near the top and the start of a row are reached sooner. Put the tiles used most there. If the person scans in reverse, it starts at the end, so ask how they scan.
 - Fewer tiles means less waiting. Split a big panel into a few smaller panels that open each other, rather than filling every row.
 - Keep labels short and clear. Use the person's own words for phrases they type.
+- Set `showIcon` to `true` on new tiles to show the action icon above the label. Omit it for text-only tiles. Preserve the icon setting on existing tiles when editing.
 - Use colours to group tiles that belong together, and stay consistent across panels.
 - Shut down and restart tiles act as soon as they are chosen. Keep them away from common tiles, or behind a link to another panel.
 - Ask before removing extra tiles, deleting a panel or resetting a menu, and before replacing a panel you didn't make in this conversation.

@@ -16,7 +16,7 @@ Below them, **Built-in menus and panels** lists everything else that scans, one 
 
 ## Share panels
 
-Panel files can be up to 24 MiB. If you share a panel with several actions on one tile or a file larger than 8 MiB, the person opening it needs a version of Switchify PC that supports action sequences.
+Panel files can be up to 24 MiB. If your panel shows action icons, the person opening it needs Switchify PC 1.38.0 or later. If you share a panel with several actions on one tile or a file larger than 8 MiB, the person opening it needs a version of Switchify PC that supports action sequences.
 
 You can send someone a `.switchifypanel` file without sharing your settings. For example, if **Greetings** has a tile that opens **Writing**, the file includes both panels. A link to the keyboard or a built-in menu opens the one on the other computer. The file does not include your changes to built-in menus or the extra tiles around the keyboard or mouse panel.
 
@@ -51,9 +51,14 @@ To change a panel later, choose its picture in the list. **Delete panel** remove
 The editor draws the panel as it will scan. Wide pictures scroll sideways while you edit so the tiles stay large enough to choose. Choose a tile on it to change it on the right:
 
 - **Label** is the word or two written on the tile. Keep it short so it fits.
+- **Show action icon** puts a picture above the label. Choose a different action and the picture changes with it. Changing the label keeps the same picture. Turn this off for a text-only tile. New tiles and the standard menus show icons. Tiles you saved before this option was available stay as they were.
 - **Width** makes a tile two, three or four times as wide as a normal tile. The tiles in a row share the row's width between them.
 - **Colour** gives the tile a colour so tiles that belong together are easy to find, for example green for greetings or red for anything to do with power. Choose Red, Orange, Yellow, Green, Blue, Purple, Pink or Grey, or **Default** for the usual tile. Each colour has a deep shade for dark panels and a pale one for light panels, so the label stays easy to read in both. The picture shows the colour as you choose it. When the scan reaches a coloured tile, the tile keeps its colour and gets a border in your scan colour with a thin line inside it.
 - **Action** is what the tile does. Search the list by what you want, for example "copy", "volume" or "new tab", and choose an action. Some actions need a little more: **Press keys** asks you to press the keys on your keyboard, **Type text** asks for the text, and **Open a panel** asks which panel.
+
+If the list of actions fails to load, choose **Retry loading actions**. Your edits stay in place.
+
+Rows with icons are a little taller to leave space between each picture and its label. If a label needs extra lines during scanning, Switchify may hide the icon to make room for the words. A shorter label or a wider tile can help.
 
 A dashed **+** shows each place a new tile can go: at the end of every row with room for another tile, and **Add row** under the last row. Choose one to add a tile there; the new tile is chosen, ready to change on the right. A row holds up to eight tiles and a panel up to twelve rows; once there is no room, the **+** is not shown. Beside each row are its tools: move it up or down, or remove it. Column tools sit below the picture, labelled **Column 1**, **Column 2**, and so on. With a tile chosen, the arrows move it along its row, **Row** moves it to the end of another row or a new one, and **Remove tile** takes it away. Nothing changes on the scanned panel until you choose **Save panel**; if you leave with unsaved changes, Switchify PC asks first.
 

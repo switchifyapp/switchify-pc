@@ -111,7 +111,7 @@ fn simple_panel(name: &str) -> Value {
         "name": name,
         "rows": [
             [{ "label": "Copy", "action": { "type": "command", "command": "copy" } }],
-            [{ "action": { "type": "back" } }, { "label": "Close", "action": { "type": "close" }, "span": 2 }],
+            [{ "action": { "type": "back" } }, { "label": "Close", "action": { "type": "close" }, "span": 2, "showIcon": true }],
         ],
     })
 }
@@ -221,6 +221,8 @@ fn creating_makes_an_id_and_version_one_and_fills_in_the_usual_parts() {
     assert_eq!(saved["rows"][0][0]["span"], 1);
     assert_eq!(saved["rows"][1][0]["label"], "Back");
     assert_eq!(saved["rows"][1][1]["span"], 2);
+    assert_eq!(saved["rows"][1][1]["showIcon"], true);
+    assert!(saved["rows"][0][0].get("showIcon").is_none());
     assert_eq!(fake.saved().len(), 1);
     // Got back exactly as listed.
     let listed = ok(call(&fake, json!({ "op": "listPanels" })));

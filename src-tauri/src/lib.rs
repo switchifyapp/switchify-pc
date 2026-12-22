@@ -22,6 +22,7 @@ use licensing::{
     check_licence, paste_licence, redeem_licence, remove_licence, set_licence_recovery,
     transfer_licence,
 };
+mod action_icons;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod control_session;
 #[cfg(any(target_os = "macos", target_os = "windows"))]

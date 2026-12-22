@@ -373,6 +373,7 @@ mod tests {
             action,
             span: 1,
             color: None,
+            show_icon: false,
         }
     }
 
