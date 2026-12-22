@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 35;
+pub const SCHEMA_VERSION: u32 = 36;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -312,6 +312,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 "predictionPosition",
                 Value::from("above"),
             )?,
+            35 => upgrade_v35(value)?,
             34 => add_setting(
                 value,
                 version,
@@ -783,6 +784,22 @@ fn bump_version(mut value: Value, version: u32) -> Result<Value, ParseError> {
     Ok(value)
 }
 
+/// Version 35 had a switch for the larger word model, not a choice of when
+/// it suggests words.
+fn upgrade_v35(value: Value) -> Result<Value, ParseError> {
+    let mut value = bump_version(value, 35)?;
+    let model = value
+        .pointer_mut("/pointScan/largerPredictionModel")
+        .ok_or_else(|| ParseError::Invalid("it does not match version 35 settings".into()))?;
+    let choice = model
+        .as_bool()
+        .map(point_scan::LargerPredictionModel::from)
+        .and_then(|choice| serde_json::to_value(choice).ok())
+        .ok_or_else(|| ParseError::Invalid("it does not match version 35 settings".into()))?;
+    *model = choice;
+    Ok(value)
+}
+
 /// Version 10 had no switch timing or first-item and in-group scan timing.
 fn upgrade_v10(mut value: Value) -> Result<Value, ParseError> {
     if value.get("schemaVersion") != Some(&Value::from(10)) {
@@ -1021,6 +1038,10 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 36 {
+        let model = &mut value["pointScan"]["largerPredictionModel"];
+        *model = Value::Bool(*model == "automatic");
+    }
     if version < 35 {
         value["pointScan"]
             .as_object_mut()

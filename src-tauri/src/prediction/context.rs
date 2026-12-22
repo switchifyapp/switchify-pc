@@ -13,6 +13,21 @@ pub struct Context {
     /// the true start of the text.
     pub partial: bool,
 }
+impl Context {
+    /// Whether the larger model can suggest a word here: there is text to
+    /// read, the word starts after a space, and it holds only characters the
+    /// models know. Keep in step with `readable` in
+    /// `resources/textslinger/bridge.py`.
+    pub fn readable(&self) -> bool {
+        !self.partial
+            && !self.before.trim().is_empty()
+            && self.before.ends_with(char::is_whitespace)
+            && self
+                .prefix
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || c == '\'')
+    }
+}
 /// `before` holds every buffered sentence, not just the current one: a
 /// model that reads the whole context uses earlier sentences, and the bridge
 /// gives a model that does not only the current sentence.
@@ -69,6 +84,25 @@ fn prefix(tail: &str, clipped: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_larger_model_needs_text_to_read_and_a_word_that_starts_after_a_space() {
+        for (text, clipped, readable) in [
+            ("I am going to the ", false, true),
+            ("I am going to the de", false, true),
+            ("Done. ", false, true),
+            ("Done.\n", false, true),
+            ("I can'", false, true),
+            ("", false, false),
+            ("  ", false, false),
+            ("de", false, false),
+            ("she is well-kn", false, false),
+            ("Done.", false, false),
+            ("a caf\u{e9}", false, false),
+            ("agment", true, false),
+        ] {
+            assert_eq!(extract(text, clipped).readable(), readable, "{text:?}");
+        }
+    }
     #[test]
     fn unicode_boundaries_and_clipped_words() {
         let c = extract("Discard this. I can’t find cafe\u{301}", false);

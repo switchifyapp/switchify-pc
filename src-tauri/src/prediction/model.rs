@@ -36,4 +36,19 @@ pub trait Predict: Send {
         false
     }
     fn reset(&mut self) {}
+    /// Whether `more` can be asked for now: the larger model is loaded, and
+    /// answers only when asked.
+    fn offers_more(&mut self) -> bool {
+        false
+    }
+    /// Asks the larger model for words other than `shown`, which then arrive
+    /// through `poll`. False when there is nothing to wait for.
+    fn more(&mut self, _before: &str, _prefix: &str, _shown: &[String]) -> bool {
+        false
+    }
+    /// Whether the last `more` ran out of time, which says nothing about
+    /// whether there are more words.
+    fn more_was_late(&self) -> bool {
+        false
+    }
 }

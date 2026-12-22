@@ -6,7 +6,9 @@
 use super::*;
 use crate::prediction::database::Status;
 use crate::prediction::model::Predict;
-use crate::prediction::textslinger::{command, prediction_reply, TextSlinger, NO_NEURAL};
+use crate::prediction::textslinger::{
+    command, prediction_reply, TextSlinger, NEURAL_ON_REQUEST, NO_NEURAL,
+};
 use crate::prediction::Model;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -147,23 +149,72 @@ fn macos_before_14() -> bool {
     major < 14
 }
 
-/// Checks what the neural model suggests, which depends on the model, and can
-/// take minutes while it loads. Windows on Arm runs the x64 runtime emulated,
-/// where the bridge leaves the neural model off.
-#[test]
-#[ignore = "checks the model's own words; run with --ignored before a release"]
-fn the_bundled_neural_model_reads_earlier_sentences() {
-    let Some(runtime) = runtime() else { return };
+/// The bundled runtime, when it has a neural model this computer can run.
+/// Windows on Arm runs the x64 runtime emulated, where the bridge leaves the
+/// neural model off.
+fn neural_runtime() -> Option<PathBuf> {
+    let runtime = runtime()?;
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(runtime.join("manifest.json")).unwrap()).unwrap();
     if manifest.get("neural").is_none() {
         eprintln!("This TextSlinger runtime has no neural model.");
-        return;
+        return None;
     }
     if macos_before_14() {
         eprintln!("The bridge leaves the neural model off before macOS 14.");
-        return;
+        return None;
     }
+    Some(runtime)
+}
+
+/// Asks the real neural model for more words, which can take minutes while
+/// it loads.
+#[test]
+#[ignore = "checks the model's own words; run with --ignored before a release"]
+fn the_bundled_neural_model_gives_more_words_only_when_asked() {
+    let Some(runtime) = neural_runtime() else {
+        return;
+    };
+    let mut e = engine();
+    e.database = Database::open(&runtime, Model::OnRequest);
+    ready(&mut e);
+    let mut batch = batch_for(&mut e, "I'm hungry. Can I have something to ", None);
+    let until = Instant::now() + Duration::from_secs(180);
+    while e.more() == More::Unavailable {
+        assert!(Instant::now() < until, "the neural model did not load");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // It has loaded, and still nothing arrives by itself.
+    std::thread::sleep(Duration::from_secs(1));
+    let same = response_batch(e.respond(request_at(&e, Some(batch.token))));
+    assert_eq!(same.token, batch.token);
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..3 {
+        for word in shown(&batch) {
+            assert!(seen.insert(word.to_lowercase()), "{word} was shown again");
+        }
+        e.respond(Request::More {
+            generation: e.generation + 1,
+            revision: e.revision,
+        });
+        assert_eq!(e.more(), More::Finding);
+        while e.more() == More::Finding {
+            std::thread::sleep(Duration::from_millis(20));
+            batch = response_batch(e.respond(request_at(&e, Some(batch.token))));
+        }
+        assert_eq!(e.more(), More::Offered);
+    }
+    assert!(seen.contains("eat"), "{seen:?}");
+}
+
+/// Checks what the neural model suggests, which depends on the model, and can
+/// take minutes while it loads.
+#[test]
+#[ignore = "checks the model's own words; run with --ignored before a release"]
+fn the_bundled_neural_model_reads_earlier_sentences() {
+    let Some(runtime) = neural_runtime() else {
+        return;
+    };
     let mut e = engine();
     e.database = Database::open(&runtime, Model::Automatic);
     ready(&mut e);
@@ -218,6 +269,9 @@ fn a_runtime_command_needs_a_manifest_an_interpreter_inside_and_the_bridge() {
     assert_eq!(argv[4], "--runtime");
     assert_eq!(argv[6], NO_NEURAL);
     assert_eq!(command(&runtime, Model::Automatic).unwrap(), argv[..6]);
+    let on_request = command(&runtime, Model::OnRequest).unwrap();
+    assert_eq!(on_request[..6], argv[..6]);
+    assert_eq!(on_request[6..], [NEURAL_ON_REQUEST]);
     for (manifest, why) in [
         (
             r#"{"format_version":2,"python":"bin/python"}"#,
@@ -560,6 +614,34 @@ fn a_refinement_cannot_change_what_a_displayed_slot_inserts() {
     assert_eq!(refined.words, crate::prediction::slots(["cold"]));
     assert!(!worker.database.pending());
     assert_eq!(worker.accept(first.token, 0), Some((0, "ffee ".into())));
+}
+
+#[test]
+fn more_words_understands_every_answer_from_the_bridge() {
+    let Some(runtime) = runtime() else { return };
+    let argv = faulty(&runtime, "more");
+    // A bridge not started for it is never asked.
+    assert!(!TextSlinger::launch(&argv).unwrap().offers_more());
+    let mut adapter =
+        TextSlinger::launch(&[argv, vec![NEURAL_ON_REQUEST.into()]].concat()).unwrap();
+    let shown = ["coffee".to_owned()];
+    adapter.predict("a cup of ", "co").unwrap();
+    for (words, late) in [(None, true), (Some("cold"), false), (None, false)] {
+        assert!(adapter.offers_more());
+        assert!(adapter.more("a cup of ", "co", &shown));
+        assert!(adapter.pending());
+        let found = adapter.poll();
+        assert_eq!(
+            found.map(|prediction| prediction.words),
+            words.map(|word| crate::prediction::slots([word]))
+        );
+        assert!(!adapter.pending());
+        assert_eq!(adapter.more_was_late(), late);
+    }
+    // The neural model has stopped; ordinary suggestions go on.
+    assert!(!adapter.offers_more());
+    assert!(!adapter.more("a cup of ", "co", &shown));
+    assert!(adapter.predict("a cup of ", "co").is_ok());
 }
 
 #[test]

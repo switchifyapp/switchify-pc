@@ -26,6 +26,8 @@ const REPLY: Duration = Duration::from_millis(1200);
 
 /// The bridge argument that keeps the neural model off.
 pub(in crate::prediction) const NO_NEURAL: &str = "--no-neural";
+/// The bridge argument that keeps the neural model for `more`.
+pub(in crate::prediction) const NEURAL_ON_REQUEST: &str = "--neural-on-request";
 
 /// The command that starts the bridge with the runtime in `runtime`.
 pub(in crate::prediction) fn command(
@@ -66,8 +68,10 @@ pub(in crate::prediction) fn command(
         "--runtime".into(),
         text(runtime)?,
     ];
-    if matches!(model, super::Model::Small) {
-        argv.push(NO_NEURAL.into());
+    match model {
+        super::Model::Small => argv.push(NO_NEURAL.into()),
+        super::Model::OnRequest => argv.push(NEURAL_ON_REQUEST.into()),
+        super::Model::Automatic => {}
     }
     Ok(argv)
 }
@@ -80,6 +84,11 @@ pub(in crate::prediction) struct TextSlinger {
     healthy: bool,
     sequence: u64,
     refinement: Option<Refinement>,
+    /// Whether the neural model may answer `more`: it was started for that
+    /// and has not stopped.
+    on_request: bool,
+    /// Whether the last `more` ran out of time.
+    late: bool,
 }
 
 struct Refinement {
@@ -146,6 +155,8 @@ impl TextSlinger {
             healthy: true,
             sequence: 0,
             refinement: None,
+            on_request: argv.iter().any(|arg| arg == NEURAL_ON_REQUEST),
+            late: false,
         };
         match adapter.reply(startup) {
             Ok(ready) if ready == serde_json::json!({"ready": true}) => Ok(adapter),
@@ -172,7 +183,7 @@ impl TextSlinger {
         if !self.healthy {
             return Err(());
         }
-        self.sequence = self.sequence.checked_add(1).ok_or(())?;
+        self.next_sequence()?;
         let mut request = serde_json::json!({"id": self.sequence, "before": before, "prefix": prefix, "refine": true});
         // Keys only matter when the bridge may correct this prefix.
         let corrections = !keys.is_empty() && correctable(prefix);
@@ -195,6 +206,59 @@ impl TextSlinger {
         prediction_reply(value, self.sequence, prefix, corrections)
     }
 
+    fn next_sequence(&mut self) -> Result<(), ()> {
+        self.sequence = self.sequence.checked_add(1).ok_or(())?;
+        Ok(())
+    }
+
+    /// Whether the neural model is ready. Once it cannot run or has stopped,
+    /// it is not asked about again.
+    fn neural_ready(&mut self) -> Result<bool, ()> {
+        let status = self.exchange(&serde_json::json!({"neural": true}))?;
+        match status.get("neural").and_then(serde_json::Value::as_str) {
+            Some("ready") => Ok(true),
+            Some("loading") => Ok(false),
+            Some("absent" | "unsupported" | "unavailable") => {
+                self.on_request = false;
+                Ok(false)
+            }
+            _ => Err(()),
+        }
+    }
+
+    /// Asks for words other than `shown`, and whether any may follow.
+    fn ask_more(&mut self, before: &str, prefix: &str, shown: &[String]) -> Result<bool, ()> {
+        self.next_sequence()?;
+        let value = self.exchange(&serde_json::json!({
+            "id": self.sequence, "before": before, "prefix": prefix, "more": shown
+        }))?;
+        if self.noted_late(&value) || value == serde_json::json!({"id": self.sequence, "words": []})
+        {
+            return Ok(false);
+        }
+        if value != serde_json::json!({"id": self.sequence, "words": [], "pending": true}) {
+            return Err(());
+        }
+        self.refinement = Some(Refinement {
+            prefix: prefix.to_owned(),
+            corrections: false,
+        });
+        Ok(true)
+    }
+
+    /// Whether a reply says the neural model ran out of time.
+    fn noted_late(&mut self, value: &serde_json::Value) -> bool {
+        self.late = *value == serde_json::json!({"id": self.sequence, "late": true});
+        self.late
+    }
+
+    /// The answer of an exchange. A failed one makes the bridge unusable, so
+    /// a late reply never answers another request.
+    fn checked(&mut self, answer: Result<bool, ()>) -> bool {
+        self.healthy &= answer.is_ok();
+        answer.unwrap_or(false)
+    }
+
     fn exchange(&mut self, request: &serde_json::Value) -> Result<serde_json::Value, ()> {
         send(self.input.as_mut().ok_or(())?, request)?;
         self.reply(REPLY)
@@ -204,6 +268,9 @@ impl TextSlinger {
         let value = self.exchange(&serde_json::json!({"poll": self.sequence}))?;
         if value == serde_json::json!({"id": self.sequence, "pending": true}) {
             self.refinement = Some(pending);
+            return Ok(None);
+        }
+        if self.noted_late(&value) {
             return Ok(None);
         }
         let prediction =
@@ -269,6 +336,27 @@ impl Predict for TextSlinger {
 
     fn reset(&mut self) {
         self.refinement = None;
+    }
+
+    fn offers_more(&mut self) -> bool {
+        if !self.healthy || !self.on_request {
+            return false;
+        }
+        let ready = self.neural_ready();
+        self.checked(ready)
+    }
+
+    fn more(&mut self, before: &str, prefix: &str, shown: &[String]) -> bool {
+        if !self.offers_more() {
+            return false;
+        }
+        self.reset();
+        let asked = self.ask_more(before, prefix, shown);
+        self.checked(asked)
+    }
+
+    fn more_was_late(&self) -> bool {
+        self.late
     }
 
     fn poll(&mut self) -> Option<Prediction> {

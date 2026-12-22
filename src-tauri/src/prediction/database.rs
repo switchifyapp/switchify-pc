@@ -116,6 +116,25 @@ impl Database {
             model.reset();
         }
     }
+    /// Whether the person can ask for more words, now that `status` is ready.
+    pub fn offers_more(&mut self) -> bool {
+        match &mut self.state {
+            State::Ready(model) => model.offers_more(),
+            _ => false,
+        }
+    }
+    /// Asks the larger model for words other than `shown`; `poll` gives them.
+    /// False when there is nothing to wait for.
+    pub fn more(&mut self, context: &Context, shown: &[String]) -> bool {
+        match &mut self.state {
+            State::Ready(model) => model.more(&context.before, &context.prefix, shown),
+            _ => false,
+        }
+    }
+    /// Whether the last `more` ran out of time.
+    pub fn more_was_late(&self) -> bool {
+        matches!(&self.state, State::Ready(model) if model.more_was_late())
+    }
     /// Words for `context`. With `keys`, a word may correct a press that
     /// landed on a nearby key.
     pub fn predict(&mut self, context: &Context, keys: &[KeyPosition]) -> (Status, Prediction) {
