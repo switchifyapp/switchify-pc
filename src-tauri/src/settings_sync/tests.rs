@@ -164,6 +164,7 @@ struct FakeHost {
     /// Turns switch sync off just before the next apply.
     switch_sync_off_on_apply: Mutex<bool>,
     fail_switch_save: Mutex<bool>,
+    fail_record: Mutex<bool>,
 }
 
 impl FakeHost {
@@ -180,6 +181,7 @@ impl FakeHost {
             sync_switches: Mutex::new(true),
             switch_sync_off_on_apply: Mutex::default(),
             fail_switch_save: Mutex::default(),
+            fail_record: Mutex::default(),
         }
     }
     fn local_now(&self) -> Document {
@@ -209,6 +211,7 @@ impl Host for FakeHost {
         &self,
         expected: Document,
         document: Document,
+        generation: uuid::Uuid,
     ) -> BoxFuture<'_, Result<Option<Document>, String>> {
         Box::pin(async move {
             if let Some(edit) = self.edits.lock().unwrap().pop_front() {
@@ -268,6 +271,7 @@ impl Host for FakeHost {
             }
             let transform = self.transform.lock().unwrap().take();
             let stored = transform.map_or(document.clone(), |t| t(document));
+            *self.abbreviation_generation.lock().unwrap() = generation;
             self.set_local(stored.clone());
             Ok(Some(stored))
         })
@@ -282,6 +286,9 @@ impl Host for FakeHost {
         self.state.lock().unwrap().clone()
     }
     fn save_state(&self, state: &State) -> Result<(), String> {
+        if state.pending.is_none() && std::mem::take(&mut *self.fail_record.lock().unwrap()) {
+            return Err("Failed to save sync progress".into());
+        }
         *self.state.lock().unwrap() = state.clone();
         Ok(())
     }
@@ -1248,6 +1255,30 @@ async fn lost_book_is_restored_but_an_intentional_clear_syncs() {
         Status::UpToDate
     );
     assert_eq!(remote.document(), Some(untouched()));
+}
+
+#[tokio::test]
+async fn failed_record_after_download_respects_cloud_deletion_on_restart() {
+    let remote = Arc::new(FakeRemote::default());
+    let first = Arc::new(FakeHost::new(untouched()));
+    let other = Arc::new(FakeHost::new(untouched()));
+    let a = engine(&remote, &first);
+    let b = engine(&remote, &other);
+    a.sync(None).await;
+    b.sync(None).await;
+    other.set_local(with_switches(with_shortcuts(&[("ty", "Thank you")]), 1700));
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    *first.fail_record.lock().unwrap() = true;
+    assert_eq!(a.sync(None).await.status, Status::Error);
+    assert_eq!(first.local_now().abbreviations["ty"], "Thank you");
+    first.set_local(with_shortcuts(&[("ty", "Thank you"), ("hi", "Hello")]));
+    other.set_local(untouched());
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    let restarted = engine(&remote, &first);
+    assert_eq!(restarted.sync(None).await.status, Status::UpToDate);
+    let expected = with_shortcuts(&[("hi", "Hello")]);
+    assert_eq!(first.local_now(), expected);
+    assert_eq!(remote.document(), Some(expected));
 }
 
 #[tokio::test]

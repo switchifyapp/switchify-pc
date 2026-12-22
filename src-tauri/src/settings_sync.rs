@@ -151,6 +151,7 @@ pub trait Host: Send + Sync {
         &self,
         expected: Document,
         document: Document,
+        generation: uuid::Uuid,
     ) -> BoxFuture<'_, Result<Option<Document>, String>>;
     /// The document of an install whose settings were never changed.
     fn untouched(&self) -> Document;
@@ -162,6 +163,17 @@ pub trait Host: Send + Sync {
     fn publish(&self, view: &SyncView);
 }
 
+/// Only a matching book generation proves that the last settings
+/// write committed, even if the app stopped before recording progress.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingDownload {
+    generation: uuid::Uuid,
+    user_id: String,
+    revision: i64,
+    cloud: Document,
+}
+
 /// Persisted next to the other settings files.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -171,6 +183,8 @@ pub struct State {
     install_id: String,
     #[serde(default)]
     abbreviation_generation: uuid::Uuid,
+    #[serde(default)]
+    pending: Option<PendingDownload>,
     #[serde(default)]
     base: Option<Base>,
     #[serde(default)]
@@ -552,15 +566,29 @@ impl Engine {
         }
         for _ in 0..MAX_ATTEMPTS {
             let mut state = self.state();
+            let LocalCopy {
+                document: own,
+                abbreviation_generation,
+            } = self.host.local().await?;
+            if let Some(pending) = state.pending.take() {
+                if pending.generation == abbreviation_generation {
+                    // Use the account copy on both sides so offline edits
+                    // still differ from the checkpoint.
+                    state.abbreviation_generation = abbreviation_generation;
+                    state.base = Some(Base {
+                        user_id: pending.user_id,
+                        revision: pending.revision,
+                        local: pending.cloud.clone(),
+                        cloud: pending.cloud,
+                    });
+                    self.save(&state)?;
+                }
+            }
             // A base from another account is never merged with this one.
             let mut base = state
                 .base
                 .clone()
                 .filter(|base| base.user_id == auth.user_id);
-            let LocalCopy {
-                document: own,
-                abbreviation_generation,
-            } = self.host.local().await?;
             // A missing or quarantined book is not a request to delete the
             // account's shortcuts. Merge from an empty shortcut base even
             // when the account revision hasn't moved.
@@ -646,7 +674,21 @@ impl Engine {
                     let applied = if document == own {
                         Some(own.clone())
                     } else {
-                        self.host.apply(own.clone(), document).await?
+                        if document.abbreviations != own.abbreviations {
+                            let generation = uuid::Uuid::new_v4();
+                            let mut checkpoint = self.state();
+                            checkpoint.pending = Some(PendingDownload {
+                                generation,
+                                user_id: auth.user_id.clone(),
+                                revision: row.revision,
+                                cloud: cloud.clone(),
+                            });
+                            self.save(&checkpoint)?;
+                            state.abbreviation_generation = generation;
+                        }
+                        self.host
+                            .apply(own.clone(), document, state.abbreviation_generation)
+                            .await?
                     };
                     // Read again: switch sync may have been turned off during
                     // the apply, and then this computer's switches must not
@@ -995,6 +1037,7 @@ impl Host for AppHost {
         &self,
         expected: Document,
         document: Document,
+        generation: uuid::Uuid,
     ) -> BoxFuture<'_, Result<Option<Document>, String>> {
         Box::pin(async move {
             // The launch repair can change the local startup setting, which
@@ -1017,7 +1060,8 @@ impl Host for AppHost {
                         }
                         let document =
                             to_apply(document, &expected, current.settings.sync_switches);
-                        let applied = portable_settings::apply(&handle, &current, document)?;
+                        let applied =
+                            portable_settings::apply(&handle, &current, document, generation)?;
                         Ok(Some((applied, Local::read(&handle)?.document())))
                     });
                     let _ = tx.send(result);

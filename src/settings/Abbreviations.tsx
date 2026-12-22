@@ -42,7 +42,7 @@ function AbbreviationList({ close }: { close: () => void }) {
   return <Dialog className="standard-dialog" aria-label="Abbreviations" onEscape={close}>
     <header><div><h2>Abbreviations</h2>
       <p>With Word prediction on, type a shortcut and select the first suggestion to replace it. For example, use brb for Be right back.</p>
-      <p>When you sign in, shortcuts and their full text sync to your other computers.</p>
+      <p>If you?re signed in, your shortcuts and their full text sync to your other computers.</p>
     </div></header>
     {error && <FeedbackMessage>{error}</FeedbackMessage>}
     {busy ? <p role="status">Loading abbreviations...</p> : book?.entries.map(entry =>

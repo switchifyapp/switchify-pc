@@ -37,6 +37,8 @@ Signing in is optional. Open **Account** at the bottom of the sidebar. If you al
 
 **What never syncs:** paired devices and their pairing tokens, the **Approve phones on this account automatically** setting, the **Sync switches** setting, the **Let other apps edit my panels** setting, your diagnostics choice, setup progress, text size, update channel and start with system.
 
+If sync asks you to open **Manage abbreviations**, go to **Keyboard** ? **Suggestions** and open it. Switchify PC sets the damaged list aside. Sync can then resume and restore saved shortcuts from your account.
+
 ### Keep switches on one computer
 
 Each computer can have its own switch interface. If this computer uses a different one from your other computers, turn off **Sync switches** in the Settings sync card. This computer then keeps its own switches, their keys and timing. It doesn't send them to your account, and switches from your other computers don't replace them. Everything else keeps syncing.

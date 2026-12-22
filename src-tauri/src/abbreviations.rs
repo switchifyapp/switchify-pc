@@ -36,6 +36,8 @@ pub(crate) struct EditorResult {
 
 pub(crate) const FILE: &str = "abbreviations.json";
 const VERSION_FILE: &str = "abbreviations-version.json";
+// An editor may outlive the loss of both the book and its counter.
+const RESERVATIONS: [&str; 2] = [VERSION_FILE, "editor-abbreviation-version.json"];
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 static REVISION: AtomicU64 = AtomicU64::new(1);
 static EDIT: Mutex<()> = Mutex::new(());
@@ -180,8 +182,9 @@ impl Book {
 
     fn save(&self, folder: &Path) -> Result<(), Failure> {
         // Reserve the version first. A failed book write can skip a version but never reuse it.
-        crate::storage::write_json(folder, VERSION_FILE, &self.version)
-            .map_err(|_| unavailable())?;
+        for file in RESERVATIONS {
+            crate::storage::write_json(folder, file, &self.version).map_err(|_| unavailable())?;
+        }
         crate::storage::write_json(folder, FILE, self).map_err(|_| unavailable())?;
         REVISION.fetch_add(1, Ordering::Release);
         Ok(())
@@ -197,14 +200,15 @@ impl Book {
 // The book may be set aside after damage. Keep the highest issued version
 // independently so a stale editor cannot change a newly recreated shortcut.
 fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
-    let highest: u32 = match std::fs::read(folder.join(VERSION_FILE)) {
-        // A valid book records the last committed version. A malformed
-        // counter can be rebuilt from it on the next successful edit.
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(current),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(_) => return Err(unavailable()),
-    };
-    current.max(highest).checked_add(1).ok_or_else(unavailable)
+    let mut highest = current;
+    for file in RESERVATIONS {
+        match std::fs::read(folder.join(file)) {
+            Ok(bytes) => highest = highest.max(serde_json::from_slice(&bytes).unwrap_or(current)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(unavailable()),
+        }
+    }
+    highest.checked_add(1).ok_or_else(unavailable)
 }
 
 pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> {
@@ -332,11 +336,20 @@ pub(crate) fn snapshot_at(folder: &Path) -> Result<(Shortcuts, uuid::Uuid), Stri
     Ok((book.shortcuts(), book.generation))
 }
 
-pub(crate) fn replace(expected: &Shortcuts, incoming: Shortcuts) -> Result<(), String> {
-    replace_at(sync_folder()?, expected, incoming).map_err(|failure| failure.message)
+pub(crate) fn replace(
+    expected: &Shortcuts,
+    incoming: Shortcuts,
+    generation: uuid::Uuid,
+) -> Result<(), String> {
+    replace_at(sync_folder()?, expected, incoming, generation).map_err(|failure| failure.message)
 }
 
-fn replace_at(folder: &Path, expected: &Shortcuts, incoming: Shortcuts) -> Result<(), Failure> {
+fn replace_at(
+    folder: &Path,
+    expected: &Shortcuts,
+    incoming: Shortcuts,
+    generation: uuid::Uuid,
+) -> Result<(), Failure> {
     validate(&incoming).map_err(|message| fail(Code::Invalid, message))?;
     let _guard = EDIT.lock().map_err(|_| unavailable())?;
     let mut book = Book::read(folder).map_err(|_| unavailable())?;
@@ -350,6 +363,7 @@ fn replace_at(folder: &Path, expected: &Shortcuts, incoming: Shortcuts) -> Resul
         return Ok(());
     }
     book.version = next_version(folder, book.version)?;
+    book.generation = generation;
     book.entries.retain(|key, _| incoming.contains_key(key));
     for (shortcut, text) in incoming {
         if book.expansion(&shortcut) != Some(text.as_str()) {
@@ -446,13 +460,25 @@ mod tests {
             ("brb".into(), "Back soon".into()),
             ("gn".into(), "Good night".into()),
         ]);
-        replace_at(path, &original.shortcuts(), incoming.clone()).unwrap();
+        replace_at(
+            path,
+            &original.shortcuts(),
+            incoming.clone(),
+            original.generation,
+        )
+        .unwrap();
         let saved = Book::read(path).unwrap();
         assert_eq!(saved.shortcuts(), incoming);
         assert_eq!(saved.entries["ty"].version, unchanged);
         assert!(saved.entries["brb"].version > edited);
         assert_eq!(saved.generation, original.generation);
-        assert!(replace_at(path, &original.shortcuts(), Shortcuts::new()).is_err());
+        assert!(replace_at(
+            path,
+            &original.shortcuts(),
+            Shortcuts::new(),
+            original.generation
+        )
+        .is_err());
         assert!(run(
             path,
             Action::Delete {
@@ -493,6 +519,31 @@ mod tests {
         let new = create(path, "brb", "Back soon");
         assert_eq!(Book::read(path).unwrap().generation, recovered);
         assert!(new > old);
+        assert_stale(path, old);
+    }
+
+    #[test]
+    fn restoring_after_both_files_disappear_rejects_stale_editors() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let old = create(path, "brb", "Be right back");
+        for file in [FILE, VERSION_FILE] {
+            std::fs::remove_file(path.join(file)).unwrap();
+        }
+        let (empty, _) = snapshot_at(path).unwrap();
+        let generation = uuid::Uuid::new_v4();
+        replace_at(
+            path,
+            &empty,
+            Shortcuts::from([("brb".into(), "Back soon".into())]),
+            generation,
+        )
+        .unwrap();
+        assert_eq!(snapshot_at(path).unwrap().1, generation);
+        assert_stale(path, old);
+    }
+
+    fn assert_stale(path: &Path, old: u32) {
         for stale in [
             Action::Update {
                 shortcut: "brb".into(),

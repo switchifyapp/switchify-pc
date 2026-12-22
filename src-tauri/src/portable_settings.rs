@@ -997,7 +997,12 @@ pub struct Applied {
 /// write, an active switch capture). Sections applied before the failure
 /// stay applied; because each call re-plans from current state, retrying
 /// the same document converges.
-pub fn apply(app: &AppHandle, local: &Local, incoming: Document) -> Result<Applied, String> {
+pub fn apply(
+    app: &AppHandle,
+    local: &Local,
+    incoming: Document,
+    generation: uuid::Uuid,
+) -> Result<Applied, String> {
     if crate::switch_practice::active(app) {
         return Err("Finish practice before synced settings can be applied.".into());
     }
@@ -1059,7 +1064,7 @@ pub fn apply(app: &AppHandle, local: &Local, incoming: Document) -> Result<Appli
     // If an earlier settings write fails, don't leave downloaded shortcuts
     // looking like unsynced local additions on the next three-way merge.
     if let Some(shortcuts) = plan.abbreviations {
-        crate::abbreviations::replace(&local.abbreviations, shortcuts)?;
+        crate::abbreviations::replace(&local.abbreviations, shortcuts, generation)?;
     }
     Ok(applied)
 }
