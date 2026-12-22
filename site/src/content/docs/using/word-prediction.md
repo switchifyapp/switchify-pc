@@ -39,19 +39,35 @@ When there are no suggestions at all, you see five empty outlines and the scan s
 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 
-Switchify PC shows the first suggestions without waiting for the model that reads earlier sentences. That model may update the list while you type. Once the scan highlights the suggestions, the words stay in place until the scan moves on.
+Switchify PC shows the first suggestions without waiting for the model that reads earlier sentences. If you set that model to **Automatically**, it may update the list while you type. Once the scan highlights the suggestions, the words stay in place until the scan moves on.
 
 ## Earlier sentences
 
-Switchify PC uses the smaller model by default. To try the larger model, open **Keyboard** in the sidebar. Under **Suggestions**, turn on **Word prediction**, then **Use larger prediction model**. Turn the second setting off to go back to the smaller model.
+Switchify PC uses the smaller model by default. It also includes a larger model. To use it, open **Keyboard** in the sidebar. Under **Suggestions**, turn on **Word prediction**, then choose when the larger model helps under **Larger prediction model**:
+
+- **Off** (the default): suggestions come from the smaller model.
+- **When I ask**: a **More words** key on the keyboard asks the larger model. See [More words](#more-words).
+- **Automatically**: the larger model updates the suggestions while you type.
 
 The larger model takes account of what you have typed since you last pressed Enter, clicked or switched windows, up to the last 500 or so characters, including earlier sentences. The smaller model only looks at the last few letters of the sentence you are in.
 
 For example, after *I'm hungry. Can I have something to*, the larger model can offer *eat*, because it reads the first sentence too.
 
-The larger model takes a little longer to load than the smaller one, usually under half a minute. Until it is ready, suggestions come from the smaller model. The model stays loaded when you close the keyboard. If the computer cannot keep up with it, Switchify PC uses the smaller model instead and tries the larger one again the next day. The larger model needs about 2 GB of memory, so it is not used on computers with less than 6 GB.
+The larger model starts to load when scanning starts. It takes a little longer than the smaller one, usually under half a minute. Until it is ready, suggestions come from the smaller model. The model stays loaded when you close the keyboard. If the computer cannot keep up with it, Switchify PC uses the smaller model instead and tries the larger one again the next day. A computer that is too slow for **Automatically** may still manage **When I ask**, because it has more time to answer. The larger model needs about 2 GB of memory, so it is not used on computers with less than 6 GB.
 
 On a Mac, the larger model needs macOS 14 or later. On macOS 13, suggestions always come from the smaller model. On Windows on Arm, they also always come from the smaller model, because the larger one would be too slow there.
+
+## More words
+
+If you choose **When I ask**, the Letters page gets a **More words** key once the larger model is ready. With suggestions above the keys, it is the last key in their row. With suggestions on the left, it is on the bottom row.
+
+1. If none of the suggestions fit, select **More words**. The key says **Finding words…** and the scan waits, for about three seconds at most.
+2. The suggestions change to words you have not been shown yet, and the scan starts from the first new word. In reverse scanning with suggestions above the keys, it starts from the last one.
+3. Select a word, or select **More words** again.
+
+If the larger model has nothing new, the key says **No more words**, the suggestions stay as they were and the scan carries on. When you type a letter or choose a word, the quick suggestions come back.
+
+The larger model needs some text to read, so the key is an empty outline until you have typed a word and a space. The outline also shows while you type a word that starts after a bracket, a quote or a hyphen. The scan skips it. If there is no **More words** key at all, the model is still loading or this computer cannot run it.
 
 ## Nearby keys
 

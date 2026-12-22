@@ -43,7 +43,7 @@
     "keyboardLayout": "qwerty",
     "keyboardNumberLine": false,
     "keyboardWaitAfterTyping": false,
-    "largerPredictionModel": false,
+    "largerPredictionModel": "off",
     "mode": "line",
     "mouseRepeatStopEdge": "release",
     "nextKey": "Enter",

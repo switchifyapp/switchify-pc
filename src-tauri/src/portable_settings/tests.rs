@@ -1706,17 +1706,29 @@ fn old_key_tiles_upgrade_unchanged_and_held_and_repeating_keys_sync() {
 
 #[test]
 fn larger_model_is_opt_in_and_round_trips() {
+    use crate::point_scan::LargerPredictionModel::{Ask, Automatic, Off};
     let mut local = local();
-    local.point_scan.larger_prediction_model = true;
-    let current = serde_json::to_value(local.document()).unwrap();
-    let old = written_by(current.clone(), 32);
-    assert!(!parse(old, 32).unwrap().point_scan.larger_prediction_model);
-    assert!(
-        parse(current, SCHEMA_VERSION)
-            .unwrap()
-            .point_scan
-            .larger_prediction_model
-    );
+    for (choice, from_switch) in [(Off, Off), (Ask, Off), (Automatic, Automatic)] {
+        local.point_scan.larger_prediction_model = choice;
+        let current = serde_json::to_value(local.document()).unwrap();
+        let read = |value, version| {
+            parse(value, version)
+                .unwrap()
+                .point_scan
+                .larger_prediction_model
+        };
+        assert_eq!(read(written_by(current.clone(), 32), 32), Off);
+        // The switch before the choice: on meant while typing.
+        assert_eq!(read(written_by(current.clone(), 35), 35), from_switch);
+        // A version has only its own form of the setting.
+        let mut mixed = current.clone();
+        mixed["pointScan"]["largerPredictionModel"] = json!(true);
+        assert!(parse(mixed, SCHEMA_VERSION).is_err());
+        let mut mixed = written_by(current.clone(), 35);
+        mixed["pointScan"]["largerPredictionModel"] = json!("ask");
+        assert!(parse(mixed, 35).is_err());
+        assert_eq!(read(current, SCHEMA_VERSION), choice);
+    }
 }
 
 #[test]

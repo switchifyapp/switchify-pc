@@ -912,6 +912,9 @@ mod tests {
                 false,
             );
             let predictions_frame = keyboard.frame(screen, 1.0);
+            // The larger model can be asked for more words.
+            keyboard.offer_more(crate::prediction::worker::More::Offered, None);
+            let more_frame = keyboard.frame(screen, 1.0);
             // A tile beside the keys: the suggestions still span the key area.
             keyboard.set_extras(crate::panel_extras::PanelExtras {
                 rows: Vec::new(),
@@ -1003,6 +1006,7 @@ mod tests {
                 ("mouse-more", mouse_more_frame),
                 ("keyboard", keyboard_frame),
                 ("keyboard-predictions", predictions_frame),
+                ("keyboard-more-words", more_frame),
                 ("keyboard-predictions-columns", columns_frame),
                 ("keyboard-numbers", numbers_frame),
                 ("keyboard-symbols", symbols_frame),

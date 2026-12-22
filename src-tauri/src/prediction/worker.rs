@@ -69,7 +69,27 @@ pub enum Request {
         revision: u64,
         index: usize,
     },
+    /// The person asked for words other than those shown. The replies to
+    /// this and to later queries say when they have arrived.
+    More { generation: u64, revision: u64 },
 }
+/// What asking the larger model for more words can do now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum More {
+    /// The larger model is not used on request, or not ready.
+    #[default]
+    Unavailable,
+    /// There is no text for it to read, or not a word it can complete.
+    NothingToRead,
+    Offered,
+    /// Asked, and not answered yet.
+    Finding,
+    /// It has no words that have not been shown.
+    Exhausted,
+}
+/// The most words asked to be left out, and so shown for one word being
+/// typed. Keep in step with `MORE_LIMIT` in `resources/textslinger/bridge.py`.
+const SEEN_LIMIT: usize = 100;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Batch {
     pub token: u64,
@@ -85,6 +105,7 @@ pub enum Response {
         tracking: bool,
         pending: bool,
         status: Status,
+        more: More,
     },
     Insert {
         generation: u64,
@@ -120,6 +141,14 @@ pub fn receive<T: serde::de::DeserializeOwned>(reader: &mut impl Read) -> Result
 }
 type Inserts = [Option<(usize, String)>; super::SLOTS];
 
+/// The person's request for more words at this point in the text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    No,
+    Waiting,
+    NoneLeft,
+}
+
 pub struct Engine {
     database: Database,
     status: Status,
@@ -148,6 +177,12 @@ pub struct Engine {
     keys: Vec<KeyPosition>,
     displayed: Option<(Batch, Inserts)>,
     generation: u64,
+    /// Whether the larger model could read the text of the last query.
+    readable: bool,
+    asked: Asked,
+    /// Every word shown since the text last changed, so asking for more never
+    /// repeats one.
+    seen: Vec<String>,
 }
 impl Engine {
     pub fn new(database: Database, tracked: bool) -> Self {
@@ -173,10 +208,15 @@ impl Engine {
             keys: Vec::new(),
             displayed: None,
             generation: 0,
+            readable: false,
+            asked: Asked::No,
+            seen: Vec::new(),
         }
     }
     fn clear(&mut self) {
         self.database.reset();
+        self.readable = false;
+        self.forget_seen();
         self.displayed = None;
         self.buffer.clear();
         self.fresh = false;
@@ -184,6 +224,41 @@ impl Engine {
         self.snapshot = None;
         self.batch = None;
         self.inserts = Default::default();
+    }
+    fn forget_seen(&mut self) {
+        self.asked = Asked::No;
+        self.seen.clear();
+    }
+    /// What the keyboard can offer for the text of the last query.
+    fn more(&mut self) -> More {
+        if self.asked == Asked::Waiting {
+            More::Finding
+        } else if !self.database.offers_more() {
+            More::Unavailable
+        } else if !self.readable {
+            More::NothingToRead
+        } else if self.asked == Asked::NoneLeft || self.seen.len() > SEEN_LIMIT {
+            More::Exhausted
+        } else {
+            More::Offered
+        }
+    }
+    /// Asks the larger model for words not shown yet. The words shown stay
+    /// until its words arrive.
+    fn ask_more(&mut self) {
+        if !self
+            .target
+            .is_some_and(|target| self.stable(target, self.activity))
+        {
+            self.clear();
+        } else if self.more() == More::Offered {
+            let context = context::extract(&self.buffer, self.clipped);
+            self.asked = if self.database.more(&context, &self.seen) {
+                Asked::Waiting
+            } else {
+                Asked::NoneLeft
+            };
+        }
     }
     fn stable(&self, target: usize, epoch: u64) -> bool {
         self.tracked && (self.observe)() == (epoch, true) && (self.foreground)() == Ok(target)
@@ -274,17 +349,23 @@ impl Engine {
         let (prediction, refined) = if same {
             match self.database.poll() {
                 Some(prediction) => (prediction, true),
-                None => return self.batch.clone(),
+                None => {
+                    if self.asked == Asked::Waiting && !self.database.pending() {
+                        self.asked = Asked::NoneLeft;
+                    }
+                    return self.batch.clone();
+                }
             }
         } else {
             self.database.reset();
             self.displayed = None;
+            self.readable = ctx.readable();
+            self.forget_seen();
             let (status, prediction) = self.database.predict(&ctx, &self.keys);
             self.status = status;
             (prediction, false)
         };
-        self.token = self.token.wrapping_add(1);
-        self.inserts = Default::default();
+        let mut inserts = Inserts::default();
         let mut labels = std::array::from_fn(|_| None);
         // Each shown word takes the next free slot, so none leaves a gap.
         let mut index = 0;
@@ -341,13 +422,24 @@ impl Engine {
                 continue;
             }
             labels[index] = Some(label);
-            self.inserts[index] = Some(insert);
+            inserts[index] = Some(insert);
             index += 1;
         }
         if !self.stable(target, epoch) {
             self.clear();
             return None;
         }
+        if self.asked == Asked::Waiting {
+            if index == 0 {
+                // None of its words can be offered, so those shown stay.
+                self.asked = Asked::NoneLeft;
+                return self.batch.clone();
+            }
+            self.asked = Asked::No;
+        }
+        self.token = self.token.wrapping_add(1);
+        self.inserts = inserts;
+        self.seen.extend(labels.iter().flatten().cloned());
         self.case = (shift, caps, sentence_start);
         // Loading produces an empty batch, not a reusable prediction. Once the
         // model becomes ready, predict the buffered text even without a new edit.
@@ -391,6 +483,28 @@ impl Engine {
         self.snapshot = None;
         Some(insert)
     }
+    /// The reply to a query or a request for more words.
+    fn suggestions(&mut self, batch: Option<Batch>) -> Response {
+        // A batch goes with the status it was built under. Reading it
+        // again could pair Ready with an empty batch built while the
+        // model loaded, if loading finished in between; the next query
+        // predicts instead.
+        if batch.is_none() {
+            self.status = self.database.status();
+        }
+        let tracking = self
+            .target
+            .is_some_and(|target| self.stable(target, self.activity));
+        Response::Suggestions {
+            generation: self.generation,
+            batch,
+            revision: self.revision,
+            tracking,
+            pending: self.database.pending(),
+            status: self.status,
+            more: self.more(),
+        }
+    }
     pub fn respond(&mut self, request: Request) -> Response {
         match request {
             // `serve` handles warming without a reply; answer with the status.
@@ -403,6 +517,7 @@ impl Engine {
                     tracking: false,
                     pending: false,
                     status: self.status,
+                    more: More::Unavailable,
                 }
             }
             Request::Query {
@@ -432,24 +547,20 @@ impl Engine {
                 }
                 self.set_layout(layout);
                 let batch = self.query(edits, revision, shift, caps, sentence_start);
-                // A batch goes with the status it was built under. Reading it
-                // again could pair Ready with an empty batch built while the
-                // model loaded, if loading finished in between; the next query
-                // predicts instead.
-                if batch.is_none() {
-                    self.status = self.database.status();
+                self.suggestions(batch)
+            }
+            Request::More {
+                generation,
+                revision,
+            } => {
+                // The words shown are still for this text, so unlike a query
+                // under a new generation this keeps them.
+                self.generation = generation;
+                if revision == self.revision {
+                    self.ask_more();
                 }
-                let tracking = self
-                    .target
-                    .is_some_and(|target| self.stable(target, self.activity));
-                Response::Suggestions {
-                    generation,
-                    batch,
-                    revision: self.revision,
-                    tracking,
-                    pending: self.database.pending(),
-                    status: self.status,
-                }
+                let batch = self.batch.clone();
+                self.suggestions(batch)
             }
             Request::Accept {
                 generation,
@@ -761,6 +872,222 @@ mod tests {
             sentence_start: false,
             layout: None,
         }
+    }
+    /// A query with nothing new, under the engine's generation and revision.
+    fn request_at(e: &Engine, displayed: Option<u64>) -> Request {
+        Request::Query {
+            generation: e.generation,
+            edits: vec![],
+            revision: e.revision,
+            displayed,
+            shift: Shift::Off,
+            caps: false,
+            sentence_start: false,
+            layout: None,
+        }
+    }
+    /// The text before, the prefix and the words to leave out of a request.
+    type AskedFor = (String, String, Vec<String>);
+    /// A larger model used on request: each request takes the next answer,
+    /// which arrives on the second poll. It records what it was asked.
+    #[derive(Default)]
+    struct OnRequest {
+        answers: Vec<Vec<&'static str>>,
+        polls: Option<u8>,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<AskedFor>>>,
+    }
+    impl super::super::model::Predict for OnRequest {
+        fn predict(&mut self, _: &str, _: &str) -> Result<super::super::model::Prediction, ()> {
+            Ok(super::super::model::Prediction {
+                words: crate::prediction::slots(["water", "walk"]),
+            })
+        }
+        fn poll(&mut self) -> Option<super::super::model::Prediction> {
+            let polls = self.polls?;
+            self.polls = polls.checked_sub(1);
+            if self.polls.is_some() {
+                return None;
+            }
+            let words = self.answers.remove(0);
+            (!words.is_empty()).then(|| super::super::model::Prediction {
+                words: crate::prediction::slots(words),
+            })
+        }
+        fn pending(&self) -> bool {
+            self.polls.is_some()
+        }
+        fn reset(&mut self) {
+            self.polls = None;
+        }
+        fn offers_more(&mut self) -> bool {
+            true
+        }
+        fn more(&mut self, before: &str, prefix: &str, shown: &[String]) -> bool {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((before.into(), prefix.into(), shown.to_vec()));
+            self.polls = Some(1);
+            true
+        }
+    }
+    fn replied(response: Response) -> (Batch, More, bool) {
+        match response {
+            Response::Suggestions {
+                batch: Some(batch),
+                more,
+                pending,
+                ..
+            } => (batch, more, pending),
+            _ => panic!("missing batch"),
+        }
+    }
+    fn ask(e: &mut Engine) -> (Batch, More, bool) {
+        let (generation, revision) = (e.generation + 1, e.revision);
+        replied(e.respond(Request::More {
+            generation,
+            revision,
+        }))
+    }
+    #[test]
+    fn asking_for_more_words_replaces_those_shown_without_repeating_any() {
+        let mut e = engine();
+        let model = OnRequest {
+            answers: vec![vec!["wander", "warm"], vec!["wave"], vec![]],
+            ..Default::default()
+        };
+        let asked = model.asked.clone();
+        e.database = Database::with_predictor(Box::new(model));
+        let (first, more, pending) =
+            replied(e.respond(request(vec![append("Hi. We wa")], 1, None)));
+        assert_eq!((more, pending), (More::Offered, false));
+        let mut shown = first.clone();
+        for words in [vec!["wander", "warm"], vec!["wave"]] {
+            // The words shown stay, and can still be chosen, until more come.
+            let (kept, more, pending) = ask(&mut e);
+            assert_eq!(
+                (kept.token, more, pending),
+                (shown.token, More::Finding, true)
+            );
+            // Choosing the key again while it looks asks for nothing.
+            let count = asked.lock().unwrap().len();
+            assert_eq!(ask(&mut e).1, More::Finding);
+            assert_eq!(asked.lock().unwrap().len(), count);
+            let (kept, more, _) = replied(e.respond(request_at(&e, Some(shown.token))));
+            assert_eq!((kept.token, more), (shown.token, More::Finding));
+            let (found, more, pending) = replied(e.respond(request_at(&e, Some(shown.token))));
+            assert_eq!((more, pending), (More::Offered, false));
+            assert_eq!(found.words, crate::prediction::slots(words));
+            shown = found;
+        }
+        ask(&mut e);
+        let (last, more) = loop {
+            let (batch, more, _) = replied(e.respond(request_at(&e, Some(shown.token))));
+            if more != More::Finding {
+                break (batch, more);
+            }
+        };
+        assert_eq!((last.token, more), (shown.token, More::Exhausted));
+        // There is nothing left to ask for until the text changes.
+        assert_eq!(ask(&mut e).1, More::Exhausted);
+        let expected: Vec<_> = [
+            vec!["water", "walk"],
+            vec!["water", "walk", "wander", "warm"],
+            vec!["water", "walk", "wander", "warm", "wave"],
+        ]
+        .into_iter()
+        .map(|seen| {
+            (
+                "Hi. We ".to_owned(),
+                "wa".to_owned(),
+                seen.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+        assert_eq!(*asked.lock().unwrap(), expected);
+        // The last words can be chosen as any other suggestion.
+        assert_eq!(e.accept(last.token, 0), Some((0, "ve ".into())));
+        // Typing brings back the quick words and starts over.
+        let (batch, more, _) = replied(e.respond(request(vec![append("l")], 2, None)));
+        assert_eq!(more, More::Offered);
+        assert_eq!(e.seen, ["walk"]);
+        assert_eq!(batch.words[0].as_deref(), Some("walk"));
+    }
+    #[test]
+    fn more_words_need_text_a_ready_model_and_an_undisturbed_window() {
+        let with_model = || {
+            let mut e = engine();
+            e.database = Database::with_predictor(Box::new(OnRequest {
+                answers: vec![vec!["wander"]],
+                ..Default::default()
+            }));
+            e
+        };
+        let mut e = with_model();
+        assert_eq!(
+            replied(e.respond(request(vec![], 1, None))).1,
+            More::NothingToRead
+        );
+        assert_eq!(ask(&mut e).1, More::NothingToRead);
+        // A model that is never asked, or not ready, offers nothing.
+        let mut e = engine();
+        assert_eq!(
+            replied(e.respond(request(vec![append("We wa")], 1, None))).1,
+            More::Unavailable
+        );
+        assert_eq!(ask(&mut e).1, More::Unavailable);
+        // A click elsewhere ends the search with the text it was for.
+        for before_asking in [true, false] {
+            let mut e = with_model();
+            e.respond(request(vec![append("We wa")], 1, None));
+            if !before_asking {
+                assert_eq!(ask(&mut e).1, More::Finding);
+            }
+            e.observe = || (1, true);
+            let request = if before_asking {
+                Request::More {
+                    generation: 1,
+                    revision: 1,
+                }
+            } else {
+                request_at(&e, None)
+            };
+            assert!(matches!(
+                e.respond(request),
+                Response::Suggestions {
+                    batch: None,
+                    more: More::NothingToRead,
+                    pending: false,
+                    ..
+                }
+            ));
+        }
+        // So does a new generation, as when the keyboard is reopened.
+        let mut e = with_model();
+        e.respond(request(vec![append("We wa")], 1, None));
+        ask(&mut e);
+        e.generation -= 1;
+        let mut reopened = request_at(&e, None);
+        if let Request::Query { generation, .. } = &mut reopened {
+            *generation += 1;
+        }
+        let (batch, more, pending) = replied(e.respond(reopened));
+        assert_eq!((more, pending), (More::Offered, false));
+        assert_eq!(batch.words[0].as_deref(), Some("water"));
+    }
+    #[test]
+    fn more_words_that_cannot_be_offered_leave_those_shown() {
+        let mut e = engine();
+        e.database = Database::with_predictor(Box::new(OnRequest {
+            answers: vec![vec!["tree"]],
+            ..Default::default()
+        }));
+        let first = replied(e.respond(request(vec![append("We wa")], 1, None))).0;
+        ask(&mut e);
+        e.respond(request_at(&e, Some(first.token)));
+        let (batch, more, _) = replied(e.respond(request_at(&e, Some(first.token))));
+        assert_eq!((batch.token, more), (first.token, More::Exhausted));
+        assert_eq!(e.accept(first.token, 0), Some((0, "ter ".into())));
     }
     fn response_batch(response: Response) -> Batch {
         match response {

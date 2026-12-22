@@ -22,6 +22,12 @@ straight after punctuation.
 With optional `refine` true, the first reply contains only n-gram words.
 If it includes `pending` true, send {"poll": <same id>} for an update.
 An empty final word list means to keep the first reply.
+With --neural-on-request the neural model still loads, but ordinary requests
+never use it. Ask it for words other than those already offered with
+  -> {"id": <new>, "before": <accepted text>, "prefix": <word being typed>,
+      "more": [<words already offered>]}
+  <- {"id": <same>, "words": [], "pending": true}
+and poll as above. An empty final list, or no "pending", means no more words.
   -> {"neural": true}
   <- {"neural": "absent" | "unsupported" | "loading" | "ready" | "unavailable"}
 "unsupported" means a computer the neural model cannot run usefully on:
@@ -86,6 +92,9 @@ NEARBY_MAX_PREFIX = 8
 # so a slow computer still answers well within the reply deadline: the
 # completion that follows takes about 0.05 s more.
 NEARBY_BUDGET_SECONDS = 0.6
+# Words one "more" request may leave out: more than the neural model ranks.
+# Keep in step with SEEN_LIMIT in src-tauri/src/prediction/worker.rs.
+MORE_LIMIT = 100
 # How long the neural helper may take over one request, measured in the
 # helper, and the extra time the bridge waits for its answer to arrive. The
 # n-gram answer, nearby-key search included, is worked out meanwhile, so a
@@ -111,6 +120,12 @@ NEURAL_SLOW_MARKER = Path(os.environ.get("SWITCHIFY_NEURAL_SLOW_MARKER")
 # stopped. The runtime check and tests, which may run emulated or on a busy
 # machine, raise it: they check that the model works, not how fast.
 NEURAL_SPEED_SECONDS = float(os.environ.get("SWITCHIFY_NEURAL_SPEED_SECONDS") or 0.5)
+# When the person asks for the neural model's words, they are waiting for them
+# and no keystroke is held up, so it may take longer over a request, and
+# slower computers may use it. Below NEURAL_STUCK_SECONDS and neural.py's
+# MAX_BUDGET.
+ON_REQUEST_BUDGET_SECONDS = max(3.0, NEURAL_BUDGET_SECONDS)
+ON_REQUEST_SPEED_SECONDS = max(1.5, NEURAL_SPEED_SECONDS)
 # A request the helper has not answered after this long means it is stuck.
 NEURAL_STUCK_SECONDS = 5
 # What the too-slow marker holds: one strike (a slow start, a load past its
@@ -339,14 +354,49 @@ class Refinement:
         self.prefix = prefix
 
     def result(self, *, wait):
-        deadline = self.start + NEURAL_BUDGET_SECONDS + NEURAL_GRACE_SECONDS
-        words = self.neural.receive(deadline, wait=wait)
+        words = self.neural.receive(self.neural.deadline(self.start), wait=wait)
         if not words:
             return []
         if time.monotonic() - self.start > NEURAL_SLOW_REQUEST_SECONDS:
             self.neural.miss()
         merged_words = with_ngram(words, self.ngram, self.prefix)
         return merged_words if merged_words != self.ngram else []
+
+
+class More:
+    """The neural model's words for a "more" request, on their own: the n-gram
+    model's were already offered."""
+
+    def __init__(self, neural, start):
+        self.neural = neural
+        self.start = start
+
+    def result(self, *, wait):
+        return self.neural.receive(self.neural.deadline(self.start), wait=wait) or []
+
+
+def readable(context):
+    """Whether the neural model can suggest a word after context: there is
+    text to read, and the word starts a new one."""
+    return bool(context.strip()) and at_word_start(context)
+
+
+def more_words(before, prefix, shown, neural):
+    """A handle to poll for the neural model's words other than shown, or None
+    when it cannot be asked."""
+    context = spaced(before)
+    start = time.monotonic()
+    if neural is None or not readable(context) or not neural.send(context, prefix, shown):
+        return None
+    return More(neural, start)
+
+
+def shown_words(words):
+    """The words a request leaves out, or ValueError."""
+    if (not isinstance(words, list) or len(words) > MORE_LIMIT
+            or not all(isinstance(word, str) for word in words)):
+        raise ValueError
+    return words
 
 
 def suggestions(model, before, prefix, positions=None, cased=False, neural=None, *, refine=False):
@@ -368,8 +418,7 @@ def suggestions(model, before, prefix, positions=None, cased=False, neural=None,
     if refine:
         ngram = immediate()
     start = time.monotonic()
-    asked = (neural is not None and context.strip() and at_word_start(context)
-             and neural.send(context, prefix))
+    asked = neural is not None and readable(context) and neural.send(context, prefix)
     if not refine:
         ngram = immediate()
     if not asked:
@@ -474,12 +523,19 @@ def serve(model, source, target, cased=False, neural=None):
                         pending = None
                         send(target, {"id": sequence, "words": words})
                     continue
+                if isinstance(request, dict) and "more" in request:
+                    sequence, before, prefix = valid_request(request, required={"more"})
+                    pending = more_words(before, prefix, shown_words(request["more"]), neural)
+                    reply = {"id": sequence, "words": []}
+                    send(target, reply if pending is None else dict(reply, pending=True))
+                    continue
                 sequence, before, prefix = valid_request(request, optional={"keys", "refine"})
                 refine = request.get("refine", False)
                 if type(refine) is not bool:
                     raise ValueError
                 positions = key_positions(request["keys"]) if "keys" in request else None
-                result = suggestions(model, before, prefix, positions, cased, neural, refine=refine)
+                automatic = None if neural is None or neural.on_request else neural
+                result = suggestions(model, before, prefix, positions, cased, automatic, refine=refine)
                 pending = result if isinstance(result, Refinement) else None
                 if pending is None:
                     send(target, {"id": sequence, "words": result})
@@ -618,8 +674,11 @@ class NeuralHelper:
     answered one at a time; a request sent while an earlier one is still
     being answered gets no neural answer."""
 
-    def __init__(self, process, slow_marker=NEURAL_SLOW_MARKER, state=None):
+    def __init__(self, process, slow_marker=NEURAL_SLOW_MARKER, state=None, on_request=False):
         self.process = process
+        self.on_request = on_request
+        self.budget = ON_REQUEST_BUDGET_SECONDS if on_request else NEURAL_BUDGET_SECONDS
+        self.slowest_start = ON_REQUEST_SPEED_SECONDS if on_request else NEURAL_SPEED_SECONDS
         self.state = state or ("loading" if process else "unavailable")
         self.started = time.monotonic()
         self.slow_marker = slow_marker
@@ -633,7 +692,7 @@ class NeuralHelper:
 
     @classmethod
     def start(cls, runtime, launch=launch_neural, memory=total_memory, slow_marker=NEURAL_SLOW_MARKER,
-              unsupported=None):
+              unsupported=None, on_request=False):
         """A helper for the runtime's neural model, or None when it has
         none. A helper that cannot run, or was recently too slow, is
         unavailable from the start; on Windows on Arm or macOS before 14 it is
@@ -648,12 +707,20 @@ class NeuralHelper:
         available = memory()
         if available is not None and available < NEURAL_MIN_MEMORY:
             return cls(None)
+        if on_request:
+            # Too slow to follow typing is not too slow to be asked, so each
+            # way of using the model remembers its own verdict.
+            slow_marker = slow_marker.with_name(slow_marker.name + "-on-request")
         if recently_too_slow(slow_marker):
             return cls(None)
         try:
-            return cls(launch(runtime), slow_marker)
+            return cls(launch(runtime), slow_marker, on_request=on_request)
         except OSError:
             return cls(None)
+
+    def deadline(self, start):
+        """When to stop waiting for the answer to a request sent at start."""
+        return start + self.budget + NEURAL_GRACE_SECONDS
 
     def read(self):
         """Pass each reply on, then None once the helper's output ends."""
@@ -672,7 +739,7 @@ class NeuralHelper:
             if (set(reply) != {"ready", "speed"} or reply["ready"] is not True
                     or type(speed) not in (int, float) or not speed >= 0):
                 self.stop()
-            elif speed > NEURAL_SPEED_SECONDS:
+            elif speed > self.slowest_start:
                 self.strike()
             else:
                 # A fast start: an earlier slow one was only a busy moment.
@@ -693,9 +760,9 @@ class NeuralHelper:
             self.strike()
         return self.state
 
-    def send(self, before, prefix):
-        """Ask for words for prefix after before. False when the helper is
-        not ready, or still answering an earlier request."""
+    def send(self, before, prefix, shown=()):
+        """Ask for words for prefix after before, other than shown. False when
+        the helper is not ready, or still answering an earlier request."""
         if self.status() != "ready":
             return False
         if self.pending is not None:
@@ -708,7 +775,7 @@ class NeuralHelper:
         self.sent = time.monotonic()
         try:
             send(self.process.stdin, {"id": self.sequence, "before": before, "prefix": prefix,
-                                      "budget": NEURAL_BUDGET_SECONDS})
+                                      "budget": self.budget, "shown": list(shown)})
         except (OSError, ValueError):
             self.stop()
             return False
@@ -828,7 +895,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runtime", required=True)
     # Never starts the neural model: tests that run many bridges at once use it.
-    parser.add_argument("--no-neural", action="store_true")
+    neural = parser.add_mutually_exclusive_group()
+    neural.add_argument("--no-neural", action="store_true")
+    # Loads the neural model, but uses it only for "more" requests.
+    neural.add_argument("--neural-on-request", action="store_true")
     args = parser.parse_args()
     # Keep a private handle for frames, then point fd 1 at stderr, which
     # Switchify discards, so even native-library writes cannot corrupt frames.
@@ -842,7 +912,8 @@ def main():
             # text. Shown by the packaged runtime check; the app discards it.
             traceback.print_exc()
             sys.exit(1)
-        serve(model, sys.stdin.buffer, target, is_cased(alphabet), None if args.no_neural else NeuralHelper.start(args.runtime))
+        serve(model, sys.stdin.buffer, target, is_cased(alphabet),
+              None if args.no_neural else NeuralHelper.start(args.runtime, on_request=args.neural_on_request))
 
 
 if __name__ == "__main__":

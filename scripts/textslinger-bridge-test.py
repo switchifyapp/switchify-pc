@@ -33,6 +33,7 @@ neural_unsupported = bridge.neural_unsupported
 bridge.neural_unsupported = lambda: False
 spec = importlib.util.spec_from_file_location("neural", BRIDGE.with_name("neural.py"))
 neural = importlib.util.module_from_spec(spec)
+bridge_receive = bridge.receive
 spec.loader.exec_module(neural)
 
 
@@ -505,10 +506,10 @@ def answer(*words):
 SLOW_MARKER = Path(tempfile.mkdtemp()) / "too-slow"
 
 
-def ready_helper(respond):
+def ready_helper(respond, on_request=False):
     """A NeuralHelper for a FakeHelper that has reported ready."""
     process = FakeHelper(respond)
-    helper = bridge.NeuralHelper(process, SLOW_MARKER)
+    helper = bridge.NeuralHelper(process, SLOW_MARKER, on_request=on_request)
     wait_for(lambda: helper.status() == "ready")
     return helper, process
 
@@ -539,7 +540,7 @@ class NeuralHelperClient(unittest.TestCase):
         wait_for(lambda: helper.status() == "ready")
         self.assertEqual(ask(helper, "Hi. Have a nice ", "d"), ["day", "time"])
         self.assertEqual(process.requests, [{"id": 1, "before": "Hi. Have a nice ", "prefix": "d",
-                                             "budget": bridge.NEURAL_BUDGET_SECONDS}])
+                                             "budget": bridge.NEURAL_BUDGET_SECONDS, "shown": []}])
 
     def setUp(self):
         SLOW_MARKER.unlink(missing_ok=True)
@@ -577,6 +578,17 @@ class NeuralHelperClient(unittest.TestCase):
         for ready in ({"ready": True}, {"ready": True, "speed": "fast"}, {"ready": True, "speed": -1}):
             self.slow_start(ready)
             self.assertFalse(SLOW_MARKER.exists(), ready)
+
+    def test_a_helper_used_on_request_may_start_slower(self):
+        speed = (bridge.NEURAL_SPEED_SECONDS + bridge.ON_REQUEST_SPEED_SECONDS) / 2
+        try:
+            for on_request, status in ((False, "unavailable"), (True, "ready")):
+                process = FakeHelper(answer(), ready=False)
+                helper = bridge.NeuralHelper(process, SLOW_MARKER, on_request=on_request)
+                bridge.send(process.replies, {"ready": True, "speed": speed})
+                wait_for(lambda: helper.status() == status)
+        finally:
+            bridge.clear(SLOW_MARKER)
 
     def test_two_slow_starts_in_a_row_stop_the_helper_for_a_day(self):
         too_slow = {"ready": True, "speed": bridge.NEURAL_SPEED_SECONDS + 0.1}
@@ -715,6 +727,19 @@ class NeuralHelperClient(unittest.TestCase):
             unknown = bridge.NeuralHelper.start(runtime, launch, memory=lambda: None, slow_marker=SLOW_MARKER)
             self.assertEqual(launched, [runtime])
             wait_for(lambda: unknown.status() == "ready")
+            # Too slow to follow typing does not rule out being asked.
+            bridge.mark(SLOW_MARKER, bridge.TOO_SLOW)
+            try:
+                for on_request, status in ((False, "unavailable"), (True, "ready")):
+                    helper = bridge.NeuralHelper.start(runtime, launch, slow_marker=SLOW_MARKER,
+                                                       on_request=on_request)
+                    wait_for(lambda: helper.status() == status)
+                bridge.mark(helper.slow_marker, bridge.TOO_SLOW)
+                self.assertEqual(bridge.NeuralHelper.start(runtime, launch, slow_marker=SLOW_MARKER,
+                                                           on_request=True).status(), "unavailable")
+            finally:
+                bridge.clear(SLOW_MARKER)
+                bridge.clear(helper.slow_marker)
 
 
 class NeuralSuggestions(Serving):
@@ -745,6 +770,59 @@ class NeuralSuggestions(Serving):
             self.assertEqual(pending.result(wait=False), [])
         self.assertEqual(helper.misses, 1)
         helper.stop()
+
+    def test_a_helper_used_on_request_answers_only_when_asked_for_more(self):
+        helper, process = ready_helper(answer("cool", "cost"), on_request=True)
+        source, replies_in, replies_out = queue.Queue(), *os.pipe()
+        target, replies = os.fdopen(replies_out, "wb"), os.fdopen(replies_in, "rb")
+
+        def ask_bridge(request):
+            source.put(request)
+            return bridge.receive(replies)
+
+        typed = {"id": 1, "before": "That is ", "prefix": "co"}
+        with patch.object(bridge, "receive", lambda stream: source.get() if stream is source else bridge_receive(stream)):
+            thread = threading.Thread(target=bridge.serve, args=(self.ngram([]), source, target, False, helper),
+                                      daemon=True)
+            thread.start()
+            self.assertEqual(bridge.receive(replies), {"ready": True})
+            # Ordinary requests, waiting for the neural model or not, never use it.
+            for change in ({}, {"refine": True}):
+                self.assertEqual(ask_bridge(dict(typed, **change)), {"id": 1, "words": ["cop"]})
+            self.assertEqual(process.requests, [])
+            self.assertEqual(ask_bridge(dict(typed, id=2, more=["cop"])), {"id": 2, "words": [], "pending": True})
+            end = time.monotonic() + 5
+            while (reply := ask_bridge({"poll": 2})) == {"id": 2, "pending": True} and time.monotonic() < end:
+                time.sleep(0.01)
+            # Its words come alone: the n-gram model's were already offered.
+            self.assertEqual(reply, {"id": 2, "words": ["cool", "cost"]})
+            self.assertEqual(process.requests[0]["shown"], ["cop"])
+            self.assertEqual(process.requests[0]["budget"], bridge.ON_REQUEST_BUDGET_SECONDS)
+            # Nothing to read, or the middle of a word: there is nothing to wait for.
+            for before in ("", " ", "well-"):
+                self.assertEqual(ask_bridge(dict(typed, id=3, before=before, more=[])), {"id": 3, "words": []})
+            self.assertEqual(ask_bridge({"shutdown": True}), {"stopped": True})
+            thread.join(5)
+
+    def test_more_words_allow_longer_than_typing_does_and_then_give_up(self):
+        self.assertLess(bridge.ON_REQUEST_BUDGET_SECONDS + bridge.NEURAL_GRACE_SECONDS, bridge.NEURAL_STUCK_SECONDS)
+        self.assertLessEqual(bridge.ON_REQUEST_BUDGET_SECONDS, neural.MAX_BUDGET)
+        helper, _ = ready_helper(lambda request: [], on_request=True)
+        more = bridge.more_words("That is ", "co", ["cop"], helper)
+        with patch.object(bridge.time, "monotonic") as clock:
+            clock.return_value = more.start + bridge.ON_REQUEST_BUDGET_SECONDS
+            with self.assertRaises(queue.Empty):
+                more.result(wait=False)
+            clock.return_value += bridge.NEURAL_GRACE_SECONDS
+            self.assertEqual(more.result(wait=False), [])
+        helper.stop()
+        self.assertIsNone(bridge.more_words("That is ", "co", [], helper))
+        self.assertIsNone(bridge.more_words("That is ", "co", [], None))
+
+    def test_malformed_more_requests_are_refused(self):
+        for more in ("cop", [1], ["a"] * (bridge.MORE_LIMIT + 1)):
+            with self.assertRaises(ValueError):
+                self.run_requests(self.ngram([]), [{"id": 1, "before": "a ", "prefix": "", "more": more}])
 
     def ngram(self, calls):
         class Model:
@@ -928,6 +1006,12 @@ class NeuralModel(unittest.TestCase):
         helper = neural.Neural(model, KNOWN)
         self.assertEqual(neural.suggest(helper, "and then ", "i"), ["I", "it", "is", "I'm"])
 
+    def test_words_already_shown_are_left_out_in_any_case_and_replaced(self):
+        model = FakeNeuralModel(["I", "it", "is", "what"], {"i": ["it", "is"]})
+        helper = neural.Neural(model, KNOWN)
+        self.assertEqual(neural.suggest(helper, "and then ", "", ["i", "IT"]), ["is", "what"])
+        self.assertEqual(neural.suggest(helper, "and then ", "i", ["it", "is"]), ["I"])
+
     def test_completions_fill_the_rest_and_lowercase_names_get_their_capital(self):
         model = FakeNeuralModel([], {"par": ["party", "park", "parx"], "Par": ["Paris", "Parker", "Party"],
                                      "paris": ["paris"], "Paris": ["Paris"]})
@@ -997,9 +1081,10 @@ class NeuralModel(unittest.TestCase):
 
     def test_serving_answers_within_the_budget_or_says_it_was_late(self):
         helper = neural.Neural(FakeNeuralModel(["day"]), KNOWN)
-        request = {"id": 3, "before": "Have a nice ", "prefix": "", "budget": 0.5}
+        request = {"id": 3, "before": "Have a nice ", "prefix": "", "budget": 0.5, "shown": []}
         self.assertEqual(self.serve(helper, [request]),
                          [{"ready": True, "speed": 0.2}, {"id": 3, "words": ["day"]}])
+        self.assertEqual(self.serve(helper, [dict(request, shown=["Day"])])[1], {"id": 3, "words": []})
         with patch.object(neural.time, "monotonic", side_effect=[0.0, 1.0]):
             self.assertEqual(self.serve(helper, [request])[1], {"id": 3, "late": True})
 
@@ -1013,13 +1098,14 @@ class NeuralModel(unittest.TestCase):
             self.assertEqual((requests.get_nowait(), ended), ({"id": 1}, [code]))
 
     def test_malformed_requests_are_refused(self):
-        valid = {"id": 1, "before": "", "prefix": "", "budget": 0.5}
+        valid = {"id": 1, "before": "", "prefix": "", "budget": 0.5, "shown": ["a"]}
         for change in ({"budget": 0}, {"budget": neural.MAX_BUDGET + 1}, {"budget": "1"}, {"id": 0},
-                       {"id": True}, {"before": None}, {"extra": 1},
+                       {"id": True}, {"before": None}, {"extra": 1}, {"shown": "a"}, {"shown": [1]},
+                       {"shown": ["a"] * (bridge.MORE_LIMIT + 1)},
                        {"before": "x" * (bridge.CONTEXT_LIMIT + 1)}):
             with self.assertRaises(ValueError, msg=repr(change)):
                 neural.valid_request(dict(valid, **change))
-        self.assertEqual(neural.valid_request(valid), (1, "", "", 0.5))
+        self.assertEqual(neural.valid_request(valid), (1, "", "", 0.5, ["a"]))
 
     def test_the_word_list_must_have_a_frequency_on_every_line(self):
         with tempfile.TemporaryDirectory() as directory:

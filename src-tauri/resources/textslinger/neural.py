@@ -9,7 +9,7 @@ receives.
   <- {"ready": true, "speed": <seconds>} once the model has loaded, with the
                                          shortest time of a few typical requests
   -> {"id": <1..2**64-1>, "before": <accepted text>, "prefix": <word being typed>,
-      "budget": <seconds>}
+      "budget": <seconds>, "shown": [<words to leave out>]}
   <- {"id": <same>, "words": [<up to five words>]}
   <- {"id": <same>, "late": true}        when the budget ran out first
 End of input ends it at once, even while the model is still loading.
@@ -130,8 +130,9 @@ class Neural:
         return word
 
 
-def suggest(neural, before, prefix):
-    """Up to SUGGESTIONS words for prefix at the start of a word after before.
+def suggest(neural, before, prefix, shown=()):
+    """Up to SUGGESTIONS words for prefix at the start of a word after before,
+    leaving out those already shown, in any case.
 
     Words that match prefix in any case come first, in the order the model
     ranks them as the next word, so "i" offers "I" and "jo" offers "John".
@@ -147,11 +148,12 @@ def suggest(neural, before, prefix):
     if not neural.begins_a_word(prefix):
         return []
     folded = prefix.lower()
+    left_out = {word.lower() for word in shown}
     words = [w for w in neural.next_words(before)
-             if w.lower().startswith(folded) and neural.is_word(w)]
+             if w.lower().startswith(folded) and w.lower() not in left_out and neural.is_word(w)]
     # With nothing typed, completions would only repeat the next words.
     if prefix and len(bridge.merged(words)) < bridge.SUGGESTIONS:
-        words += completions_and_names(neural, before, prefix)
+        words += [w for w in completions_and_names(neural, before, prefix) if w.lower() not in left_out]
     if prefix == folded and not bridge.current_sentence(before).strip():
         words = [neural.mid_sentence_case(w) for w in words]
     return bridge.merged(words)
@@ -258,12 +260,12 @@ def speed(neural, clock=time.monotonic):
 
 
 def valid_request(request):
-    """(id, before, prefix, budget) from a request, or ValueError."""
-    sequence, before, prefix = bridge.valid_request(request, required={"budget"})
+    """(id, before, prefix, budget, shown) from a request, or ValueError."""
+    sequence, before, prefix = bridge.valid_request(request, required={"budget", "shown"})
     budget = request["budget"]
     if type(budget) not in (int, float) or not 0 < budget <= MAX_BUDGET:
         raise ValueError
-    return sequence, before, prefix, budget
+    return sequence, before, prefix, budget, bridge.shown_words(request["shown"])
 
 
 def watch_input(source, requests, end=os._exit):
@@ -285,11 +287,11 @@ def serve(neural, requests, target, measured):
 
     bridge.send(target, {"ready": True, "speed": measured})
     while True:
-        sequence, before, prefix, budget = valid_request(requests.get())
+        sequence, before, prefix, budget, shown = valid_request(requests.get())
         deadline = time.monotonic() + budget
         try:
             with cancellation_scope(lambda: time.monotonic() > deadline):
-                words = suggest(neural, before, prefix)
+                words = suggest(neural, before, prefix, shown)
         except PredictionCancelled:
             bridge.send(target, {"id": sequence, "late": True})
             continue

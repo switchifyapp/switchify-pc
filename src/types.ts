@@ -338,7 +338,7 @@ export type PointScanConfig = {
   mouseRepeatStopEdge: "press" | "release";
   scanPreferences?: ScanPreferences;
   wordPrediction: boolean;
-  largerPredictionModel: boolean;
+  largerPredictionModel: "off" | "ask" | "automatic";
   predictionPosition: "above" | "left";
   keyboardLayout: KeyboardLayout;
   /** Set with the scanned keyboard's Show numbers key; a settings save leaves it as it is. */
