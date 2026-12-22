@@ -617,6 +617,34 @@ fn a_refinement_cannot_change_what_a_displayed_slot_inserts() {
 }
 
 #[test]
+fn more_words_understands_every_answer_from_the_bridge() {
+    let Some(runtime) = runtime() else { return };
+    let argv = faulty(&runtime, "more");
+    // A bridge not started for it is never asked.
+    assert!(!TextSlinger::launch(&argv).unwrap().offers_more());
+    let mut adapter =
+        TextSlinger::launch(&[argv, vec![NEURAL_ON_REQUEST.into()]].concat()).unwrap();
+    let shown = ["coffee".to_owned()];
+    adapter.predict("a cup of ", "co").unwrap();
+    for (words, late) in [(None, true), (Some("cold"), false), (None, false)] {
+        assert!(adapter.offers_more());
+        assert!(adapter.more("a cup of ", "co", &shown));
+        assert!(adapter.pending());
+        let found = adapter.poll();
+        assert_eq!(
+            found.map(|prediction| prediction.words),
+            words.map(|word| crate::prediction::slots([word]))
+        );
+        assert!(!adapter.pending());
+        assert_eq!(adapter.more_was_late(), late);
+    }
+    // The neural model has stopped; ordinary suggestions go on.
+    assert!(!adapter.offers_more());
+    assert!(!adapter.more("a cup of ", "co", &shown));
+    assert!(adapter.predict("a cup of ", "co").is_ok());
+}
+
+#[test]
 fn faulty_replies_cannot_answer_another_request() {
     let Some(runtime) = runtime() else { return };
     for mode in ["extra", "timeout", "malformed"] {

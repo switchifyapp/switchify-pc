@@ -1199,6 +1199,8 @@ def fault_bridge(mode):
     bridge.send(target, {"ready": True})
     if mode == "extra":
         bridge.send(target, {"id": 0, "words": ["couple"]})
+    # In "more" mode, each request for more words gets the next of these.
+    answers = [None, ["cold"], []]
     while True:
         request = bridge.receive(source)
         if request == {"shutdown": True}:
@@ -1211,6 +1213,16 @@ def fault_bridge(mode):
         if mode == "refine" and "poll" in request:
             bridge.send(target, {"id": request["poll"], "words": ["cold", "tea"]})
             continue
+        if mode == "more":
+            if request == {"neural": True}:
+                bridge.send(target, {"neural": "ready" if answers else "unavailable"})
+                continue
+            if "poll" in request:
+                bridge.send(target, bridge.answer(request["poll"], answers.pop(0)))
+                continue
+            if "more" in request:
+                bridge.send(target, {"id": request["id"], "words": [], "pending": True})
+                continue
         reply = {"id": request["id"], "words": ["coffee"]}
         if mode == "refine" and request.get("refine"):
             reply["pending"] = True
@@ -1220,7 +1232,7 @@ def fault_bridge(mode):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--fault":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--fault":
         try:
             fault_bridge(sys.argv[2])
         except (EOFError, BrokenPipeError):
