@@ -87,10 +87,10 @@ pub(crate) struct Entry {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Book {
-    /// Last issued version before a lost book was recreated. A normal
-    /// deletion leaves the book on disk and does not change this value.
+    /// A recreated book gets a new identity even if the counter was lost too.
+    /// Deleting individual entries (including the last one) keeps the identity.
     #[serde(default)]
-    generation: u32,
+    generation: uuid::Uuid,
     version: u32,
     entries: BTreeMap<String, Entry>,
 }
@@ -143,16 +143,21 @@ pub(crate) enum ReadError {
 }
 
 impl Book {
+    fn new() -> Self {
+        Self {
+            generation: uuid::Uuid::new_v4(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn read(folder: &Path) -> Result<Self, ReadError> {
+        Ok(Self::load(folder)?.unwrap_or_else(Self::new))
+    }
+
+    fn load(folder: &Path) -> Result<Option<Self>, ReadError> {
         let bytes = match std::fs::read(folder.join(FILE)) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let generation = highest_version(folder, 0).map_err(|_| ReadError::Unavailable)?;
-                return Ok(Self {
-                    generation,
-                    ..Self::default()
-                });
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(ReadError::Unavailable),
         };
         let book: Self = serde_json::from_slice(&bytes).map_err(|_| ReadError::Damaged)?;
@@ -163,7 +168,7 @@ impl Book {
         {
             return Err(ReadError::Damaged);
         }
-        Ok(book)
+        Ok(Some(book))
     }
 
     fn shortcuts(&self) -> Shortcuts {
@@ -191,7 +196,7 @@ impl Book {
 
 // The book may be set aside after damage. Keep the highest issued version
 // independently so a stale editor cannot change a newly recreated shortcut.
-fn highest_version(folder: &Path, current: u32) -> Result<u32, Failure> {
+fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
     let highest: u32 = match std::fs::read(folder.join(VERSION_FILE)) {
         // A valid book records the last committed version. A malformed
         // counter can be rebuilt from it on the next successful edit.
@@ -199,13 +204,7 @@ fn highest_version(folder: &Path, current: u32) -> Result<u32, Failure> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
         Err(_) => return Err(unavailable()),
     };
-    Ok(current.max(highest))
-}
-
-fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
-    highest_version(folder, current)?
-        .checked_add(1)
-        .ok_or_else(unavailable)
+    current.max(highest).checked_add(1).ok_or_else(unavailable)
 }
 
 pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> {
@@ -306,15 +305,30 @@ fn sync_folder() -> Result<&'static Path, String> {
         .ok_or_else(|| unavailable().message)
 }
 
-pub(crate) fn snapshot() -> Result<(Shortcuts, u32), String> {
-    let folder = sync_folder()?;
+pub(crate) fn snapshot() -> Result<(Shortcuts, uuid::Uuid), String> {
+    snapshot_at(sync_folder()?)
+}
+
+pub(crate) fn snapshot_at(folder: &Path) -> Result<(Shortcuts, uuid::Uuid), String> {
     let _guard = EDIT.lock().map_err(|_| unavailable().message)?;
-    // An unreadable file must never be uploaded as a request to delete every shortcut.
-    Book::read(folder)
-        .map(|book| (book.shortcuts(), book.generation))
-        .map_err(|_| {
-            "Open Manage abbreviations to check your saved abbreviations before syncing.".into()
-        })
+    let book = match Book::load(folder) {
+        Ok(Some(book)) => book,
+        Ok(None) => {
+            // Persist the identity before the first sync so retries see the
+            // same book. Leave the independent editor version counter alone.
+            let book = Book::new();
+            crate::storage::write_json(folder, FILE, &book).map_err(|_| unavailable().message)?;
+            REVISION.fetch_add(1, Ordering::Release);
+            book
+        }
+        Err(_) => {
+            return Err(
+                "Open Manage abbreviations to check your saved abbreviations before syncing."
+                    .into(),
+            )
+        }
+    };
+    Ok((book.shortcuts(), book.generation))
 }
 
 pub(crate) fn replace(expected: &Shortcuts, incoming: Shortcuts) -> Result<(), String> {
@@ -393,7 +407,7 @@ mod tests {
         let original = serde_json::json!({"version":4,"entries":{"ty":{"shortcut":"ty","text":"Thank you","version":3}}});
         crate::storage::write_json(path, FILE, &original).unwrap();
         let old = Book::read(path).unwrap();
-        assert_eq!(old.generation, 0);
+        assert!(old.generation.is_nil());
         assert_eq!(
             old.shortcuts(),
             Shortcuts::from([("ty".into(), "Thank you".into())])
@@ -458,8 +472,7 @@ mod tests {
         let old = create(path, "brb", "Be right back");
         std::fs::write(path.join(FILE), b"broken").unwrap();
         assert!(run(path, Action::List).is_err());
-        let recovered = Book::read(path).unwrap().generation;
-        assert_eq!(recovered, old);
+        let (_, recovered) = snapshot_at(path).unwrap();
         let new = create(path, "brb", "Back soon");
         assert_eq!(Book::read(path).unwrap().generation, recovered);
         assert!(new > old);
@@ -510,7 +523,7 @@ mod tests {
             path,
             FILE,
             &Book {
-                generation: 0,
+                generation: uuid::Uuid::nil(),
                 version: 1,
                 entries,
             },

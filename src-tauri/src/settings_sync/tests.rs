@@ -13,7 +13,7 @@ fn untouched() -> Document {
         menu_overrides: Default::default(),
         panel_extras: Default::default(),
         abbreviations: Default::default(),
-        abbreviation_generation: 0,
+        abbreviation_generation: uuid::Uuid::nil(),
     }
     .document()
 }
@@ -150,7 +150,7 @@ type Normalize = fn(Document) -> Document;
 struct FakeHost {
     user: Mutex<Option<String>>,
     local: Mutex<Document>,
-    abbreviation_generation: Mutex<u32>,
+    abbreviation_generation: Mutex<uuid::Uuid>,
     state: Mutex<State>,
     applied: Mutex<Vec<Document>>,
     published: Mutex<Vec<SyncView>>,
@@ -163,6 +163,7 @@ struct FakeHost {
     sync_switches: Mutex<bool>,
     /// Turns switch sync off just before the next apply.
     switch_sync_off_on_apply: Mutex<bool>,
+    fail_switch_save: Mutex<bool>,
 }
 
 impl FakeHost {
@@ -178,6 +179,7 @@ impl FakeHost {
             edits: Mutex::default(),
             sync_switches: Mutex::new(true),
             switch_sync_off_on_apply: Mutex::default(),
+            fail_switch_save: Mutex::default(),
         }
     }
     fn local_now(&self) -> Document {
@@ -219,6 +221,11 @@ impl Host for FakeHost {
                 return Ok(None);
             }
             let document = to_apply(document, &expected, self.sync_switches());
+            if expected.switches != document.switches
+                && std::mem::take(&mut *self.fail_switch_save.lock().unwrap())
+            {
+                return Err("Switch settings could not be saved.".into());
+            }
             self.applied.lock().unwrap().push(document.clone());
             // Profiles are stored the way the app stores them (version
             // rules included), which is what can make computers drift.
@@ -1222,8 +1229,16 @@ async fn lost_book_is_restored_but_an_intentional_clear_syncs() {
     let host = Arc::new(FakeHost::new(untouched()));
     let client = engine(&remote, &host);
     client.sync(None).await;
+    // The local book and its counter are both gone, but the sync base survives.
+    let folder = tempfile::tempdir().unwrap();
+    let (shortcuts, generation) = crate::abbreviations::snapshot_at(folder.path()).unwrap();
+    assert!(shortcuts.is_empty());
+    assert_eq!(
+        crate::abbreviations::snapshot_at(folder.path()).unwrap().1,
+        generation
+    );
     host.set_local(untouched());
-    *host.abbreviation_generation.lock().unwrap() = 1;
+    *host.abbreviation_generation.lock().unwrap() = generation;
     assert_eq!(client.sync(None).await.status, Status::UpToDate);
     assert_eq!(host.local_now(), original);
     assert_eq!(remote.revision(), Some(1));
@@ -1233,6 +1248,27 @@ async fn lost_book_is_restored_but_an_intentional_clear_syncs() {
         Status::UpToDate
     );
     assert_eq!(remote.document(), Some(untouched()));
+}
+
+#[tokio::test]
+async fn a_failed_switch_save_does_not_resurrect_a_later_cloud_deletion() {
+    let remote = Arc::new(FakeRemote::default());
+    let first = Arc::new(FakeHost::new(untouched()));
+    let other = Arc::new(FakeHost::new(untouched()));
+    let a = engine(&remote, &first);
+    let b = engine(&remote, &other);
+    a.sync(None).await;
+    b.sync(None).await;
+    other.set_local(with_switches(with_shortcuts(&[("ty", "Thank you")]), 1700));
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    *first.fail_switch_save.lock().unwrap() = true;
+    assert_eq!(a.sync(None).await.status, Status::Error);
+    assert!(first.local_now().abbreviations.is_empty());
+    other.set_local(with_switches(untouched(), 1700));
+    assert_eq!(b.sync(None).await.status, Status::UpToDate);
+    assert_eq!(a.sync(None).await.status, Status::UpToDate);
+    assert!(first.local_now().abbreviations.is_empty());
+    assert!(remote.document().unwrap().abbreviations.is_empty());
 }
 
 #[tokio::test]

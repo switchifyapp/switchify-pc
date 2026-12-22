@@ -159,7 +159,7 @@ pub struct Local {
     pub menu_overrides: BTreeMap<String, CustomPanel>,
     pub panel_extras: crate::panel_extras::Extras,
     pub abbreviations: crate::abbreviations::Shortcuts,
-    pub abbreviation_generation: u32,
+    pub abbreviation_generation: uuid::Uuid,
 }
 
 impl Local {
@@ -1002,9 +1002,6 @@ pub fn apply(app: &AppHandle, local: &Local, incoming: Document) -> Result<Appli
         return Err("Finish practice before synced settings can be applied.".into());
     }
     let plan = plan(local, incoming)?;
-    if let Some(shortcuts) = plan.abbreviations {
-        crate::abbreviations::replace(&local.abbreviations, shortcuts)?;
-    }
     let mut applied = Applied::default();
     if let Some(settings) = plan.switches {
         crate::point_scan_runtime::pause(app);
@@ -1058,6 +1055,11 @@ pub fn apply(app: &AppHandle, local: &Local, incoming: Document) -> Result<Appli
     }
     if applied.settings || applied.profiles {
         crate::state::emit_state(app, &model.shared);
+    }
+    // If an earlier settings write fails, don't leave downloaded shortcuts
+    // looking like unsynced local additions on the next three-way merge.
+    if let Some(shortcuts) = plan.abbreviations {
+        crate::abbreviations::replace(&local.abbreviations, shortcuts)?;
     }
     Ok(applied)
 }

@@ -70,7 +70,7 @@ fn local() -> Local {
         menu_overrides: BTreeMap::new(),
         panel_extras: BTreeMap::new(),
         abbreviations: Default::default(),
-        abbreviation_generation: 0,
+        abbreviation_generation: uuid::Uuid::nil(),
     }
 }
 

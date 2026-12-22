@@ -133,7 +133,7 @@ pub trait Remote: Send + Sync {
 #[derive(PartialEq)]
 pub struct LocalCopy {
     document: Document,
-    abbreviation_generation: u32,
+    abbreviation_generation: uuid::Uuid,
 }
 
 /// This install: its account, settings and sync state.
@@ -170,7 +170,7 @@ pub struct State {
     #[serde(default)]
     install_id: String,
     #[serde(default)]
-    abbreviation_generation: u32,
+    abbreviation_generation: uuid::Uuid,
     #[serde(default)]
     base: Option<Base>,
     #[serde(default)]
@@ -1047,7 +1047,7 @@ impl Host for AppHost {
             menu_overrides: Default::default(),
             panel_extras: Default::default(),
             abbreviations: Default::default(),
-            abbreviation_generation: 0,
+            abbreviation_generation: uuid::Uuid::nil(),
         }
         .document()
     }
