@@ -500,20 +500,27 @@ impl Engine {
         {
             return;
         }
-        match crate::abbreviations::Book::read(folder) {
+        let book = match crate::abbreviations::Book::read(folder) {
             Ok(book) => {
-                self.abbreviations = book;
                 self.abbreviation_revision = revision;
                 self.retry_abbreviations = None;
+                book
             }
             Err(_) => {
                 // Hide potentially deleted entries until the new copy is readable.
-                self.abbreviations = Default::default();
                 self.retry_abbreviations =
                     Some((revision, now + std::time::Duration::from_secs(1)));
+                Default::default()
+            }
+        };
+        // Keep More words and its earlier pages when the current shortcut is unaffected.
+        if let Some(snapshot) = &self.snapshot {
+            let prefix = context::extract(snapshot, self.clipped).prefix;
+            if self.abbreviations.expansion(&prefix) != book.expansion(&prefix) {
+                self.snapshot = None;
             }
         }
-        self.snapshot = None;
+        self.abbreviations = book;
     }
 
     /// Works out where the letters are when the layout changes. Shown words
@@ -1272,11 +1279,19 @@ mod tests {
         let saved = std::fs::read(&file).unwrap();
         std::fs::write(&file, b"").unwrap();
         e.refresh_abbreviations(folder.path(), 1, now);
+        let first = response_batch(e.respond(layout_request("ty", 1, None)));
+        let retry = now + std::time::Duration::from_secs(2);
+        e.refresh_abbreviations(folder.path(), 1, retry);
+        assert_eq!(e.snapshot.as_deref(), Some("ty"));
+        let unchanged = response_batch(e.respond(request_at(&e, Some(first.token))));
+        assert_eq!(unchanged.token, first.token);
+
         std::fs::write(&file, saved).unwrap();
-        e.refresh_abbreviations(folder.path(), 1, now);
+        e.refresh_abbreviations(folder.path(), 1, retry);
         assert_eq!(e.abbreviations.expansion("ty"), None);
-        e.refresh_abbreviations(folder.path(), 1, now + std::time::Duration::from_secs(2));
-        assert_eq!(e.abbreviations.expansion("ty"), Some("Thank you"));
+        e.refresh_abbreviations(folder.path(), 1, retry + std::time::Duration::from_secs(2));
+        let recovered = response_batch(e.respond(request_at(&e, Some(first.token))));
+        assert_eq!(recovered.words[0].as_deref(), Some("Thank you"));
     }
 
     #[test]
