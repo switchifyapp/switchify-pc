@@ -340,7 +340,7 @@ export type PointScanConfig = {
   largerPredictionModel: boolean;
   predictionPosition: "above" | "left";
   keyboardLayout: KeyboardLayout;
-  /** Set with the scanned keyboard's Numbers key; a settings save leaves it as it is. */
+  /** Set with the scanned keyboard's Show numbers key; a settings save leaves it as it is. */
   keyboardNumberLine: boolean;
   keyboardWaitAfterTyping: boolean;
   panelAvoidsPointer: boolean;

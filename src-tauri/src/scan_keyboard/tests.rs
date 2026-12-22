@@ -528,15 +528,16 @@ fn numbers_shows_and_hides_a_line_above_the_letters_on_every_layout() {
         );
         assert_eq!(keyboard.rows[1..], letters);
         assert_eq!(keyboard.scan.position(&keyboard.rows), (0, None));
-        assert_eq!(keyboard.label(Key::Numbers), "Numbers •");
-        assert!(keyboard.style(Key::Numbers).active);
+        assert_eq!(keyboard.label(Key::Numbers), "Hide numbers");
+        // The highlight marks the current page only.
+        assert!(!keyboard.style(Key::Numbers).active);
         assert_eq!(
             keyboard.choose(Key::Numbers),
             Some(Output::NumberLine(false))
         );
         keyboard.set_number_line(false);
         assert_eq!(keyboard.rows, letters);
-        assert_eq!(keyboard.label(Key::Numbers), "Numbers");
+        assert_eq!(keyboard.label(Key::Numbers), "Show numbers");
     }
 }
 #[test]
@@ -552,11 +553,11 @@ fn numbers_on_another_page_opens_letters_with_the_line() {
         keyboard.set_number_line(true);
         // Already on: the other pages leave it out, and only the page changes.
         keyboard.choose(Key::Page(page));
-        assert!(!keyboard.style(Key::Numbers).active);
+        assert_eq!(keyboard.label(Key::Numbers), "Show numbers");
         assert_ne!(keyboard.rows[0], number_line());
         assert_eq!(keyboard.choose(Key::Numbers), None);
         assert_eq!(keyboard.rows[0], number_line());
-        assert!(keyboard.style(Key::Numbers).active);
+        assert_eq!(keyboard.label(Key::Numbers), "Hide numbers");
     }
 }
 #[test]

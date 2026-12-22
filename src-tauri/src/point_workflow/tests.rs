@@ -4031,7 +4031,7 @@ fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
     assert!(tile_rect(&frame, "Hello").y > tile_rect(&frame, "Space").y);
     assert_eq!(workflow.choose_key(Key::Page(Page::Symbols)), None);
     let frame = workflow.frame();
-    assert!(tile_rect(&frame, "Hello").y < tile_rect(&frame, "Numbers").y);
+    assert!(tile_rect(&frame, "Hello").y < tile_rect(&frame, "Show numbers").y);
     // Typing waits for the result like a key, then scans on.
     assert_eq!(
         workflow.choose_key(Key::Extra(0, 0)),

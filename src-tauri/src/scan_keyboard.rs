@@ -274,14 +274,8 @@ impl PanelPage for Page {
 }
 
 fn page_row() -> Vec<Key> {
-    Page::row(Key::Close, Key::Page, [Key::Dock])
-        .into_iter()
-        .flat_map(|key| {
-            // Numbers is not a page, but sits among them.
-            let numbers = (key == Key::Page(Page::Symbols)).then_some(Key::Numbers);
-            numbers.into_iter().chain([key])
-        })
-        .collect()
+    // Numbers is not a page, so it comes after them.
+    Page::row(Key::Close, Key::Page, [Key::Numbers, Key::Dock])
 }
 
 /// The digits in the order they are read, then a full stop for decimals.
@@ -1240,7 +1234,13 @@ impl Keyboard {
             }
             .into(),
             Key::Page(page) => self.pages.label(page),
-            Key::Numbers => crate::scan_panel::marked_label("Numbers", self.shows_number_line()),
+            // Named for what it does, so it does not read as a page.
+            Key::Numbers => if self.shows_number_line() {
+                "Hide numbers"
+            } else {
+                "Show numbers"
+            }
+            .into(),
             Key::Layout => match self.layout {
                 crate::point_scan::KeyboardLayout::Qwerty => "Use simple QWERTY",
                 crate::point_scan::KeyboardLayout::SimpleQwerty => "Use common letters",
@@ -1270,9 +1270,14 @@ impl Keyboard {
             Key::Character(' ', _) => 4.0,
             Key::Named("Backspace" | "Enter") => 1.9,
             Key::Named("Tab") | Key::Caps | Key::Modifier(_) => 1.6,
-            Key::Close | Key::Dock | Key::Layout | Key::RetryPrediction | Key::Dictation => 1.5,
+            Key::Close
+            | Key::Numbers
+            | Key::Dock
+            | Key::Layout
+            | Key::RetryPrediction
+            | Key::Dictation => 1.5,
             // Room for "Navigation" on the narrow pages.
-            Key::Page(_) | Key::Numbers => 1.3,
+            Key::Page(_) => 1.3,
             Key::Prediction(_) => self.prediction_weight(),
             _ => 1.0,
         }
@@ -1311,7 +1316,6 @@ impl Keyboard {
                 Key::Modifier(i) => self.modifiers[i] != Modifier::Off,
                 Key::Caps => self.caps,
                 Key::Page(page) => self.pages == Pages::Showing(page),
-                Key::Numbers => self.shows_number_line(),
                 Key::Position(dock) => self.dock == dock,
                 _ => false,
             },
