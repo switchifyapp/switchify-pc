@@ -1,6 +1,6 @@
 ---
 name: switchify-panels
-description: Build, change, rearrange and delete a switch user's Switchify PC panels, built-in menus and extra keyboard or mouse tiles with the switchify command-line tool. Use when someone asks for a Switchify panel, scanning panel, switch access panel, or a change to Switchify PC's Home or other built-in menus on this computer.
+description: Build, change, rearrange and delete a switch user's Switchify PC panels, prediction abbreviations, built-in menus and extra keyboard or mouse tiles with the switchify command-line tool. Use when someone asks for a Switchify panel, scanning panel, switch access panel, or a change to Switchify PC's Home or other built-in menus on this computer.
 ---
 
 # Switchify PC panels
@@ -17,8 +17,9 @@ Full guide for people: https://pc.theswitchify.app/using/other-apps/
    - Command not found: ask the person to open Switchify PC, go to **Settings**, then **Other apps**, and choose **Add to PATH** (Windows) or **Add the link** (Mac). On Windows, a program that was already running keeps its old PATH, so restart the agent from a new terminal. On a Mac the link is in `~/.local/bin`, which must be on PATH.
    - Exit code 3: Switchify PC is not running. Ask the person to start it.
    - `"allowed": false` or exit code 4: ask the person to turn on **Let other apps edit my panels** in **Settings**, **Other apps**. You can't turn it on yourself, and you shouldn't try to find a way round it.
-2. Run `switchify reference` once and keep its answer. It gives the limits, the JSON schema of a panel, every tile action with its parameters, the key names, the tile colours and the built-in menus. Use only what it lists. Do not guess action types, key names or colours.
-3. Run `switchify panels list` to see what the person already has, so you don't duplicate a panel or clash with a name.
+2. For abbreviations, skip the panel checks below. Read only the requested shortcuts.
+3. Run `switchify reference` once and keep its answer. It gives the limits, the JSON schema of a panel, every tile action with its parameters, the key names, the tile colours and the built-in menus. Use only what it lists. Do not guess action types, key names or colours.
+4. Run `switchify panels list` to see what the person already has, so you don't duplicate a panel or clash with a name.
 
 `switchify --help` gives the full usage. `reference`, `extras validate` and `panels validate` work even while the setting is off, but `validate` can't then check for a name that clashes with an existing panel.
 
@@ -36,6 +37,11 @@ Commands print JSON on stdout except for help and version information. A failure
 | `switchify panels update <id> --if-version <n> [--file <panel.json>]` | Replace a panel |
 | `switchify panels delete <id> --if-version <n>` | Delete a panel |
 | `switchify panels validate [--file <panel.json>]` | Check a panel without saving it |
+| `switchify abbreviations list` | All saved shortcuts, full text and versions |
+| `switchify abbreviations get <shortcut>` | One saved abbreviation |
+| `switchify abbreviations create <shortcut> [--file <text.json>]` | Save a new shortcut |
+| `switchify abbreviations update <shortcut> --if-version <n> [--file <text.json>]` | Change the full text |
+| `switchify abbreviations delete <shortcut> --if-version <n>` | Remove the shortcut |
 | `switchify extras list` | Extra rows and columns on Keyboard and Mouse |
 | `switchify extras get <target>` | Current extra tiles and their revision; target is `keyboard` or `mouse` |
 | `switchify extras set <target> --if-revision <token> --file extras.json` | Replaces the extra tiles if the saved content still matches |
@@ -46,6 +52,10 @@ Commands print JSON on stdout except for help and version information. A failure
 | `switchify menus reset <kind> --if-version <n>` | Put a built-in menu back as it shipped |
 
 Without `--file`, or with `--file -`, the panel JSON is read from stdin. Writing the JSON to a temporary file and passing `--file` avoids shell quoting problems, especially in PowerShell.
+
+## Abbreviations
+
+Use 1 to 32 ASCII letters or digits for a shortcut. Case does not matter. Create and update take a JSON string such as `"Be right back!"` on stdin or in a file. Keep it to one line of at most 63 characters. Use the version from get for update or delete. The keyboard offers the saved text as the first prediction when the person types the whole shortcut. They choose it to replace the shortcut and add a space. Abbreviations stay on this computer.
 
 ## Exit codes
 
