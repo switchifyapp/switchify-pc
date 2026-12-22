@@ -65,7 +65,7 @@ If you choose **When I ask**, the Letters page gets a **More words** key once th
 2. When new suggestions appear, look for the **More words** heading and blue keys. The scan starts on the first new word, or the last one if you scan in reverse.
 3. Choose a word, select **Next words** for another set, or select **Previous words** to go back. You can go all the way back to the original suggestions.
 
-**No more words** means you have reached the last set. You can still choose a word or go back if there was an earlier set. If the search times out, select **More words** or **Next words** to try again. Typing a letter or choosing a word brings back the quick suggestions and clears the earlier sets.
+**No more words** means you have reached the last set. You can still choose a word or go back if there was an earlier set. If the larger model becomes unavailable, you can still browse the sets you have already seen. If the search times out, select **More words** or **Next words** to try again. Typing a letter or choosing a word brings back the quick suggestions and clears the earlier sets.
 
 The larger model needs some text to read, so the key is an empty outline until you have typed a word and a space. The outline also shows while suggestions are paused, and while you type a word that starts after a bracket, a quote or a hyphen. The scan skips it. If there is no **More words** key at all, the model is still loading or this computer cannot run it.
 

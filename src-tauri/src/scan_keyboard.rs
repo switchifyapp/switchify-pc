@@ -623,8 +623,7 @@ impl Keyboard {
         }
     }
     fn rebuild_rows(&mut self) {
-        self.more_key = self.more != More::Unavailable;
-        self.previous_key = self.more_key && self.browsing();
+        (self.more_key, self.previous_key) = self.paging_keys();
         self.lay_out_rows();
         self.scan.replace_rows(&self.rows);
         self.scan.restart();
@@ -670,6 +669,12 @@ impl Keyboard {
         if !self.pages.positioning() {
             self.extras.append_columns(&mut self.rows, Key::Column);
         }
+    }
+    /// Losing the larger model stops fresh searches. Both directions still
+    /// work between pages the worker has already supplied.
+    fn paging_keys(&self) -> (bool, bool) {
+        let browsing = self.browsing();
+        (browsing || self.more != More::Unavailable, browsing)
     }
     fn shows_more(&self) -> bool {
         self.shows_predictions() && self.more_key
@@ -717,12 +722,11 @@ impl Keyboard {
             self.finish_more(batch);
         }
         self.more = more;
-        let available = more != More::Unavailable;
+        let (available, previous) = self.paging_keys();
         // The key comes and goes while someone may be scanning. The rows must
         // not change under a key being typed, and a change to the row being
         // scanned could move the highlight to another key, so both wait for a
         // later reply. Until then the key is an outline the scan passes over.
-        let previous = available && self.browsing();
         if (self.more_key == available && self.previous_key == previous)
             || self.scan.pending()
             || self.scanning_more_row()

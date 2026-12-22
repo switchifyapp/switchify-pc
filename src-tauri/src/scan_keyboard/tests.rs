@@ -2460,11 +2460,16 @@ fn browse_words_without_polling_away_an_earlier_page() {
         assert!(frame.tiles.iter().any(|t| t.text == "three"
             && t.selected
             && matches!(t.style.unwrap().role, TileRole::Tinted(_))));
-        for _ in 0..2 {
-            assert_eq!(k.label(Key::MoreWords), "No more words");
+        for (status, label) in [(More::Exhausted, "No more words"), (More::Unavailable, "")] {
+            suggest(&mut k, Some(latest.clone()), status);
+            k.rebuild_rows();
+            assert_eq!(k.label(Key::MoreWords), label);
+            assert!(!k.can_ask_more());
             reach_paging_key(&mut k, Key::PreviousWords);
             assert_eq!(k.handle(Action::Select), None);
-            suggest(&mut k, Some(latest.clone()), More::Exhausted);
+            suggest(&mut k, Some(latest.clone()), status);
+            k.restart();
+            suggest(&mut k, Some(latest.clone()), status);
             assert_eq!(k.displayed_prediction(), Some(1));
             assert_eq!(k.label(Key::MoreWords), "Next words");
             reach_more(&mut k);
