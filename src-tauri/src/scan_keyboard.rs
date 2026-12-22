@@ -13,7 +13,6 @@ use crate::{
 pub enum Page {
     Letters,
     Functions,
-    Numbers,
     Symbols,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,10 +45,14 @@ pub enum Key {
     /// Starts or stops the system's dictation, beside Space on the Letters page.
     Dictation,
     Character(char, char),
+    /// The number line's full stop, which types with no space after it.
+    DecimalPoint,
     Named(&'static str),
     Modifier(usize),
     Caps,
     Page(Page),
+    /// Shows or hides the number line at the top of the Letters page.
+    Numbers,
     Layout,
     Dock,
     Position(crate::scan_panel::Dock),
@@ -159,6 +162,8 @@ pub enum Output {
     Stroke(Stroke),
     Punctuation(Punctuation),
     Layout(crate::point_scan::KeyboardLayout),
+    /// Whether the number line should show from now on.
+    NumberLine(bool),
     Close,
     /// A tile the user added was chosen; the workflow runs its action.
     Tile(Key),
@@ -218,18 +223,6 @@ pub fn rows(page: Page, mac: bool) -> Vec<Vec<Key>> {
             }
             result
         }
-        Page::Numbers => vec![
-            vec![C('7', '7'), C('8', '8'), C('9', '9'), C('/', '/')],
-            vec![C('4', '4'), C('5', '5'), C('6', '6'), C('*', '*')],
-            vec![C('1', '1'), C('2', '2'), C('3', '3'), C('-', '-')],
-            vec![
-                C('0', '0'),
-                C('.', '.'),
-                C('+', '+'),
-                N("Enter"),
-                N("Backspace"),
-            ],
-        ],
         Page::Symbols => SYMBOL_ROWS
             .iter()
             .enumerate()
@@ -269,13 +262,12 @@ pub fn rows(page: Page, mac: bool) -> Vec<Vec<Key>> {
 const SYMBOL_ROWS: [&str; 4] = ["@.,?!'\"-_/:;", "()[]{}", "+=*%^<>", "£$&#~\\|`¬"];
 
 impl PanelPage for Page {
-    const ORDER: &'static [Self] = &[Self::Letters, Self::Functions, Self::Numbers, Self::Symbols];
+    const ORDER: &'static [Self] = &[Self::Letters, Self::Functions, Self::Symbols];
 
     fn name(self) -> &'static str {
         match self {
             Self::Letters => "Letters",
             Self::Functions => "Navigation",
-            Self::Numbers => "Numbers",
             Self::Symbols => "Symbols",
         }
     }
@@ -283,6 +275,22 @@ impl PanelPage for Page {
 
 fn page_row() -> Vec<Key> {
     Page::row(Key::Close, Key::Page, [Key::Dock])
+        .into_iter()
+        .flat_map(|key| {
+            // Numbers is not a page, but sits among them.
+            let numbers = (key == Key::Page(Page::Symbols)).then_some(Key::Numbers);
+            numbers.into_iter().chain([key])
+        })
+        .collect()
+}
+
+/// The digits in the order they are read, then a full stop for decimals.
+fn number_line() -> Vec<Key> {
+    "1234567890"
+        .chars()
+        .map(|digit| Key::Character(digit, digit))
+        .chain([Key::DecimalPoint])
+        .collect()
 }
 
 fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) -> Vec<Vec<Key>> {
@@ -350,6 +358,8 @@ const KEY_WIDTH: f64 = 68.0;
 pub struct Keyboard {
     pub pages: Pages<Page>,
     pub layout: crate::point_scan::KeyboardLayout,
+    /// The Letters page starts with a line of digits.
+    number_line: bool,
     pub modifiers: [Modifier; 4],
     pub caps: bool,
     pub dock: crate::scan_panel::Dock,
@@ -415,6 +425,7 @@ impl Keyboard {
         Self {
             pages: Pages::Showing(Page::Letters),
             layout: crate::point_scan::KeyboardLayout::Qwerty,
+            number_line: false,
             modifiers: [Modifier::Off; 4],
             caps: false,
             dock: Default::default(),
@@ -449,6 +460,10 @@ impl Keyboard {
     }
     pub fn with_layout(mut self, layout: crate::point_scan::KeyboardLayout) -> Self {
         self.set_layout(layout);
+        self
+    }
+    pub fn with_number_line(mut self, shown: bool) -> Self {
+        self.set_number_line(shown);
         self
     }
     /// Adds the user's tiles around the keys.
@@ -535,6 +550,14 @@ impl Keyboard {
         }
         self.layout_save_error = false;
     }
+    pub fn set_number_line(&mut self, shown: bool) {
+        if self.number_line != shown {
+            self.number_line = shown;
+            self.rebuild_rows_keeping_pause();
+        }
+        self.layout_save_error = false;
+    }
+    /// The layout or number line chosen on the keyboard could not be saved.
     pub fn layout_change_failed(&mut self) {
         self.layout_save_error = true;
         self.restart();
@@ -572,6 +595,10 @@ impl Keyboard {
         if !self.pages.positioning() {
             self.extras.insert_rows(&mut self.rows, Key::Extra);
         }
+        if self.shows_number_line() {
+            // Above the suggestions too, so digits are the first keys scanned.
+            self.rows.insert(0, number_line());
+        }
         if self.left_predictions() {
             for (slot, row) in self
                 .rows
@@ -583,7 +610,7 @@ impl Keyboard {
             }
         } else if self.shows_predictions() {
             self.rows.insert(
-                0,
+                self.prediction_row(),
                 (0..crate::prediction::SLOTS).map(Key::Prediction).collect(),
             );
         }
@@ -599,6 +626,13 @@ impl Keyboard {
         self.scan.restart();
         self.activation = None;
         self.skip_disabled(false);
+    }
+    fn shows_number_line(&self) -> bool {
+        self.number_line && self.pages == Pages::Showing(Page::Letters)
+    }
+    /// The row of suggestions above the letters, below any number line.
+    fn prediction_row(&self) -> usize {
+        usize::from(self.shows_number_line())
     }
     fn shows_predictions(&self) -> bool {
         self.prediction_enabled
@@ -617,7 +651,7 @@ impl Keyboard {
         }
         let (row, columns) = self.scan.highlight(&self.rows);
         if !self.left_predictions() {
-            return row == 0;
+            return row == self.prediction_row();
         }
         // An invalidated word must stay unavailable until the scanner moves.
         if columns.as_ref().is_some_and(|range| range == &(0..1)) {
@@ -843,13 +877,19 @@ impl Keyboard {
         }
         let mark = stroke.character()?;
         // Colon and semicolon stay literal for times, links and code. The
-        // Numbers page full stop is a decimal point.
+        // number line's full stop never gets here: it is a decimal point.
         let supported = matches!(mark, '.' | ',' | '!' | '?');
         let prose = matches!(self.pages.current(), Page::Letters | Page::Symbols);
         (supported && prose).then_some(mark)
     }
     fn choose_with_context(&mut self, key: Key, context: Option<TypingContext>) -> Option<Output> {
         self.discard_stale_context(context);
+        let decimal_point = key == Key::DecimalPoint;
+        let key = if decimal_point {
+            Key::Character('.', '.')
+        } else {
+            key
+        };
         match key {
             Key::RetryPrediction if self.prediction_failed => {
                 self.retry_predictions();
@@ -896,6 +936,18 @@ impl Keyboard {
             Key::Page(page) => {
                 self.pages = Pages::Showing(page);
                 self.rebuild_rows();
+            }
+            Key::Numbers => {
+                let shown = self.shows_number_line();
+                if self.pages.current() != Page::Letters {
+                    self.pages = Pages::Showing(Page::Letters);
+                    self.rebuild_rows();
+                }
+                // From another page the line may already be on, and only
+                // needed the Letters page to show.
+                if shown || !self.number_line {
+                    return Some(Output::NumberLine(!shown));
+                }
             }
             Key::Layout => {
                 return Some(Output::Layout(match self.layout {
@@ -944,7 +996,7 @@ impl Keyboard {
                 self.pending_typed = Some(PendingTyped::Other);
                 return Some(Output::Tile(key));
             }
-            Key::Character(..) | Key::Named(_) => {
+            Key::Character(..) | Key::DecimalPoint | Key::Named(_) => {
                 let stroke = self.stroke(key);
                 if stroke.character() == Some(' ')
                     && self.owned_space.is_some()
@@ -957,7 +1009,12 @@ impl Keyboard {
                 self.queued_predictions = None;
                 self.activation = self.scan.begin_activation();
                 self.activation?;
-                if let Some(mark) = self.smart_mark(stroke) {
+                let mark = if decimal_point {
+                    None
+                } else {
+                    self.smart_mark(stroke)
+                };
+                if let Some(mark) = mark {
                     self.pending_typed = Some(PendingTyped::Punctuation(mark));
                     return Some(Output::Punctuation(Punctuation {
                         mark,
@@ -1151,6 +1208,7 @@ impl Keyboard {
             Key::Dictation => "Dictation".into(),
             Key::Character(' ', _) => "Space".into(),
             Key::Character(..) => self.stroke(key).character().unwrap().to_string(),
+            Key::DecimalPoint => ".".into(),
             Key::Named(name) => match name {
                 "ArrowUp" => "↑",
                 "ArrowDown" => "↓",
@@ -1191,6 +1249,7 @@ impl Keyboard {
             }
             .into(),
             Key::Page(page) => self.pages.label(page),
+            Key::Numbers => crate::scan_panel::marked_label("Numbers", self.shows_number_line()),
             Key::Layout => match self.layout {
                 crate::point_scan::KeyboardLayout::Qwerty => "Use simple QWERTY",
                 crate::point_scan::KeyboardLayout::SimpleQwerty => "Use common letters",
@@ -1221,8 +1280,8 @@ impl Keyboard {
             Key::Named("Backspace" | "Enter") => 1.9,
             Key::Named("Tab") | Key::Caps | Key::Modifier(_) => 1.6,
             Key::Close | Key::Dock | Key::Layout | Key::RetryPrediction | Key::Dictation => 1.5,
-            // Room for "Navigation" on the narrow Numbers page.
-            Key::Page(_) => 1.3,
+            // Room for "Navigation" on the narrow pages.
+            Key::Page(_) | Key::Numbers => 1.3,
             Key::Prediction(_) => self.prediction_weight(),
             _ => 1.0,
         }
@@ -1247,8 +1306,9 @@ impl Keyboard {
                 Key::Extra(..) | Key::Column(..) => self
                     .cell(key)
                     .map_or(TileRole::Utility, crate::panel_extras::role),
-                Key::Character(..) => TileRole::Character,
+                Key::Character(..) | Key::DecimalPoint => TileRole::Character,
                 Key::Page(_)
+                | Key::Numbers
                 | Key::Layout
                 | Key::Dock
                 | Key::Back
@@ -1260,6 +1320,7 @@ impl Keyboard {
                 Key::Modifier(i) => self.modifiers[i] != Modifier::Off,
                 Key::Caps => self.caps,
                 Key::Page(page) => self.pages == Pages::Showing(page),
+                Key::Numbers => self.shows_number_line(),
                 Key::Position(dock) => self.dock == dock,
                 _ => false,
             },

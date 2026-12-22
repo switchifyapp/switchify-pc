@@ -161,7 +161,10 @@ fn keeps_visuals(request: &Request, over_menu_bar: bool) -> bool {
                 | Request::MouseMoveAbsolute { .. }
                 | Request::MouseScroll { .. }
                 | Request::KeyboardPunctuation(_)
-                | Request::Setting(crate::scan_menu::Setting::KeyboardLayout(_))
+                | Request::Setting(
+                    crate::scan_menu::Setting::KeyboardLayout(_)
+                        | crate::scan_menu::Setting::KeyboardNumberLine(_)
+                )
         ),
     }
 }
@@ -235,9 +238,10 @@ impl Adapter for PointScan {
     }
     fn keep_runtime_config(next: &mut Config, current: &Config) {
         next.control_mode = current.control_mode;
-        // Layout changes can also come from the scanned keyboard. Settings
-        // saves use a separate layout command so stale forms cannot undo one.
+        // Layout and number line changes can come from the scanned keyboard.
+        // They are saved on their own so stale forms cannot undo one.
         next.keyboard_layout = current.keyboard_layout;
+        next.keyboard_number_line = current.keyboard_number_line;
     }
     fn cursor_feedback(technique: &Workflow) -> Option<crate::input::PointerFeedback> {
         technique.mouse_feedback()
@@ -860,6 +864,7 @@ mod tests {
         let current = Config {
             control_mode: crate::point_scan::ControlMode::Mouse,
             keyboard_layout: crate::point_scan::KeyboardLayout::CommonLetters,
+            keyboard_number_line: true,
             ..Config::default()
         };
         let mut next = Config {
@@ -872,6 +877,7 @@ mod tests {
             next.keyboard_layout,
             crate::point_scan::KeyboardLayout::CommonLetters
         );
+        assert!(next.keyboard_number_line);
         assert_eq!(next.speed, 5);
     }
     #[test]
@@ -914,6 +920,9 @@ mod tests {
             crate::scan_menu::Setting::KeyboardLayout(
                 crate::point_scan::KeyboardLayout::CommonLetters,
             ),
+        )));
+        assert!(keeps(Request::Setting(
+            crate::scan_menu::Setting::KeyboardNumberLine(true)
         )));
         assert!(keeps(Request::MouseScroll { dy: 5 }));
         // Mouse panel clicks keep the panel, unless the pointer is over the

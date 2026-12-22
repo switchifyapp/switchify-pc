@@ -855,6 +855,10 @@ pub enum Setting {
     LineMode,
     GridMode,
     KeyboardLayout(crate::point_scan::KeyboardLayout),
+    /// Chosen with the keyboard's Numbers key. Not an action a panel tile
+    /// can hold, so it is never read or written.
+    #[serde(skip)]
+    KeyboardNumberLine(bool),
 }
 impl Setting {
     pub fn label(self) -> &'static str {
@@ -866,6 +870,7 @@ impl Setting {
             Self::LineMode => "Line only",
             Self::GridMode => "Grid then line",
             Self::KeyboardLayout(_) => "Keyboard layout",
+            Self::KeyboardNumberLine(_) => "Number line",
         }
     }
     pub fn apply(self, config: &mut crate::point_scan::Config) {
@@ -892,6 +897,7 @@ impl Setting {
             Self::LineMode => config.mode = crate::point_scan::Mode::Line,
             Self::GridMode => config.mode = crate::point_scan::Mode::Grid,
             Self::KeyboardLayout(layout) => config.keyboard_layout = layout,
+            Self::KeyboardNumberLine(shown) => config.keyboard_number_line = shown,
         }
     }
 }

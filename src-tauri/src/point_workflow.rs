@@ -211,6 +211,7 @@ enum ReturnTo {
 }
 pub struct Workflow {
     keyboard: crate::scan_keyboard::Keyboard,
+    /// A layout or number line chosen on the keyboard is being saved.
     keyboard_layout_pending: bool,
     keyboard_area: Rect,
     mouse: crate::scan_mouse::MousePanel,
@@ -284,6 +285,7 @@ impl Workflow {
                 keyboard_options,
             )
             .with_layout(config.keyboard_layout)
+            .with_number_line(config.keyboard_number_line)
             .with_wait_after_typing(
                 config.keyboard_scan.next_scan == crate::scan_preferences::NextScan::Wait,
             ),
@@ -494,6 +496,7 @@ impl Workflow {
             self.point.config.keyboard_scan,
         )
         .with_layout(self.point.config.keyboard_layout)
+        .with_number_line(self.point.config.keyboard_number_line)
         .with_wait_after_typing(
             self.point.config.keyboard_scan.next_scan == crate::scan_preferences::NextScan::Wait,
         )
@@ -591,6 +594,8 @@ impl Workflow {
         }
 
         self.keyboard.set_layout(self.point.config.keyboard_layout);
+        self.keyboard
+            .set_number_line(self.point.config.keyboard_number_line);
         // A new start panel can change where an open keyboard's Close goes.
         self.refresh_close_to();
         self.menu
@@ -1727,6 +1732,12 @@ impl Workflow {
                 Some(Request::Setting(crate::scan_menu::Setting::KeyboardLayout(
                     layout,
                 )))
+            }
+            Some(crate::scan_keyboard::Output::NumberLine(shown)) => {
+                self.keyboard_layout_pending = true;
+                Some(Request::Setting(
+                    crate::scan_menu::Setting::KeyboardNumberLine(shown),
+                ))
             }
             Some(crate::scan_keyboard::Output::Close) => {
                 self.keyboard_closed();

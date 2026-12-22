@@ -1286,6 +1286,35 @@ fn plan_separates_keyboard_layout() {
 }
 
 #[test]
+fn version_thirty_four_documents_read_with_the_number_line_hidden() {
+    let mut local = local();
+    local.point_scan.keyboard_number_line = true;
+    let version_thirty_four = written_by(serde_json::to_value(local.document()).unwrap(), 34);
+    let parsed = parse(version_thirty_four.clone(), 34).unwrap();
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    let plan = plan(&local, parsed).unwrap();
+    // Applied on its own, like the layout.
+    assert_eq!(plan.keyboard_number_line, Some(false));
+    assert!(plan.point_scan.is_none() && plan.keyboard_layout.is_none());
+    let mut early = version_thirty_four.clone();
+    early["pointScan"]["keyboardNumberLine"] = json!(true);
+    assert!(matches!(parse(early, 34), Err(ParseError::Invalid(_))));
+    let mut missing = version_thirty_four;
+    missing["schemaVersion"] = json!(SCHEMA_VERSION);
+    assert!(matches!(
+        parse(missing, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    let current = serde_json::to_value(local.document()).unwrap();
+    assert!(
+        parse(current, SCHEMA_VERSION)
+            .unwrap()
+            .point_scan
+            .keyboard_number_line
+    );
+}
+
+#[test]
 fn plan_keeps_local_remote_revision() {
     let local = local();
     let mut incoming = local.document();
@@ -1482,6 +1511,7 @@ fn synced_point_scan_fields_are_deliberate() {
             "controlMode",
             "gridSize",
             "keyboardLayout",
+            "keyboardNumberLine",
             "keyboardWaitAfterTyping",
             "largerPredictionModel",
             "mode",

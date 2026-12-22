@@ -1538,7 +1538,7 @@ mod tests {
                 ],
             ),
             (
-                vec![Key::Page(Page::Numbers)],
+                vec![Key::Page(Page::Functions)],
                 vec![Key::Page(Page::Letters)],
             ),
             (vec![Key::Dock], vec![Key::Back]),

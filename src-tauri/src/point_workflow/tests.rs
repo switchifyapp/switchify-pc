@@ -4029,7 +4029,7 @@ fn extra_tiles_on_the_keyboard_type_like_keys_and_close_it() {
     let frame = workflow.frame();
     assert!(tile_rect(&frame, "Hello").y < tile_rect(&frame, "Letters").y);
     assert!(tile_rect(&frame, "Hello").y > tile_rect(&frame, "Space").y);
-    assert_eq!(workflow.choose_key(Key::Page(Page::Numbers)), None);
+    assert_eq!(workflow.choose_key(Key::Page(Page::Symbols)), None);
     let frame = workflow.frame();
     assert!(tile_rect(&frame, "Hello").y < tile_rect(&frame, "Numbers").y);
     // Typing waits for the result like a key, then scans on.
@@ -4253,6 +4253,34 @@ fn chosen_keyboard_layout_opens_from_point_and_mouse_and_survives_save_failure()
             }
         }
     }
+}
+#[test]
+fn the_number_line_is_saved_shown_and_still_there_when_the_keyboard_opens_again() {
+    use crate::scan_keyboard::Key;
+    use crate::scan_menu::Setting;
+    let mut config = last_mode();
+    let mut workflow = workflow_on(&config, SCREEN);
+    let open = |workflow: &mut Workflow| {
+        workflow.handle(Action::OpenKeyboard);
+        workflow.execution_succeeded();
+    };
+    let shown = |workflow: &Workflow| workflow.frame().tiles.iter().any(|tile| tile.text == "7");
+    open(&mut workflow);
+    assert!(!shown(&workflow));
+    let request = Some(Request::Setting(Setting::KeyboardNumberLine(true)));
+    assert_eq!(workflow.choose_key(Key::Numbers), request);
+    workflow.execution_failed("Cannot save scanning settings.".into());
+    assert!(!shown(&workflow));
+    assert!(!workflow.keyboard.suspended());
+
+    assert_eq!(workflow.choose_key(Key::Numbers), request);
+    Setting::KeyboardNumberLine(true).apply(&mut config);
+    workflow.apply_config(config.point(), false);
+    workflow.execution_succeeded();
+    assert!(shown(&workflow));
+    workflow.keyboard_closed();
+    open(&mut workflow);
+    assert!(shown(&workflow));
 }
 #[test]
 fn a_point_scan_follows_the_window_only_while_nothing_is_chosen() {

@@ -132,6 +132,7 @@ export const defaultPointScanConfig: PointScanConfig = {
   largerPredictionModel: false,
   predictionPosition: "above",
   keyboardLayout: "qwerty",
+  keyboardNumberLine: false,
   keyboardWaitAfterTyping: false,
   panelAvoidsPointer: false,
   scannerColor: "blue",

@@ -244,7 +244,7 @@ fn dictation_sits_on_the_space_row_of_every_letters_layout_only() {
             KeyboardLayout::SimpleQwerty,
             KeyboardLayout::CommonLetters,
         ] {
-            for page in [Page::Letters, Page::Functions, Page::Numbers, Page::Symbols] {
+            for page in [Page::Letters, Page::Functions, Page::Symbols] {
                 let rows = rows_for(page, mac, layout);
                 let found: Vec<usize> = rows
                     .iter()
@@ -493,11 +493,102 @@ fn prose_marks_use_smart_spacing_but_numeric_period_is_literal() {
         keyboard.succeeded_with_context(context(1));
     }
     keyboard.reset_context();
-    keyboard.choose_with_context(Key::Page(Page::Numbers), context(1));
+    keyboard.set_number_line(true);
     assert!(matches!(
-        keyboard.choose_with_context(Key::Character('.', '.'), context(1)),
-        Some(Output::Stroke(_))
+        keyboard.choose_with_context(Key::DecimalPoint, context(1)),
+        Some(Output::Stroke(stroke)) if stroke.character() == Some('.')
     ));
+    keyboard.succeeded_with_context(context(1));
+    assert_eq!(keyboard.owned_space, None);
+    assert!(!keyboard.capitalize_next);
+}
+#[test]
+fn numbers_shows_and_hides_a_line_at_the_top_of_every_letters_layout() {
+    use crate::point_scan::KeyboardLayout;
+    for layout in [
+        KeyboardLayout::Qwerty,
+        KeyboardLayout::SimpleQwerty,
+        KeyboardLayout::CommonLetters,
+    ] {
+        let mut keyboard = Keyboard::new(false).with_layout(layout);
+        let letters = keyboard.rows.clone();
+        assert_eq!(
+            keyboard.choose(Key::Numbers),
+            Some(Output::NumberLine(true))
+        );
+        // It shows once it has been saved.
+        assert_eq!(keyboard.rows, letters);
+        keyboard.set_number_line(true);
+        assert_eq!(
+            keyboard.rows[0]
+                .iter()
+                .map(|&key| keyboard.display(key))
+                .collect::<String>(),
+            "1234567890."
+        );
+        assert_eq!(keyboard.rows[1..], letters);
+        assert_eq!(keyboard.scan.position(&keyboard.rows), (0, None));
+        assert_eq!(keyboard.label(Key::Numbers), "Numbers •");
+        assert!(keyboard.style(Key::Numbers).active);
+        assert_eq!(
+            keyboard.choose(Key::Numbers),
+            Some(Output::NumberLine(false))
+        );
+        keyboard.set_number_line(false);
+        assert_eq!(keyboard.rows, letters);
+        assert_eq!(keyboard.label(Key::Numbers), "Numbers");
+    }
+}
+#[test]
+fn numbers_on_another_page_opens_letters_with_the_line() {
+    for page in [Page::Functions, Page::Symbols] {
+        let mut keyboard = Keyboard::new(false);
+        keyboard.choose(Key::Page(page));
+        assert_eq!(
+            keyboard.choose(Key::Numbers),
+            Some(Output::NumberLine(true))
+        );
+        assert_eq!(keyboard.pages, Pages::Showing(Page::Letters));
+        keyboard.set_number_line(true);
+        // Already on: the other pages leave it out, and only the page changes.
+        keyboard.choose(Key::Page(page));
+        assert!(!keyboard.style(Key::Numbers).active);
+        assert_ne!(keyboard.rows[0], number_line());
+        assert_eq!(keyboard.choose(Key::Numbers), None);
+        assert_eq!(keyboard.rows[0], number_line());
+        assert!(keyboard.style(Key::Numbers).active);
+    }
+}
+#[test]
+fn suggestions_sit_below_the_number_line_and_wait_for_the_scan_to_leave_them() {
+    let batch = |token, word| {
+        Some(crate::prediction::worker::Batch {
+            token,
+            refined: true,
+            words: crate::prediction::slots([word]),
+        })
+    };
+    let mut keyboard = Keyboard::new(false).with_number_line(true);
+    keyboard.enable_predictions(true);
+    assert_eq!(keyboard.rows[0], number_line());
+    assert_eq!(keyboard.rows[1][0], Key::Prediction(0));
+    // On the number line, new suggestions show at once.
+    keyboard.predictions(batch(1, "one"), false);
+    keyboard.predictions(batch(2, "two"), false);
+    assert_eq!(keyboard.label(Key::Prediction(0)), "two");
+    // On the suggestions, they wait.
+    keyboard.handle(Action::Next);
+    assert_eq!(keyboard.scan.position(&keyboard.rows), (1, None));
+    keyboard.predictions(batch(3, "three"), false);
+    assert_eq!(keyboard.label(Key::Prediction(0)), "two");
+    keyboard.handle(Action::Next);
+    assert_eq!(keyboard.label(Key::Prediction(0)), "three");
+    // Beside the keys, the first suggestion joins the number line.
+    keyboard.configure_predictions(true, PredictionPosition::Left);
+    assert_eq!(
+        keyboard.rows[0][..2],
+        [Key::Prediction(0), Key::Character('1', '1')]
+    );
 }
 
 #[test]
@@ -859,7 +950,7 @@ fn keyboard_controls_remain_immediate_and_failures_keep_error_recovery() {
         Key::Modifier(0),
         Key::Caps,
         Key::Dock,
-        Key::Page(Page::Numbers),
+        Key::Page(Page::Functions),
     ] {
         let mut k = Keyboard::new(false).with_wait_after_typing(true);
         assert!(k.choose(key).is_none());
@@ -1010,7 +1101,7 @@ fn predictions_skip_empty_slots_and_defer_acceptance() {
     assert!(k.scan.nav.escaping());
     k.predictions(None, false);
     assert!(k.choose(Key::Prediction(0)).is_none());
-    k.choose(Key::Page(Page::Numbers));
+    k.choose(Key::Page(Page::Functions));
     assert!(!k
         .rows
         .iter()
@@ -1128,7 +1219,7 @@ fn every_keyboard_page_returns_from_the_highlighted_row_in_both_directions() {
         height: 720.0,
     };
     for direction in [Direction::Forward, Direction::Reverse] {
-        for page in [Page::Letters, Page::Numbers, Page::Functions, Page::Symbols] {
+        for page in [Page::Letters, Page::Functions, Page::Symbols] {
             let mut keyboard = Keyboard::configured(
                 false,
                 crate::scan_preferences::Resolved {
@@ -1194,17 +1285,6 @@ fn qwerty_layout_and_platform_keys() {
         .collect();
     assert_eq!(punctuation, "',.?");
     assert!(rows(Page::Letters, false)[0].contains(&Key::Named("Backspace")));
-    let numbers = rows(Page::Numbers, false).concat();
-    for symbol in "0123456789/*-.+".chars() {
-        assert!(
-            numbers.contains(&Key::Character(symbol, symbol)),
-            "Missing {symbol}"
-        );
-    }
-    assert!(numbers.iter().all(|key| match key {
-        Key::Character(base, _) => base.is_ascii_digit() || "/*-.+ ".contains(*base),
-        _ => true,
-    }));
     assert!(rows(Page::Functions, false)
         .concat()
         .contains(&Key::Named("Insert")));
@@ -1246,7 +1326,7 @@ fn symbols_page_shows_every_symbol_once_on_every_layout() {
         KeyboardLayout::SimpleQwerty,
         KeyboardLayout::CommonLetters,
     ] {
-        for page in [Page::Letters, Page::Functions, Page::Numbers, Page::Symbols] {
+        for page in [Page::Letters, Page::Functions, Page::Symbols] {
             assert!(rows_for(page, true, layout)
                 .last()
                 .unwrap()
@@ -1297,7 +1377,7 @@ fn common_letters_layout_keeps_every_key_and_reduces_english_scan_steps() {
     };
     let text = "the quick brown fox jumps over the lazy dog";
     assert!(scan_steps(&common, text) < scan_steps(&familiar, text));
-    for page in [Page::Numbers, Page::Functions, Page::Symbols] {
+    for page in [Page::Functions, Page::Symbols] {
         assert_eq!(
             rows_for(page, false, KeyboardLayout::Qwerty),
             rows_for(page, false, KeyboardLayout::CommonLetters)
@@ -1427,7 +1507,7 @@ fn layout_key_requests_change_and_saved_layout_rebuilds_without_losing_shift() {
         keyboard.choose(Key::Layout),
         Some(Output::Layout(KeyboardLayout::Qwerty))
     );
-    keyboard.choose(Key::Page(Page::Numbers));
+    keyboard.choose(Key::Page(Page::Functions));
     assert!(keyboard.rows.last().unwrap().contains(&Key::Layout));
     keyboard.set_layout(KeyboardLayout::Qwerty);
     keyboard.choose(Key::Page(Page::Letters));
@@ -1481,7 +1561,7 @@ fn modifiers_are_consumed_only_after_success_and_lock_persists() {
     k.choose(Key::Modifier(0));
     k.choose(Key::Modifier(1));
     k.choose(Key::Modifier(1));
-    k.choose(Key::Page(Page::Numbers));
+    k.choose(Key::Page(Page::Functions));
     k.choose(Key::Dock);
     k.choose(Key::Position(crate::scan_panel::Dock { column: 0, row: 1 }));
     assert_eq!(
@@ -1588,7 +1668,7 @@ fn geometry_fits_work_area_at_every_dock_and_scale() {
     let docks = crate::scan_panel::position_rows(|dock| dock, Default::default());
     for units in [0.75, 1.0, 1.5, 2.0, 3.0] {
         for &dock in docks.iter().flatten() {
-            for page in [Page::Letters, Page::Functions, Page::Numbers, Page::Symbols] {
+            for page in [Page::Letters, Page::Functions, Page::Symbols] {
                 let mut k = Keyboard::new(false);
                 k.choose(Key::Page(page));
                 k.dock = dock;
@@ -1612,7 +1692,7 @@ fn position_page_replaces_predictions_and_returns_to_the_page() {
     use crate::scan_panel::Dock;
     let mut k = Keyboard::new(false);
     k.enable_predictions(true);
-    k.choose(Key::Page(Page::Numbers));
+    k.choose(Key::Page(Page::Functions));
     k.choose(Key::Page(Page::Letters));
     k.choose(Key::Dock);
     assert_eq!(k.rows.len(), 4);
