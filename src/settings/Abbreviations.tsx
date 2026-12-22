@@ -69,7 +69,8 @@ function AbbreviationEditor({ entry, limits, fallback, close, saved }: {
   const fieldRef = useRef<HTMLDivElement>(null);
   const typing = useTypingPauseField({ field: "abbreviation", fieldRef });
   const key = shortcut.trim();
-  const tooLong = Array.from(text).length > limits.maxText;
+  const shortcutTooLong = key.length > limits.maxShortcut;
+  const textTooLong = Array.from(text).length > limits.maxText;
   const title = entry ? "Edit abbreviation" : "Add abbreviation";
   const change = async (action: AbbreviationAction) => {
     setBusy(true);
@@ -80,9 +81,9 @@ function AbbreviationEditor({ entry, limits, fallback, close, saved }: {
   return <Dialog className="standard-dialog" aria-label={title} fallbackFocus={fallback} onEscape={() => { if (!busy) close(); }}>
     <header><h2>{title}</h2></header>
     <div ref={fieldRef}>
-      <FormField label="Shortcut" hint={`Use 1 to ${limits.maxShortcut} letters (A-Z) or digits. Capitals match too.`}>{props =>
-        <Input {...props} maxLength={limits.maxShortcut} disabled={busy} value={shortcut} onChange={event => setShortcut(event.currentTarget.value)} />}</FormField>
-      <FormField label="Full text" hint={`One line, up to ${limits.maxText} characters. Switchify PC adds a space.`} error={tooLong ? "Shorten the full text to save it." : undefined}>{props =>
+      <FormField label="Shortcut" hint={`Use 1 to ${limits.maxShortcut} letters (A-Z) or digits. Capitals match too.`} error={shortcutTooLong ? "Shorten the shortcut to save it." : undefined}>{props =>
+        <Input {...props} disabled={busy} value={shortcut} onChange={event => setShortcut(event.currentTarget.value)} />}</FormField>
+      <FormField label="Full text" hint={`One line, up to ${limits.maxText} characters. Switchify PC adds a space.`} error={textTooLong ? "Shorten the full text to save it." : undefined}>{props =>
         <Input {...props} disabled={busy} value={text} onChange={event => setText(event.currentTarget.value)} />}</FormField>
       <TypingPauseControl typing={typing} />
     </div>
@@ -90,7 +91,7 @@ function AbbreviationEditor({ entry, limits, fallback, close, saved }: {
     <footer>
       {entry && <Button className="secondary danger" disabled={busy} onClick={() => { setError(""); setDeleting(true); }}>Delete</Button>}
       <Button className="secondary" disabled={busy} onClick={close}>Cancel</Button>
-      <Button className="primary" disabled={busy || !key || !text.trim() || tooLong} onClick={() => void change(entry
+      <Button className="primary" disabled={busy || !key || !text.trim() || shortcutTooLong || textTooLong} onClick={() => void change(entry
         ? { kind: "update", shortcut: entry.shortcut, newShortcut: key, text, ifVersion: entry.version }
         : { kind: "create", shortcut: key, text })}>Save</Button>
     </footer>

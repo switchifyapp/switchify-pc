@@ -7,9 +7,9 @@ import { Abbreviations } from "./Abbreviations";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it("adds, renames and deletes a shortcut with the version shown in the list", async () => {
-  const first = { shortcut: "brb", text: "Be right back", version: 1 };
+  const first = { shortcut: "b".repeat(31) + "r", text: "Be right back", version: 1 };
   const second = { shortcut: "omw", text: "On my way", version: 2 };
-  const book = (...entries: Abbreviation[]) => ({ entries, limits: { maxEntries: 10, maxText: 40, maxShortcut: 8 } });
+  const book = (...entries: Abbreviation[]) => ({ entries, limits: { maxEntries: 10, maxText: 40, maxShortcut: first.shortcut.length } });
   const manage = vi.spyOn(api, "manageAbbreviations")
     .mockResolvedValueOnce(book()).mockResolvedValueOnce(book(first)).mockResolvedValueOnce(book(first))
     .mockResolvedValueOnce(book(second)).mockResolvedValueOnce(book(second)).mockResolvedValue(book());
@@ -22,10 +22,15 @@ it("adds, renames and deletes a shortcut with the version shown in the list", as
   render(<Abbreviations disabled={false} />);
   await click("Manage abbreviations");
   await click("Add abbreviation");
-  fill("Shortcut", ` ${first.shortcut} `);
   fill("Full text", first.text);
+  const shortcut = screen.getByRole("textbox", { name: "Shortcut" });
+  // Browsers truncate pasted text before React sees it if maxlength is set.
+  expect(shortcut).not.toHaveAttribute("maxlength");
+  fill("Shortcut", first.shortcut + "x");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  fireEvent.input(shortcut, { inputType: "insertFromPaste", target: { value: ` ${first.shortcut} ` } });
   await click("Save");
-  await click(/brb Be right back/);
+  await click(`Edit ${first.shortcut} ${first.text}`);
   expect(manage).toHaveBeenCalledWith({ kind: "create", shortcut: first.shortcut, text: first.text });
   fill("Shortcut", second.shortcut);
   fill("Full text", second.text);
