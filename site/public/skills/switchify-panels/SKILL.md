@@ -43,7 +43,7 @@ Every command prints JSON on stdout. A failure prints `{"error":{"code":"...","m
 | `switchify menus list` | The built-in menus that can be rearranged |
 | `switchify menus get <kind>` | A menu as it is now and as it shipped |
 | `switchify menus set <kind> --if-version <n> [--file <panel.json>]` | Rearrange a built-in menu |
-| `switchify menus reset <kind> [--if-version <n>]` | Put a built-in menu back as it shipped |
+| `switchify menus reset <kind> --if-version <n>` | Put a built-in menu back as it shipped |
 
 Without `--file`, or with `--file -`, the panel JSON is read from stdin. Writing the JSON to a temporary file and passing `--file` avoids shell quoting problems, especially in PowerShell.
 
@@ -119,7 +119,9 @@ The revision identifies the saved content, rather than counting saves. If the ti
 3. Run `switchify panels create --file panel.json` and note the returned `id` and `version`.
 4. To change a panel, `panels get` it, edit the copy you got, and send it back with `panels update <id> --if-version <version you read>`. Send the whole panel, not just the changed tiles.
 5. To rearrange a built-in menu, `menus get <kind>`, edit its `panel.rows`, and send that `panel` to `menus set <kind> --if-version <outer version>`. A menu that was never rearranged is version 0. The version inside `panel` is ignored.
-6. To put a menu back as it shipped, `menus get <kind>` and pass its outer version to `menus reset <kind> --if-version <version>`. Without `--if-version`, the reset goes ahead even if someone rearranged the menu since you read it.
+6. To put a menu back as it shipped, `menus get <kind>` and pass its outer version to `menus reset <kind> --if-version <version>`. The version is required.
+
+If a command times out or cannot write its result, read the saved state before trying again. The change may already have taken effect.
 
 If you get exit code 7, someone changed the panel in the editor or on another computer since you read it. Don't retry with the version from the error message alone. Read it again and make your change on top of theirs, so their edit isn't lost.
 

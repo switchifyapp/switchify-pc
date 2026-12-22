@@ -77,7 +77,7 @@ For manual installation without `npx`, put the [skill file](https://pc.theswitch
 
 The rest of this page is for scripts and people who want to work with the command-line tool directly. If you are asking an assistant for changes, the setup above is all you need.
 
-Switchify PC must be running. Every command prints JSON. Run `switchify --help` for the full list.
+Switchify PC must be running. Commands print JSON except for help and version information. Run `switchify --help` for the full list.
 
 | Command | What it does |
 | --- | --- |
@@ -96,7 +96,7 @@ Switchify PC must be running. Every command prints JSON. Run `switchify --help` 
 | `switchify menus list` | The built-in menus that can be rearranged |
 | `switchify menus get <kind>` | One built-in menu, as it is now and as it came |
 | `switchify menus set <kind> --if-version <n> --file menu.json` | Rearranges a built-in menu |
-| `switchify menus reset <kind>` | Puts a built-in menu back as it came |
+| `switchify menus reset <kind> --if-version <n>` | Puts a built-in menu back as it came |
 
 Leave out `--file` to read the panel from standard input. `reference`, `panels validate` and `extras validate` work while the setting is off. Reading or changing saved tiles needs it on.
 
@@ -151,9 +151,11 @@ A tile that opens another of your panels names it by the id that `panels create`
 
 ## Versions
 
-A panel or menu gets a new version number each time it is saved. `update`, `delete` and `menus set` need `--if-version` with the version the agent read. A built-in menu that hasn't been rearranged is version 0. If someone changed the panel since then, in the editor or from another computer, the change is refused and the reply gives the current version. Read the panel again and make the change again, so nobody's edit is lost.
+A panel or menu gets a new version number each time it is saved. `update`, `delete`, `menus set` and `menus reset` need `--if-version` with the version the agent read. A built-in menu that hasn't been rearranged is version 0. If someone changed the panel since then, in the editor or from another computer, the change is refused and the reply gives the current version. Read the panel again and make the change again, so nobody's edit is lost.
 
 Deleting a panel that other panels open succeeds. The reply lists those panels, and any built-in menu or extra row with a tile that opened it, because those tiles will now show that the panel is missing.
+
+To reset a menu, run `switchify menus get <kind>` first. Use the version at the top of the reply for `switchify menus reset <kind> --if-version <n>`. Older scripts that omit the version now get exit code 2.
 
 ## Exit codes
 
@@ -167,6 +169,8 @@ Deleting a panel that other panels open succeeds. The reply lists those panels, 
 | 5 | The panel or menu was refused; the message says why |
 | 6 | No panel or menu has that id |
 | 7 | It changed since it was read; see [Versions](#versions) |
+
+If a command times out or cannot write its result, it returns exit code 1. Switchify PC skips requests that wait more than 10 seconds in its main thread queue. A change that already started can still finish. Check the saved panels, menu or extra tiles before trying again.
 
 ## Privacy
 

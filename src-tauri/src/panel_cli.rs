@@ -90,8 +90,7 @@ pub(crate) enum Request {
     },
     ResetMenu {
         kind: String,
-        #[serde(default)]
-        if_version: Option<u32>,
+        if_version: u32,
     },
 }
 
@@ -172,7 +171,7 @@ pub(crate) trait Store: Send + Sync {
         panel: CustomPanel,
         expected: u32,
     ) -> Result<CustomPanel, Refusal>;
-    fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal>;
+    fn reset_menu(&self, kind: Kind, expected: u32) -> Result<(), Refusal>;
     /// The extra rows around the mouse panel's and the keyboard's keys.
     fn extras(&self) -> crate::panel_extras::Extras {
         Default::default()
@@ -188,10 +187,7 @@ pub(crate) trait Store: Send + Sync {
     /// Settings and the scanner, so a request sees and leaves the panels
     /// as a whole and the permission it checked cannot change under it.
     /// False when it cannot run, such as while the app closes.
-    fn dispatch(&self, job: Box<dyn FnOnce() + Send>) -> bool {
-        job();
-        true
-    }
+    fn dispatch(&self, job: Box<dyn FnOnce() + Send>) -> bool;
 }
 
 /// Answers one request frame with one reply.
@@ -782,8 +778,8 @@ impl Store for AppStore {
     fn dispatch(&self, job: Box<dyn FnOnce() + Send>) -> bool {
         self.0.run_on_main_thread(job).is_ok()
     }
-    fn reset_menu(&self, kind: Kind, expected: Option<u32>) -> Result<(), Refusal> {
-        if !custom_panels::reset_override_expecting(&self.0, kind, expected)? {
+    fn reset_menu(&self, kind: Kind, expected: u32) -> Result<(), Refusal> {
+        if !custom_panels::reset_override_expecting(&self.0, kind, Some(expected))? {
             // Already as shipped: nothing changed, so nothing to mark.
             return Ok(());
         }
@@ -833,13 +829,28 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
     let reply = match request {
         Some(bytes) => {
             let (done, answer) = tokio::sync::oneshot::channel();
+            // A stalled main thread can outlive many connections. Release the
+            // request body with the connection even if the job is still queued.
+            let body = Arc::new(bytes);
+            let pending = Arc::downgrade(&body);
             let handler = store.clone();
+            // Check the deadline on the main thread as well. A stalled runtime
+            // may resume the queued job before the timeout future gets polled.
+            let deadline = tokio::time::Instant::now() + timeout;
             let queued = store.dispatch(Box::new(move || {
-                // A tool that has gone no longer wants the answer.
-                let _ = done.send(handle(&*handler, &bytes));
+                if done.is_closed() || tokio::time::Instant::now() >= deadline {
+                    return;
+                }
+                if let Some(bytes) = pending.upgrade() {
+                    let _ = done.send(handle(&*handler, &bytes));
+                }
             }));
-            match answer.await {
-                Ok(reply) if queued => reply,
+            match tokio::time::timeout_at(deadline, answer).await {
+                Ok(Ok(reply)) if queued => reply,
+                _ if queued && tokio::time::Instant::now() >= deadline => json!({
+                    "ok": false,
+                    "error": fail(Code::Failed, "Switchify PC did not finish in time. Check saved changes before retrying."),
+                }),
                 _ => json!({
                     "ok": false,
                     "error": fail(Code::Failed, "Switchify PC is closing."),

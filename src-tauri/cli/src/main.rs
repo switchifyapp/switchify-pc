@@ -15,8 +15,9 @@ const WAIT: Duration = Duration::from_secs(60);
 
 const HELP: &str = r#"switchify - read and change Switchify PC panels from the command line
 
-Switchify PC must be running, and "Let other apps edit my panels" must be on
-in Switchify PC (Settings, Other apps). Results are JSON on stdout. Failures
+Switchify PC must be running. Reading or changing saved panels needs
+"Let other apps edit my panels" (Settings, Other apps). Status, reference
+and validation work without it. Results are JSON on stdout. Failures
 are JSON on stderr: {"error":{"code":"...","message":"..."}}.
 
 USAGE
@@ -36,13 +37,13 @@ USAGE
   switchify menus list                The built-in menus that can be rearranged
   switchify menus get <kind>
   switchify menus set <kind> --if-version <n> [--file <panel.json>]
-  switchify menus reset <kind> [--if-version <n>]
+  switchify menus reset <kind> --if-version <n>
 
   Without --file, or with --file -, the panel is read from stdin.
 
 VERSIONS
   Every panel and menu has a version that rises each time it is saved.
-  update, delete and menus set need --if-version with the version you read
+  update, delete, menus set and menus reset need --if-version with the version you read
   (a menu as shipped is version 0). If anything changed it since, the change
   is refused with exit code 7 and the current version; read it again, then
   make your change.
@@ -266,13 +267,9 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
             request: json!({ "op": "setMenu", "kind": kind, "ifVersion": needs_version(if_version.take())? }),
             panel: Some(source(file.take())),
         },
-        ["menus", "reset", kind] => {
-            let mut request = json!({ "op": "resetMenu", "kind": kind });
-            if let Some(version) = if_version.take() {
-                request["ifVersion"] = json!(version);
-            }
-            ask(request)
-        }
+        ["menus", "reset", kind] => ask(
+            json!({ "op": "resetMenu", "kind": kind, "ifVersion": needs_version(if_version.take())? }),
+        ),
         _ => {
             return Err(problem(
                 Exit::Usage,
@@ -622,6 +619,23 @@ fn print_error(error: &Value) {
     let _ = writeln!(io::stderr(), "{}", json!({ "error": error }));
 }
 
+fn output(mut writer: impl Write, text: &str) -> Exit {
+    if writeln!(writer, "{text}")
+        .and_then(|()| writer.flush())
+        .is_err()
+    {
+        print_error(
+            &problem(
+                Exit::Failed,
+                "Could not write command output. Check saved changes before retrying.",
+            )
+            .to_json(),
+        );
+        return Exit::Failed;
+    }
+    Exit::Done
+}
+
 fn run(args: &[String]) -> Exit {
     let command = match parse(args) {
         Ok(command) => command,
@@ -631,16 +645,15 @@ fn run(args: &[String]) -> Exit {
         }
     };
     let (mut request, panel) = match command {
-        Command::Help => {
-            print!("{HELP}");
-            return Exit::Done;
-        }
+        Command::Help => return output(io::stdout(), HELP.trim_end()),
         Command::Version => {
-            println!(
-                "switchify {} (protocol {PROTOCOL})",
-                env!("CARGO_PKG_VERSION")
-            );
-            return Exit::Done;
+            return output(
+                io::stdout(),
+                &format!(
+                    "switchify {} (protocol {PROTOCOL})",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            )
         }
         Command::Ask { request, panel } => (request, panel),
     };
@@ -664,18 +677,22 @@ fn run(args: &[String]) -> Exit {
         }
     }
     // Never wait on the app for ever.
-    std::thread::spawn(|| {
-        std::thread::sleep(WAIT);
+    let (finished, waiting) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if waiting.recv_timeout(WAIT) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            return;
+        }
         print_error(
-            &json!({ "code": "failed", "message": "Switchify PC did not answer in time." }),
+            &json!({ "code": "failed", "message": "Switchify PC did not answer in time. Check saved changes before retrying." }),
         );
         std::process::exit(Exit::Failed as i32);
     });
-    match ask(&request) {
+    let result = ask(&request);
+    drop(finished);
+    match result {
         Ok(result) => {
             let text = serde_json::to_string_pretty(&result).expect("a result is JSON");
-            let _ = writeln!(io::stdout(), "{text}");
-            Exit::Done
+            output(io::stdout(), &text)
         }
         Err((exit, error)) => {
             print_error(&error);
@@ -692,6 +709,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_requires_a_successful_write_and_flush() {
+        let mut bytes = Vec::new();
+        assert_eq!(output(&mut bytes, "{}"), Exit::Done);
+        assert_eq!(bytes, b"{}\n");
+        assert_eq!(output(&mut [0u8; 1][..], "{}"), Exit::Failed);
+        let buffered = io::BufWriter::new(&mut [][..]);
+        assert_eq!(output(buffered, "{}"), Exit::Failed);
+    }
 
     fn args(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_string).collect()
@@ -747,10 +774,7 @@ mod tests {
             request("menus set editing --if-version 0"),
             json!({ "op": "setMenu", "kind": "editing", "ifVersion": 0 })
         );
-        assert_eq!(
-            request("menus reset editing"),
-            json!({ "op": "resetMenu", "kind": "editing" })
-        );
+        assert!(usage("menus reset editing").contains("--if-version"));
         assert_eq!(
             request("menus reset editing --if-version 4"),
             json!({ "op": "resetMenu", "kind": "editing", "ifVersion": 4 })
