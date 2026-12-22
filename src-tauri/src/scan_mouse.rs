@@ -200,6 +200,7 @@ impl MousePanel {
     /// key is marked active and says what it is doing.
     fn tile_repeating(&self, key: Key, repeating: Option<Key>) -> PanelKey {
         let tile = PanelKey {
+            icon: self.cell(key).and_then(Cell::icon),
             text: self.label(key),
             weight: match key {
                 Key::Extra(row, column) => {
@@ -515,6 +516,7 @@ mod tests {
             action: crate::panel_actions::PanelAction::Back,
             span: 1,
             color: None,
+            show_icon: false,
         };
         panel.set_extras(PanelExtras::rows(vec![vec![tile("Hello")]]));
         assert!(panel.suspended(), "the error pause survives the new rows");

@@ -365,6 +365,7 @@ pub enum Parameter {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelChoice {
+    pub icon: String,
     pub id: String,
     pub name: String,
     pub action: PanelAction,
@@ -393,6 +394,7 @@ pub fn openable_panels() -> Vec<PanelChoice> {
         PanelChoice {
             id: id.into(),
             name: action.label(),
+            icon: action.icon().into(),
             action,
             aliases: Vec::new(),
         }
@@ -406,6 +408,7 @@ pub fn openable_panels() -> Vec<PanelChoice> {
         choices.push(PanelChoice {
             id: format!("menu.{}", json.as_str().expect("kind is a string")),
             name: action.label(),
+            icon: action.icon().into(),
             action,
             aliases: RETIRED_MENUS
                 .iter()
@@ -424,6 +427,7 @@ pub fn openable_panels() -> Vec<PanelChoice> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogueEntry {
+    pub icon: String,
     /// Stable across releases, for tests and the editor's recent list.
     pub id: String,
     pub name: String,
@@ -451,6 +455,7 @@ fn entry(
         name: name.into(),
         category,
         category_label: category.label(),
+        icon: action.icon().into(),
         keywords: keywords.to_vec(),
         action,
         parameter: None,
@@ -1038,7 +1043,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(&choices[0]).unwrap(),
-            serde_json::json!({"id": "panel.keyboard", "name": "Keyboard", "action": {"type": "openPanel", "panel": "keyboard"}})
+            serde_json::json!({"id": "panel.keyboard", "name": "Keyboard", "icon": "Keyboard", "action": {"type": "openPanel", "panel": "keyboard"}})
         );
     }
 

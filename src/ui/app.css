@@ -526,6 +526,8 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 .panel-grid-editor > .btn { justify-self: start; }
 /* The user's tiles on the editing picture are buttons the width they will scan at. */
 .btn.panel-editor-tile { min-width: 96px; min-height: 64px; border-color: var(--border-strong); padding: 8px 10px; color: var(--text); background: var(--surface-muted); font-weight: 500; overflow-wrap: anywhere; }
+.action-icon { width: 1.25em; height: 1.25em; flex: none; }
+.panel-picture-tile, .btn.panel-editor-tile { flex-direction: column; gap: 0.125em; }
 .btn.panel-editor-tile[data-toolbar] { background: var(--surface); }
 .btn.panel-editor-tile[data-selected] { border-color: var(--scan); outline: 2px solid var(--scan); outline-offset: -2px; }
 .btn.panel-editor-tile[data-invalid] { border-color: var(--status-error); }
@@ -545,11 +547,11 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 .tile-action textarea.field-control { resize: vertical; line-height: 1.5; font-weight: 400; }
 .action-list { max-height: 420px; margin-top: 12px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-control); }
 .action-group :is(h3, h4) { position: sticky; top: 0; margin: 0; padding: 8px 12px; font-size: 0.875rem; font-weight: 600; color: var(--muted); background: var(--surface-muted); }
-.btn.action-option { display: flex; justify-content: space-between; gap: 8px; width: 100%; border-width: 0 0 1px; border-color: var(--border); border-radius: 0; padding: 12px 16px; color: inherit; background: transparent; font-weight: 400; text-align: left; }
+.btn.action-option { display: flex; justify-content: flex-start; gap: 8px; width: 100%; border-width: 0 0 1px; border-color: var(--border); border-radius: 0; padding: 12px 16px; color: inherit; background: transparent; font-weight: 400; text-align: left; }
 .btn.action-option:last-child { border-bottom: 0; }
 .btn.action-option:hover { background: var(--surface-muted); }
 .btn.action-option[aria-pressed="true"] { box-shadow: inset 4px 0 0 var(--scan); font-weight: 600; }
-.btn.action-option small { color: var(--muted); }
+.btn.action-option small { margin-left: auto; color: var(--muted); }
 .panel-chooser-list { max-height: 70vh; }
 .panel-chooser-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); gap: 8px; padding: 12px; }
 .panel-chooser-grid .btn.action-option, .panel-chooser-grid .btn.action-option:last-child { border: 1px solid var(--border); border-radius: var(--radius-control); }

@@ -3,6 +3,8 @@ import { PageIcon } from "../ui/PageIcon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "../ui/controls";
+import { newTile } from "./actions";
+import { usePanelActions } from "./usePanelActions";
 import { PanelPicture } from "./PanelPicture";
 import { PanelEditor, type BuiltinEditing, type ExtrasEditing, type PanelChange } from "./PanelEditor";
 import type { PanelsController } from "./usePanels";
@@ -20,8 +22,8 @@ export function starterPanel(existing: CustomPanel[]): CustomPanel {
     name,
     description: "",
     rows: [
-      [{ label: "Keyboard", action: { type: "openPanel", panel: "keyboard" }, span: 1 }, { label: "Mouse", action: { type: "openPanel", panel: "mouse" }, span: 1 }],
-      [{ label: "Back", action: { type: "back" }, span: 1 }, { label: "Close", action: { type: "close" }, span: 1 }],
+      [newTile("Keyboard", { type: "openPanel", panel: "keyboard" }), newTile("Mouse", { type: "openPanel", panel: "mouse" })],
+      [newTile(), newTile("Close", { type: "close" })],
     ],
   };
 }
@@ -84,6 +86,7 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
   /** Built-in panels wear their own colour; off, a menu as shipped is plain. */
   panelColors?: boolean; onDirtyChange: (dirty: boolean) => void; strip?: ReactNode; alsoSee?: ReactNode }) {
   const { panels, builtins, extras, outside, busy, error, clearError, create, save, remove, saveBuiltin, resetBuiltin, saveExtras, tryPanel, setEditing } = controller;
+  const catalogue = usePanelActions();
   const [open, setOpen] = useState<CustomPanel | null>(null);
   const [builtin, setBuiltin] = useState<BuiltinEditing | null>(null);
   const [accent, setAccent] = useState<TileColor | null>(null);
@@ -140,13 +143,13 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
     return menu.override ? { kind: "changed", ...copy } : { kind: "reset", panel: copy.panel };
   };
   const extrasDone = () => { closePanel(); return undefined; };
-  if (open && extra) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} extras={extra} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => saveExtras(extra.target, panel.rows, extra.columns, extra.revision).then(extrasDone, failed)} onSaveExtras={(rows, columns) => saveExtras(extra.target, rows, columns, extra.revision).then(closePanel, () => undefined)} onDelete={() => saveExtras(extra.target, [], [], extra.revision).then(extrasDone, failed)} onTry={() => tryPanel({ kind: "native", panel: extra.target as "mouse" | "keyboard" }).then(() => undefined, () => undefined)} />;
-  if (open && builtin) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} builtin={builtin} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
+  if (open && extra) return <PanelEditor catalogue={catalogue} key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} extras={extra} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel} onSave={(panel) => saveExtras(extra.target, panel.rows, extra.columns, extra.revision).then(extrasDone, failed)} onSaveExtras={(rows, columns) => saveExtras(extra.target, rows, columns, extra.revision).then(closePanel, () => undefined)} onDelete={() => saveExtras(extra.target, [], [], extra.revision).then(extrasDone, failed)} onTry={() => tryPanel({ kind: "native", panel: extra.target as "mouse" | "keyboard" }).then(() => undefined, () => undefined)} />;
+  if (open && builtin) return <PanelEditor catalogue={catalogue} key={open.id} panel={open} panels={panels ?? []} theme={theme} accent={panelColors ? accent : null} busy={busy} error={error} builtin={builtin} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
     onSave={(panel, expected) => saveBuiltin(builtin.kind, panel, expected ?? 0).then(settle(menuNow(builtin.kind)), failed)}
     onDelete={(expected) => resetBuiltin(builtin.kind, expected).then(settle(menuNow(builtin.kind)), failed)}
     onLoad={(copy) => { setBuiltin({ kind: builtin.kind, version: copy.version }); setOpen(copy.panel); }}
     onTry={() => tryPanel({ kind: "menu", menu: builtin.kind }).then(() => undefined, () => undefined)} />;
-  if (open) return <PanelEditor key={open.id} panel={open} panels={panels ?? []} theme={theme} busy={busy} error={error} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
+  if (open) return <PanelEditor catalogue={catalogue} key={open.id} panel={open} panels={panels ?? []} theme={theme} busy={busy} error={error} onDirtyChange={onDirtyChange} onClearError={clearError} onClose={closePanel}
     // No expected version: the panel was deleted meanwhile and the user chose to save it again.
     onSave={(panel, expected) => (expected === null ? create(panel) : save(panel, expected)).then(settle(panelNow(panel.id)), failed)}
     onDelete={(expected) => remove(open.id, expected).then(settle(panelNow(open.id)), failed)}
@@ -186,7 +189,7 @@ export function PanelsView({ controller, theme, panelColors = scanPreferenceDefa
         const changed = outside.panels[panel.id] === undefined ? null : sentence(changedByAnotherApp(outside.panels[panel.id]));
         return <li key={panel.id}>
           <Button className="panel-card" ref={panel.id === imported ? importedCard : undefined} data-opener={panel.id} onClick={() => openPanel(panel, panel.id)} aria-label={`${panel.name}, ${tileCount(panel)} tiles${changed ? `, ${changed}` : ""}`}>
-            <PanelPicture panel={panel} theme={theme} />
+            <PanelPicture catalogue={catalogue} panel={panel} theme={theme} />
             <span className="panel-card-text"><strong>{panel.name}</strong><small>{panel.description.trim() || `${tileCount(panel)} ${tileCount(panel) === 1 ? "tile" : "tiles"}`}</small>{changed && <small className="panel-card-changed">{changed}</small>}</span>
           </Button>
         </li>;

@@ -21,6 +21,7 @@ pub fn fit_scale(screen: Rect, units: f64, size: PanelSize, width: f64, height: 
 pub const KEY_GAP: f64 = 8.0;
 
 pub struct PanelKey {
+    pub icon: Option<&'static str>,
     pub text: String,
     pub weight: f64,
     pub role: TileRole,
@@ -35,6 +36,7 @@ pub struct PanelKey {
 impl PanelKey {
     pub fn blank() -> Self {
         Self {
+            icon: None,
             text: String::new(),
             weight: 1.0,
             role: TileRole::Utility,
@@ -524,6 +526,7 @@ impl Panel {
             band: self.accent,
             text: title,
             style: Some(TileStyle {
+                icon: None,
                 role: TileRole::Title,
                 active: false,
                 row_scan: None,
@@ -545,6 +548,7 @@ impl Panel {
             band: self.accent,
             text: SETTINGS_ITEM.into(),
             style: Some(TileStyle {
+                icon: None,
                 role: TileRole::MenuBar,
                 active: false,
                 row_scan: None,
@@ -623,6 +627,7 @@ impl Panel {
                         key.text.clone()
                     },
                     style: Some(TileStyle {
+                        icon: if key.hidden { None } else { key.icon },
                         role: if key.hidden {
                             TileRole::Placeholder
                         } else {
@@ -690,6 +695,7 @@ mod tests {
 
     fn key(text: &str, weight: f64) -> PanelKey {
         PanelKey {
+            icon: None,
             text: text.into(),
             weight,
             role: TileRole::Utility,
@@ -1037,7 +1043,16 @@ mod tests {
         let panel = Panel {
             key_width: 380.0,
             size: PanelSize::Medium,
-            rows: vec![vec![key("a", 1.0), key("b", 2.0)], vec![key("c", 1.0)]],
+            rows: vec![
+                vec![
+                    PanelKey {
+                        icon: Some(crate::panel_actions::PanelAction::Close.icon()),
+                        ..key("Close", 1.0)
+                    },
+                    key("b", 2.0),
+                ],
+                vec![key("c", 1.0)],
+            ],
             message: None,
             dock: Dock::default(),
             selected: Some((1, None)),
@@ -1083,6 +1098,8 @@ mod tests {
         assert!(menu_bar.rect.x > title.rect.x + title.rect.width);
         assert!(menu_bar.rect.y > band.y);
         assert!(menu_bar.rect.y + menu_bar.rect.height < band.y + band.height);
+        assert_eq!(a.style.unwrap().icon, panel.rows[0][0].icon);
+        assert_eq!(b.style.unwrap().icon, None);
         assert_eq!(a.rect.x, left);
         assert!((b.rect.x + b.rect.width - right).abs() < 1e-9);
         assert!((c.rect.x + c.rect.width - right).abs() < 1e-9);

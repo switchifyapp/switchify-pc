@@ -378,6 +378,7 @@ pub enum TileRole {
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileStyle {
+    pub icon: Option<&'static str>,
     pub role: TileRole,
     pub active: bool,
     pub row_scan: Option<RowJoin>,
@@ -444,6 +445,7 @@ impl FrameTile {
             band: None,
             text: String::new(),
             style: Some(TileStyle {
+                icon: None,
                 role: TileRole::Panel,
                 active: false,
                 row_scan: None,

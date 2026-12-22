@@ -9,7 +9,7 @@ import * as switchHooks from "./scanning/useSwitches";
 import * as scanHooks from "./scanning/useScanning";
 import * as practiceModule from "./scanning/SwitchPractice";
 import { defaultScanPreferences } from "./scanning/preferences";
-import { captureHandler, openSettingsCategory, showNoteDetail, signedIn, signedOut } from "./test-utils";
+import { captureHandler, openSettingsCategory, panelCatalogue, showNoteDetail, signedIn, signedOut } from "./test-utils";
 
 const defaultBrowserState = structuredClone(browserState);
 /** Checks the sidebar ends with these entries, in order, found by their accessible names. */
@@ -1040,6 +1040,7 @@ describe("Switchify PC shell", () => {
   });
 
   it("lists panels with pictures and makes a starter panel", async () => {
+    vi.spyOn(api, "panelActions").mockResolvedValue(panelCatalogue);
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Panels" }));
     expect(await screen.findByRole("heading", { name: "Panels", level: 1 })).toBeInTheDocument();
@@ -1049,11 +1050,13 @@ describe("Switchify PC shell", () => {
     // The starter panel opens straight away, drawn as the scan will show it.
     expect(await screen.findByRole("heading", { name: "New panel", level: 1 })).toBeInTheDocument();
     const picture = screen.getByRole("group", { name: "New panel as it will scan: Keyboard, Mouse; Back, Close" });
+    expect(picture.querySelectorAll(".action-icon")).toHaveLength(4);
     expect(within(picture).getByRole("button", { name: /^Row 1, tile 1: Keyboard/ })).toBeInTheDocument();
     expect(within(picture).getByRole("button", { name: /^Row 2, tile 2: Close/ })).toHaveAttribute("data-toolbar", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "All panels" }));
     const card = await screen.findByRole("button", { name: "New panel, 4 tiles" });
+    expect(card.querySelectorAll(".action-icon")).toHaveLength(4);
     expect(within(card).getByRole("img", { name: "Picture of New panel: Keyboard, Mouse; Back, Close" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "No panels yet" })).not.toBeInTheDocument();
   });

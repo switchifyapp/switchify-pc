@@ -331,6 +331,7 @@ fn board(id: &str, name: &str, cells: Vec<Vec<(&str, PanelAction)>>) -> CustomPa
                         action,
                         span: 1,
                         color: None,
+                        show_icon: false,
                     })
                     .collect()
             })
@@ -444,6 +445,7 @@ fn clicking_panel() -> CustomPanel {
         action,
         span: 1,
         color: None,
+        show_icon: false,
     };
     CustomPanel {
         id: "clicker".into(),
@@ -878,6 +880,7 @@ fn a_my_panels_tile_on_any_menu_lists_the_panels_once_there_are_some() {
         action: PanelAction::MyPanels,
         span: 1,
         color: None,
+        show_icon: false,
     };
     let overrides = crate::builtin_panels::by_kind(&std::collections::BTreeMap::from([(
         key(Kind::Editing),
@@ -3205,6 +3208,7 @@ fn extra(label: &str, action: PanelAction, span: u8) -> crate::custom_panels::Ce
         action,
         span,
         color: None,
+        show_icon: false,
     }
 }
 #[test]

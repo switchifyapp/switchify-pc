@@ -3,16 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { maxLabelChars, maxTextChars } from "./actions";
 import { PanelEditor } from "./PanelEditor";
 import { api } from "../api";
-import type { CustomPanel, PanelActionEntry, PanelCell } from "../types";
-
-const catalogue: PanelActionEntry[] = [
-  { id: "key", name: "Press keys", category: "typing", categoryLabel: "Typing", keywords: ["shortcut"], action: { type: "key", keys: [] }, parameter: { kind: "keys", min: 1, max: 4 }, needsPoint: false },
-  { id: "text", name: "Type text", category: "typing", categoryLabel: "Typing", keywords: ["phrase"], action: { type: "text", text: "" }, parameter: { kind: "text", maxChars: 200 }, needsPoint: false },
-  { id: "command.copy", name: "Copy", category: "editing", categoryLabel: "Editing", keywords: ["clipboard"], action: { type: "command", command: "copy" }, needsPoint: false },
-  { id: "click.left", name: "Left click", category: "mouse", categoryLabel: "Mouse", keywords: ["tap"], action: { type: "click", button: "left", count: 1 }, needsPoint: true },
-  { id: "panel.open", name: "Open a panel", category: "panels", categoryLabel: "Panels and menus", keywords: ["link", "Keyboard", "Editing"], action: { type: "openCustomPanel", id: "" }, parameter: { kind: "panel", choices: [{ id: "panel.keyboard", name: "Keyboard", action: { type: "openPanel", panel: "keyboard" } }, { id: "panel.mouse", name: "Mouse", action: { type: "openPanel", panel: "mouse" } }, { id: "menu.editing", name: "Editing", action: { type: "openPanel", panel: { menu: "editing" } } }] }, needsPoint: false },
-  { id: "back", name: "Back", category: "panels", categoryLabel: "Panels and menus", keywords: [], action: { type: "back" }, needsPoint: false },
-];
+import { panelCatalogue } from "../test-utils";
+import type { CustomPanel, PanelCell } from "../types";
 
 const starter = (): CustomPanel => ({
   id: "greetings", version: 1, name: "Greetings", description: "",
@@ -24,7 +16,7 @@ const starter = (): CustomPanel => ({
 const other: CustomPanel = { id: "board", version: 1, name: "Board", description: "", rows: [[{ label: "Back", action: { type: "back" }, span: 1 }]] };
 
 function mount(panel = starter()) {
-  vi.spyOn(api, "panelActions").mockResolvedValue(catalogue);
+  vi.spyOn(api, "panelActions").mockResolvedValue(panelCatalogue);
   const onSave = vi.fn(async (_panel: CustomPanel) => undefined);
   const onClose = vi.fn();
   const onDelete = vi.fn(async () => undefined);
@@ -44,6 +36,32 @@ describe("PanelEditor", () => {
     mount({ ...starter(), rows: [[cell]] });
     const note = screen.queryByText("This panel has no Back, Home or Close tile, so scanning adds a Back tile in a row of its own below it.");
     expect(note !== null).toBe(added);
+  });
+
+  it("keeps older tiles text-only until enabled and omits the option when turned off", async () => {
+    const { onSave } = mount();
+    const keyboard = screen.getByRole("button", { name: /Row 1, tile 1: Keyboard/ });
+    fireEvent.click(keyboard);
+    const copy = await screen.findByRole("button", { name: "Copy" });
+    expect(copy.querySelector(".action-icon")).toHaveAttribute("aria-hidden", "true");
+    const toggle = screen.getByRole("checkbox", { name: "Show action icon" });
+    expect(toggle).not.toBeChecked();
+    expect(keyboard.querySelector("svg")).toBeNull();
+    fireEvent.click(toggle);
+    expect(keyboard.querySelector(".lucide-keyboard")).toHaveAttribute("aria-hidden", "true");
+    fireEvent.click(copy);
+    expect(keyboard.querySelector(".lucide-copy")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add tile to row 1" }));
+    const added = screen.getByRole("button", { name: /Row 1, tile 3: Back/ });
+    expect(added.querySelector(".lucide-arrow-left")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show action icon", checked: true }));
+    expect(added.querySelector("svg")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save panel" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    const row = onSave.mock.calls[0][0].rows[0];
+    expect(row[0].showIcon).toBe(true);
+    expect(row[2]).not.toHaveProperty("showIcon");
   });
 
   it("edits a tile's label, width and action from the searchable library", async () => {
@@ -187,6 +205,8 @@ describe("PanelEditor", () => {
     // Built-in panels come from the catalogue; the user's own panels, except this one, follow.
     expect(within(within(chooser).getByRole("group", { name: "Built in" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Keyboard", "Mouse", "Editing"]);
     expect(within(within(chooser).getByRole("group", { name: "My panels" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Board"]);
+    expect(within(chooser).getByRole("button", { name: "Keyboard" }).querySelector(".lucide-keyboard")).toBeInTheDocument();
+    expect(within(chooser).getByRole("button", { name: "Board" }).querySelector(".lucide-panels-top-left")).toBeInTheDocument();
     // Cancel leaves the tile as it was.
     fireEvent.click(within(chooser).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

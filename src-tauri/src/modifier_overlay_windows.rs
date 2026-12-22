@@ -351,7 +351,8 @@ fn present(window: HWND, labels: &[String], layout: &Layout) -> Result<(), Strin
     surface_with_text(
         labels,
         layout,
-        pixmap.data(),
+        pixmap,
+        None,
         labels.iter().any(|label| label.contains('\n')),
         false,
         [255, 255, 255],
@@ -409,15 +410,15 @@ fn rounded_rect(rect: Rect, radius: f32) -> Result<tiny_skia::Path, String> {
 fn surface_with_text(
     labels: &[String],
     layout: &Layout,
-    rgba: &[u8],
+    mut bitmap: Pixmap,
+    tile: Option<&crate::scanning::FrameTile>,
     wrap: bool,
     center_wrapped: bool,
     text_rgb: [u8; 3],
 ) -> Result<(Surface, i32), String> {
     let mut measured_height = 0;
-    validate_pixel_buffer(layout.width, layout.height, rgba.len())?;
+    validate_pixel_buffer(layout.width, layout.height, bitmap.data().len())?;
     let mut surface = Surface::new(layout.width, layout.height)?;
-    copy_premultiplied_rgba_to_bgra(rgba, surface.pixels())?;
     let dc = surface.dc();
     // SAFETY: `dc` is the memory DC of `surface`, which lives to the end of this
     // function, and every font selected into it is a live `GdiObject` restored by its
@@ -468,34 +469,23 @@ fn surface_with_text(
             font
         };
         let _font_selection = SelectedObject::new(dc, font.0);
-        let labels: Vec<String> = labels
-            .iter()
-            .zip(&layout.chips)
-            .map(|(label, chip)| {
-                if center_wrapped {
-                    crate::scan_tile::break_long_words(
-                        label,
-                        f64::from(chip.right - chip.left),
-                        measure,
-                    )
-                } else {
-                    label.clone()
-                }
-            })
-            .collect();
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(
-            dc,
-            COLORREF(
-                u32::from(text_rgb[0]) | u32::from(text_rgb[1]) << 8 | u32::from(text_rgb[2]) << 16,
-            ),
-        );
+        let mut lines = Vec::with_capacity(labels.len());
         for (label, chip) in labels.iter().zip(&layout.chips) {
             if label.is_empty() {
                 continue;
             }
-            let mut text = label.encode_utf16().collect::<Vec<_>>();
             let mut text_rect = *chip;
+            let mut text = if center_wrapped {
+                crate::scan_tile::break_long_words(
+                    label,
+                    f64::from(chip.right - chip.left),
+                    measure,
+                )
+                .encode_utf16()
+                .collect::<Vec<_>>()
+            } else {
+                label.encode_utf16().collect()
+            };
             if center_wrapped {
                 let mut measured = text_rect;
                 let height = DrawTextW(
@@ -505,11 +495,25 @@ fn surface_with_text(
                     DT_CENTER | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX,
                 );
                 measured_height = measured_height.max(height);
-                let vertical_padding = text_rect.top.min((layout.height - height).max(0) / 2);
-                text_rect.top = vertical_padding;
-                text_rect.bottom = layout.height - vertical_padding;
-                text_rect.top += ((text_rect.bottom - text_rect.top - height) / 2).max(0);
+                let reserved = tile.map_or(0, |tile| {
+                    crate::scan_tile::draw_icon(&mut bitmap, tile, f64::from(height)) as i32
+                });
+                let free = (layout.height - reserved - height).max(0) / 2;
+                text_rect.top = reserved + free;
+                text_rect.bottom = layout.height - chip.top.min(free);
             }
+            lines.push((text, text_rect));
+        }
+        let rgba = bitmap.data();
+        copy_premultiplied_rgba_to_bgra(rgba, surface.pixels())?;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(
+            dc,
+            COLORREF(
+                u32::from(text_rgb[0]) | u32::from(text_rgb[1]) << 8 | u32::from(text_rgb[2]) << 16,
+            ),
+        );
+        for (mut text, mut text_rect) in lines {
             let _ = DrawTextW(
                 dc,
                 &mut text,
@@ -556,7 +560,9 @@ fn tile_surface(tile: &crate::scanning::FrameTile) -> Result<(Layout, Surface), 
     let width = pixmap.width() as i32;
     let height = pixmap.height() as i32;
     let horizontal_padding = (8.0 * tile.scale).round().max(1.0) as i32;
-    let vertical_padding = (6.0 * tile.scale).round().max(1.0) as i32;
+    let vertical_padding = (crate::scan_tile::KEY_VERTICAL_PADDING * tile.scale)
+        .round()
+        .max(1.0) as i32;
     let horizontal_padding = horizontal_padding.min((label_width - 1) / 2);
     let vertical_padding = vertical_padding.min((height - 1).max(0) / 2);
     let layout = Layout {
@@ -575,7 +581,8 @@ fn tile_surface(tile: &crate::scanning::FrameTile) -> Result<(Layout, Surface), 
     let (surface, _) = surface_with_text(
         std::slice::from_ref(&tile.text),
         &layout,
-        pixmap.data(),
+        pixmap,
+        Some(tile),
         true,
         true,
         crate::scan_tile::text_rgb(tile),
@@ -653,7 +660,8 @@ pub(crate) fn present_scan_prompt(
         surface_with_text(
             &labels,
             &layout,
-            bitmap.data(),
+            bitmap,
+            None,
             true,
             true,
             style.appearance.palette().text,
@@ -686,12 +694,12 @@ mod tests {
                 bottom: 44,
             }],
         };
-        let pixels = vec![255; 100 * 50 * 4];
         for wrapped in [false, true] {
             let result = super::surface_with_text(
                 &[String::new()],
                 &layout,
-                &pixels,
+                Pixmap::new(100, 50).unwrap(),
+                None,
                 wrapped,
                 wrapped,
                 [255, 255, 255],
@@ -925,6 +933,7 @@ mod tests {
                     },
                     span: 1,
                     color: None,
+                    show_icon: false,
                 }]],
             });
             let columns_frame = keyboard.frame(screen, 1.0);
@@ -951,6 +960,7 @@ mod tests {
                 action: crate::panel_actions::PanelAction::Text { text: label.into() },
                 span: 1,
                 color,
+                show_icon: false,
             };
             use crate::panel_theme::TileColor::*;
             let mut ways_out = crate::custom_panels::sample("colours", "Colours").rows;
@@ -1035,6 +1045,23 @@ mod tests {
             },
             1.0,
         )
+    }
+
+    #[test]
+    fn native_tile_paints_the_icon_above_the_label() {
+        let mut tile = crate::scan_tile::test_tile(crate::scanning::TileRole::Utility, "Close");
+        tile.style.as_mut().unwrap().icon = Some(crate::panel_actions::PanelAction::Close.icon());
+        let mut surface = tile_surface(&tile).unwrap().1;
+        let background = crate::scan_tile::bitmap(&tile).unwrap();
+        let mut rendered = background.clone();
+        copy_premultiplied_rgba_to_bgra(surface.pixels(), rendered.data_mut()).unwrap();
+        let has_ink = |mut rows: std::ops::Range<u32>| {
+            rows.any(|y| {
+                (0..rendered.width()).any(|x| rendered.pixel(x, y) != background.pixel(x, y))
+            })
+        };
+        assert!(has_ink(6..18));
+        assert!(has_ink(38..50));
     }
 
     #[test]

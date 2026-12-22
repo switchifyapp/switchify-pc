@@ -167,6 +167,7 @@ mod tests {
             tile.text = text.into();
             tile.selected = selected;
             tile.style = Some(crate::scanning::TileStyle {
+                icon: None,
                 role,
                 active: true,
                 row_scan: None,

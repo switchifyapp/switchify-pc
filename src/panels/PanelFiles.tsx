@@ -152,7 +152,7 @@ function TransferDialog({ request, controller, theme, onImported }: FileProps & 
 function InspectPanel({ panel, theme, catalogue, panels }: { panel: CustomPanel; theme?: PanelTheme; catalogue: PanelActionEntry[]; panels: CustomPanel[] }) {
   return <>
     {panel.description && <p>{panel.description}</p>}
-    <PanelPicture panel={panel} theme={theme} />
+    <PanelPicture catalogue={catalogue} panel={panel} theme={theme} />
     <MoreOptions label="Tile actions" accessibleLabel={`Tile actions for ${panel.name}`}>
       <ol>{panel.rows.flat().map((cell, index) => <li key={index}>
         <strong>{cell.label}</strong>{cell.action.type === "sequence"

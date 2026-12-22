@@ -54,8 +54,8 @@ pub fn id(kind: Kind) -> String {
 
 /// A menu item as a tile. `None` for the point-scan items, which never
 /// appear on an editable menu.
-fn cell(item: Item) -> Option<Cell> {
-    let action = match item {
+pub(crate) fn action(item: Item) -> Option<PanelAction> {
+    Some(match item {
         Item::Home => PanelAction::OpenPanel {
             panel: BuiltInPanel::Menu(Kind::Home),
         },
@@ -88,12 +88,17 @@ fn cell(item: Item) -> Option<Cell> {
         Item::Back => PanelAction::Back,
         Item::Panels => PanelAction::MyPanels,
         _ => return None,
-    };
+    })
+}
+
+fn cell(item: Item) -> Option<Cell> {
+    let action = action(item)?;
     Some(Cell {
         label: item.label().into(),
         action,
         span: 1,
         color: None,
+        show_icon: true,
     })
 }
 
@@ -276,6 +281,7 @@ mod tests {
     fn every_editable_menu_has_a_valid_default_with_a_way_out() {
         for kind in EDITABLE {
             let document = default_document(kind);
+            assert!(document.rows.iter().flatten().all(|tile| tile.show_icon));
             assert_eq!(validate_override(kind, &document), Ok(()), "{kind:?}");
             assert_eq!(kind_from_key(&key(kind)), Some(kind));
             // A start page needs a way back to Home; Home is that way itself.

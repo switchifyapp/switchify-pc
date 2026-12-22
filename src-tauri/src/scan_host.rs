@@ -452,6 +452,7 @@ mod platform {
                 rect,
                 scale: 1.0,
                 style: Some(crate::scanning::TileStyle {
+                    icon: None,
                     role,
                     active: false,
                     row_scan: None,
@@ -1110,9 +1111,12 @@ mod platform {
         tile: &crate::scanning::FrameTile,
         frame: &Rect,
     ) -> Result<(), String> {
-        use objc2_app_kit::NSFont;
-        use objc2_foundation::NSString;
-        let pixels = crate::scan_tile::bitmap(tile)?;
+        let mut pixels = crate::scan_tile::bitmap(tile)?;
+        if tile.is_panel_background() {
+            view.label.setHidden(true);
+        } else {
+            show_tile_label(view, tile, frame, &mut pixels)?;
+        }
         let image = crate::overlay::platform::image_from_rgba_rect(
             pixels.data(),
             pixels.width() as usize,
@@ -1126,11 +1130,17 @@ mod platform {
         );
         view.image.setFrame(bounds);
         view.image.setImage(Some(&image));
-        // The panel background has no text; keys centre theirs.
-        if tile.is_panel_background() {
-            view.label.setHidden(true);
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    fn show_tile_label(
+        view: &TileView,
+        tile: &crate::scanning::FrameTile,
+        frame: &Rect,
+        pixels: &mut tiny_skia::Pixmap,
+    ) -> Result<(), String> {
+        use objc2_app_kit::NSFont;
+        use objc2_foundation::NSString;
         let label = &view.label;
         set_label_color(label, crate::scan_tile::text_rgb(tile));
         let font_size = crate::scan_tile::keyboard_font_size(tile) * tile.scale;
@@ -1169,8 +1179,12 @@ mod platform {
             NSSize::new(width, f64::MAX),
         ));
         let height = measured.height.min(frame.height);
+        let reserved = crate::scan_tile::draw_icon(pixels, tile, height);
         label.setFrame(NSRect::new(
-            NSPoint::new(label_left + padding, (frame.height - height) / 2.0),
+            NSPoint::new(
+                label_left + padding,
+                (frame.height - reserved - height) / 2.0,
+            ),
             NSSize::new(width, height),
         ));
         label.setHidden(false);

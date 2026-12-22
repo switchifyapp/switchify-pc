@@ -14,12 +14,13 @@ fn linked(id: &str, target: &str) -> CustomPanel {
 
 #[test]
 fn cycles_and_shared_links_travel_once_without_local_identity() {
-    let source = [
+    let mut source = [
         linked("first", "shared"),
         linked("second", "shared"),
         linked("shared", "first"),
         sample("private", "Private"),
     ];
+    source[0].rows[0][0].show_icon = true;
     let bytes = Bundle::select(&source, vec!["first".into(), "second".into()])
         .unwrap()
         .encode()
@@ -32,6 +33,7 @@ fn cycles_and_shared_links_travel_once_without_local_identity() {
     for (index, target) in [2, 2, 0].into_iter().enumerate() {
         let panel = &bundle.panels[index];
         assert_eq!(panel.version, 1);
+        assert_eq!(panel.rows[0][0].show_icon, index == 0);
         assert_eq!(
             panel.rows[0][0].action,
             PanelAction::OpenCustomPanel {

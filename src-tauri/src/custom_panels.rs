@@ -19,9 +19,9 @@ pub const MAX_LABEL_CHARS: usize = 40;
 /// Widest a tile may be, in units of a normal tile.
 pub const MAX_SPAN: u8 = 4;
 /// Version 2 added the built-in menu overrides and the extra rows on the
-/// mouse panel and the keyboard; version 3 added tile colours. Older files
-/// still load.
-const STORE_SCHEMA: u32 = 3;
+/// mouse panel and the keyboard; version 3 added tile colours.
+/// Version 4 adds optional action icons.
+const STORE_SCHEMA: u32 = 4;
 
 /// One tile. The label is what people read; the action is what Select does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,10 +32,12 @@ pub struct Cell {
     /// Width in units of a normal tile, 1 to 4. The row shares its width
     /// out by span. An integer, so the synced document round-trips exactly.
     pub span: u8,
-    /// A colour for the tile's face. Left out of the saved tile when unset,
-    /// so a panel without colours is written exactly as it always was.
+    /// A colour for the tile's face. Left out of the saved tile when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<crate::panel_theme::TileColor>,
+    /// Existing tiles keep their label-only appearance.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_icon: bool,
 }
 
 /// A saved panel. `version` rises on every change so other computers and
@@ -339,10 +341,10 @@ pub(crate) struct Contents {
 impl Contents {
     /// The lowest store version that can hold these contents, so an older
     /// build can still read the file after a rollback: 1 with only panels,
-    /// 2 with rearranged menus or extra tiles, 3 once any tile has a colour.
+    /// 2 with rearranged menus or extra tiles, 3 for colours, 4 for icons.
     /// A build that cannot read a version sets the file aside untouched.
     fn schema(&self) -> u32 {
-        let coloured = self
+        let cells = self
             .panels
             .iter()
             .chain(self.overrides.values())
@@ -352,15 +354,21 @@ impl Contents {
                     .values()
                     .flat_map(|extras| extras.rows.iter().chain(&extras.columns)),
             )
-            .flatten()
-            .any(|cell| cell.color.is_some());
-        if coloured {
-            STORE_SCHEMA
-        } else if self.overrides.is_empty() && self.extras.is_empty() {
+            .flatten();
+        let mut version = if self.overrides.is_empty() && self.extras.is_empty() {
             1
         } else {
             2
+        };
+        for cell in cells {
+            if cell.show_icon {
+                return STORE_SCHEMA;
+            }
+            if cell.color.is_some() {
+                version = 3;
+            }
         }
+        version
     }
 
     /// Whether `other` writes the same `panels.json`.
@@ -1254,6 +1262,7 @@ pub(crate) fn sample(id: &str, name: &str) -> CustomPanel {
                     },
                     span: 1,
                     color: None,
+                    show_icon: false,
                 },
                 Cell {
                     label: "Hello".into(),
@@ -1262,6 +1271,7 @@ pub(crate) fn sample(id: &str, name: &str) -> CustomPanel {
                     },
                     span: 2,
                     color: None,
+                    show_icon: false,
                 },
             ],
             vec![Cell {
@@ -1269,9 +1279,20 @@ pub(crate) fn sample(id: &str, name: &str) -> CustomPanel {
                 action: PanelAction::Back,
                 span: 1,
                 color: None,
+                show_icon: false,
             }],
         ],
     }
+}
+
+#[cfg(test)]
+pub(crate) fn plain_home() -> CustomPanel {
+    let mut home =
+        crate::builtin_panels::document(crate::scan_menu::Kind::Home, &BTreeMap::new(), false);
+    for cell in home.rows.iter_mut().flatten() {
+        cell.show_icon = false;
+    }
+    home
 }
 
 #[cfg(test)]
@@ -1331,6 +1352,29 @@ mod tests {
     }
 
     #[test]
+    fn only_visible_icons_need_store_version_four() {
+        let folder = test_folder();
+        let mut contents = Contents::with_panels(vec![sample("a", "A")]);
+        contents.panels[0].rows[0][0].show_icon = true;
+        assert_eq!(contents.schema(), 4);
+        persist(&folder, &Contents::default(), &contents).unwrap();
+        assert_eq!(read_folder(&folder), contents);
+        contents.panels[0].rows[0][0].show_icon = false;
+        assert_eq!(contents.schema(), 1);
+        contents.panels[0].rows[0][0].color = Some(crate::panel_theme::TileColor::Blue);
+        let mut home = plain_home();
+        home.rows[0][0].show_icon = true;
+        contents.overrides.insert("home".into(), home);
+        assert_eq!(contents.schema(), 4);
+        contents.overrides.clear();
+        let mut extras = crate::panel_extras::PanelExtras::default();
+        extras.columns.push(contents.panels[0].rows[0].clone());
+        extras.columns[0][0].show_icon = true;
+        contents.extras.insert("keyboard".into(), extras);
+        assert_eq!(contents.schema(), 4);
+    }
+
+    #[test]
     fn a_tile_colour_is_saved_only_when_set_and_raises_the_store_version() {
         use crate::panel_theme::TileColor;
         let mut panel = sample("greetings", "Greetings");
@@ -1353,6 +1397,7 @@ mod tests {
         // included, and the rest as before.
         let mut drawn = panel.clone();
         drawn.rows[1][0].color = Some(TileColor::Red);
+        drawn.rows[0][1].show_icon = true;
         let frame = crate::scan_menu::Menu::custom(&drawn, Default::default()).frame(
             crate::scanning::Rect {
                 x: 0.0,
@@ -1364,14 +1409,16 @@ mod tests {
             crate::scan_panel::Dock::default(),
             false,
         );
-        let role = |text: &str| {
+        let style = |text: &str| {
             let tile = frame.tiles.iter().find(|tile| tile.text == text).unwrap();
-            tile.style.unwrap().role
+            tile.style.unwrap()
         };
+        assert_eq!(style("Copy").icon, None);
+        assert_eq!(style("Hello").icon, Some("TextCursorInput"));
         use crate::scanning::TileRole;
-        assert_eq!(role("Copy"), TileRole::Utility);
-        assert_eq!(role("Hello"), TileRole::Tinted(TileColor::Green));
-        assert_eq!(role("Back"), TileRole::Tinted(TileColor::Red));
+        assert_eq!(style("Copy").role, TileRole::Utility);
+        assert_eq!(style("Hello").role, TileRole::Tinted(TileColor::Green));
+        assert_eq!(style("Back").role, TileRole::Tinted(TileColor::Red));
         assert_eq!(
             crate::scan_menu::Menu::custom(&sample("a", "A"), Default::default())
                 .frame(
@@ -1406,8 +1453,7 @@ mod tests {
         };
         assert_eq!(coloured.schema(), 3);
         // Home as shipped wears colours; a plain one is what older builds wrote.
-        let mut home =
-            crate::builtin_panels::document(crate::scan_menu::Kind::Home, &BTreeMap::new(), false);
+        let mut home = plain_home();
         let rearranged = Contents {
             overrides: BTreeMap::from([("home".to_string(), home.clone())]),
             ..Contents::default()

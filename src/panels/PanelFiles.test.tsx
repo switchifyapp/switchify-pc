@@ -2,10 +2,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { api, browserState, resetBrowserPanels } from "../api";
-import { captureHandler, settle } from "../test-utils";
+import { captureHandler, panelCatalogue, settle } from "../test-utils";
 import type { CustomPanel, PanelReview } from "../types";
 
-const linked: CustomPanel = { id: "linked", version: 1, name: "Greetings", description: "", rows: [[{ label: "Hi", action: { type: "text", text: "Good morning" }, span: 1 }]] };
+const linked: CustomPanel = { id: "linked", version: 1, name: "Greetings", description: "", rows: [[{ label: "Hi", showIcon: true, action: { type: "text", text: "Good morning" }, span: 1 }]] };
 const root: CustomPanel = { ...linked, id: "root", name: "Start", rows: [[{ label: "Next", action: { type: "openCustomPanel", id: linked.id }, span: 1 }]] };
 const review: PanelReview = { token: "first", matches: [], copyLimit: null, panels: [linked, root], roots: [root.id], originalNames: [linked.name, root.name] };
 const button = (name: string) => screen.getByRole("button", { name });
@@ -26,6 +26,7 @@ async function openPanels() {
 
 it("exports selected saved panels with linked names and returns to review after Save As cancellation", async () => {
   vi.spyOn(api, "listPanels").mockResolvedValue([{ ...linked, rows: root.rows }, root]);
+  vi.spyOn(api, "panelActions").mockResolvedValue(panelCatalogue);
   const prepare = vi.spyOn(api, "reviewPanelExport").mockResolvedValue(review);
   const save = vi.spyOn(api, "savePanelExport").mockResolvedValueOnce(false).mockResolvedValue(true);
   await openPanels();
@@ -38,6 +39,7 @@ it("exports selected saved panels with linked names and returns to review after 
   expect(prepare).toHaveBeenCalledWith([root.id]);
   expect(screen.getByText("Included by a link")).toBeVisible();
   expect(button("Cancel")).toHaveFocus();
+  expect(screen.getByRole("img", { name: "Picture of Greetings: Hi" }).querySelector(".lucide-text-cursor-input")).toBeInTheDocument();
   click("Tile actions for Greetings");
   expect(screen.getByText(/Good morning/)).toBeVisible();
   click("Save as...");

@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 36;
+pub const SCHEMA_VERSION: u32 = 37;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -264,7 +264,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
             17 => upgrade_v17(value)?,
             18 => upgrade_v18(value)?,
             19 => upgrade_v19(value)?,
-            20 => upgrade_v20(value)?,
+            20 => add_tile_field(value, version, "color")?,
             21 => add_setting(
                 value,
                 version,
@@ -313,6 +313,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 Value::from("above"),
             )?,
             35 => upgrade_v35(value)?,
+            36 => add_tile_field(value, version, "showIcon")?,
             34 => add_setting(
                 value,
                 version,
@@ -708,13 +709,8 @@ fn upgrade_v19(mut value: Value) -> Result<Value, ParseError> {
     Ok(value)
 }
 
-/// Version 20 tiles had no colour. Version 21 lets a tile on a panel, a
-/// rearranged menu or around the mouse panel's and the keyboard's keys carry
-/// one, left out when unset, so the tiles themselves need no change.
-fn upgrade_v20(mut value: Value) -> Result<Value, ParseError> {
-    if value.get("schemaVersion") != Some(&Value::from(20)) {
-        return Err(ParseError::Invalid("version mismatch".into()));
-    }
+/// Optional tile fields need no backfill, but older versions never wrote them.
+fn add_tile_field(value: Value, version: u32, field: &str) -> Result<Value, ParseError> {
     let panels = value
         .get("panels")
         .and_then(Value::as_array)
@@ -730,7 +726,7 @@ fn upgrade_v20(mut value: Value) -> Result<Value, ParseError> {
         .and_then(Value::as_object)
         .into_iter()
         .flat_map(|extras| extras.values());
-    let coloured = panels
+    let present = panels
         .chain(menus)
         .filter_map(|panel| panel.get("rows"))
         .chain(
@@ -742,14 +738,13 @@ fn upgrade_v20(mut value: Value) -> Result<Value, ParseError> {
         .flatten()
         .filter_map(Value::as_array)
         .flatten()
-        .any(|tile| tile.get("color").is_some());
-    if coloured {
-        return Err(ParseError::Invalid(
-            "it does not match version 20 settings".into(),
-        ));
+        .any(|tile| tile.get(field).is_some());
+    if present {
+        return Err(ParseError::Invalid(format!(
+            "it does not match version {version} settings"
+        )));
     }
-    value["schemaVersion"] = Value::from(21);
-    Ok(value)
+    bump_version(value, version)
 }
 
 fn add_setting(

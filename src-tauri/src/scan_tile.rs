@@ -62,6 +62,41 @@ pub fn text_rgb(tile: &FrameTile) -> [u8; 3] {
     tile.appearance.palette().text
 }
 
+pub(crate) const KEY_VERTICAL_PADDING: f64 = 6.0;
+
+/// Centre the icon and measured label together. Return the height above
+/// the label to reserve before centring it in the remaining space.
+pub(crate) fn draw_icon(bitmap: &mut Pixmap, tile: &FrameTile, label_height: f64) -> f64 {
+    let Some(name) = tile.style.and_then(|style| style.icon) else {
+        return 0.0;
+    };
+    let padding = (KEY_VERTICAL_PADDING * tile.scale).ceil();
+    let gap = (2.0 * tile.scale).ceil();
+    let height = f64::from(bitmap.height());
+    let width = tile.rect.width.round();
+    let size = (22.0 * tile.scale)
+        .min(width - 2.0 * padding)
+        .min(height - label_height - 2.0 * padding - gap)
+        .floor();
+    // Wrapped labels and repeat status take priority over a small icon.
+    if size < (12.0 * tile.scale).max(8.0) {
+        return 0.0;
+    }
+    // A row highlight can extend the bitmap beyond either edge of the key.
+    let left = tile.rect.x.round() - tile.paint_rect().x.round();
+    let x = left + ((width - size) / 2.0).floor();
+    let y = ((height - label_height - size - gap) / 2.0).floor();
+    crate::action_icons::draw(
+        bitmap,
+        name,
+        x as f32,
+        y as f32,
+        size as f32,
+        rgb(text_rgb(tile)),
+    );
+    size + gap
+}
+
 pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
     use crate::{panel_theme::TileColor, scanning::TileRole};
     let style = tile.style;
@@ -419,7 +454,35 @@ fn joined_outline(
 }
 
 #[cfg(test)]
+pub(crate) fn test_tile(role: crate::scanning::TileRole, text: &str) -> FrameTile {
+    use crate::scanning::{Rect, ScannerColor, TileStyle};
+    FrameTile {
+        thickness: Default::default(),
+        style: Some(TileStyle {
+            icon: None,
+            role,
+            active: false,
+            row_scan: None,
+            strip: Default::default(),
+        }),
+        color: ScannerColor::default(),
+        text: text.into(),
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 56.0,
+        },
+        scale: 1.0,
+        selected: false,
+        appearance: Default::default(),
+        band: None,
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::test_tile as tile;
     use super::*;
     #[test]
     fn hold_track_fills_left_to_right_and_disappears_on_the_last_action() {
@@ -477,29 +540,49 @@ mod tests {
     }
 
     #[test]
-    fn single_glyph_utility_keys_use_the_letter_font_size() {
-        use crate::scanning::{Rect, ScannerColor, TileRole, TileStyle};
-        let tile = |role, text: &str| FrameTile {
-            thickness: Default::default(),
-            style: Some(TileStyle {
-                role,
-                active: false,
-                row_scan: None,
-                strip: Default::default(),
-            }),
-            color: ScannerColor::default(),
-            text: text.into(),
-            rect: Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 64.0,
-                height: 56.0,
-            },
-            scale: 1.0,
-            selected: false,
-            appearance: Default::default(),
-            band: None,
+    fn icons_scale_above_the_label_and_yield_to_wrapped_text() {
+        use crate::{
+            panel_actions::PanelAction,
+            panel_theme::Appearance,
+            scanning::{RowJoin, TileRole},
         };
+        for (scale, appearance) in [(1.0, Appearance::Light), (2.0, Appearance::Dark)] {
+            let mut key = tile(TileRole::Utility, "Close");
+            key.scale = scale;
+            key.rect.width *= scale;
+            key.rect.height *= scale;
+            key.appearance = appearance;
+            key.selected = true;
+            key.style.as_mut().unwrap().row_scan = Some(RowJoin {
+                left: Some(-4.0 * scale),
+                right: None,
+            });
+            let mut image = bitmap(&key).unwrap();
+            let plain = image.clone();
+            assert_eq!(draw_icon(&mut image, &key, 20.0 * scale), 0.0);
+            key.style.as_mut().unwrap().icon = Some(PanelAction::Close.icon());
+            assert_eq!(draw_icon(&mut image, &key, 40.0 * scale), 0.0);
+            assert_eq!(image.data(), plain.data());
+
+            let reserved = draw_icon(&mut image, &key, 20.0 * scale);
+            assert_eq!(reserved, 24.0 * scale);
+            assert_ne!(image.data(), plain.data());
+            let mut expected = plain;
+            crate::action_icons::draw(
+                &mut expected,
+                PanelAction::Close.icon(),
+                25.0 * scale as f32,
+                6.0 * scale as f32,
+                22.0 * scale as f32,
+                rgb(appearance.palette().text),
+            );
+            assert_eq!(image.data(), expected.data());
+        }
+    }
+
+    #[test]
+    fn single_glyph_utility_keys_use_the_letter_font_size() {
+        use crate::scanning::TileRole;
         assert_eq!(
             keyboard_font_size(&tile(TileRole::Utility, "\u{232B}")),
             24.0
@@ -588,6 +671,7 @@ mod tests {
         let tile = |appearance, selected| FrameTile {
             thickness: Default::default(),
             style: Some(TileStyle {
+                icon: None,
                 role: TileRole::Placeholder,
                 active: false,
                 row_scan: None,
@@ -644,6 +728,7 @@ mod tests {
             let mut tile = FrameTile {
                 thickness: Default::default(),
                 style: Some(TileStyle {
+                    icon: None,
                     role: TileRole::Utility,
                     active: false,
                     row_scan: None,
@@ -689,6 +774,7 @@ mod tests {
         let tile = |appearance, role, selected, row_scan: bool| FrameTile {
             thickness: Default::default(),
             style: Some(TileStyle {
+                icon: None,
                 role,
                 active: false,
                 row_scan: row_scan.then(crate::scanning::RowJoin::default),
@@ -758,6 +844,7 @@ mod tests {
         let tile = |appearance, role, selected| FrameTile {
             thickness: Default::default(),
             style: Some(TileStyle {
+                icon: None,
                 role,
                 active: false,
                 row_scan: None,
