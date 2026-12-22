@@ -30,6 +30,11 @@ USAGE
   switchify panels update <id> --if-version <n> [--file <panel.json>]
   switchify panels delete <id> --if-version <n>
   switchify panels validate [--file <panel.json>]
+  switchify abbreviations list
+  switchify abbreviations get <shortcut>
+  switchify abbreviations create <shortcut> [--file <text.json>]
+  switchify abbreviations update <shortcut> --if-version <n> [--file <text.json>]
+  switchify abbreviations delete <shortcut> --if-version <n>
   switchify extras list              Keyboard and mouse extra tiles
   switchify extras get <target>
   switchify extras set <target> --if-revision <token> [--file <extras.json>]
@@ -39,7 +44,12 @@ USAGE
   switchify menus set <kind> --if-version <n> [--file <panel.json>]
   switchify menus reset <kind> --if-version <n>
 
-  Without --file, or with --file -, the panel is read from stdin.
+  Without --file, or with --file -, JSON is read from stdin.
+
+ABBREVIATIONS
+  Create and update take a JSON string such as "Be right back".
+  Use the version from get for update and delete. Abbreviations need
+  the same permission as panels and stay on this computer.
 
 VERSIONS
   Every panel and menu has a version that rises each time it is saved.
@@ -251,6 +261,17 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
             request: json!({ "op": "validatePanel" }),
             panel: Some(source(file.take())),
         },
+        ["abbreviations", "list"] => ask(json!({"op":"abbreviations","action":{"kind":"list"}})),
+        ["abbreviations", kind @ ("get" | "create" | "update" | "delete"), shortcut] => {
+            let mut action = json!({"kind":kind,"shortcut":shortcut});
+            if matches!(*kind, "update" | "delete") {
+                action["ifVersion"] = json!(needs_version(if_version.take())?);
+            }
+            Command::Ask {
+                request: json!({"op":"abbreviations","action":action}),
+                panel: matches!(*kind, "create" | "update").then(|| source(file.take())),
+            }
+        }
         ["extras", "list"] => ask(json!({ "op": "listExtras" })),
         ["extras", "get", target] => ask(json!({ "op": "getExtras", "target": target })),
         ["extras", "set", target] => Command::Ask {
@@ -289,7 +310,7 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
     if file.is_some() {
         return Err(problem(
             Exit::Usage,
-            "--file is only for commands that take a panel.",
+            "--file is only for commands that take JSON.",
         ));
     }
     if if_version.is_some() {
@@ -301,8 +322,8 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
     Ok(command)
 }
 
-/// Reads a panel and checks it is JSON.
-fn read_panel(
+/// Reads input and checks it is JSON.
+fn read_input(
     source: &Source,
     stdin: &mut dyn Read,
     stdin_is_terminal: bool,
@@ -312,7 +333,7 @@ fn read_panel(
         Source::Stdin if stdin_is_terminal => {
             return Err(problem(
                 Exit::Usage,
-                "Give the panel with --file <panel.json>, or pipe it in.",
+                "Give the JSON with --file <file.json>, or pipe it in.",
             ))
         }
         Source::Stdin => stdin
@@ -323,17 +344,17 @@ fn read_panel(
             .and_then(|file| file.take(MAX_REQUEST as u64 + 1).read_to_end(&mut bytes))
             .map(|_| ()),
     };
-    read.map_err(|error| problem(Exit::Usage, format!("Could not read the panel: {error}")))?;
+    read.map_err(|error| problem(Exit::Usage, format!("Could not read the input: {error}")))?;
     if bytes.len() > MAX_REQUEST {
         return Err(problem(
             Exit::Usage,
-            format!("The panel is larger than {}.", size_limit()),
+            format!("The input is larger than {}.", size_limit()),
         ));
     }
     // A file saved by Notepad may start with a byte order mark.
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     serde_json::from_slice(text)
-        .map_err(|error| problem(Exit::Usage, format!("The panel is not JSON: {error}")))
+        .map_err(|error| problem(Exit::Usage, format!("The input is not JSON: {error}")))
 }
 
 /// The largest request the app reads, as people say it.
@@ -723,16 +744,12 @@ fn run(args: &[String]) -> Exit {
     if let Some(source) = panel {
         let stdin = io::stdin();
         let terminal = stdin.is_terminal();
-        match read_panel(&source, &mut stdin.lock(), terminal) {
-            Ok(panel) => {
-                let field =
-                    if matches!(request["op"].as_str(), Some("setExtras" | "validateExtras")) {
-                        "extras"
-                    } else {
-                        "panel"
-                    };
-                request[field] = panel;
-            }
+        match read_input(&source, &mut stdin.lock(), terminal) {
+            Ok(panel) => match request["op"].as_str() {
+                Some("setExtras" | "validateExtras") => request["extras"] = panel,
+                Some("abbreviations") => request["action"]["text"] = panel,
+                _ => request["panel"] = panel,
+            },
             Err(problem) => {
                 print_error(&problem.to_json());
                 return problem.exit;
@@ -902,6 +919,19 @@ mod tests {
     }
 
     #[test]
+    fn abbreviation_commands_require_versions_for_existing_entries() {
+        for kind in ["get", "create", "delete", "update"] {
+            let mut args = format!("abbreviations {kind} brb");
+            if matches!(kind, "delete" | "update") {
+                assert!(usage(&args).contains("--if-version"));
+                args.push_str(" --if-version 2");
+                assert_eq!(request(&args)["action"]["ifVersion"], 2);
+            }
+            assert_eq!(request(&args)["action"]["shortcut"], "brb");
+        }
+        assert_eq!(request("abbreviations list")["action"]["kind"], "list");
+    }
+    #[test]
     fn extras_commands_require_a_revision_and_use_the_existing_input_sources() {
         assert_eq!(request("extras list"), json!({"op":"listExtras"}));
         assert_eq!(
@@ -974,7 +1004,7 @@ mod tests {
     #[test]
     fn panels_are_read_as_json_with_limits() {
         let read =
-            |bytes: &[u8], terminal: bool| read_panel(&Source::Stdin, &mut &bytes[..], terminal);
+            |bytes: &[u8], terminal: bool| read_input(&Source::Stdin, &mut &bytes[..], terminal);
         assert_eq!(
             read(br#"{"name":"A"}"#, false).unwrap(),
             json!({ "name": "A" })
@@ -987,7 +1017,7 @@ mod tests {
         assert!(read(b"{}", true).unwrap_err().message.contains("--file"));
         let large = vec![b' '; MAX_REQUEST + 1];
         assert!(read(&large, false).unwrap_err().message.contains("larger"));
-        let missing = read_panel(
+        let missing = read_input(
             &Source::File("no/such/file.json".into()),
             &mut &b""[..],
             false,

@@ -1,0 +1,415 @@
+use crate::{
+    panel_cli::{fail, Failure},
+    scan_executor::{PREDICTION_BACKSPACES, PREDICTION_TEXT},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
+};
+use switchify_panel_ipc::Code;
+use tauri::Manager;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Limits {
+    max_entries: usize,
+    max_shortcut: usize,
+    max_text: usize,
+}
+
+pub(crate) const LIMITS: Limits = Limits {
+    max_entries: 256,
+    max_shortcut: PREDICTION_BACKSPACES,
+    max_text: PREDICTION_TEXT - 1,
+};
+
+#[derive(Serialize)]
+pub(crate) struct EditorResult {
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) limits: Limits,
+}
+
+pub(crate) const FILE: &str = "abbreviations.json";
+const VERSION_FILE: &str = "abbreviations-version.json";
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+static REVISION: AtomicU64 = AtomicU64::new(1);
+static EDIT: Mutex<()> = Mutex::new(());
+
+pub(crate) fn install(app: &tauri::AppHandle) {
+    if let Ok(folder) = app.path().app_config_dir() {
+        let _ = FOLDER.set(folder);
+    }
+}
+
+pub(crate) fn source() -> Option<(&'static Path, u64)> {
+    Some((FOLDER.get()?.as_path(), REVISION.load(Ordering::Acquire)))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum Action {
+    List,
+    Get {
+        shortcut: String,
+    },
+    Create {
+        shortcut: String,
+        text: String,
+    },
+    Update {
+        shortcut: String,
+        text: String,
+        new_shortcut: Option<String>,
+        if_version: u32,
+    },
+    Delete {
+        shortcut: String,
+        if_version: u32,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Entry {
+    shortcut: String,
+    text: String,
+    version: u32,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Book {
+    version: u32,
+    entries: BTreeMap<String, Entry>,
+}
+
+fn valid(shortcut: &str, text: &str) -> bool {
+    !shortcut.is_empty()
+        && shortcut.len() <= LIMITS.max_shortcut
+        && shortcut.bytes().all(|c| c.is_ascii_alphanumeric())
+        && !text.trim().is_empty()
+        && text.chars().count() <= LIMITS.max_text
+        && !text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
+fn unavailable() -> Failure {
+    fail(
+        Code::Failed,
+        "Switchify PC could not read or save your abbreviations.",
+    )
+}
+
+#[derive(Debug)]
+pub(crate) enum ReadError {
+    Unavailable,
+    Damaged,
+}
+
+impl Book {
+    pub(crate) fn read(folder: &Path) -> Result<Self, ReadError> {
+        let bytes = match std::fs::read(folder.join(FILE)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(_) => return Err(ReadError::Unavailable),
+        };
+        let book: Self = serde_json::from_slice(&bytes).map_err(|_| ReadError::Damaged)?;
+        if book.entries.len() > LIMITS.max_entries
+            || book.entries.iter().any(|(key, e)| {
+                key != &e.shortcut
+                    || key != &key.to_ascii_lowercase()
+                    || !valid(key, &e.text)
+                    || e.version > book.version
+            })
+        {
+            return Err(ReadError::Damaged);
+        }
+        Ok(book)
+    }
+
+    pub(crate) fn expansion(&self, prefix: &str) -> Option<&str> {
+        self.entries
+            .get(&prefix.to_ascii_lowercase())
+            .map(|e| e.text.as_str())
+    }
+}
+
+// The book may be set aside after damage. Keep the highest issued version
+// independently so a stale editor cannot change a newly recreated shortcut.
+fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
+    let highest: u32 = match std::fs::read(folder.join(VERSION_FILE)) {
+        // A valid book records the last committed version. A malformed
+        // counter can be rebuilt from it on the next successful edit.
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(current),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(_) => return Err(unavailable()),
+    };
+    current.max(highest).checked_add(1).ok_or_else(unavailable)
+}
+
+pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> {
+    let _guard = EDIT.lock().map_err(|_| unavailable())?;
+    let mut book = match Book::read(folder) {
+        Ok(book) => book,
+        Err(ReadError::Unavailable) => return Err(unavailable()),
+        Err(ReadError::Damaged) => {
+            // Only the app can set a damaged copy aside. Never replace an earlier backup.
+            let backup = folder.join(format!("{FILE}.{}.bad", uuid::Uuid::new_v4()));
+            std::fs::rename(folder.join(FILE), backup).map_err(|_| unavailable())?;
+            REVISION.fetch_add(1, Ordering::Release);
+            return Err(fail(Code::Failed,"Switchify PC kept a backup of an unreadable abbreviations file. Reload the list to start again."));
+        }
+    };
+    let (shortcut, replacement, text, expected) = match action {
+        Action::List => return Ok(book.entries.into_values().collect()),
+        Action::Get { shortcut } => {
+            return book
+                .entries
+                .remove(&shortcut.to_ascii_lowercase())
+                .map(|e| vec![e])
+                .ok_or_else(missing)
+        }
+        Action::Create { shortcut, text } => (shortcut, None, Some(text), None),
+        Action::Update {
+            shortcut,
+            text,
+            new_shortcut,
+            if_version,
+        } => (shortcut, new_shortcut, Some(text), Some(if_version)),
+        Action::Delete {
+            shortcut,
+            if_version,
+        } => (shortcut, None, None, Some(if_version)),
+    };
+    let shortcut = shortcut.to_ascii_lowercase();
+    let current = book.entries.get(&shortcut).map(|e| e.version);
+    if expected.is_some() && current.is_none() {
+        return Err(missing());
+    }
+    if expected != current {
+        return Err(fail(
+            Code::Conflict,
+            "That abbreviation already exists or has changed. Reload the list before editing.",
+        ));
+    }
+    book.entries.remove(&shortcut);
+    let shortcut = replacement
+        .map(|key| key.to_ascii_lowercase())
+        .unwrap_or(shortcut);
+    if book.entries.contains_key(&shortcut) {
+        return Err(fail(
+            Code::Conflict,
+            "Choose a shortcut that isn't already in the list.",
+        ));
+    }
+    if book.entries.len() >= LIMITS.max_entries {
+        return Err(fail(
+            Code::Invalid,
+            format!("You can save up to {} abbreviations.", LIMITS.max_entries),
+        ));
+    }
+    book.version = next_version(folder, book.version)?;
+    if let Some(text) = text {
+        if !valid(&shortcut, &text) {
+            let Limits {
+                max_shortcut,
+                max_text,
+                ..
+            } = LIMITS;
+            return Err(fail(
+                Code::Invalid,
+                format!("Use 1 to {max_shortcut} letters (A-Z) or digits and a single line of up to {max_text} characters."),
+            ));
+        }
+        book.entries.insert(
+            shortcut.clone(),
+            Entry {
+                shortcut: shortcut.clone(),
+                text,
+                version: book.version,
+            },
+        );
+    }
+    // Reserve the version first. A failed book write can skip a version but never reuse it.
+    crate::storage::write_json(folder, VERSION_FILE, &book.version).map_err(|_| unavailable())?;
+    crate::storage::write_json(folder, FILE, &book).map_err(|_| unavailable())?;
+    REVISION.fetch_add(1, Ordering::Release);
+    Ok(book.entries.remove(&shortcut).into_iter().collect())
+}
+
+fn missing() -> Failure {
+    fail(Code::NotFound, "No abbreviation has that shortcut.")
+}
+
+pub(crate) fn execute(action: Action) -> Result<Vec<Entry>, Failure> {
+    run(FOLDER.get().ok_or_else(unavailable)?, action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn damaged_book_is_preserved_and_the_list_can_be_used_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        std::fs::write(path.join(FILE), b"broken").unwrap();
+        assert!(run(path, Action::List).is_err());
+        assert!(run(path, Action::List).unwrap().is_empty());
+        let backup = std::fs::read_dir(path)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(std::fs::read(backup).unwrap(), b"broken");
+    }
+
+    fn create(path: &Path, shortcut: &str, text: &str) -> u32 {
+        let saved = run(
+            path,
+            Action::Create {
+                shortcut: shortcut.into(),
+                text: text.into(),
+            },
+        )
+        .unwrap();
+        saved[0].version
+    }
+
+    #[test]
+    fn malformed_counter_is_rebuilt_from_the_saved_book() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let old = create(path, "brb", "Be right back");
+        let counter = path.join(VERSION_FILE);
+        std::fs::write(&counter, b"broken").unwrap();
+        let new = create(path, "ty", "Thank you");
+        assert!(new > old);
+        assert_eq!(
+            serde_json::from_slice::<u32>(&std::fs::read(counter).unwrap()).unwrap(),
+            new
+        );
+        assert_eq!(
+            Book::read(path).unwrap().expansion("brb"),
+            Some("Be right back")
+        );
+    }
+
+    #[test]
+    fn recovery_never_reuses_a_stale_editors_version() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let old = create(path, "brb", "Be right back");
+        std::fs::write(path.join(FILE), b"broken").unwrap();
+        assert!(run(path, Action::List).is_err());
+        let new = create(path, "brb", "Back soon");
+        assert!(new > old);
+        for stale in [
+            Action::Update {
+                shortcut: "brb".into(),
+                new_shortcut: None,
+                text: "Stale edit".into(),
+                if_version: old,
+            },
+            Action::Delete {
+                shortcut: "brb".into(),
+                if_version: old,
+            },
+        ] {
+            assert!(matches!(
+                run(path, stale),
+                Err(Failure {
+                    code: Code::Conflict,
+                    ..
+                })
+            ));
+        }
+        assert_eq!(
+            Book::read(path).unwrap().expansion("brb"),
+            Some("Back soon")
+        );
+    }
+
+    #[test]
+    fn full_book_still_allows_updates() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let entries = (0..LIMITS.max_entries)
+            .map(|id| {
+                let shortcut = id.to_string();
+                (
+                    shortcut.clone(),
+                    Entry {
+                        shortcut,
+                        text: "Hello".into(),
+                        version: 1,
+                    },
+                )
+            })
+            .collect();
+        crate::storage::write_json(
+            path,
+            FILE,
+            &Book {
+                version: 1,
+                entries,
+            },
+        )
+        .unwrap();
+        assert!(run(
+            path,
+            Action::Create {
+                shortcut: "another".into(),
+                text: "Hello".into()
+            }
+        )
+        .is_err());
+        run(
+            path,
+            Action::Update {
+                shortcut: "0".into(),
+                text: "Hi".into(),
+                if_version: 1,
+                new_shortcut: None,
+            },
+        )
+        .unwrap();
+    }
+    #[test]
+    fn rename_validates_before_replacing_the_original() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        for shortcut in ["brb", "ty"] {
+            create(path, shortcut, "Thank you");
+        }
+        let rename = |new: &str, if_version| {
+            run(
+                path,
+                Action::Update {
+                    shortcut: "brb".into(),
+                    new_shortcut: Some(new.into()),
+                    text: "Be right back".into(),
+                    if_version,
+                },
+            )
+        };
+        assert!(rename("TY", 1).is_err());
+        assert!(rename("two words", 1).is_err());
+        let same = rename("BRB", 1).unwrap();
+        let changed = rename("back", same[0].version).unwrap();
+        assert_eq!(changed[0].shortcut, "back");
+        let book = Book::read(path).unwrap();
+        assert_eq!(book.expansion("brb"), None);
+        assert_eq!(book.expansion("back"), Some("Be right back"));
+        assert_eq!(book.expansion("ty"), Some("Thank you"));
+    }
+}

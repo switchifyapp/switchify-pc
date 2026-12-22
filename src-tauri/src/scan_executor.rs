@@ -279,10 +279,8 @@ pub struct ReplaceFailed {
     pub changed: bool,
 }
 
-/// Types an accepted suggestion, first deleting `backspaces` characters when
-/// the worker is restoring a capital in the typed prefix. The worker only
-/// ever asks to delete the prefix, which Switchify typed itself. Typing
-/// stops before any character for which `proceed` is false.
+/// Replace only a prefix Switchify typed itself. Check focus and activity
+/// before every Backspace and every character of the accepted suggestion.
 pub fn prediction_replace(
     backspaces: usize,
     text: &str,
@@ -305,7 +303,7 @@ pub fn prediction_replace(
 }
 
 /// Deletes, then types the suggestion one character at a time with `pause`
-/// between steps, so slower apps keep up. Before each character `proceed`
+/// between steps, so slower apps keep up. Before each deletion or character `proceed`
 /// confirms the same window still has focus and nothing is held.
 fn replace_text<T: crate::input::InputInjector>(
     input: &mut DesktopInput<T>,
@@ -324,6 +322,10 @@ fn replace_text<T: crate::input::InputInjector>(
     let mut changed = false;
     let mut result = Ok(());
     for _ in 0..backspaces {
+        if !proceed() {
+            result = Err(String::new());
+            break;
+        }
         result = input.scan_chord(&["Backspace"], None);
         if result.is_err() {
             break;
@@ -654,6 +656,26 @@ mod tests {
             Err(ReplaceFailed { changed: false })
         );
         assert_eq!(input.injector.events, ["text a"]);
+    }
+    #[test]
+    fn prediction_stops_deleting_when_focus_moves() {
+        let mut input = DesktopInput::new(Fake::default());
+        let mut checks = 0;
+        let result = replace_text(
+            &mut input,
+            3,
+            "Be right back ",
+            |_| {},
+            || {
+                checks += 1;
+                checks == 1
+            },
+        );
+        assert_eq!(result, Err(ReplaceFailed { changed: true }));
+        assert_eq!(
+            input.injector.events,
+            ["key Backspace true", "key Backspace false"]
+        );
     }
     #[test]
     fn accepted_predictions_stop_typing_when_focus_moves() {

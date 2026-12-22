@@ -9,6 +9,7 @@ use std::sync::{
 /// uses, floors included, so these tests exercise the real checks.
 #[derive(Default)]
 struct Fake {
+    folder: std::sync::OnceLock<tempfile::TempDir>,
     allowed: AtomicBool,
     contents: Mutex<Contents>,
     deferred: Option<tokio::sync::mpsc::UnboundedSender<Box<dyn FnOnce() + Send>>>,
@@ -31,6 +32,17 @@ impl Fake {
 }
 
 impl Store for Fake {
+    fn abbreviations(
+        &self,
+        action: crate::abbreviations::Action,
+    ) -> Result<Vec<crate::abbreviations::Entry>, Failure> {
+        crate::abbreviations::run(
+            self.folder
+                .get_or_init(|| tempfile::tempdir().unwrap())
+                .path(),
+            action,
+        )
+    }
     fn dispatch(&self, job: Box<dyn FnOnce() + Send>) -> bool {
         if let Some(queue) = &self.deferred {
             return queue.send(job).is_ok();
@@ -1196,4 +1208,41 @@ fn extras_validation_is_private_bounded_and_requires_both_collections() {
             .len(),
         2
     );
+}
+
+#[test]
+fn abbreviation_crud_is_private_and_checks_versions() {
+    let store = Fake::default();
+    let ask = |action: Value| call(&store, json!({"op":"abbreviations","action":action}));
+    let list = || ask(json!({"kind":"list"}));
+    let create = || ask(json!({"kind":"create","shortcut":"BRB","text":"Be right back"}));
+    assert_eq!(code(&list()), "notAllowed");
+    assert_eq!(code(&create()), "notAllowed");
+    store.allowed.store(true, Ordering::SeqCst);
+    assert_eq!(ok(list()), json!([]));
+    let first = ok(create());
+    assert_eq!(first["shortcut"], "brb");
+    assert_eq!(ok(ask(json!({"kind":"get","shortcut":"BrB"}))), first);
+    assert_eq!(code(&create()), "conflict");
+    let update = |text: &str| {
+        ask(json!({"kind":"update","shortcut":"brb","text":text,"ifVersion":first["version"]}))
+    };
+    for invalid in [
+        "",
+        "  ",
+        "a\nb",
+        &"x".repeat(crate::scan_executor::PREDICTION_TEXT),
+    ] {
+        assert_eq!(code(&update(invalid)), "invalid");
+    }
+    let second = ok(update("Back soon"));
+    assert_eq!(ok(list())[0], second);
+    assert_eq!(code(&update("Stale")), "conflict");
+    let delete =
+        |entry: &Value| ask(json!({"kind":"delete","shortcut":"brb","ifVersion":entry["version"]}));
+    assert_eq!(code(&delete(&first)), "conflict");
+    ok(delete(&second));
+    assert_eq!(ok(list()), json!([]));
+    ok(create());
+    assert_eq!(code(&delete(&first)), "conflict");
 }

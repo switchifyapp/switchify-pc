@@ -15,7 +15,7 @@ Use an assistant that can install skills and run commands on the switch user's c
 
 ## Set it up once
 
-This is off until you turn it on. The permission lets other apps on this computer read your panels, including personal text in phrase tiles, and change or delete them. You can turn it off again at any time.
+This is off until you turn it on. The permission lets other apps on this computer read your panels, including personal text in phrase tiles, and change or delete them. It also gives access to saved abbreviations and their full text. You can turn it off again at any time.
 
 1. In Switchify PC, open **Settings**, then **Other apps**, and turn on **Let other apps edit my panels**.
 2. Under **Command-line tool**, choose **Add the link** on Mac or **Add to PATH** on Windows. The tool already comes with Switchify PC; this makes it easier for your assistant to find. If the setting says it is already added, continue to the next step. On Windows, restart an assistant or terminal that was already open so it picks up the change.
@@ -44,6 +44,7 @@ Neither button needs an administrator. Choose **Remove the link** or **Remove fr
 While **Let other apps edit my panels** is on, other apps on this computer can:
 
 - see your panels, including the text that **Type text** tiles type
+- read, add, edit and delete [abbreviations](/using/word-prediction/#save-an-abbreviation) on this computer
 - make new panels
 - change or delete your panels
 - rearrange the built-in menus or put them back as they came
@@ -99,6 +100,26 @@ Switchify PC must be running. Commands print JSON except for help and version in
 | `switchify menus reset <kind> --if-version <n>` | Puts a built-in menu back as it came |
 
 Leave out `--file` to read the panel from standard input. `reference`, `panels validate` and `extras validate` work while the setting is off. Reading or changing saved tiles needs it on.
+
+## Abbreviations
+
+Run `switchify reference` and check for `abbreviations`. If it is missing, update Switchify PC. It lists the limits for the shortcut, the full text and the number of entries.
+
+Save the full text as a JSON string in a file such as `phrase.json`. Include the quotation marks.
+
+```json
+"Be right back!"
+```
+
+Run these commands to add a shortcut and check it.
+
+```sh
+switchify abbreviations create brb --file phrase.json
+switchify abbreviations list
+switchify abbreviations get brb
+```
+
+To change the phrase, edit the file and run `switchify abbreviations update brb --if-version <n> --file phrase.json`. To remove it, run `switchify abbreviations delete brb --if-version <n>`. Replace `<n>` with the latest `version` from **get**. If the entry changed, read it again before retrying. You can pipe the JSON string to create or update instead of using a file.
 
 ## Keyboard and mouse extra tiles
 

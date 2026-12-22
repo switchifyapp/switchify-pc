@@ -9,6 +9,16 @@ Suggestions come from [TextSlinger](https://github.com/kdv123/textslinger) word 
 
 The suggestion is typed one character at a time, with a very short gap between characters. This gives slower apps, such as Notepad, time to keep up. A normal word still appears almost at once.
 
+## Save an abbreviation
+
+For a phrase you type often, open **Keyboard**, choose **Suggestions** and turn on **Word prediction**. Select **Manage abbreviations**, then **Add abbreviation**. Enter a shortcut such as `brb` and the full text, such as **Be right back!** Select **Save**.
+
+Type the whole shortcut on the scanning keyboard. Select the first suggestion to replace the shortcut with your saved text and a space. You can also keep typing. The shortcut matches capitals and lowercase letters. Your full text keeps the capitals and punctuation you saved.
+
+You can save up to 256 abbreviations. Use 1 to 32 letters (A-Z) or digits for the shortcut. The full text can be one line of up to 63 characters. A long phrase may only partly fit on the key.
+
+Select a saved abbreviation to change its shortcut or text, or choose **Delete** and confirm. **Reload list** shows changes made through the [command line](/using/other-apps/#abbreviations). Abbreviations stay on this computer. If **Let other apps edit my panels** is on, other apps can read and change them.
+
 ## Choose where suggestions appear
 
 Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction position**, choose **Above the keys** (the default) or **Left of the keys**. With row scanning, suggestions above the keys form their own row. On the left, each suggestion scans with the keys beside it.

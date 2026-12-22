@@ -31,8 +31,8 @@ function toolNote(tool: CommandLineToolView, platform: PlatformCapabilities["pla
 
 /** Lets other apps edit panels through the switchify command-line tool, and puts the tool where a terminal finds it. */
 export function OtherAppsSection({ settings, update, platform }: { settings: AppSettings; update: SettingsUpdate; platform: PlatformCapabilities["platform"] }) {
-  const allowNote: NoteProps = { about: "other apps editing panels", summary: "Other apps on this computer can see and change your panels.",
-    detail: <>They can also delete panels and rearrange the built-in menus. Their changes sync to your other computers like your own, and the Panels page shows what another app changed. <WebLink href={assistantSetupGuideUrl}>See everything other apps can do</WebLink>.</> };
+  const allowNote: NoteProps = { about: "other apps editing panels", summary: "Other apps can read and change your panels and abbreviations.",
+    detail: <>They can also delete panels and rearrange the built-in menus. Abbreviations stay on this computer. Panel changes sync to your other computers, and the Panels page shows what another app changed. <WebLink href={assistantSetupGuideUrl}>See everything other apps can do</WebLink>.</> };
   const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "failed">("idle");
   const copySetup = async () => {
     setCopyState("copying");

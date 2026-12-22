@@ -1,3 +1,4 @@
+import { Abbreviations } from "./Abbreviations";
 import { Button, Input, Select, MoreOptions } from "../ui/controls";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
@@ -256,6 +257,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     {area === 'keyboard' && <SettingGroup section="suggestions" setting="word-prediction" title={sectionLabel("keyboard", "suggestions")} description="Word suggestions on the scanning keyboard.">
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
         note={{ summary: 'Runs on this computer.' }} />
+      <Abbreviations disabled={disabled} />
       <OptionGroup<PointScanConfig['largerPredictionModel']>
         legend="Larger prediction model"
         disabled={disabled || !config.wordPrediction}
