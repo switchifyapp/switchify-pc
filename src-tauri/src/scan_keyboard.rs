@@ -532,8 +532,10 @@ impl Keyboard {
                     .drawn_keys(keys)
                     .into_iter()
                     .filter(|key| {
-                        !matches!(key, Key::Extra(..) | Key::Column(..) | Key::Prediction(_))
-                            && (*key != Key::MoreWords || self.left_predictions())
+                        !matches!(
+                            key,
+                            Key::Extra(..) | Key::Column(..) | Key::Prediction(_) | Key::MoreWords
+                        )
                     })
                     .collect();
                 if fixed.is_empty() {
@@ -623,30 +625,21 @@ impl Keyboard {
         if self.shows_number_line() {
             self.rows.insert(0, number_line());
         }
-        if self.left_predictions() {
-            for (slot, row) in self
-                .rows
-                .iter_mut()
-                .take(crate::prediction::SLOTS)
-                .enumerate()
-            {
-                row.insert(0, Key::Prediction(slot));
-            }
-        } else if self.shows_predictions() {
-            self.rows.insert(
-                0,
-                (0..crate::prediction::SLOTS).map(Key::Prediction).collect(),
-            );
-        }
-        if self.shows_more() {
-            // Suggestions on the left have no row of their own to end.
-            let row = if self.left_predictions() {
-                self.rows.last_mut()
+        if self.shows_predictions() {
+            let suggestions = (0..crate::prediction::SLOTS)
+                .map(Key::Prediction)
+                .chain(self.shows_more().then_some(Key::MoreWords));
+            if self.left_predictions() {
+                // Five-row layouts need one more row for the action.
+                for (index, key) in suggestions.enumerate() {
+                    if let Some(row) = self.rows.get_mut(index) {
+                        row.insert(0, key);
+                    } else {
+                        self.rows.push(vec![key]);
+                    }
+                }
             } else {
-                self.rows.first_mut()
-            };
-            if let Some(row) = row {
-                row.push(Key::MoreWords);
+                self.rows.insert(0, suggestions.collect());
             }
         }
         if self.prediction_enabled && self.prediction_failed && !self.pages.positioning() {
@@ -710,17 +703,17 @@ impl Keyboard {
         self.lay_out_rows();
         self.scan.replace_rows(&self.rows);
     }
-    /// Whether the highlight is inside the row More words belongs to, rather
-    /// than on the whole row or elsewhere.
     fn scanning_more_row(&self) -> bool {
-        if !self.shows_predictions() || self.scan.row_scan() {
+        if !self.shows_predictions() {
             return false;
         }
         let row = self.scan.highlight(&self.rows).0;
         if self.left_predictions() {
-            self.rows[row].contains(&Key::Close)
+            // The sixth row can be a single key. Adding or removing More
+            // words can turn that leaf into a group or remove it entirely.
+            row == crate::prediction::SLOTS
         } else {
-            row == 0
+            row == 0 && !self.scan.row_scan()
         }
     }
     /// The larger model answered, or cannot. The scan carries on, from the
@@ -1303,6 +1296,9 @@ impl Keyboard {
     /// glyph; `label` keeps the readable name for the status line.
     fn display(&self, key: Key) -> String {
         match key {
+            Key::MoreWords if self.more == More::Offered && self.accepts_predictions() => {
+                format!("\u{22EF} {}", self.label(key))
+            }
             Key::Named("Backspace") => "\u{232B}".into(),
             Key::Named("Enter") => "\u{21A9}".into(),
             Key::Named("Tab") => "\u{21E5}".into(),
@@ -1428,7 +1424,6 @@ impl Keyboard {
             | Key::Layout
             | Key::RetryPrediction
             | Key::Dictation => 1.5,
-            Key::MoreWords if self.left_predictions() => 1.5,
             // Room for "Navigation" on the narrow pages.
             Key::Page(_) => 1.3,
             Key::Prediction(_) | Key::MoreWords => self.prediction_weight(),
@@ -1544,7 +1539,9 @@ impl Keyboard {
     /// One row of keys as the keyboard draws it, with the columns beside it.
     fn drawn_row(&self, row: &[Key], repeating: Option<Key>) -> Vec<PanelKey> {
         let (left, row) = match row.split_first() {
-            Some((&key @ Key::Prediction(_), rest)) if self.left_predictions() => {
+            Some((&key @ (Key::Prediction(_) | Key::MoreWords), rest))
+                if self.left_predictions() =>
+            {
                 (Some(self.tile(key, repeating)), rest)
             }
             _ => (None, row),

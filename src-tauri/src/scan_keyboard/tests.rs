@@ -2472,13 +2472,50 @@ fn more_words_carries_on_when_nothing_is_found_or_the_text_is_lost() {
 }
 
 #[test]
-fn more_words_ends_the_bottom_row_when_suggestions_are_on_the_left() {
+fn more_words_is_drawn_after_all_five_slots_and_scans_in_place() {
+    let screen = Rect {
+        x: 0.,
+        y: 0.,
+        width: 1920.,
+        height: 1080.,
+    };
+    for (position, numbers) in [
+        (PredictionPosition::Above, false),
+        (PredictionPosition::Left, false),
+        (PredictionPosition::Left, true),
+    ] {
+        let mut k = suggesting(
+            Default::default(),
+            position,
+            0,
+            words(1, &["one", "two", "three", "four", "five"]),
+            More::Offered,
+        );
+        k.set_number_line(numbers);
+        reach_more(&mut k);
+        let frame = k.frame(screen, 1.);
+        let fifth = frame.tiles.iter().find(|tile| tile.text == "five").unwrap();
+        let more = frame.tiles.iter().find(|tile| tile.selected).unwrap();
+        assert_eq!(more.text, "\u{22EF} More words");
+        assert_eq!(more.rect.width, fifth.rect.width);
+        match position {
+            PredictionPosition::Above => {
+                assert_eq!(more.rect.y, fifth.rect.y);
+                assert!(more.rect.x > fifth.rect.x + fifth.rect.width);
+            }
+            PredictionPosition::Left => {
+                assert_eq!(more.rect.x, fifth.rect.x);
+                assert!(more.rect.y > fifth.rect.y + fifth.rect.height);
+            }
+        }
+    }
+}
+
+#[test]
+fn more_words_follows_the_last_suggestion_on_the_left() {
     use crate::scan_preferences::Resolved;
     let mut k = with_more(Resolved::default(), PredictionPosition::Left);
-    assert_eq!(k.rows.last().unwrap().last(), Some(&Key::MoreWords));
-    assert!(k.rows[..k.rows.len() - 1]
-        .iter()
-        .all(|row| !row.contains(&Key::MoreWords)));
+    assert_eq!(k.rows[crate::prediction::SLOTS], [Key::MoreWords]);
     reach_more(&mut k);
     assert_eq!(k.handle(Action::Select), Some(Output::MoreWords));
     suggest(&mut k, Some(words(2, &["three", "four"])), More::Offered);
@@ -2599,7 +2636,8 @@ fn more_words_never_changes_what_is_highlighted_as_it_comes_and_goes() {
                                 for _ in 0..row {
                                     k.handle(Action::Next);
                                 }
-                                if pattern == Pattern::Grouped {
+                                // Selecting a single-key row activates it immediately.
+                                if pattern == Pattern::Grouped && highlighted(&k).0.len() > 1 {
                                     k.handle(Action::Select);
                                     for _ in 0..group {
                                         k.handle(Action::Next);
