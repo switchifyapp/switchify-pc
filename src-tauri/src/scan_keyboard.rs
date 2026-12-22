@@ -382,9 +382,11 @@ pub struct Keyboard {
     pub(crate) prediction_loading: bool,
     predictions: Option<Batch>,
     queued_predictions: Option<(usize, Batch)>,
-    /// What the More words key can do. It has a place among the keys unless
-    /// it is unavailable.
+    /// What the More words key can do.
     more: More,
+    /// Whether More words has a place among the keys. It follows `more` once
+    /// the rows can change without moving the highlight.
+    more_key: bool,
     prefer_predictions: bool,
     wait_after_typing: bool,
     waiting_after_typing: bool,
@@ -448,6 +450,7 @@ impl Keyboard {
             predictions: None,
             queued_predictions: None,
             more: More::Unavailable,
+            more_key: false,
             prefer_predictions: true,
             wait_after_typing: false,
             waiting_after_typing: false,
@@ -600,6 +603,7 @@ impl Keyboard {
         }
     }
     fn rebuild_rows(&mut self) {
+        self.more_key = self.more != More::Unavailable;
         self.lay_out_rows();
         self.scan.replace_rows(&self.rows);
         self.scan.restart();
@@ -655,7 +659,7 @@ impl Keyboard {
         }
     }
     fn shows_more(&self) -> bool {
-        self.shows_predictions() && self.more != More::Unavailable
+        self.shows_predictions() && self.more_key
     }
     /// Whether choosing More words asks for words. It waits for the
     /// suggestions it adds to: until they arrive, the scan passes over an
@@ -666,6 +670,26 @@ impl Keyboard {
     pub(crate) fn finding_more(&self) -> bool {
         self.activation.is_some() && self.pending_typed == Some(PendingTyped::MoreWords)
     }
+    /// Highlights a suggestion in the row above the keys, which was chosen to
+    /// get here, however the scan divides that row.
+    fn highlight_suggestion(&mut self, slot: usize) {
+        self.scan.nav.reset();
+        for _ in 0..self.rows.iter().map(Vec::len).sum::<usize>() {
+            let (row, columns) = self.scan.highlight(&self.rows);
+            if row == 0 && columns == Some(slot..slot + 1) {
+                break;
+            }
+            if row == 0
+                && !self.scan.nav.escaping()
+                && columns.is_none_or(|columns| columns.contains(&slot))
+            {
+                self.scan.handle(Action::Select);
+            } else {
+                self.scan.skip();
+            }
+        }
+        self.scan.restart_interval();
+    }
     /// What the More words key can do now, with the suggestions that came
     /// with it. If the scan is waiting for more words, this ends the wait
     /// unless they are still being found.
@@ -673,20 +697,31 @@ impl Keyboard {
         if self.finding_more() && more != More::Finding {
             self.finish_more(batch);
         }
-        let (shown, show) = (self.more != More::Unavailable, more != More::Unavailable);
-        if shown != show {
-            if self.scan.pending() {
-                // The rows must not change under a key being typed. The next
-                // reply says this again.
-                return;
-            }
-            self.more = more;
-            // The key comes and goes while someone may be scanning, so the
-            // highlight stays where it is.
-            self.lay_out_rows();
-            self.scan.replace_rows(&self.rows);
-        }
         self.more = more;
+        let available = more != More::Unavailable;
+        // The key comes and goes while someone may be scanning. The rows must
+        // not change under a key being typed, and a change to the row being
+        // scanned could move the highlight to another key, so both wait for a
+        // later reply. Until then the key is an outline the scan passes over.
+        if self.more_key == available || self.scan.pending() || self.scanning_more_row() {
+            return;
+        }
+        self.more_key = available;
+        self.lay_out_rows();
+        self.scan.replace_rows(&self.rows);
+    }
+    /// Whether the highlight is inside the row More words belongs to, rather
+    /// than on the whole row or elsewhere.
+    fn scanning_more_row(&self) -> bool {
+        if !self.shows_predictions() || self.scan.row_scan() {
+            return false;
+        }
+        let row = self.scan.highlight(&self.rows).0;
+        if self.left_predictions() {
+            self.rows[row].contains(&Key::Close)
+        } else {
+            row == 0
+        }
     }
     /// The larger model answered, or cannot. The scan carries on, from the
     /// first new word if there is one.
@@ -701,19 +736,16 @@ impl Keyboard {
         };
         self.predictions = Some(found.clone());
         self.queued_predictions = None;
-        if self.left_predictions() {
-            self.restart();
-        } else if self.scan.options.direction == crate::scan_preferences::Direction::Reverse {
-            // The last word is the next key back from this one.
-            self.waiting_after_typing = false;
-            self.scan.restart_in_place();
-            self.skip_disabled(false);
-        } else {
-            self.restart();
-            if self.scan.row_scan() {
-                // Into the row, which was chosen to get here.
-                self.scan.handle(Action::Select);
-                self.skip_disabled(false);
+        self.restart();
+        if !self.left_predictions() {
+            let first =
+                if self.scan.options.direction == crate::scan_preferences::Direction::Forward {
+                    found.words.iter().position(Option::is_some)
+                } else {
+                    found.words.iter().rposition(Option::is_some)
+                };
+            if let Some(slot) = first {
+                self.highlight_suggestion(slot);
             }
         }
         self.prefer_predictions = false;
@@ -1300,6 +1332,8 @@ impl Keyboard {
     fn label(&self, key: Key) -> String {
         match key {
             Key::Prediction(i) => self.prediction_word(i).unwrap_or_default().to_owned(),
+            // Paused with the suggestions, as while Ctrl is on.
+            Key::MoreWords if !self.accepts_predictions() => String::new(),
             Key::MoreWords => match self.more {
                 More::Unavailable | More::NothingToRead => "",
                 More::Offered => "More words",
@@ -1496,8 +1530,8 @@ impl Keyboard {
             active: style.active,
             blank: false,
             // An empty suggestion slot keeps its place so the others do
-            // not move under the scan, and so does More words with no text
-            // to read.
+            // not move under the scan, and so does More words when it
+            // cannot help.
             hidden: matches!(key, Key::Prediction(_) | Key::MoreWords)
                 && self.label(key).is_empty(),
         };

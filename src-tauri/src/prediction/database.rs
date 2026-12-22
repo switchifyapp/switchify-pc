@@ -131,6 +131,10 @@ impl Database {
             _ => false,
         }
     }
+    /// Whether the last `more` ran out of time.
+    pub fn more_was_late(&self) -> bool {
+        matches!(&self.state, State::Ready(model) if model.more_was_late())
+    }
     /// Words for `context`. With `keys`, a word may correct a press that
     /// landed on a nearby key.
     pub fn predict(&mut self, context: &Context, keys: &[KeyPosition]) -> (Status, Prediction) {

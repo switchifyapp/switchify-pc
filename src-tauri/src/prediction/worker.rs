@@ -253,12 +253,21 @@ impl Engine {
             self.clear();
         } else if self.more() == More::Offered {
             let context = context::extract(&self.buffer, self.clipped);
-            self.asked = if self.database.more(&context, &self.seen) {
-                Asked::Waiting
+            if self.database.more(&context, &self.seen) {
+                self.asked = Asked::Waiting;
             } else {
-                Asked::NoneLeft
-            };
+                self.found_none();
+            }
         }
+    }
+    /// The larger model gave no words: there are none left, unless it ran out
+    /// of time, when it can be asked again.
+    fn found_none(&mut self) {
+        self.asked = if self.database.more_was_late() {
+            Asked::No
+        } else {
+            Asked::NoneLeft
+        };
     }
     fn stable(&self, target: usize, epoch: u64) -> bool {
         self.tracked && (self.observe)() == (epoch, true) && (self.foreground)() == Ok(target)
@@ -351,7 +360,7 @@ impl Engine {
                 Some(prediction) => (prediction, true),
                 None => {
                     if self.asked == Asked::Waiting && !self.database.pending() {
-                        self.asked = Asked::NoneLeft;
+                        self.found_none();
                     }
                     return self.batch.clone();
                 }
@@ -894,6 +903,7 @@ mod tests {
     struct OnRequest {
         answers: Vec<Vec<&'static str>>,
         polls: Option<u8>,
+        late: bool,
         asked: std::sync::Arc<std::sync::Mutex<Vec<AskedFor>>>,
     }
     impl super::super::model::Predict for OnRequest {
@@ -929,6 +939,9 @@ mod tests {
                 .push((before.into(), prefix.into(), shown.to_vec()));
             self.polls = Some(1);
             true
+        }
+        fn more_was_late(&self) -> bool {
+            self.late
         }
     }
     fn replied(response: Response) -> (Batch, More, bool) {
@@ -1074,6 +1087,25 @@ mod tests {
         let (batch, more, pending) = replied(e.respond(reopened));
         assert_eq!((more, pending), (More::Offered, false));
         assert_eq!(batch.words[0].as_deref(), Some("water"));
+    }
+    #[test]
+    fn running_out_of_time_lets_the_person_ask_again() {
+        let mut e = engine();
+        e.database = Database::with_predictor(Box::new(OnRequest {
+            answers: vec![vec![], vec!["wander"]],
+            late: true,
+            ..Default::default()
+        }));
+        let first = replied(e.respond(request(vec![append("We wa")], 1, None))).0;
+        for (token, more) in [
+            (first.token, More::Offered),
+            (first.token + 1, More::Offered),
+        ] {
+            assert_eq!(ask(&mut e).1, More::Finding);
+            e.respond(request_at(&e, Some(first.token)));
+            let (batch, now, _) = replied(e.respond(request_at(&e, Some(first.token))));
+            assert_eq!((batch.token, now), (token, more));
+        }
     }
     #[test]
     fn more_words_that_cannot_be_offered_leave_those_shown() {

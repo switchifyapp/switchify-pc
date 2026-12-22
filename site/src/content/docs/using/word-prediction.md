@@ -65,9 +65,9 @@ If you choose **When I ask**, the Letters page gets a **More words** key once th
 2. The suggestions change to words you have not been shown yet, and the scan starts from the first new word. In reverse scanning with suggestions above the keys, it starts from the last one.
 3. Select a word, or select **More words** again.
 
-If the larger model has nothing new, the key says **No more words**, the suggestions stay as they were and the scan carries on. When you type a letter or choose a word, the quick suggestions come back.
+If the larger model has nothing new, the key says **No more words**, the suggestions stay as they were and the scan carries on. If the model runs out of time, the key goes back to **More words**, so you can try again. When you type a letter or choose a word, the quick suggestions come back.
 
-The larger model needs some text to read, so the key is an empty outline until you have typed a word and a space. The outline also shows while you type a word that starts after a bracket, a quote or a hyphen. The scan skips it. If there is no **More words** key at all, the model is still loading or this computer cannot run it.
+The larger model needs some text to read, so the key is an empty outline until you have typed a word and a space. The outline also shows while suggestions are paused, and while you type a word that starts after a bracket, a quote or a hyphen. The scan skips it. If there is no **More words** key at all, the model is still loading or this computer cannot run it.
 
 ## Nearby keys
 

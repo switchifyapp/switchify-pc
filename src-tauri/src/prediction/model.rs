@@ -46,4 +46,9 @@ pub trait Predict: Send {
     fn more(&mut self, _before: &str, _prefix: &str, _shown: &[String]) -> bool {
         false
     }
+    /// Whether the last `more` ran out of time, which says nothing about
+    /// whether there are more words.
+    fn more_was_late(&self) -> bool {
+        false
+    }
 }

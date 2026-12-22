@@ -28,6 +28,8 @@ never use it. Ask it for words other than those already offered with
       "more": [<words already offered>]}
   <- {"id": <same>, "words": [], "pending": true}
 and poll as above. An empty final list, or no "pending", means no more words.
+{"id": <same>, "late": true} means the neural model ran out of time, or was
+still busy or gone: asking again may help.
   -> {"neural": true}
   <- {"neural": "absent" | "unsupported" | "loading" | "ready" | "unavailable"}
 "unsupported" means a computer the neural model cannot run usefully on:
@@ -372,7 +374,8 @@ class More:
         self.start = start
 
     def result(self, *, wait):
-        return self.neural.receive(self.neural.deadline(self.start), wait=wait) or []
+        """The words, or None when they did not come in time."""
+        return self.neural.receive(self.neural.deadline(self.start), wait=wait)
 
 
 def readable(context):
@@ -382,13 +385,20 @@ def readable(context):
 
 
 def more_words(before, prefix, shown, neural):
-    """A handle to poll for the neural model's words other than shown, or None
-    when it cannot be asked."""
+    """A handle to poll for the neural model's words other than shown, an empty
+    list when there is nothing to read, or None when it cannot answer now."""
     context = spaced(before)
+    if not readable(context):
+        return []
     start = time.monotonic()
-    if neural is None or not readable(context) or not neural.send(context, prefix, shown):
+    if neural is None or not neural.send(context, prefix, shown):
         return None
     return More(neural, start)
+
+
+def answer(sequence, words):
+    """The final reply to a request, from its words or None when late."""
+    return {"id": sequence, "late": True} if words is None else {"id": sequence, "words": words}
 
 
 def shown_words(words):
@@ -521,13 +531,16 @@ def serve(model, source, target, cased=False, neural=None):
                         send(target, {"id": sequence, "pending": True})
                     else:
                         pending = None
-                        send(target, {"id": sequence, "words": words})
+                        send(target, answer(sequence, words))
                     continue
                 if isinstance(request, dict) and "more" in request:
                     sequence, before, prefix = valid_request(request, required={"more"})
-                    pending = more_words(before, prefix, shown_words(request["more"]), neural)
-                    reply = {"id": sequence, "words": []}
-                    send(target, reply if pending is None else dict(reply, pending=True))
+                    result = more_words(before, prefix, shown_words(request["more"]), neural)
+                    pending = result if isinstance(result, More) else None
+                    if pending is None:
+                        send(target, answer(sequence, result))
+                    else:
+                        send(target, {"id": sequence, "words": [], "pending": True})
                     continue
                 sequence, before, prefix = valid_request(request, optional={"keys", "refine"})
                 refine = request.get("refine", False)

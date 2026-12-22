@@ -2348,13 +2348,35 @@ fn suggest(k: &mut Keyboard, batch: Option<Batch>, more: More) {
     k.offer_more(more, batch.as_ref());
     k.predictions(batch, false);
 }
-/// A keyboard with two suggestions and More words offered.
-fn with_more(options: crate::scan_preferences::Resolved, position: PredictionPosition) -> Keyboard {
-    let mut k = Keyboard::configured(false, options);
+/// A keyboard showing `batch`, with `tiles` columns of the user's beside it.
+fn suggesting(
+    options: crate::scan_preferences::Resolved,
+    position: PredictionPosition,
+    tiles: usize,
+    batch: Batch,
+    more: More,
+) -> Keyboard {
+    let mut k = Keyboard::configured(false, options).with_extras(columns(tiles));
     k.configure_predictions(true, position);
-    suggest(&mut k, Some(words(1, &["one", "two"])), More::Offered);
+    // Leave the suggestion row first, or the batch is queued, not shown.
+    while k.scan.position(&k.rows).0 != 1 {
+        k.handle(Action::Next);
+    }
+    let token = batch.token;
+    suggest(&mut k, Some(batch), more);
+    assert_eq!(k.displayed_prediction(), Some(token));
     k.restart();
     k
+}
+/// A keyboard with two suggestions and More words offered.
+fn with_more(options: crate::scan_preferences::Resolved, position: PredictionPosition) -> Keyboard {
+    suggesting(
+        options,
+        position,
+        0,
+        words(1, &["one", "two"]),
+        More::Offered,
+    )
 }
 /// Moves the highlight on until More words alone is highlighted.
 fn reach_more(k: &mut Keyboard) {
@@ -2417,6 +2439,8 @@ fn more_words_carries_on_when_nothing_is_found_or_the_text_is_lost() {
             More::Exhausted,
             "No more words",
         ),
+        // The larger model ran out of time, so it can be asked again.
+        (Some(words(1, &["one", "two"])), More::Offered, "More words"),
         (None, More::NothingToRead, ""),
     ] {
         let mut k = with_more(Resolved::default(), PredictionPosition::Above);
@@ -2426,8 +2450,12 @@ fn more_words_carries_on_when_nothing_is_found_or_the_text_is_lost() {
         suggest(&mut k, batch, more);
         assert!(!k.finding_more() && !k.suspended() && !k.error);
         assert_eq!(k.label(Key::MoreWords), label);
-        assert_eq!(k.choose(Key::MoreWords), None);
         assert_eq!(k.displayed_prediction().is_some(), kept);
+        if more == More::Offered {
+            assert_eq!(k.choose(Key::MoreWords), Some(Output::MoreWords));
+            continue;
+        }
+        assert_eq!(k.choose(Key::MoreWords), None);
         // The scan passes over the key now that it does nothing.
         k.restart();
         for _ in 0..100 {
@@ -2518,20 +2546,183 @@ fn an_empty_row_is_scanned_only_when_more_words_can_be_asked_for() {
     }
 }
 
-#[test]
-fn more_words_takes_one_more_slot_beside_columns() {
+/// `count` columns, each of one tile.
+fn columns(count: usize) -> PanelExtras {
     let tile = Cell {
         label: "Hi".into(),
         action: PanelAction::Text { text: "Hi".into() },
         span: 1,
         color: None,
     };
+    PanelExtras {
+        rows: Vec::new(),
+        columns: vec![vec![tile]; count],
+    }
+}
+
+/// The highlighted keys, and whether they are offered as a way out.
+fn highlighted(k: &Keyboard) -> (Vec<Key>, bool) {
+    let (row, columns) = k.scan.highlight(&k.rows);
+    let keys = &k.rows[row];
+    (
+        columns.map_or(&keys[..], |columns| &keys[columns]).to_vec(),
+        k.scan.nav.escaping(),
+    )
+}
+
+#[test]
+fn more_words_never_changes_what_is_highlighted_as_it_comes_and_goes() {
+    use crate::scan_preferences::{Pattern, Resolved};
+    for (pattern, row_groups) in [
+        (Pattern::Grouped, false),
+        (Pattern::Grouped, true),
+        (Pattern::Linear, false),
+    ] {
+        for position in [PredictionPosition::Above, PredictionPosition::Left] {
+            for tiles in [0, 1, 2] {
+                for (before, after) in [
+                    (More::Unavailable, More::Offered),
+                    (More::Offered, More::Unavailable),
+                ] {
+                    let options = Resolved {
+                        pattern,
+                        row_groups,
+                        ..Default::default()
+                    };
+                    let batch = || Some(words(1, &["one", "two", "three", "four", "five"]));
+                    let start = || suggesting(options, position, tiles, batch().unwrap(), before);
+                    // Every row, every group of it, and every key and way out.
+                    for row in 0..start().rows.len() {
+                        for group in 0..4 {
+                            for step in 0..14 {
+                                let mut k = start();
+                                for _ in 0..row {
+                                    k.handle(Action::Next);
+                                }
+                                if pattern == Pattern::Grouped {
+                                    k.handle(Action::Select);
+                                    for _ in 0..group {
+                                        k.handle(Action::Next);
+                                    }
+                                    if k.scan.group_scan() {
+                                        k.handle(Action::Select);
+                                    }
+                                }
+                                for _ in 0..step {
+                                    k.handle(Action::Next);
+                                }
+                                let (was, escaping) = highlighted(&k);
+                                suggest(&mut k, batch(), after);
+                                let (is, still) = highlighted(&k);
+                                let case = format!(
+                                    "{pattern:?} {row_groups} {position:?} {tiles} {after:?} {was:?}"
+                                );
+                                // A whole row, highlighted as one, may gain
+                                // or lose the key.
+                                let others = |keys: &[Key]| {
+                                    keys.iter()
+                                        .copied()
+                                        .filter(|key| *key != Key::MoreWords || !k.scan.row_scan())
+                                        .collect::<Vec<_>>()
+                                };
+                                assert_eq!(
+                                    (others(&is), still),
+                                    (others(&was), escaping),
+                                    "{case}"
+                                );
+                                // Once the scan is elsewhere, the key follows.
+                                k.restart();
+                                k.handle(Action::Next);
+                                if pattern == Pattern::Linear {
+                                    while k.scan.position(&k.rows).0 != 1 {
+                                        k.handle(Action::Next);
+                                    }
+                                }
+                                suggest(&mut k, batch(), after);
+                                assert_eq!(k.more_key, after == More::Offered, "{case}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_more_words_key_waiting_to_go_does_nothing() {
+    let mut k = with_more(Default::default(), PredictionPosition::Above);
+    reach_more(&mut k);
+    suggest(&mut k, Some(words(1, &["one", "two"])), More::Unavailable);
+    assert!(k.more_key);
+    assert_eq!(k.label(Key::MoreWords), "");
+    assert_eq!(k.handle(Action::Select), None);
+    assert!(!k.finding_more());
+}
+
+#[test]
+fn new_words_are_highlighted_however_the_row_is_divided() {
+    use crate::scan_preferences::{Direction, Pattern, Resolved};
+    for (pattern, row_groups) in [
+        (Pattern::Grouped, false),
+        (Pattern::Grouped, true),
+        (Pattern::Linear, false),
+    ] {
+        for direction in [Direction::Forward, Direction::Reverse] {
+            for tiles in [0, 1, 4] {
+                for found in [&["a"][..], &["a", "b", "c", "d", "e"]] {
+                    let options = Resolved {
+                        pattern,
+                        row_groups,
+                        direction,
+                        ..Default::default()
+                    };
+                    let mut k = suggesting(
+                        options,
+                        PredictionPosition::Above,
+                        tiles,
+                        words(1, &["one"]),
+                        More::Offered,
+                    );
+                    assert_eq!(k.choose(Key::MoreWords), Some(Output::MoreWords));
+                    suggest(&mut k, Some(words(2, found)), More::Offered);
+                    let index = if direction == Direction::Forward {
+                        0
+                    } else {
+                        found.len() - 1
+                    };
+                    assert_eq!(
+                        k.scan.position(&k.rows),
+                        (0, Some(index)),
+                        "{pattern:?} {row_groups} {direction:?} {tiles} {found:?}"
+                    );
+                    assert_eq!(k.scan.remaining(1000, &k.rows).unwrap().remaining, 1.0);
+                    assert_eq!(
+                        k.handle(Action::Select),
+                        Some(Output::Prediction { token: 2, index })
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn more_words_pauses_with_the_suggestions() {
+    let mut k = with_more(Default::default(), PredictionPosition::Above);
+    k.choose(Key::Modifier(1));
+    assert_eq!(k.label(Key::MoreWords), "");
+    assert!(k.tile(Key::MoreWords, None).hidden);
+    k.choose(Key::Modifier(1));
+    k.choose(Key::Modifier(1));
+    assert_eq!(k.label(Key::MoreWords), "More words");
+}
+
+#[test]
+fn more_words_takes_one_more_slot_beside_columns() {
     let mut k = with_more(Default::default(), PredictionPosition::Above);
     let widest = k.widest_keys();
-    k.set_extras(PanelExtras {
-        rows: Vec::new(),
-        columns: vec![vec![tile]],
-    });
+    k.set_extras(columns(1));
     assert_eq!(k.widest_keys(), widest);
     let slots = (crate::prediction::SLOTS + 1) as f64;
     let gaps = (slots - 1.0) * crate::scan_panel::KEY_GAP / KEY_WIDTH;

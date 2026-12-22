@@ -814,10 +814,20 @@ class NeuralSuggestions(Serving):
             with self.assertRaises(queue.Empty):
                 more.result(wait=False)
             clock.return_value += bridge.NEURAL_GRACE_SECONDS
-            self.assertEqual(more.result(wait=False), [])
+            self.assertIsNone(more.result(wait=False))
+        # Still busy with that request, then stopped, then never there.
+        self.assertIsNone(bridge.more_words("That is ", "co", [], helper))
         helper.stop()
         self.assertIsNone(bridge.more_words("That is ", "co", [], helper))
-        self.assertIsNone(bridge.more_words("That is ", "co", [], None))
+        self.assertEqual(self.run_requests(None, [{"id": 1, "before": "That is ", "prefix": "", "more": []}])[1],
+                         {"id": 1, "late": True})
+
+    def test_finding_no_more_words_is_not_being_late(self):
+        for respond, words in ((answer(), []), (lambda request: [{"id": request["id"], "late": True}], None)):
+            helper, _ = ready_helper(respond, on_request=True)
+            more = bridge.more_words("That is ", "co", [], helper)
+            self.assertEqual(more.result(wait=True), words)
+            helper.stop()
 
     def test_malformed_more_requests_are_refused(self):
         for more in ("cop", [1], ["a"] * (bridge.MORE_LIMIT + 1)):

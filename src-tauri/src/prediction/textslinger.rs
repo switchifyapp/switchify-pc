@@ -87,6 +87,8 @@ pub(in crate::prediction) struct TextSlinger {
     /// Whether the neural model may answer `more`: it was started for that
     /// and has not stopped.
     on_request: bool,
+    /// Whether the last `more` ran out of time.
+    late: bool,
 }
 
 struct Refinement {
@@ -154,6 +156,7 @@ impl TextSlinger {
             sequence: 0,
             refinement: None,
             on_request: argv.iter().any(|arg| arg == NEURAL_ON_REQUEST),
+            late: false,
         };
         match adapter.reply(startup) {
             Ok(ready) if ready == serde_json::json!({"ready": true}) => Ok(adapter),
@@ -229,7 +232,8 @@ impl TextSlinger {
         let value = self.exchange(&serde_json::json!({
             "id": self.sequence, "before": before, "prefix": prefix, "more": shown
         }))?;
-        if value == serde_json::json!({"id": self.sequence, "words": []}) {
+        if self.noted_late(&value) || value == serde_json::json!({"id": self.sequence, "words": []})
+        {
             return Ok(false);
         }
         if value != serde_json::json!({"id": self.sequence, "words": [], "pending": true}) {
@@ -240,6 +244,12 @@ impl TextSlinger {
             corrections: false,
         });
         Ok(true)
+    }
+
+    /// Whether a reply says the neural model ran out of time.
+    fn noted_late(&mut self, value: &serde_json::Value) -> bool {
+        self.late = *value == serde_json::json!({"id": self.sequence, "late": true});
+        self.late
     }
 
     /// The answer of an exchange. A failed one makes the bridge unusable, so
@@ -258,6 +268,9 @@ impl TextSlinger {
         let value = self.exchange(&serde_json::json!({"poll": self.sequence}))?;
         if value == serde_json::json!({"id": self.sequence, "pending": true}) {
             self.refinement = Some(pending);
+            return Ok(None);
+        }
+        if self.noted_late(&value) {
             return Ok(None);
         }
         let prediction =
@@ -340,6 +353,10 @@ impl Predict for TextSlinger {
         self.reset();
         let asked = self.ask_more(before, prefix, shown);
         self.checked(asked)
+    }
+
+    fn more_was_late(&self) -> bool {
+        self.late
     }
 
     fn poll(&mut self) -> Option<Prediction> {
