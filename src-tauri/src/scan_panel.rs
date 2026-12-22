@@ -340,7 +340,7 @@ impl<P: PanelPage> Pages<P> {
     }
 }
 
-pub(crate) fn marked_label(name: &str, active: bool) -> String {
+fn marked_label(name: &str, active: bool) -> String {
     format!("{name}{}", if active { " •" } else { "" })
 }
 

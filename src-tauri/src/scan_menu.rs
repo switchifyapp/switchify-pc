@@ -855,7 +855,7 @@ pub enum Setting {
     LineMode,
     GridMode,
     KeyboardLayout(crate::point_scan::KeyboardLayout),
-    /// Chosen with the keyboard's Numbers key. Not an action a panel tile
+    /// Chosen with the keyboard's Show numbers key. Not an action a panel tile
     /// can hold, so it is never read or written.
     #[serde(skip)]
     KeyboardNumberLine(bool),
