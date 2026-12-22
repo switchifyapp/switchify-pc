@@ -1019,11 +1019,12 @@ mod tests {
         }
     }
 
-    fn keyboard_frame() -> crate::scanning::Frame {
+    /// The keyboard on a display whose left edge is at `x`.
+    fn keyboard_frame(x: f64) -> crate::scanning::Frame {
         let keyboard = crate::scan_keyboard::Keyboard::new(false);
         keyboard.frame(
             crate::scanning::Rect {
-                x: 0.0,
+                x,
                 y: 0.0,
                 width: 1280.0,
                 height: 720.0,
@@ -1034,10 +1035,7 @@ mod tests {
 
     #[test]
     fn composed_panel_refreshes_changed_keys_on_a_negative_display() {
-        let mut tiles = keyboard_frame().tiles;
-        for tile in &mut tiles {
-            tile.rect.x -= 1280.0;
-        }
+        let tiles = keyboard_frame(-1280.0).tiles;
         let mut cache = Vec::new();
         let original = panel_bitmap(&tiles, &[], &mut cache).unwrap();
         let mut changed = tiles.clone();
@@ -1051,7 +1049,7 @@ mod tests {
     #[test]
     fn native_window_render_smoke_becomes_visible_and_hides() {
         let mut host = NativeHost::new().unwrap();
-        let frame = keyboard_frame();
+        let frame = keyboard_frame(0.0);
         for tile in &frame.tiles {
             super::present_scan_tile(host.window, tile).unwrap();
             // SAFETY: `host.window` is the live overlay window this test created on this thread.
