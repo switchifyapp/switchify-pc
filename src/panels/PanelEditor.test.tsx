@@ -21,7 +21,7 @@ function mount(panel = starter()) {
   const onClose = vi.fn();
   const onDelete = vi.fn(async () => undefined);
   const onDirtyChange = vi.fn();
-  render(<PanelEditor panel={panel} panels={[panel, other]} theme="dark" busy={false} error={null} onClose={onClose} onSave={onSave} onDelete={onDelete} onDirtyChange={onDirtyChange} />);
+  render(<PanelEditor panel={panel} panels={[panel, other]} theme="dark" busy={false} error={null} onClose={onClose} onSave={onSave} onDelete={onDelete} onDirtyChange={onDirtyChange} onTry={vi.fn()} onExport={vi.fn()} />);
   return { onSave, onClose, onDelete, onDirtyChange };
 }
 
@@ -319,6 +319,23 @@ describe("PanelEditor", () => {
     expect(within(confirm).getByRole("button", { name: "Keep editing" })).toHaveFocus();
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete panel" }));
     await waitFor(() => expect(onDelete).toHaveBeenCalled());
+  });
+
+  it("allows Try and Export again after restoring an icon tile's colour", async () => {
+    const panel = starter();
+    panel.rows[0][0] = { ...panel.rows[0][0], color: "green", showIcon: true };
+    const { onClose } = mount(panel);
+    fireEvent.click(screen.getByRole("button", { name: /Row 1, tile 1: Keyboard/ }));
+    await screen.findByRole("button", { name: "Copy" });
+    const colour = screen.getByRole("combobox", { name: "Tile colour" });
+    const tryPanel = screen.getByRole("button", { name: "Try it" });
+    fireEvent.change(colour, { target: { value: "" } });
+    expect(tryPanel).toBeDisabled();
+    fireEvent.change(colour, { target: { value: "green" } });
+    expect(tryPanel).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Export panel" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "All panels" }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("gives a tile a colour, shows it on the picture and takes it away again", async () => {

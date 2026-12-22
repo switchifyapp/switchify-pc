@@ -49,8 +49,22 @@ function savedCopy(change: PanelChange): SavedCopy | null {
   }
 }
 
+/** Restoring an optional field can change its position in the saved object. */
+function sameTiles(left: PanelCell[][], right: PanelCell[][]) {
+  return left.length === right.length && left.every((line, index) => {
+    const other = right[index];
+    return line.length === other.length && line.every((cell, place) => {
+      const saved = other[place];
+      return cell === saved || (cell.label === saved.label && cell.span === saved.span &&
+        cell.color === saved.color && Boolean(cell.showIcon) === Boolean(saved.showIcon) &&
+        sameAction(cell.action, saved.action));
+    });
+  });
+}
+
 /** Whether two copies scan the same, whatever their versions. */
-const sameContent = (a: CustomPanel, b: CustomPanel) => JSON.stringify([a.name, a.description, a.rows]) === JSON.stringify([b.name, b.description, b.rows]);
+const sameContent = (a: CustomPanel, b: CustomPanel) =>
+  a.name === b.name && a.description === b.description && sameTiles(a.rows, b.rows);
 /** The tiles around a native panel's keys being edited: the keys are shown
  *  but fixed, there may be no rows or columns, and Remove tiles replaces
  *  Delete. */
@@ -101,7 +115,7 @@ export function PanelEditor({ panel, panels, catalogue: suppliedCatalogue, theme
   const typingDetails = useTypingPauseField({ field: named ? panel.id : null, fieldRef: detailsRef });
   const rowsRef = useRef<HTMLElement>(null);
   const ids = useId();
-  const dirty = JSON.stringify(draft) !== JSON.stringify(panel) || JSON.stringify(columns) !== JSON.stringify(extras?.columns ?? []);
+  const dirty = !sameContent(draft, panel) || !sameTiles(columns, extras?.columns ?? []);
   const problems = { ...panelProblems(draft, panels, builtin?.kind, extras !== undefined), ...(extras ? columnProblems(columns, panels, draft.id) : {}) };
   const canSave = dirty && Object.keys(problems).length === 0;
   const rowLimit = extras ? maxExtraRows : maxRows;
