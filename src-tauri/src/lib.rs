@@ -1,3 +1,4 @@
+mod abbreviations;
 mod account;
 mod ble_lifecycle;
 mod builtin_panels;
@@ -840,6 +841,13 @@ fn platform_dwell_click(app: &AppHandle, session: u64) -> Result<(), String> {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn platform_dwell_click(_app: &AppHandle, _session: u64) -> Result<(), String> {
     Err("Dwell click is unavailable on this platform.".into())
+}
+
+#[tauri::command]
+fn manage_abbreviations(
+    action: abbreviations::Action,
+) -> Result<Vec<abbreviations::Entry>, String> {
+    abbreviations::execute(action).map_err(|e| e.message)
 }
 
 #[tauri::command]
@@ -2298,6 +2306,7 @@ pub fn run() {
             app.manage(switch_practice::Controller::default());
             switch_runtime::install(app.handle());
             remote_scan::install(app.handle());
+            abbreviations::install(app.handle());
             custom_panels::install(app.handle());
             outside_changes::install(app.handle());
             prediction::delete_learned_words(app.handle());
@@ -2462,6 +2471,7 @@ pub fn run() {
             complete_setup,
             get_panel_actions,
             check_panel_action,
+            manage_abbreviations,
             list_custom_panels,
             review_panel_export,
             save_panel_export,

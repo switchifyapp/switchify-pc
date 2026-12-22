@@ -400,6 +400,20 @@ pub(crate) fn replace_file(
     .map_err(|error| error.to_string())
 }
 
+/// Writes `value` to `file` in `folder` through a temporary file, so a
+/// crash never leaves half a file.
+pub(crate) fn write_json(folder: &Path, file: &str, value: &impl Serialize) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let p = folder.join(file);
+    let temp = p.with_extension("json.tmp");
+    std::fs::write(
+        &temp,
+        serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    replace_file(&temp, &p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

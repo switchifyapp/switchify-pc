@@ -42,6 +42,7 @@ fn main() {
         "complete_setup",
         "get_panel_actions",
         "check_panel_action",
+        "manage_abbreviations",
         "list_custom_panels",
         "review_panel_export",
         "save_panel_export",

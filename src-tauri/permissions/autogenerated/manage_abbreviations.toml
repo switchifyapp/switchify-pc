@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-manage-abbreviations"
+description = "Enables the manage_abbreviations command without any pre-configured scope."
+commands.allow = ["manage_abbreviations"]
+
+[[permission]]
+identifier = "deny-manage-abbreviations"
+description = "Denies the manage_abbreviations command without any pre-configured scope."
+commands.deny = ["manage_abbreviations"]

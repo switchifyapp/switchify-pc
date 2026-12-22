@@ -1,6 +1,7 @@
 //! User-built scanning panels: the saved shape, its limits, the local store
 //! and the per-id merge used by settings sync. No native windows or input.
 use crate::panel_actions::{self, PanelAction};
+use crate::storage::write_json;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -617,20 +618,6 @@ pub fn overrides(app: &AppHandle) -> BTreeMap<String, CustomPanel> {
 /// The extra rows on the mouse panel and the keyboard, keyed by panel.
 pub fn extras(app: &AppHandle) -> crate::panel_extras::Extras {
     contents(app).extras
-}
-
-/// Writes `value` to `file` in `folder` through a temporary file, so a
-/// crash never leaves half a file.
-fn write_json(folder: &Path, file: &str, value: &impl Serialize) -> Result<(), String> {
-    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let p = folder.join(file);
-    let temp = p.with_extension("json.tmp");
-    std::fs::write(
-        &temp,
-        serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    crate::storage::replace_file(&temp, &p)
 }
 
 /// What `panels.json` holds for `contents`: everything but the floors, in

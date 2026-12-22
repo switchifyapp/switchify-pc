@@ -48,6 +48,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) enum Request {
     Status,
     Reference,
+    Abbreviations {
+        action: crate::abbreviations::Action,
+    },
     ListPanels,
     GetPanel {
         id: String,
@@ -123,7 +126,7 @@ fn code_name<S: serde::Serializer>(code: &Code, serializer: S) -> Result<S::Ok, 
     serializer.serialize_str(code.name())
 }
 
-fn fail(code: Code, message: impl Into<String>) -> Failure {
+pub(crate) fn fail(code: Code, message: impl Into<String>) -> Failure {
     Failure {
         code,
         message: message.into(),
@@ -159,6 +162,10 @@ impl Failure {
 /// What the handler needs from the app, so tests can run it without one.
 pub(crate) trait Store: Send + Sync {
     /// Whether the user lets other apps read and change panels.
+    fn abbreviations(
+        &self,
+        action: crate::abbreviations::Action,
+    ) -> Result<Vec<crate::abbreviations::Entry>, Failure>;
     fn allowed(&self) -> bool;
     fn app_version(&self) -> String;
     fn panels(&self) -> Vec<CustomPanel>;
@@ -221,6 +228,15 @@ fn respond(store: &dyn Store, request: Request) -> Result<Value, Failure> {
             "allowed": store.allowed(),
         })),
         Request::Reference => Ok(reference()),
+        Request::Abbreviations { action } => {
+            let list = matches!(action, crate::abbreviations::Action::List);
+            let mut entries = store.abbreviations(action)?;
+            if list {
+                Ok(json!(entries))
+            } else {
+                Ok(json!(entries.pop()))
+            }
+        }
         Request::ListPanels => Ok(json!(store.panels())),
         Request::GetPanel { id } => store
             .panels()
@@ -705,6 +721,12 @@ pub(crate) fn reference() -> Value {
 struct AppStore(AppHandle);
 
 impl Store for AppStore {
+    fn abbreviations(
+        &self,
+        action: crate::abbreviations::Action,
+    ) -> Result<Vec<crate::abbreviations::Entry>, Failure> {
+        crate::abbreviations::execute(action)
+    }
     fn allowed(&self) -> bool {
         self.0
             .state::<crate::state::AppModel>()

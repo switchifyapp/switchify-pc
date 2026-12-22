@@ -53,6 +53,7 @@
     "allow-complete-setup",
     "allow-get-panel-actions",
     "allow-check-panel-action",
+    "allow-manage-abbreviations",
     "allow-list-custom-panels",
     "allow-review-panel-export",
     "allow-save-panel-export",

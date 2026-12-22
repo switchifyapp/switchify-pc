@@ -81,6 +81,7 @@ fn batch_for(e: &mut Engine, text: &str, layout: Option<KeyboardLayout>) -> Batc
 /// The suggestions after `text`, with the keyboard saying a sentence starts.
 fn sentence_start(e: &mut Engine, text: &str) -> Batch {
     answered(e, |revision| Request::Query {
+        abbreviations: None,
         generation: 0,
         edits: vec![edit(Edit::Reset), append(text)],
         revision,

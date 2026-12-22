@@ -374,3 +374,10 @@ export type PointScanState = {
   message: string;
   supported: boolean;
 };
+
+export type Abbreviation = { shortcut: string; text: string; version: number };
+export type AbbreviationAction =
+  | { kind: "list" }
+  | { kind: "create"; shortcut: string; text: string }
+  | { kind: "update"; shortcut: string; newShortcut: string; text: string; ifVersion: number }
+  | { kind: "delete"; shortcut: string; ifVersion: number };

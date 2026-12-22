@@ -1270,6 +1270,8 @@ pub fn poll(
             Request::Query {
                 generation: s.generation,
                 edits: s.take_edits(),
+                abbreviations: crate::abbreviations::source()
+                    .map(|(folder, revision)| (folder.to_owned(), revision)),
                 displayed: keyboard.displayed_prediction(),
                 revision: s.edit_revision,
                 shift: keyboard.prediction_shift(),

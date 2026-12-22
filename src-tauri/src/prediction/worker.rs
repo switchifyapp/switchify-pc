@@ -47,6 +47,7 @@ pub enum Request {
     Query {
         generation: u64,
         edits: Vec<RecordedEdit>,
+        abbreviations: Option<(PathBuf, u64)>,
         displayed: Option<u64>,
         revision: u64,
         shift: Shift,
@@ -150,6 +151,8 @@ enum Asked {
 }
 
 pub struct Engine {
+    abbreviations: crate::abbreviations::Book,
+    abbreviation_revision: u64,
     database: Database,
     status: Status,
     foreground: fn() -> Result<usize, ()>,
@@ -206,6 +209,8 @@ impl Engine {
             inserts: Default::default(),
             token: 0,
             case: (Shift::Off, false, false),
+            abbreviations: Default::default(),
+            abbreviation_revision: 0,
             layout: None,
             keys: Vec::new(),
             displayed: None,
@@ -382,7 +387,19 @@ impl Engine {
         let mut labels = std::array::from_fn(|_| None);
         // Each shown word takes the next free slot, so none leaves a gap.
         let mut index = 0;
+        // Keep the saved spelling even when the keyboard capitalised the shortcut.
+        // More words should only show choices the person hasn't seen yet.
+        if self.asked != Asked::Waiting && self.earlier.is_empty() {
+            if let Some(text) = self.abbreviations.expansion(&ctx.prefix) {
+                labels[0] = Some(text.to_owned());
+                inserts[0] = Some((ctx.prefix.len(), format!("{text} ")));
+                index += 1;
+            }
+        }
         for word in prediction.words.into_iter().flatten() {
+            if index == labels.len() {
+                break;
+            }
             let typed = ctx.prefix.as_str();
             let (label, insert) = if let Some(offset) = prefix_offset(&word, typed) {
                 let suffix = if shouting(&ctx.prefix) {
@@ -543,6 +560,7 @@ impl Engine {
             Request::Query {
                 generation,
                 edits,
+                abbreviations,
                 displayed,
                 revision,
                 shift,
@@ -564,6 +582,14 @@ impl Engine {
                     .is_none_or(|(b, _)| Some(b.token) != displayed)
                 {
                     self.displayed = None;
+                }
+                if let Some((folder, revision)) =
+                    abbreviations.filter(|(_, revision)| *revision != self.abbreviation_revision)
+                {
+                    self.abbreviations =
+                        crate::abbreviations::Book::read(&folder).unwrap_or_default();
+                    self.abbreviation_revision = revision;
+                    self.snapshot = None;
                 }
                 self.set_layout(layout);
                 let batch = self.query(edits, revision, shift, caps, sentence_start);
@@ -846,6 +872,7 @@ mod tests {
         send(
             &mut frame,
             &Request::Query {
+                abbreviations: None,
                 displayed: None,
                 generation: 0,
                 edits,
@@ -883,6 +910,7 @@ mod tests {
     }
     fn request(edits: Vec<RecordedEdit>, revision: u64, displayed: Option<u64>) -> Request {
         Request::Query {
+            abbreviations: None,
             generation: revision,
             edits,
             revision,
@@ -896,6 +924,7 @@ mod tests {
     /// A query with nothing new, under the engine's generation and revision.
     fn request_at(e: &Engine, displayed: Option<u64>) -> Request {
         Request::Query {
+            abbreviations: None,
             generation: e.generation,
             edits: vec![],
             revision: e.revision,
@@ -1189,6 +1218,7 @@ mod tests {
     }
     fn layout_request(text: &str, revision: u64, layout: Option<KeyboardLayout>) -> Request {
         Request::Query {
+            abbreviations: None,
             generation: 0,
             edits: vec![edit(Edit::Reset), append(text)],
             revision,
@@ -1199,6 +1229,57 @@ mod tests {
             layout,
         }
     }
+    #[test]
+    fn abbreviation_reloads_and_replaces_exactly_the_owned_shortcut() {
+        use crate::abbreviations::{run, Action};
+        let folder = tempfile::tempdir().unwrap();
+        let mut e = engine();
+        let query = |text: &str, revision| {
+            let mut req = layout_request(text, revision, None);
+            if let Request::Query { abbreviations, .. } = &mut req {
+                *abbreviations = Some((folder.path().to_owned(), revision));
+            }
+            req
+        };
+        run(
+            folder.path(),
+            Action::Create {
+                shortcut: "brb".into(),
+                text: "Be right back!".into(),
+            },
+        )
+        .unwrap();
+        for (revision, other) in [(1, "br"), (2, "xbrb"), (3, "brb ")] {
+            let b = response_batch(e.respond(query(other, revision)));
+            assert!(!b.words.iter().flatten().any(|w| w == "Be right back!"));
+        }
+        let b = response_batch(e.respond(query("Hello BRB", 4)));
+        assert_eq!(b.words[0].as_deref(), Some("Be right back!"));
+        assert_eq!(e.accept(b.token, 0), Some((3, "Be right back! ".into())));
+        run(
+            folder.path(),
+            Action::Update {
+                shortcut: "brb".into(),
+                text: "Back soon.".into(),
+                if_version: 1,
+                new_shortcut: None,
+            },
+        )
+        .unwrap();
+        let b = response_batch(e.respond(query("Hello BRB", 5)));
+        assert_eq!(b.words[0].as_deref(), Some("Back soon."));
+        run(
+            folder.path(),
+            Action::Delete {
+                shortcut: "brb".into(),
+                if_version: 2,
+            },
+        )
+        .unwrap();
+        let b = response_batch(e.respond(query("Hello BRB", 6)));
+        assert_ne!(b.words[0].as_deref(), Some("Back soon."));
+    }
+
     #[test]
     fn a_nearby_key_correction_replaces_only_the_typed_prefix() {
         let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1368,6 +1449,7 @@ mod tests {
         let first =
             response_batch(e.respond(layout_request("hrl", 1, Some(KeyboardLayout::Qwerty))));
         let same = e.respond(Request::Query {
+            abbreviations: None,
             generation: 0,
             edits: vec![],
             revision: 1,
@@ -2038,6 +2120,7 @@ mod tests {
     fn private_frames_are_bounded() {
         assert!(receive::<Request>(&mut &b"bad!"[..]).is_err());
         let request = Request::Query {
+            abbreviations: None,
             displayed: None,
             generation: 0,
             revision: 1,
