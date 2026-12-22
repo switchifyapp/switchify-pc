@@ -59,7 +59,7 @@ On a Mac, the larger model needs macOS 14 or later. On macOS 13, suggestions alw
 
 ## More words
 
-If you choose **When I ask**, the Letters page gets a **More words** key once the larger model is ready. With suggestions above the keys, it is the last key in their row. With suggestions on the left, it is on the bottom row.
+If you choose **When I ask**, the Letters page gets a **More words** key once the larger model is ready. Look for the three dots beside **More words**. The key comes after the last suggestion, at the right end of the row or at the bottom of the left column.
 
 1. If none of the suggestions fit, select **More words**. The key says **Finding words…** and the scan waits, for about three seconds at most.
 2. The suggestions change to words you have not been shown yet, and the scan starts from the first new word. In reverse scanning with suggestions above the keys, it starts from the last one.
