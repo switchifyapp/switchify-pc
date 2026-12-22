@@ -103,6 +103,8 @@ pub struct Config {
     pub larger_prediction_model: bool,
     pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
+    /// Shows a line of digits above the letters on the keyboard.
+    pub keyboard_number_line: bool,
     pub keyboard_wait_after_typing: bool,
     /// Moves the keyboard or mouse panel away while the pointer is over it.
     pub panel_avoids_pointer: bool,
@@ -136,6 +138,7 @@ impl Default for Config {
             larger_prediction_model: false,
             prediction_position: PredictionPosition::default(),
             keyboard_layout: KeyboardLayout::Qwerty,
+            keyboard_number_line: false,
             keyboard_wait_after_typing: false,
             panel_avoids_pointer: false,
             scanner_color: Default::default(),
@@ -215,6 +218,7 @@ impl Config {
             larger_prediction_model: self.larger_prediction_model,
             prediction_position: self.prediction_position,
             keyboard_layout: self.keyboard_layout,
+            keyboard_number_line: self.keyboard_number_line,
             panel_avoids_pointer: self.panel_avoids_pointer,
             scanner_color: self.resolved(crate::scan_preferences::Area::Point).color,
             mode: self.mode,
@@ -249,6 +253,8 @@ pub struct PointSettings {
     pub larger_prediction_model: bool,
     pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
+    /// Shows a line of digits above the letters on the keyboard.
+    pub keyboard_number_line: bool,
     pub panel_avoids_pointer: bool,
     pub scanner_color: crate::scanning::ScannerColor,
     pub mode: Mode,
@@ -1341,6 +1347,7 @@ mod tests {
         json["largerPredictionModel"] = serde_json::json!(false);
         json["predictionPosition"] = serde_json::json!("above");
         json["keyboardLayout"] = serde_json::json!("qwerty");
+        json["keyboardNumberLine"] = serde_json::json!(false);
         json["keyboardWaitAfterTyping"] = serde_json::json!(false);
         json["panelAvoidsPointer"] = serde_json::json!(false);
         json["radarSpeed"] = serde_json::Value::Null;

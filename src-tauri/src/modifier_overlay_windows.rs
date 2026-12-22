@@ -926,13 +926,13 @@ mod tests {
             });
             let columns_frame = keyboard.frame(screen, 1.0);
             keyboard.set_extras(crate::panel_extras::PanelExtras::default());
+            keyboard.set_number_line(true);
+            let numbers_frame = keyboard.frame(screen, 1.0);
             keyboard.predictions(None, false);
-            let mut page = |page| {
-                keyboard.fixture_page(crate::scan_keyboard::Key::Page(page));
-                keyboard.frame(screen, 1.0)
-            };
-            let numbers_frame = page(crate::scan_keyboard::Page::Numbers);
-            let symbols_frame = page(crate::scan_keyboard::Page::Symbols);
+            keyboard.fixture_page(crate::scan_keyboard::Key::Page(
+                crate::scan_keyboard::Page::Symbols,
+            ));
+            let symbols_frame = keyboard.frame(screen, 1.0);
             keyboard.fixture_page(crate::scan_keyboard::Key::Dock);
             let mouse_frame = mouse.frame(screen, 1.0, false);
             // The Speed and more page, with Blocks on.

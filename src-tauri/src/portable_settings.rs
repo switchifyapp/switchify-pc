@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 34;
+pub const SCHEMA_VERSION: u32 = 35;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -311,6 +311,13 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 "/pointScan",
                 "predictionPosition",
                 Value::from("above"),
+            )?,
+            34 => add_setting(
+                value,
+                version,
+                "/pointScan",
+                "keyboardNumberLine",
+                Value::Bool(false),
             )?,
             _ => add_setting(
                 value,
@@ -807,6 +814,7 @@ pub struct Plan {
     pub switches: Option<switches::Settings>,
     pub point_scan: Option<point_scan::Config>,
     pub keyboard_layout: Option<point_scan::KeyboardLayout>,
+    pub keyboard_number_line: Option<bool>,
     pub remote: Option<remote_scan::Config>,
     pub panels: Option<Vec<CustomPanel>>,
     pub menu_overrides: Option<BTreeMap<String, CustomPanel>>,
@@ -833,9 +841,11 @@ pub fn plan(local: &Local, incoming: Document) -> Result<Plan, String> {
     remote.validate()?;
 
     let keyboard_layout = incoming.point_scan.keyboard_layout;
+    let keyboard_number_line = incoming.point_scan.keyboard_number_line;
     let point_scan = point_scan::Config {
         control_mode: local.point_scan.control_mode,
         keyboard_layout: local.point_scan.keyboard_layout,
+        keyboard_number_line: local.point_scan.keyboard_number_line,
         select_key: local.point_scan.select_key.clone(),
         next_key: local.point_scan.next_key.clone(),
         back_key: local.point_scan.back_key.clone(),
@@ -858,6 +868,8 @@ pub fn plan(local: &Local, incoming: Document) -> Result<Plan, String> {
         point_scan: (point_scan != local.point_scan).then_some(point_scan),
         keyboard_layout: (keyboard_layout != local.point_scan.keyboard_layout)
             .then_some(keyboard_layout),
+        keyboard_number_line: (keyboard_number_line != local.point_scan.keyboard_number_line)
+            .then_some(keyboard_number_line),
         remote: (remote.slots != local.remote.slots).then_some(remote),
         panels,
         menu_overrides,
@@ -976,11 +988,14 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
         crate::point_scan_runtime::configure(app, config)?;
         applied.point_scan = true;
     }
-    if let Some(layout) = plan.keyboard_layout {
-        crate::scanning_runtime::update_point_setting(
-            app,
-            crate::scan_menu::Setting::KeyboardLayout(layout),
-        )?;
+    let keyboard_settings = [
+        plan.keyboard_layout
+            .map(crate::scan_menu::Setting::KeyboardLayout),
+        plan.keyboard_number_line
+            .map(crate::scan_menu::Setting::KeyboardNumberLine),
+    ];
+    for setting in keyboard_settings.into_iter().flatten() {
+        crate::scanning_runtime::update_point_setting(app, setting)?;
         applied.point_scan = true;
     }
     if let Some(settings) = plan.settings {
@@ -1006,6 +1021,12 @@ pub fn apply(app: &AppHandle, incoming: Document) -> Result<Applied, String> {
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 35 {
+        value["pointScan"]
+            .as_object_mut()
+            .unwrap()
+            .remove("keyboardNumberLine");
+    }
     if version < 33 {
         value["pointScan"]
             .as_object_mut()

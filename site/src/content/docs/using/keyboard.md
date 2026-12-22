@@ -27,8 +27,19 @@ Open **Keyboard** in the sidebar and choose **Layout**. You can also change the 
 
 - **Letters**, with a few punctuation keys: comma, full stop, apostrophe and question mark (Simple QWERTY has just the full stop).
 - **Navigation**: Escape, F1 to F12, arrows, Home, End, Page Up, Page Down, Delete and more.
-- **Numbers**: 0 to 9, a decimal point, and `+` `-` `*` `/`.
-- **Symbols**: each symbol from the main keys of a UK keyboard gets a key of its own, so nothing is hidden behind Shift. Each key types what it shows. Common punctuation such as `@` `.` `,` `?` `!` comes first, then brackets, then maths signs, then `£` `$` `&` `#` and the rarer symbols.
+- **Symbols**: each symbol from the main keys of a UK keyboard gets a key of its own, so nothing is hidden behind Shift. Each key types what it shows. Common punctuation such as `@` `.` `,` `?` `!` comes first, then brackets, then maths signs such as `+` `-` `*`, then `£` `$` `&` `#` and the rarer symbols.
+
+## Numbers
+
+Choose **Numbers** in the bottom row to show a line of digits above the letters on the Letters page: 1 to 9, then 0, then a full stop. Choose **Numbers** again to hide it. A dot beside its name shows that the line is on.
+
+The letters stay where you can see them, so you can mix numbers and words without changing page. When the line appears, scanning starts again from the top. Word suggestions stay above the line, or beside the keys if you chose that. When there are no suggestions, scanning goes straight to the digits.
+
+The full stop in this line types with no space after it, for decimals such as 3.14.
+
+Switchify PC remembers your choice, so the line is still there the next time you open the keyboard. If you often type numbers, leave it on: that saves showing and hiding it, though the rows below it are then one step further away.
+
+If you choose **Numbers** on the Navigation or Symbols page, the keyboard goes to the Letters page with the line showing.
 
 ## Modifiers
 
@@ -38,7 +49,7 @@ On a Mac, the modifier keys show the symbols Mac keyboards and menus use: **⇧*
 
 ## Automatic spacing and capitals
 
-After a full stop, comma, question mark or exclamation mark on the Letters or Symbols page, Switchify PC adds a space for you and removes a space it typed just before the mark. It also capitalises the next letter after a full stop, question mark or exclamation mark. Other symbols, including the colon and semicolon, type exactly as shown. If you need a full stop with no space after it, as in a web or email address, use Backspace after it, or the full stop on the Numbers page.
+After a full stop, comma, question mark or exclamation mark on the Letters or Symbols page, Switchify PC adds a space for you and removes a space it typed just before the mark. It also capitalises the next letter after a full stop, question mark or exclamation mark. Other symbols, including the colon and semicolon, type exactly as shown. If you need a full stop with no space after it, as in a web or email address, use Backspace after it, or the full stop in the [number line](#numbers).
 
 ## Dictation
 
@@ -62,6 +73,6 @@ The keyboard opens on the display the pointer is on and stays on that display wh
 
 The slim bar along the top of the keyboard shows the name Keyboard and a **Settings** button. The bar is blue unless you turned off **Colour the built-in panels** in [Scanning settings](/using/scanning-settings/). Click the button with a mouse to open the Switchify PC window on its Settings page. The keyboard stays put while the pointer is over the bar, even when it is set to move out of the pointer's way. The bar itself never takes focus from the app you are typing into; the Switchify PC window opens in front of it.
 
-The scan highlight shows what Select will choose. While a key repeats, its **Repeating** label and active colour identify it, and the scan highlight is hidden. While the keyboard is waiting or paused, or the suggestions are being refreshed, nothing is highlighted; press Select to carry on. If a key could not be sent, or a saved layout could not be stored, a short message appears just above the keyboard, or below it when the keyboard is at the top of the display, and goes away when you deal with it.
+The scan highlight shows what Select will choose. While a key repeats, its **Repeating** label and active colour identify it, and the scan highlight is hidden. While the keyboard is waiting or paused, or the suggestions are being refreshed, nothing is highlighted; press Select to carry on. If a key could not be sent, or the layout or number line could not be saved, a short message appears just above the keyboard, or below it when the keyboard is at the top of the display, and goes away when you deal with it.
 
 Word prediction has its own page: [Word prediction](/using/word-prediction/).

@@ -41,6 +41,7 @@
     "controlMode": "point",
     "gridSize": 4,
     "keyboardLayout": "qwerty",
+    "keyboardNumberLine": false,
     "keyboardWaitAfterTyping": false,
     "largerPredictionModel": false,
     "mode": "line",

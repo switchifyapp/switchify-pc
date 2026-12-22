@@ -44,7 +44,7 @@ const bridge = (platform) => {
   };
   const scanConfig = {
     controlMode: "point", startWith: "home", mouseRepeatStopEdge: "release", wordPrediction: true, largerPredictionModel: false, predictionPosition: "above",
-    keyboardLayout: "qwerty", enhancedWordPrediction: false, keyboardWaitAfterTyping: false,
+    keyboardLayout: "qwerty", keyboardNumberLine: false, enhancedWordPrediction: false, keyboardWaitAfterTyping: false,
     panelAvoidsPointer: false, scannerColor: "blue", mode: "line", automatic: true, speed: 2, radarSpeed: null,
     gridSize: 4, blockIntervalMs: 1000, autoSelectEnabled: false, autoSelectDelayMs: 1000,
     selectKey: "Space", nextKey: "Enter", backKey: "Backspace", pauseKey: "F8",
