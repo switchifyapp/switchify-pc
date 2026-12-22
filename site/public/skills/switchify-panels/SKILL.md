@@ -24,7 +24,7 @@ Full guide for people: https://pc.theswitchify.app/using/other-apps/
 
 ## Commands
 
-Every command prints JSON on stdout. A failure prints `{"error":{"code":"...","message":"..."}}` on stderr.
+Commands print JSON on stdout except for help and version information. A failure prints `{"error":{"code":"...","message":"..."}}` on stderr.
 
 | Command | What it does |
 | --- | --- |

@@ -619,11 +619,41 @@ fn print_error(error: &Value) {
     let _ = writeln!(io::stderr(), "{}", json!({ "error": error }));
 }
 
-fn output(mut writer: impl Write, text: &str) -> Exit {
-    if writeln!(writer, "{text}")
-        .and_then(|()| writer.flush())
-        .is_err()
-    {
+fn write_line(mut writer: impl Write, text: &str) -> io::Result<()> {
+    writeln!(writer, "{text}")?;
+    writer.flush()
+}
+
+// Stdout silently accepts invalid handles. Use a File for redirected output
+// so a missing or read-only destination cannot turn into a successful write.
+#[cfg(windows)]
+fn redirected_stdout(stdout: &io::Stdout) -> io::Result<std::fs::File> {
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    let raw = stdout.as_raw_handle();
+    if raw.is_null() || raw == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+        return Err(io::Error::other("No output handle."));
+    }
+    stdout
+        .as_handle()
+        .try_clone_to_owned()
+        .map(std::fs::File::from)
+}
+
+#[cfg(target_os = "macos")]
+fn redirected_stdout(stdout: &io::Stdout) -> io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    stdout.as_fd().try_clone_to_owned().map(std::fs::File::from)
+}
+
+fn output(text: &str) -> Exit {
+    let stdout = io::stdout();
+    let result = if cfg!(windows) && stdout.is_terminal() {
+        // Keep Rust's Unicode console handling on Windows.
+        write_line(stdout, text)
+    } else {
+        redirected_stdout(&stdout).and_then(|file| write_line(file, text))
+    };
+    if result.is_err() {
         print_error(
             &problem(
                 Exit::Failed,
@@ -645,15 +675,12 @@ fn run(args: &[String]) -> Exit {
         }
     };
     let (mut request, panel) = match command {
-        Command::Help => return output(io::stdout(), HELP.trim_end()),
+        Command::Help => return output(HELP.trim_end()),
         Command::Version => {
-            return output(
-                io::stdout(),
-                &format!(
-                    "switchify {} (protocol {PROTOCOL})",
-                    env!("CARGO_PKG_VERSION")
-                ),
-            )
+            return output(&format!(
+                "switchify {} (protocol {PROTOCOL})",
+                env!("CARGO_PKG_VERSION")
+            ))
         }
         Command::Ask { request, panel } => (request, panel),
     };
@@ -692,7 +719,7 @@ fn run(args: &[String]) -> Exit {
     match result {
         Ok(result) => {
             let text = serde_json::to_string_pretty(&result).expect("a result is JSON");
-            output(io::stdout(), &text)
+            output(&text)
         }
         Err((exit, error)) => {
             print_error(&error);
@@ -713,11 +740,11 @@ mod tests {
     #[test]
     fn output_requires_a_successful_write_and_flush() {
         let mut bytes = Vec::new();
-        assert_eq!(output(&mut bytes, "{}"), Exit::Done);
+        write_line(&mut bytes, "{}").unwrap();
         assert_eq!(bytes, b"{}\n");
-        assert_eq!(output(&mut [0u8; 1][..], "{}"), Exit::Failed);
+        assert!(write_line(&mut [0u8; 1][..], "{}").is_err());
         let buffered = io::BufWriter::new(&mut [][..]);
-        assert_eq!(output(buffered, "{}"), Exit::Failed);
+        assert!(write_line(buffered, "{}").is_err());
     }
 
     fn args(line: &str) -> Vec<String> {

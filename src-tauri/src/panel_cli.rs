@@ -817,6 +817,37 @@ async fn write_frame<S: AsyncWrite + Unpin>(stream: &mut S, bytes: &[u8]) -> io:
     stream.flush().await
 }
 
+async fn dispatch_request(store: Arc<dyn Store>, bytes: Vec<u8>, timeout: Duration) -> Value {
+    let (done, answer) = tokio::sync::oneshot::channel();
+    // A stalled main thread can outlive many connections. Release the
+    // request body with the connection even if the job is still queued.
+    let body = Arc::new(bytes);
+    let pending = Arc::downgrade(&body);
+    let handler = store.clone();
+    // Check the deadline on the main thread as well. A stalled runtime
+    // may resume the queued job before the timeout future gets polled.
+    let deadline = tokio::time::Instant::now() + timeout;
+    let queued = store.dispatch(Box::new(move || {
+        if done.is_closed() || tokio::time::Instant::now() >= deadline {
+            return;
+        }
+        if let Some(bytes) = pending.upgrade() {
+            let _ = done.send(handle(&*handler, &bytes));
+        }
+    }));
+    match tokio::time::timeout_at(deadline, answer).await {
+        Ok(Ok(reply)) if queued => reply,
+        _ if queued && tokio::time::Instant::now() >= deadline => json!({
+            "ok": false,
+            "error": fail(Code::Failed, "Switchify PC did not finish in time. Check saved changes before retrying."),
+        }),
+        _ => json!({
+            "ok": false,
+            "error": fail(Code::Failed, "Switchify PC is closing."),
+        }),
+    }
+}
+
 /// Serves one connection: one request, one reply.
 async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
@@ -828,33 +859,18 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no request"))??;
     let reply = match request {
         Some(bytes) => {
-            let (done, answer) = tokio::sync::oneshot::channel();
-            // A stalled main thread can outlive many connections. Release the
-            // request body with the connection even if the job is still queued.
-            let body = Arc::new(bytes);
-            let pending = Arc::downgrade(&body);
-            let handler = store.clone();
-            // Check the deadline on the main thread as well. A stalled runtime
-            // may resume the queued job before the timeout future gets polled.
-            let deadline = tokio::time::Instant::now() + timeout;
-            let queued = store.dispatch(Box::new(move || {
-                if done.is_closed() || tokio::time::Instant::now() >= deadline {
-                    return;
+            // One frame per connection. Check for a caller that left while
+            // the frame was buffered, then watch for EOF while it is queued.
+            let mut extra = [0];
+            tokio::select! {
+                biased;
+                read = stream.read(&mut extra) => {
+                    return Err(match read? {
+                        0 => io::Error::new(io::ErrorKind::UnexpectedEof, "caller disconnected"),
+                        _ => io::Error::new(io::ErrorKind::InvalidData, "unexpected second frame"),
+                    });
                 }
-                if let Some(bytes) = pending.upgrade() {
-                    let _ = done.send(handle(&*handler, &bytes));
-                }
-            }));
-            match tokio::time::timeout_at(deadline, answer).await {
-                Ok(Ok(reply)) if queued => reply,
-                _ if queued && tokio::time::Instant::now() >= deadline => json!({
-                    "ok": false,
-                    "error": fail(Code::Failed, "Switchify PC did not finish in time. Check saved changes before retrying."),
-                }),
-                _ => json!({
-                    "ok": false,
-                    "error": fail(Code::Failed, "Switchify PC is closing."),
-                }),
+                reply = dispatch_request(store, bytes, timeout) => reply,
             }
         }
         None => json!({

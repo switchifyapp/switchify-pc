@@ -724,6 +724,27 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, request: &[
     serde_json::from_slice(&reply).unwrap()
 }
 
+fn create_request() -> Vec<u8> {
+    frame(
+        &serde_json::to_vec(&json!({ "op": "createPanel", "panel": simple_panel("Mine") }))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_buffered_change_from_a_disconnected_client_is_discarded() {
+    let store = Arc::new(Fake::allowed());
+    let (mut client, server) = tokio::io::duplex(4096);
+    client.write_all(&create_request()).await.unwrap();
+    drop(client);
+    let error = serve_connection(server, store.clone(), REQUEST_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    assert!(store.saved().is_empty());
+}
+
 #[tokio::test]
 async fn a_queued_change_cannot_run_after_timeout() {
     let (queue, mut jobs) = tokio::sync::mpsc::unbounded_channel();
@@ -737,10 +758,7 @@ async fn a_queued_change_cannot_run_after_timeout() {
         store.clone(),
         Duration::from_millis(50),
     ));
-    let request = frame(
-        &serde_json::to_vec(&json!({"op":"createPanel","panel":simple_panel("Late")})).unwrap(),
-    )
-    .unwrap();
+    let request = create_request();
     assert_eq!(code(&exchange(&mut client, &request).await), "failed");
     served.await.unwrap().unwrap();
     jobs.try_recv().unwrap()();
@@ -756,11 +774,7 @@ async fn a_connection_carries_one_request_and_one_reply() {
         store.clone(),
         Duration::from_secs(5),
     ));
-    let request = frame(
-        &serde_json::to_vec(&json!({ "op": "createPanel", "panel": simple_panel("Mine") }))
-            .unwrap(),
-    )
-    .unwrap();
+    let request = create_request();
     let reply = exchange(&mut client, &request).await;
     assert_eq!(reply["result"]["name"], "Mine");
     served.await.unwrap().unwrap();
