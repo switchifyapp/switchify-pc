@@ -35,6 +35,7 @@ pub(crate) struct EditorResult {
 }
 
 pub(crate) const FILE: &str = "abbreviations.json";
+const VERSION_FILE: &str = "abbreviations-version.json";
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 static REVISION: AtomicU64 = AtomicU64::new(1);
 static EDIT: Mutex<()> = Mutex::new(());
@@ -142,6 +143,17 @@ impl Book {
     }
 }
 
+// The book may be set aside after damage. Keep the highest issued version
+// independently so a stale editor cannot change a newly recreated shortcut.
+fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
+    let highest: u32 = match std::fs::read(folder.join(VERSION_FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| unavailable())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(_) => return Err(unavailable()),
+    };
+    current.max(highest).checked_add(1).ok_or_else(unavailable)
+}
+
 pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> {
     let _guard = EDIT.lock().map_err(|_| unavailable())?;
     let mut book = match Book::read(folder) {
@@ -203,7 +215,7 @@ pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> 
             format!("You can save up to {} abbreviations.", LIMITS.max_entries),
         ));
     }
-    book.version = book.version.checked_add(1).ok_or_else(unavailable)?;
+    book.version = next_version(folder, book.version)?;
     if let Some(text) = text {
         if !valid(&shortcut, &text) {
             let Limits {
@@ -225,6 +237,8 @@ pub(crate) fn run(folder: &Path, action: Action) -> Result<Vec<Entry>, Failure> 
             },
         );
     }
+    // Reserve the version first. A failed book write can skip a version but never reuse it.
+    crate::storage::write_json(folder, VERSION_FILE, &book.version).map_err(|_| unavailable())?;
     crate::storage::write_json(folder, FILE, &book).map_err(|_| unavailable())?;
     REVISION.fetch_add(1, Ordering::Release);
     Ok(book.entries.remove(&shortcut).into_iter().collect())
@@ -255,6 +269,52 @@ mod tests {
             .unwrap()
             .path();
         assert_eq!(std::fs::read(backup).unwrap(), b"broken");
+    }
+
+    #[test]
+    fn recovery_never_reuses_a_stale_editors_version() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let create = |text: &str| {
+            run(
+                path,
+                Action::Create {
+                    shortcut: "brb".into(),
+                    text: text.into(),
+                },
+            )
+            .unwrap()[0]
+                .version
+        };
+        let old = create("Be right back");
+        std::fs::write(path.join(FILE), b"broken").unwrap();
+        assert!(run(path, Action::List).is_err());
+        let new = create("Back soon");
+        assert!(new > old);
+        for stale in [
+            Action::Update {
+                shortcut: "brb".into(),
+                new_shortcut: None,
+                text: "Stale edit".into(),
+                if_version: old,
+            },
+            Action::Delete {
+                shortcut: "brb".into(),
+                if_version: old,
+            },
+        ] {
+            assert!(matches!(
+                run(path, stale),
+                Err(Failure {
+                    code: Code::Conflict,
+                    ..
+                })
+            ));
+        }
+        assert_eq!(
+            Book::read(path).unwrap().expansion("brb"),
+            Some("Back soon")
+        );
     }
 
     #[test]
