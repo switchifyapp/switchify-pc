@@ -20,6 +20,18 @@ pub fn fit_scale(screen: Rect, units: f64, size: PanelSize, width: f64, height: 
 /// The space between keys in a row, before scaling.
 pub const KEY_GAP: f64 = 8.0;
 
+/// Give the whole row room for its icons so adjacent scan highlights line up.
+fn key_height(row: &[PanelKey]) -> f64 {
+    if row
+        .iter()
+        .any(|key| !key.blank && !key.hidden && key.icon.is_some())
+    {
+        62.0
+    } else {
+        56.0
+    }
+}
+
 pub struct PanelKey {
     pub icon: Option<&'static str>,
     pub text: String,
@@ -479,7 +491,7 @@ impl Panel {
             + 32.0;
         let preferred_height = 32.0
             + MENU_BAR_HEIGHT
-            + row_count as f64 * 56.0
+            + self.rows.iter().map(|row| key_height(row)).sum::<f64>()
             + row_count.saturating_sub(1) as f64 * KEY_GAP;
         let scale = fit_scale(screen, units, self.size, preferred_width, preferred_height);
         let Rect {
@@ -493,7 +505,6 @@ impl Panel {
         let padding = 16.0 * scale;
         let content_width = width - padding * 2.0;
         let gap = KEY_GAP * scale;
-        let row_height = 64.0 * scale;
         let menu_bar_height = MENU_BAR_HEIGHT * scale;
         let mut frame = Frame::default();
         let mut background = FrameTile::panel_background(
@@ -563,9 +574,10 @@ impl Panel {
             scale,
             selected: false,
         });
-        let y = y + menu_bar_height + padding;
+        let mut row_y = y + menu_bar_height + padding;
         let column_width = column_width * scale;
         for (r, row) in self.rows.iter().enumerate() {
+            let height = key_height(row) * scale;
             let flexible = &row[fixed..];
             let total_weight: f64 = flexible.iter().map(|key| key.weight).sum();
             let cell_unit = (width - column_width - gap * flexible.len().saturating_sub(1) as f64)
@@ -639,9 +651,9 @@ impl Panel {
                     }),
                     rect: Rect {
                         x: left,
-                        y: y + r as f64 * row_height,
+                        y: row_y,
                         width: key_width,
-                        height: (row_height - gap).max(1.0),
+                        height: height.max(1.0),
                     },
                     scale,
                     selected,
@@ -652,6 +664,7 @@ impl Panel {
                     c += 1;
                 }
             }
+            row_y += height + gap;
         }
         if let Some(message) = &self.message {
             frame.label = Some(message_label(message, frame.tiles[0].rect, screen, scale));
@@ -1100,6 +1113,14 @@ mod tests {
         assert!(menu_bar.rect.y + menu_bar.rect.height < band.y + band.height);
         assert_eq!(a.style.unwrap().icon, panel.rows[0][0].icon);
         assert_eq!(b.style.unwrap().icon, None);
+        assert_eq!(a.rect.height, 62.0);
+        assert_eq!(b.rect.height, a.rect.height);
+        assert_eq!(c.rect.height, 56.0);
+        assert_eq!(c.rect.y, a.rect.y + a.rect.height + KEY_GAP);
+        assert_eq!(
+            c.rect.y + c.rect.height + 16.0,
+            background.rect.y + background.rect.height
+        );
         assert_eq!(a.rect.x, left);
         assert!((b.rect.x + b.rect.width - right).abs() < 1e-9);
         assert!((c.rect.x + c.rect.width - right).abs() < 1e-9);

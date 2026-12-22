@@ -560,9 +560,7 @@ fn tile_surface(tile: &crate::scanning::FrameTile) -> Result<(Layout, Surface), 
     let width = pixmap.width() as i32;
     let height = pixmap.height() as i32;
     let horizontal_padding = (8.0 * tile.scale).round().max(1.0) as i32;
-    let vertical_padding = (crate::scan_tile::KEY_VERTICAL_PADDING * tile.scale)
-        .round()
-        .max(1.0) as i32;
+    let vertical_padding = (6.0 * tile.scale).round().max(1.0) as i32;
     let horizontal_padding = horizontal_padding.min((label_width - 1) / 2);
     let vertical_padding = vertical_padding.min((height - 1).max(0) / 2);
     let layout = Layout {

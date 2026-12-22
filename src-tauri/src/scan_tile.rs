@@ -62,7 +62,7 @@ pub fn text_rgb(tile: &FrameTile) -> [u8; 3] {
     tile.appearance.palette().text
 }
 
-pub(crate) const KEY_VERTICAL_PADDING: f64 = 6.0;
+const ICON_VERTICAL_PADDING: f64 = 8.0;
 
 /// Centre the icon and measured label together. Return the height above
 /// the label to reserve before centring it in the remaining space.
@@ -70,8 +70,8 @@ pub(crate) fn draw_icon(bitmap: &mut Pixmap, tile: &FrameTile, label_height: f64
     let Some(name) = tile.style.and_then(|style| style.icon) else {
         return 0.0;
     };
-    let padding = (KEY_VERTICAL_PADDING * tile.scale).ceil();
-    let gap = (2.0 * tile.scale).ceil();
+    let padding = (ICON_VERTICAL_PADDING * tile.scale).ceil();
+    let gap = (4.0 * tile.scale).ceil();
     let height = f64::from(bitmap.height());
     let width = tile.rect.width.round();
     let size = (22.0 * tile.scale)
@@ -550,7 +550,7 @@ mod tests {
             let mut key = tile(TileRole::Utility, "Close");
             key.scale = scale;
             key.rect.width *= scale;
-            key.rect.height *= scale;
+            key.rect.height = 62.0 * scale;
             key.appearance = appearance;
             key.selected = true;
             key.style.as_mut().unwrap().row_scan = Some(RowJoin {
@@ -565,14 +565,14 @@ mod tests {
             assert_eq!(image.data(), plain.data());
 
             let reserved = draw_icon(&mut image, &key, 20.0 * scale);
-            assert_eq!(reserved, 24.0 * scale);
+            assert_eq!(reserved, 26.0 * scale);
             assert_ne!(image.data(), plain.data());
             let mut expected = plain;
             crate::action_icons::draw(
                 &mut expected,
                 PanelAction::Close.icon(),
                 25.0 * scale as f32,
-                6.0 * scale as f32,
+                8.0 * scale as f32,
                 22.0 * scale as f32,
                 rgb(appearance.palette().text),
             );

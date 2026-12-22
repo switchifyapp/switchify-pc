@@ -527,7 +527,9 @@ section[data-found], div[data-found]:not(.tile) { padding: 10px; margin: -10px; 
 /* The user's tiles on the editing picture are buttons the width they will scan at. */
 .btn.panel-editor-tile { min-width: 96px; min-height: 64px; border-color: var(--border-strong); padding: 8px 10px; color: var(--text); background: var(--surface-muted); font-weight: 500; overflow-wrap: anywhere; }
 .action-icon { width: 1.25em; height: 1.25em; flex: none; }
-.panel-picture-tile, .btn.panel-editor-tile { flex-direction: column; gap: 0.125em; }
+.panel-picture-tile, .btn.panel-editor-tile { flex-direction: column; gap: 0.25em; }
+.panel-picture-tile:has(.action-icon) { padding-block: 4px; }
+.panel-picture-editing .btn.panel-editor-tile:has(.action-icon) { padding-block: 8px; min-height: 70px; }
 .btn.panel-editor-tile[data-toolbar] { background: var(--surface); }
 .btn.panel-editor-tile[data-selected] { border-color: var(--scan); outline: 2px solid var(--scan); outline-offset: -2px; }
 .btn.panel-editor-tile[data-invalid] { border-color: var(--status-error); }

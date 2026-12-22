@@ -58,7 +58,7 @@ The editor draws the panel as it will scan. Wide pictures scroll sideways while 
 
 If the list of actions fails to load, choose **Retry loading actions**. Your edits stay in place.
 
-If a label needs extra lines during scanning, Switchify may hide the icon to make room for the words. A shorter label or a wider tile can help.
+Rows with icons are a little taller to leave space between each picture and its label. If a label needs extra lines during scanning, Switchify may hide the icon to make room for the words. A shorter label or a wider tile can help.
 
 A dashed **+** shows each place a new tile can go: at the end of every row with room for another tile, and **Add row** under the last row. Choose one to add a tile there; the new tile is chosen, ready to change on the right. A row holds up to eight tiles and a panel up to twelve rows; once there is no room, the **+** is not shown. Beside each row are its tools: move it up or down, or remove it. Column tools sit below the picture, labelled **Column 1**, **Column 2**, and so on. With a tile chosen, the arrows move it along its row, **Row** moves it to the end of another row or a new one, and **Remove tile** takes it away. Nothing changes on the scanned panel until you choose **Save panel**; if you leave with unsaved changes, Switchify PC asks first.
 
