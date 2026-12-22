@@ -147,7 +147,9 @@ impl Book {
 // independently so a stale editor cannot change a newly recreated shortcut.
 fn next_version(folder: &Path, current: u32) -> Result<u32, Failure> {
     let highest: u32 = match std::fs::read(folder.join(VERSION_FILE)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| unavailable())?,
+        // A valid book records the last committed version. A malformed
+        // counter can be rebuilt from it on the next successful edit.
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(current),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
         Err(_) => return Err(unavailable()),
     };
@@ -271,25 +273,45 @@ mod tests {
         assert_eq!(std::fs::read(backup).unwrap(), b"broken");
     }
 
+    fn create(path: &Path, shortcut: &str, text: &str) -> u32 {
+        let saved = run(
+            path,
+            Action::Create {
+                shortcut: shortcut.into(),
+                text: text.into(),
+            },
+        )
+        .unwrap();
+        saved[0].version
+    }
+
+    #[test]
+    fn malformed_counter_is_rebuilt_from_the_saved_book() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let old = create(path, "brb", "Be right back");
+        let counter = path.join(VERSION_FILE);
+        std::fs::write(&counter, b"broken").unwrap();
+        let new = create(path, "ty", "Thank you");
+        assert!(new > old);
+        assert_eq!(
+            serde_json::from_slice::<u32>(&std::fs::read(counter).unwrap()).unwrap(),
+            new
+        );
+        assert_eq!(
+            Book::read(path).unwrap().expansion("brb"),
+            Some("Be right back")
+        );
+    }
+
     #[test]
     fn recovery_never_reuses_a_stale_editors_version() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path();
-        let create = |text: &str| {
-            run(
-                path,
-                Action::Create {
-                    shortcut: "brb".into(),
-                    text: text.into(),
-                },
-            )
-            .unwrap()[0]
-                .version
-        };
-        let old = create("Be right back");
+        let old = create(path, "brb", "Be right back");
         std::fs::write(path.join(FILE), b"broken").unwrap();
         assert!(run(path, Action::List).is_err());
-        let new = create("Back soon");
+        let new = create(path, "brb", "Back soon");
         assert!(new > old);
         for stale in [
             Action::Update {
@@ -367,14 +389,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path();
         for shortcut in ["brb", "ty"] {
-            run(
-                path,
-                Action::Create {
-                    shortcut: shortcut.into(),
-                    text: "Thank you".into(),
-                },
-            )
-            .unwrap();
+            create(path, shortcut, "Thank you");
         }
         let rename = |new: &str, if_version| {
             run(
