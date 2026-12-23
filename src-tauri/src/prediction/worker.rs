@@ -136,6 +136,8 @@ pub struct Engine {
     observer_attempt: Option<Instant>,
     /// The observer was found not running since the last query it covered.
     unobserved: bool,
+    /// When the observer had last come up. It covers no edit before this.
+    covered_since: u64,
     buffer: String,
     /// The buffer began where a new text is known to start: the keyboard
     /// had just opened, or Enter or Tab was pressed. Only then does an empty
@@ -162,6 +164,7 @@ impl Engine {
             status: Status::Loading,
             observer_attempt: None,
             unobserved: false,
+            covered_since: 0,
             foreground: || crate::scan_host::foreground().map_err(|_| ()),
             observe: activity::snapshot,
             last_activity: activity::last_change,
@@ -264,11 +267,16 @@ impl Engine {
             }
         };
         let (epoch, healthy) = (self.observe)();
-        // An observer that has just come up did not cover the text so far.
-        // Dropping any is reported once, as lost tracking, so the parent
-        // knows a word may be in progress.
-        let missed = std::mem::replace(&mut self.unobserved, !healthy)
-            && !(edits.is_empty() && self.buffer.is_empty());
+        let came_up = healthy && self.unobserved;
+        self.unobserved = !healthy;
+        if came_up {
+            self.covered_since = (self.last_activity)();
+        }
+        // Text the observer did not cover is dropped. That is reported as
+        // lost tracking, so the parent knows a word may be in progress. An
+        // edit made during a start can arrive a request after it.
+        let missed = (came_up && !self.buffer.is_empty())
+            || edits.iter().any(|edit| edit.time <= self.covered_since);
         if !healthy || missed {
             // If nothing has been typed by the time the observer runs, the
             // text still starts where it did.
@@ -1319,6 +1327,17 @@ mod tests {
             || panic!("already running"),
         );
         assert_eq!(replies, [(false, None), (true, None)]);
+        // A letter typed during a start that succeeds arrives a request
+        // later; one typed after it is covered.
+        let frames = vec![
+            query(0, vec![]),
+            query(1, vec![typed_at(5, "w")]),
+            query(2, vec![typed_at(20, "wa")]),
+        ];
+        assert_eq!(
+            served(&mut unobserved(), frames, come_up),
+            [water.clone(), (false, None), water]
+        );
     }
     #[test]
     fn text_typed_while_the_observer_was_down_leaves_no_first_words() {
