@@ -382,10 +382,22 @@ impl Menu {
     }
     pub fn set_period(&mut self, period: u64) {
         self.period = period;
-        self.restart_interval();
+        // A pause, or a wait for Select, outlasts a change of settings.
+        if !self.suspended() {
+            self.restart_interval();
+        }
     }
     pub fn restart_interval(&mut self) {
         self.scan.restart_interval();
+    }
+    /// The menu has opened. It waits for Select first if the user chose to
+    /// wait after a selection.
+    pub fn opened(&mut self) {
+        self.scan.open();
+    }
+    /// The menu's Reverse tile was chosen.
+    pub fn reverse(&mut self) {
+        self.scan.reverse_after_selection();
     }
     /// An item that leaves the menu open was chosen.
     pub fn continue_after_selection(&mut self) {

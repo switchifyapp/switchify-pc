@@ -45,7 +45,7 @@ If you choose **Show numbers** on the Navigation or Symbols page, the keyboard g
 
 ## Modifiers
 
-Shift, Ctrl, Alt (Option on a Mac) and Windows (Command on a Mac) each cycle through *off*, *once* and *locked*. **Caps** locks capitals.
+Shift, Ctrl, Alt (Option on a Mac) and Windows (Command on a Mac) each cycle through *off*, *once* and *locked*. **Caps** locks capitals. After you choose one, scanning keeps going or waits for Select, as set under **After a selection**, just as it does after a letter.
 
 On a Mac, the modifier keys show the symbols Mac keyboards and menus use: **⇧** for Shift, **⌃ Ctrl** for Control, **⌥ Opt** for Option and **⌘ Cmd** for Command.
 

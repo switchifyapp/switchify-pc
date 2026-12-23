@@ -32,6 +32,8 @@ pub struct ItemScanner<T> {
     revision: u64,
     /// Suspended by the user's choice to wait after a selection.
     waiting: bool,
+    /// The wait ends where the highlight is, whatever `start_from` says.
+    resumes_in_place: bool,
     /// No automatic step yet since scanning started again here, so the
     /// highlight gets the extra time on the first item.
     first: bool,
@@ -49,6 +51,7 @@ impl<T: Clone> ItemScanner<T> {
             pending: false,
             revision: 0,
             waiting: false,
+            resumes_in_place: false,
             first: true,
         }
     }
@@ -194,6 +197,7 @@ impl<T: Clone> ItemScanner<T> {
         self.cycles = 0;
         self.suspended = false;
         self.waiting = false;
+        self.resumes_in_place = false;
         self.first = true;
     }
     pub fn waiting(&self) -> bool {
@@ -224,13 +228,29 @@ impl<T: Clone> ItemScanner<T> {
             self.wait();
         }
     }
-    /// A panel that has just opened starts from the beginning, and waits for
-    /// Select first if the user chose to wait after a selection.
+    /// A panel or page that has just opened starts from the beginning, and
+    /// waits for Select first if the user chose to wait after a selection.
     pub fn open(&mut self) {
         self.restart();
         if self.waits_after_selection() {
             self.wait();
         }
+    }
+    /// Turns the scan round because the user selected Reverse. Unlike a
+    /// Reverse switch, that is a selection, so it can be waited after.
+    pub fn reverse_after_selection(&mut self) {
+        self.restart_interval();
+        self.forward = !self.forward;
+        // Turning round is not starting again.
+        self.first = false;
+        // After a wait it carries on from here, or the turn would be lost.
+        if self.waits_after_selection() {
+            self.wait();
+            self.resumes_in_place = true;
+        }
+    }
+    pub fn resumes_in_place(&self) -> bool {
+        self.resumes_in_place
     }
     /// Starts again from the highlighted item, in the chosen direction.
     pub fn restart_in_place(&mut self) {
@@ -309,7 +329,7 @@ impl<T: Clone> ItemScanner<T> {
         }
         if self.suspended {
             if action == Action::Select {
-                if self.waiting && self.stays_at_selection() {
+                if self.resumes_in_place || (self.waiting && self.stays_at_selection()) {
                     self.restart_interval();
                 } else if self.policy.resume_at_root {
                     self.restart();
@@ -719,6 +739,32 @@ mod tests {
         assert!(scan.nav.escaping() && !scan.suspended);
         assert!(scan.advance(500, 500));
         assert!(scan.suspended && !scan.waiting());
+    }
+    #[test]
+    fn a_selected_reverse_waits_and_keeps_its_place_and_direction() {
+        let rows = vec![vec!["copy"], vec!["save"], vec!["close"]];
+        for policy in [Policy::MENU, Policy::KEYBOARD] {
+            for next_scan in [NextScan::Automatic, NextScan::Wait] {
+                let mut scan = ItemScanner::configured_rows(
+                    &rows,
+                    policy,
+                    Resolved {
+                        next_scan,
+                        ..Default::default()
+                    },
+                );
+                scan.handle(Action::Next);
+                scan.reverse_after_selection();
+                assert_eq!(scan.waiting(), next_scan == NextScan::Wait);
+                if scan.waiting() {
+                    assert!(!scan.advance(500, 500));
+                    assert_eq!(scan.handle(Action::Select), None);
+                }
+                assert_eq!(scan.position(&rows).0, 1);
+                assert!(scan.advance(500, 500));
+                assert_eq!(scan.position(&rows).0, 0);
+            }
+        }
     }
     #[test]
     fn a_pause_that_was_not_chosen_still_resumes_at_the_start() {

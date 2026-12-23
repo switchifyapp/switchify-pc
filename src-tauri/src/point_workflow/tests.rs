@@ -2188,7 +2188,7 @@ fn panels_wait_on_opening_where_the_user_chose_to() {
             s.technique.selected(Item::Back);
             assert_eq!(s.technique.phase(), mouse);
             // And leaving the radar without choosing a target.
-            s.technique.mouse.restart();
+            s.technique.mouse.opened();
             s.technique.choose_mouse_key(crate::scan_mouse::Key::Radar);
             assert_eq!(
                 s.technique.phase(),
@@ -2197,7 +2197,7 @@ fn panels_wait_on_opening_where_the_user_chose_to() {
             s.action(Action::OpenMouse);
             assert_eq!(s.technique.phase(), mouse);
             // Or when the screen changes under the radar.
-            s.technique.mouse.restart();
+            s.technique.mouse.opened();
             s.technique.choose_mouse_key(crate::scan_mouse::Key::Radar);
             let left = Rect {
                 x: -1280.0,
@@ -2412,8 +2412,19 @@ fn scrolling_continues_in_the_menu_as_the_user_chose() {
         config.scan_preferences.menu.start_from = Some(start_from);
         let screen = LEFT_SCREEN;
         let mut s = Session::new(workflow_on(&config, screen), true);
-        open(&mut s);
+        for _ in 0..3 {
+            assert_eq!(s.action(Action::Select), None);
+        }
+        // The menu that opens over the point waits, and so does the next one.
+        let resume = |s: &mut Session<Workflow>| {
+            assert_eq!(s.technique.menu.suspended(), next_scan == NextScan::Wait);
+            if s.technique.menu.suspended() {
+                assert_eq!(s.action(Action::Select), None);
+            }
+        };
+        resume(&mut s);
         choose(&mut s, 1, 0);
+        resume(&mut s);
         assert!(matches!(choose(&mut s, 0, 1), Some(Request::Scroll { .. })));
         let waits = next_scan == NextScan::Wait;
         assert_eq!(
