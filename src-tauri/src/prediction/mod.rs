@@ -795,7 +795,7 @@ impl Service {
         if generation == self.generation && revision == self.edit_revision {
             self.suggestions(keyboard, batch, tracking, status);
         } else if !tracking {
-            self.forget();
+            self.interrupt();
         }
     }
     fn suggestions(
@@ -807,7 +807,11 @@ impl Service {
     ) {
         if !tracking {
             self.edit.clear();
-            self.known = 0;
+            // The worker lost what it had. Inside a word, the letters that
+            // follow must not be completed as if they began one.
+            if self.known > 0 {
+                self.interrupt();
+            }
         }
         keyboard.predictions(
             batch.filter(|_| keyboard.accepts_predictions()),
@@ -1370,6 +1374,36 @@ mod tests {
                 assert_eq!(s.client.is_some(), retained);
             });
             stop();
+        }
+    }
+    #[test]
+    fn a_worker_that_lost_its_text_waits_for_the_next_word() {
+        for (typed, held) in [("he", true), ("he ", false), ("", false)] {
+            // Whether or not more was typed since the worker was asked.
+            for stale in [false, true] {
+                let mut s = Service::default();
+                if !typed.is_empty() {
+                    s.typed(Edit::Append(typed.into()), InputScope::capture());
+                }
+                s.take_edits();
+                let revision = s.edit_revision;
+                if stale {
+                    s.generation += 1;
+                }
+                s.received_suggestions(
+                    &mut Keyboard::new(false),
+                    0,
+                    revision,
+                    None,
+                    false,
+                    database::Status::Ready,
+                );
+                assert_eq!(s.held, held, "{typed:?} {stale}");
+                assert_eq!(s.known, 0);
+                // Repeated replies while the observer is down change nothing
+                // for text that has not been typed.
+                assert_eq!(s.reset, stale || !typed.is_empty());
+            }
         }
     }
     #[test]

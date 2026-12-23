@@ -8,10 +8,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
     path::PathBuf,
+    time::{Duration, Instant},
 };
 use unicode_segmentation::UnicodeSegmentation;
 pub const ARG: &str = "--switchify-prediction-worker";
 pub const LIMIT: usize = 16384;
+/// How long to leave an observer that is not running before starting it again.
+const OBSERVER_RETRY: Duration = Duration::from_secs(1);
 
 /// The keyboard's Shift as it applies to a suggestion. Once acts like it does
 /// on a typed letter: it changes the first character only.
@@ -121,7 +124,7 @@ type Inserts = [Option<(usize, String)>; super::SLOTS];
 pub struct Engine {
     abbreviations: crate::abbreviations::Book,
     abbreviation_revision: u64,
-    retry_abbreviations: Option<(u64, std::time::Instant)>,
+    retry_abbreviations: Option<(u64, Instant)>,
     database: Database,
     status: Status,
     foreground: fn() -> Result<usize, ()>,
@@ -129,7 +132,8 @@ pub struct Engine {
     last_activity: fn() -> u64,
     target: Option<usize>,
     activity: u64,
-    tracked: bool,
+    /// When the observer was last asked to start.
+    observer_attempt: Option<Instant>,
     buffer: String,
     /// The buffer began where a new text is known to start: the keyboard
     /// had just opened, or Enter or Tab was pressed. Only then does an empty
@@ -150,11 +154,11 @@ pub struct Engine {
     generation: u64,
 }
 impl Engine {
-    pub fn new(database: Database, tracked: bool) -> Self {
+    pub fn new(database: Database) -> Self {
         Self {
             database,
             status: Status::Loading,
-            tracked,
+            observer_attempt: None,
             foreground: || crate::scan_host::foreground().map_err(|_| ()),
             observe: activity::snapshot,
             last_activity: activity::last_change,
@@ -185,8 +189,24 @@ impl Engine {
         self.batch = None;
         self.inserts = Default::default();
     }
+    /// Starts the observer if it is not running. A start can fail or take
+    /// longer than its wait, and a running observer can be lost, so this is
+    /// checked on every request.
+    fn ensure_observed(&mut self, now: Instant, start: &mut impl FnMut() -> bool) {
+        if (self.observe)().1
+            || self
+                .observer_attempt
+                .is_some_and(|at| now.duration_since(at) < OBSERVER_RETRY)
+        {
+            return;
+        }
+        self.observer_attempt = Some(now);
+        // The result only says whether it was running within the wait; the
+        // query reads its state afresh.
+        let _ = start();
+    }
     fn stable(&self, target: usize, epoch: u64) -> bool {
-        self.tracked && (self.observe)() == (epoch, true) && (self.foreground)() == Ok(target)
+        (self.observe)() == (epoch, true) && (self.foreground)() == Ok(target)
     }
     fn apply_edit(&mut self, edit: Edit) {
         match edit {
@@ -238,6 +258,15 @@ impl Engine {
             }
         };
         let (epoch, healthy) = (self.observe)();
+        if !healthy {
+            // Nothing can be trusted until the observer runs. If nothing has
+            // been typed by then, the text still starts where it did.
+            let fresh = self.fresh && self.target.is_none() && edits.is_empty();
+            self.clear();
+            self.fresh = fresh;
+            self.target = None;
+            return None;
+        }
         if self.target != Some(target) || self.activity != epoch {
             // The first query finds no target yet; nothing has been typed.
             let first = self.target.is_none() && self.fresh;
@@ -246,7 +275,7 @@ impl Engine {
         }
         self.target = Some(target);
         self.activity = epoch;
-        if !self.tracked || !healthy || edits.len() > 512 {
+        if edits.len() > 512 {
             self.clear();
             return None;
         }
@@ -360,12 +389,7 @@ impl Engine {
         });
         self.batch.clone()
     }
-    fn refresh_abbreviations(
-        &mut self,
-        folder: &std::path::Path,
-        revision: u64,
-        now: std::time::Instant,
-    ) {
+    fn refresh_abbreviations(&mut self, folder: &std::path::Path, revision: u64, now: Instant) {
         if self.abbreviation_revision == revision
             || self
                 .retry_abbreviations
@@ -381,8 +405,7 @@ impl Engine {
             }
             Err(_) => {
                 // Hide potentially deleted entries until the new copy is readable.
-                self.retry_abbreviations =
-                    Some((revision, now + std::time::Duration::from_secs(1)));
+                self.retry_abbreviations = Some((revision, now + Duration::from_secs(1)));
                 Default::default()
             }
         };
@@ -447,7 +470,7 @@ impl Engine {
                 }
                 self.generation = generation;
                 if let Some((folder, revision)) = abbreviations {
-                    self.refresh_abbreviations(&folder, revision, std::time::Instant::now());
+                    self.refresh_abbreviations(&folder, revision, Instant::now());
                 }
                 self.set_layout(layout);
                 let batch = self.query(edits, revision, shift, caps, sentence_start);
@@ -608,7 +631,8 @@ fn cased(suffix: &str, whole_word: bool, sentence_start: bool, shift: Shift, cap
 
 /// Answers requests until the pipe closes. The observer starts on the first
 /// request, which means a keyboard is open: a spare worker waiting for one
-/// loads the model and observes nothing. Starting can take up to 500 ms of
+/// loads the model and observes nothing. An observer that is not running on
+/// a later request is started again. Starting can take up to 500 ms of
 /// the parent's two-second reply deadline, which holds because the first
 /// request is sent before anything is typed: it runs no inference while the
 /// model loads, and a loaded model's first words take well under the 1.2 s
@@ -617,9 +641,8 @@ fn serve(
     engine: &mut Engine,
     input: &mut impl Read,
     output: &mut impl Write,
-    start: impl FnOnce() -> bool,
+    mut start: impl FnMut() -> bool,
 ) -> Result<(), ()> {
-    let mut start = Some(start);
     while let Ok(request) = receive::<Request>(input) {
         // Warming starts the model only: no reply, and no activity observer
         // until the keyboard sends text.
@@ -627,9 +650,7 @@ fn serve(
             engine.status = engine.database.status();
             continue;
         }
-        if let Some(start) = start.take() {
-            engine.tracked = start();
-        }
+        engine.ensure_observed(Instant::now(), &mut start);
         send(output, &engine.respond(request))?;
     }
     Ok(())
@@ -663,7 +684,7 @@ pub fn run_from_args() -> bool {
             // SAFETY: getppid takes no arguments and cannot fail.
             let parent = unsafe { libc::getppid() };
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_millis(250));
+                std::thread::sleep(Duration::from_millis(250));
                 // SAFETY: getppid takes no arguments and cannot fail.
                 if unsafe { libc::getppid() } != parent {
                     // The parent creates a dedicated group for this process tree.
@@ -681,7 +702,7 @@ pub fn run_from_args() -> bool {
             });
         }
         activity::set_ignored(ignored);
-        let mut engine = Engine::new(Database::open(&runtime), false);
+        let mut engine = Engine::new(Database::open(&runtime));
         #[cfg(target_os = "windows")]
         {
             let crate::windows_worker_launch::WorkerPipes {
@@ -711,7 +732,7 @@ mod tests {
 
     use super::*;
     fn engine() -> Engine {
-        let mut e = Engine::new(Database::fixture(), true);
+        let mut e = Engine::new(Database::fixture());
         e.foreground = || Ok(1);
         e.observe = || (0, true);
         e.last_activity = || 0;
@@ -815,7 +836,7 @@ mod tests {
     fn transient_read_failure_retries_without_another_save() {
         let folder = tempfile::tempdir().unwrap();
         let mut e = engine();
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let file = folder.path().join(crate::abbreviations::FILE);
         crate::abbreviations::run(
             folder.path(),
@@ -829,7 +850,7 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         e.refresh_abbreviations(folder.path(), 1, now);
         let first = response_batch(e.respond(layout_request("ty", 1, None)));
-        let retry = now + std::time::Duration::from_secs(2);
+        let retry = now + Duration::from_secs(2);
         e.refresh_abbreviations(folder.path(), 1, retry);
         assert_eq!(e.snapshot.as_deref(), Some("ty"));
         let unchanged = response_batch(e.respond(request_at(&e)));
@@ -838,7 +859,7 @@ mod tests {
         std::fs::write(&file, saved).unwrap();
         e.refresh_abbreviations(folder.path(), 1, retry);
         assert_eq!(e.abbreviations.expansion("ty"), None);
-        e.refresh_abbreviations(folder.path(), 1, retry + std::time::Duration::from_secs(2));
+        e.refresh_abbreviations(folder.path(), 1, retry + Duration::from_secs(2));
         let recovered = response_batch(e.respond(request_at(&e)));
         assert_eq!(recovered.words[0].as_deref(), Some("Thank you"));
     }
@@ -1118,24 +1139,57 @@ mod tests {
         });
         assert!(matches!(result, Response::Insert { text: None, .. }));
     }
+    thread_local! {
+        /// Whether the fake observer of `unobserved` runs.
+        static OBSERVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    /// An engine whose observer is not running until `OBSERVED` is set.
+    fn unobserved() -> Engine {
+        OBSERVED.set(false);
+        let mut e = engine();
+        e.observe = || (0, OBSERVED.get());
+        e
+    }
+    /// Serves `frames`, giving for each reply whether it was tracking and
+    /// its first word.
+    fn served(
+        e: &mut Engine,
+        frames: Vec<Vec<u8>>,
+        start: impl FnMut() -> bool,
+    ) -> Vec<(bool, Option<String>)> {
+        let count = frames.len();
+        let mut output = Vec::new();
+        serve(
+            e,
+            &mut std::io::Cursor::new(frames.concat()),
+            &mut output,
+            start,
+        )
+        .unwrap();
+        let mut replies = std::io::Cursor::new(output);
+        (0..count)
+            .map(|_| match receive(&mut replies) {
+                Ok(Response::Suggestions {
+                    tracking, batch, ..
+                }) => (tracking, batch.and_then(|b| b.words[0].clone())),
+                _ => panic!("suggestions expected"),
+            })
+            .collect()
+    }
     #[test]
     fn the_observer_starts_once_on_the_first_request() {
-        use std::cell::Cell;
-        let started = Cell::new(0);
+        let started = std::cell::Cell::new(0);
         let start = || {
             started.set(started.get() + 1);
+            OBSERVED.set(true);
             true
         };
         // A spare worker: the pipe closes before any request arrives.
-        let mut idle = Engine::new(Database::fixture(), false);
-        let mut output = Vec::new();
-        serve(&mut idle, &mut std::io::Cursor::new([]), &mut output, start).unwrap();
+        served(&mut unobserved(), vec![], start);
         assert_eq!(started.get(), 0);
-        assert!(!idle.tracked);
-        assert!(output.is_empty());
 
         // A warmed spare loads its model, without a reply or an observer.
-        let mut warmed = Engine::new(Database::fixture(), false);
+        let mut warmed = unobserved();
         let mut frame = Vec::new();
         send(&mut frame, &Request::Warm).unwrap();
         let mut output = Vec::new();
@@ -1147,37 +1201,75 @@ mod tests {
         )
         .unwrap();
         assert_eq!(started.get(), 0);
-        assert!(!warmed.tracked);
         assert!(output.is_empty());
         assert_eq!(warmed.status, Status::Ready);
 
-        let mut e = engine();
-        e.tracked = false;
-        let input = [query(1, vec![append("wa")]), query(2, vec![append("t")])].concat();
-        let mut output = Vec::new();
-        serve(&mut e, &mut std::io::Cursor::new(input), &mut output, start).unwrap();
+        let frames = vec![query(1, vec![append("wa")]), query(2, vec![append("t")])];
+        let water = (true, Some("water".to_owned()));
+        assert_eq!(
+            served(&mut unobserved(), frames, start),
+            [water.clone(), water]
+        );
         assert_eq!(started.get(), 1);
-        assert!(e.tracked);
-        let mut replies = std::io::Cursor::new(output);
-        for _ in 0..2 {
-            assert!(matches!(
-                receive::<Response>(&mut replies),
-                Ok(Response::Suggestions { tracking: true, .. })
-            ));
-        }
-
-        // An observer that cannot start leaves prediction untracked.
-        let mut e = engine();
-        let input = query(1, vec![]);
-        let mut output = Vec::new();
-        serve(
-            &mut e,
-            &mut std::io::Cursor::new(input),
-            &mut output,
-            || false,
-        )
-        .unwrap();
-        assert!(!e.tracked);
+    }
+    #[test]
+    fn suggestions_come_back_when_a_slow_observer_start_finishes() {
+        let mut e = unobserved();
+        let empty = || query(0, vec![]);
+        // The start outlasts its wait, and is not repeated straight away.
+        let mut starts = 0;
+        let replies = served(&mut e, vec![empty(), empty()], || {
+            starts += 1;
+            false
+        });
+        assert_eq!(replies, [(false, None), (false, None)]);
+        assert_eq!(starts, 1);
+        // It finishes late. Nothing was typed, so first words are offered.
+        OBSERVED.set(true);
+        let replies = served(&mut e, vec![empty()], || panic!("already running"));
+        assert_eq!(replies, [(true, Some("water".to_owned()))]);
+    }
+    #[test]
+    fn an_observer_that_failed_or_was_lost_is_started_again() {
+        let mut e = unobserved();
+        let now = Instant::now();
+        let mut starts = 0;
+        let mut fails = || {
+            starts += 1;
+            false
+        };
+        e.ensure_observed(now, &mut fails);
+        e.ensure_observed(now + OBSERVER_RETRY / 2, &mut fails);
+        e.ensure_observed(now + OBSERVER_RETRY, &mut fails);
+        assert_eq!(starts, 2);
+        // Running, it is left alone; lost later, it is started again.
+        OBSERVED.set(true);
+        e.ensure_observed(now + OBSERVER_RETRY * 2, &mut || panic!("running"));
+        assert!(e
+            .query(vec![append("wa")], 1, Shift::Off, false, false)
+            .is_some());
+        OBSERVED.set(false);
+        assert!(e.query(vec![], 1, Shift::Off, false, false).is_none());
+        e.ensure_observed(now + OBSERVER_RETRY * 3, &mut || {
+            OBSERVED.set(true);
+            true
+        });
+        // The caret may have moved meanwhile: no first words, and the text
+        // from before is gone, but typing brings suggestions back.
+        assert!(e.query(vec![], 1, Shift::Off, false, false).is_none());
+        let batch = e
+            .query(vec![append("wa")], 2, Shift::Off, false, false)
+            .unwrap();
+        assert_eq!(batch.words[0].as_deref(), Some("water"));
+    }
+    #[test]
+    fn text_typed_while_the_observer_was_down_leaves_no_first_words() {
+        let mut e = unobserved();
+        assert!(e
+            .query(vec![append("wa")], 1, Shift::Off, false, false)
+            .is_none());
+        OBSERVED.set(true);
+        assert!(e.query(vec![], 1, Shift::Off, false, false).is_none());
     }
     #[test]
     fn normalized_prefixes_preserve_typed_graphemes_and_apostrophes() {
