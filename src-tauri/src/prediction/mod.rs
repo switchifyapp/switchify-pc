@@ -9,16 +9,6 @@ pub(crate) use model::slots;
 pub(crate) use model::SLOTS;
 pub mod worker;
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
-pub(crate) enum Model {
-    /// The smaller model alone.
-    Small,
-    /// The larger model too, only when the person asks for more words.
-    OnRequest,
-    /// The larger model too, for every word.
-    Automatic,
-}
-
 use crate::scan_keyboard::{Key, Keyboard, Stroke};
 use std::{
     cell::RefCell,
@@ -199,8 +189,8 @@ struct Client {
 impl Client {
     /// A worker for the TextSlinger runtime in `runtime`. It is contained
     /// before this returns, and told to start loading the model.
-    fn start(runtime: &Path, ignored: Vec<u32>, model: Model) -> Result<Self, ()> {
-        let ignored = serde_json::to_string(&(ignored, model)).map_err(|_| ())?;
+    fn start(runtime: &Path, ignored: Vec<u32>) -> Result<Self, ()> {
+        let ignored = serde_json::to_string(&ignored).map_err(|_| ())?;
         #[cfg(target_os = "windows")]
         {
             // Through the Shell: a UIAccess build cannot start a copy of
@@ -504,7 +494,6 @@ struct Service {
     known: usize,
     failed: bool,
     generation: u64,
-    refinement_pending: bool,
     outstanding: Option<Instant>,
     last: Option<Instant>,
     edit: Vec<worker::RecordedEdit>,
@@ -516,8 +505,6 @@ struct Service {
     /// unchanged and the observer healthy at the moment of injection.
     accept_activity: (u64, bool),
     accepting: bool,
-    /// The person asked for more words, and the worker has not been told.
-    ask_more: bool,
     /// Shift, Caps, suggestion visibility, sentence start and the keyboard layout:
     /// a change makes every shown suggestion stale.
     case: Option<(
@@ -586,7 +573,6 @@ pub fn reset() {
         s.moved();
         s.last = None;
         s.accept = None;
-        s.ask_more = false;
     });
 }
 /// Dictation was started or stopped. What it types arrives through the
@@ -798,7 +784,7 @@ impl Service {
         revision: u64,
         batch: Option<worker::Batch>,
         tracking: bool,
-        model: (database::Status, worker::More),
+        status: database::Status,
     ) {
         if revision < self.acknowledged_revision || revision > self.edit_revision {
             self.fail(keyboard);
@@ -807,7 +793,7 @@ impl Service {
         self.acknowledged_revision = revision;
         self.lost_tracking = !tracking;
         if generation == self.generation && revision == self.edit_revision {
-            self.suggestions(keyboard, batch, tracking, model);
+            self.suggestions(keyboard, batch, tracking, status);
         } else if !tracking {
             self.forget();
         }
@@ -817,19 +803,16 @@ impl Service {
         keyboard: &mut Keyboard,
         batch: Option<worker::Batch>,
         tracking: bool,
-        (status, more): (database::Status, worker::More),
+        status: database::Status,
     ) {
         if !tracking {
             self.edit.clear();
             self.known = 0;
         }
-        let batch = batch.filter(|_| keyboard.accepts_predictions());
-        // Until the worker has been asked for more words, its replies are not
-        // about them and must not end the keyboard's wait.
-        if !self.ask_more {
-            keyboard.offer_more(more, batch.as_ref());
-        }
-        keyboard.predictions(batch, status == database::Status::Unavailable);
+        keyboard.predictions(
+            batch.filter(|_| keyboard.accepts_predictions()),
+            status == database::Status::Unavailable,
+        );
         keyboard.prediction_loading = status == database::Status::Loading;
     }
     /// A reply missed its deadline. One stall should not cost a switch user a
@@ -865,8 +848,6 @@ impl Service {
         self.lost_tracking = false;
         self.edit.clear();
         self.outstanding = None;
-        self.ask_more = false;
-        keyboard.offer_more(worker::More::Unavailable, None);
         keyboard.predictions(None, failed);
         if self.accepting || self.accept.is_some() {
             keyboard.failed();
@@ -939,7 +920,6 @@ pub fn close() {
             return;
         }
         service.accept = None;
-        service.ask_more = false;
         service.case = None;
         service.recovered = None;
         service.recoveries = 0;
@@ -952,7 +932,7 @@ thread_local! {
     static PRELOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// Starts a spare worker so the first keyboard open finds the model loaded.
-fn preload(app: &AppHandle, ignored: &[String], model: Model) {
+fn preload(app: &AppHandle, ignored: &[String]) {
     if PRELOADED.with(|p| p.replace(true)) || SERVICE.with(|s| s.borrow().client.is_some()) {
         return;
     }
@@ -961,7 +941,7 @@ fn preload(app: &AppHandle, ignored: &[String], model: Model) {
     };
     let ignored = ignored_keys(ignored);
     SPARE.with(|s| {
-        *s.borrow_mut() = Client::start(&runtime, ignored.clone(), model)
+        *s.borrow_mut() = Client::start(&runtime, ignored.clone())
             .ok()
             .map(|client| Spare { client, ignored });
     });
@@ -1030,17 +1010,6 @@ pub fn select(token: u64, index: usize) -> Result<(), String> {
         Ok(())
     })
 }
-/// Ask the larger model for words other than those shown. The keyboard waits
-/// until the next replies say how that went, or that prediction has stopped.
-pub fn ask_more() {
-    SERVICE.with(|s| {
-        let mut s = s.borrow_mut();
-        // Replies on their way are about the time before.
-        s.generation = s.generation.wrapping_add(1);
-        s.last = None;
-        s.ask_more = true;
-    });
-}
 /// Whether an accepted suggestion may delete typed characters. The worker
 /// checked for outside input up to its reply; this covers the time since the
 /// suggestion was chosen. Any keyboard or mouse activity not made by
@@ -1084,26 +1053,20 @@ fn runtime_resource(
         .ok_or(())
 }
 
-pub fn poll(
-    app: &AppHandle,
-    keyboard: Option<&mut Keyboard>,
-    model: Option<Model>,
-    ignored: &[String],
-) {
-    let Some(model) = model else {
+pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ignored: &[String]) {
+    if !enabled {
         stop();
         if let Some(keyboard) = keyboard {
-            keyboard.offer_more(worker::More::Unavailable, None);
             keyboard.predictions(None, false);
             // Typing goes on without prediction, so a worker started when it
             // comes back must not take the caret for a fresh start.
             SERVICE.with(|s| s.borrow_mut().reset = true);
         }
         return;
-    };
+    }
     let Some(keyboard) = keyboard else {
         close();
-        preload(app, ignored, model);
+        preload(app, ignored);
         return;
     };
     SERVICE.with(|slot| {
@@ -1111,8 +1074,6 @@ pub fn poll(
         s.observe(activity::snapshot());
         s.sync_keyboard(keyboard);
         if s.failed {
-            s.ask_more = false;
-            keyboard.offer_more(worker::More::Unavailable, None);
             keyboard.predictions(None, true);
             return;
         }
@@ -1120,7 +1081,7 @@ pub fn poll(
             let ignored = ignored_keys(ignored);
             s.client = SPARE
                 .with(|spare| adopt(&mut spare.borrow_mut(), &ignored))
-                .or_else(|| Client::start(&runtime_folder(app).ok()?, ignored, model).ok());
+                .or_else(|| Client::start(&runtime_folder(app).ok()?, ignored).ok());
             if s.client.is_none() {
                 s.failed = true;
                 keyboard.predictions(None, true);
@@ -1142,18 +1103,10 @@ pub fn poll(
                         batch,
                         revision,
                         tracking,
-                        pending,
                         status,
-                        more,
                     } => {
-                        s.refinement_pending = pending && generation == s.generation;
                         s.received_suggestions(
-                            keyboard,
-                            generation,
-                            revision,
-                            batch,
-                            tracking,
-                            (status, more),
+                            keyboard, generation, revision, batch, tracking, status,
                         );
                     }
                     Response::Insert {
@@ -1253,17 +1206,10 @@ pub fn poll(
                 revision: s.edit_revision,
                 index,
             }
-        } else if s.ask_more && s.edit.is_empty() && !s.reset {
-            // Text typed just before is sent first, below.
-            s.ask_more = false;
-            Request::More {
-                generation: s.generation,
-                revision: s.edit_revision,
-            }
         } else {
-            if s.last.is_some_and(|t| {
-                t.elapsed() < Duration::from_millis(if s.refinement_pending { 20 } else { 250 })
-            }) {
+            if s.last
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
+            {
                 return;
             }
             Request::Query {
@@ -1271,7 +1217,6 @@ pub fn poll(
                 edits: s.take_edits(),
                 abbreviations: crate::abbreviations::source()
                     .map(|(folder, revision)| (folder.to_owned(), revision)),
-                displayed: keyboard.displayed_prediction(),
                 revision: s.edit_revision,
                 shift: keyboard.prediction_shift(),
                 caps: keyboard.caps,
@@ -1407,7 +1352,7 @@ mod tests {
                     0,
                     None,
                     tracking,
-                    (database::Status::Ready, worker::More::Unavailable),
+                    database::Status::Ready,
                 );
                 if accepting {
                     s.accepting = true;
@@ -1501,7 +1446,7 @@ mod tests {
             1,
             Some(test_batch()),
             true,
-            (database::Status::Ready, worker::More::Unavailable),
+            database::Status::Ready,
         );
         assert!(!service.lost_tracking && !keyboard.prediction_loading);
         service.client = Some(sleeper());
@@ -1556,7 +1501,6 @@ mod tests {
     }
     fn test_batch() -> worker::Batch {
         worker::Batch {
-            refined: false,
             token: 1,
             words: crate::prediction::slots(["water"]),
         }
@@ -1591,7 +1535,7 @@ mod tests {
                     s.edit_revision,
                     Some(test_batch()),
                     true,
-                    (database::Status::Ready, worker::More::Unavailable),
+                    database::Status::Ready,
                 );
             };
             let visible = s.generation;
@@ -1621,85 +1565,6 @@ mod tests {
             service.stroke(key(c), true, true, InputScope::capture());
         }
         service
-    }
-    fn reply(
-        service: &mut Service,
-        keyboard: &mut Keyboard,
-        generation: u64,
-        token: u64,
-        more: worker::More,
-    ) {
-        service.received_suggestions(
-            keyboard,
-            generation,
-            service.edit_revision,
-            Some(worker::Batch {
-                token,
-                ..test_batch()
-            }),
-            true,
-            (database::Status::Ready, more),
-        );
-    }
-    /// A keyboard waiting for more words, and the service it asked.
-    fn asked_for_more() -> (Keyboard, Service) {
-        use worker::More;
-        let mut keyboard = Keyboard::new(false);
-        keyboard.enable_predictions(true);
-        let mut s = service("wa");
-        s.sync_keyboard(&mut keyboard);
-        let generation = s.generation;
-        reply(&mut s, &mut keyboard, generation, 1, More::Offered);
-        assert_eq!(
-            keyboard.choose(Key::MoreWords),
-            Some(crate::scan_keyboard::Output::MoreWords)
-        );
-        SERVICE.with(|slot| *slot.borrow_mut() = s);
-        ask_more();
-        (keyboard, SERVICE.with(RefCell::take))
-    }
-    #[test]
-    fn only_replies_after_asking_end_the_wait_for_more_words() {
-        use worker::More;
-        let (mut keyboard, mut s) = asked_for_more();
-        assert!(s.ask_more && s.last.is_none());
-        // A reply from before the key was chosen, and one to the text sent
-        // ahead of the request, leave the keyboard waiting.
-        let generation = s.generation;
-        reply(&mut s, &mut keyboard, generation - 1, 1, More::Offered);
-        reply(&mut s, &mut keyboard, generation, 1, More::Offered);
-        assert!(keyboard.finding_more());
-        s.ask_more = false;
-        reply(&mut s, &mut keyboard, generation, 1, More::Finding);
-        assert!(keyboard.finding_more());
-        reply(&mut s, &mut keyboard, generation, 2, More::Offered);
-        assert!(!keyboard.finding_more());
-        assert_eq!(keyboard.displayed_prediction(), Some(2));
-    }
-    #[test]
-    fn a_worker_that_stops_ends_the_wait_for_more_words() {
-        for fails in [false, true] {
-            let (mut keyboard, mut s) = asked_for_more();
-            if fails {
-                s.fail(&mut keyboard);
-            } else {
-                s.timed_out(&mut keyboard, Instant::now());
-            }
-            assert!(!s.ask_more && !keyboard.finding_more());
-            // The scan carries on: nothing was typed, so nothing failed.
-            assert!(!keyboard.error && !keyboard.suspended());
-            assert_eq!(keyboard.displayed_prediction(), None);
-        }
-    }
-    #[test]
-    fn moving_or_closing_drops_a_request_for_more_words() {
-        for drop_request in [reset as fn(), close, stop] {
-            let (_, s) = asked_for_more();
-            SERVICE.with(|slot| *slot.borrow_mut() = s);
-            drop_request();
-            SERVICE.with(|slot| assert!(!slot.borrow().ask_more));
-        }
-        stop();
     }
     fn sent(service: &mut Service) -> String {
         service
@@ -1987,14 +1852,7 @@ mod tests {
             ..Default::default()
         };
         let mut keyboard = Keyboard::new(false);
-        service.received_suggestions(
-            &mut keyboard,
-            0,
-            4,
-            None,
-            true,
-            (database::Status::Ready, worker::More::Unavailable),
-        );
+        service.received_suggestions(&mut keyboard, 0, 4, None, true, database::Status::Ready);
         assert!(service.failed);
     }
 

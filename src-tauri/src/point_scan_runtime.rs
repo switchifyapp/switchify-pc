@@ -156,7 +156,6 @@ fn keeps_visuals(request: &Request, over_menu_bar: bool) -> bool {
                 | Request::Press(_)
                 | Request::Hold(_)
                 | Request::Prediction { .. }
-                | Request::PredictionMore
                 | Request::PredictionRetry
                 | Request::MouseMove { .. }
                 | Request::MouseMoveAbsolute { .. }
@@ -309,10 +308,6 @@ impl Adapter for PointScan {
         match request {
             Request::Prediction { token, index } => {
                 return crate::prediction::select(token, index).map(|()| None)
-            }
-            Request::PredictionMore => {
-                crate::prediction::ask_more();
-                return Ok(None);
             }
             Request::PredictionRetry => {
                 crate::prediction::retry();
@@ -666,17 +661,14 @@ impl Adapter for PointScan {
         keeps_visuals(request, over_menu_bar)
     }
     fn deferred(request: &Request) -> bool {
-        matches!(
-            request,
-            Request::Prediction { .. } | Request::PredictionMore
-        )
+        matches!(request, Request::Prediction { .. })
     }
     fn poll(app: &AppHandle, technique: &mut Workflow, captured_keys: &[String]) {
         if technique.keyboard_open() {
             crate::prediction::start_keyboard_activity(captured_keys);
         }
-        let model = technique.prediction_model();
-        crate::prediction::poll(app, technique.prediction_keyboard(), model, captured_keys);
+        let enabled = technique.prediction_enabled();
+        crate::prediction::poll(app, technique.prediction_keyboard(), enabled, captured_keys);
     }
     fn holding_key(technique: &Workflow) -> bool {
         technique.holding_key()
@@ -910,7 +902,6 @@ mod tests {
             caps: false,
         })));
         assert!(keeps(Request::Prediction { token: 1, index: 0 }));
-        assert!(keeps(Request::PredictionMore));
         assert!(keeps(Request::PredictionRetry));
         // Keys from menus and panels too, so a repeating key does not
         // make the panels flicker.

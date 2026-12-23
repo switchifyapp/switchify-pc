@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 38;
+pub const SCHEMA_VERSION: u32 = 39;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -337,6 +337,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 "abbreviations",
                 Value::Object(Default::default()),
             )?,
+            38 => upgrade_v38(value)?,
             _ => add_setting(
                 value,
                 version,
@@ -811,12 +812,26 @@ fn upgrade_v35(value: Value) -> Result<Value, ParseError> {
     let model = value
         .pointer_mut("/pointScan/largerPredictionModel")
         .ok_or_else(|| ParseError::Invalid("it does not match version 35 settings".into()))?;
-    let choice = model
+    let on = model
         .as_bool()
-        .map(point_scan::LargerPredictionModel::from)
-        .and_then(|choice| serde_json::to_value(choice).ok())
         .ok_or_else(|| ParseError::Invalid("it does not match version 35 settings".into()))?;
-    *model = choice;
+    *model = Value::from(if on { "automatic" } else { "off" });
+    Ok(value)
+}
+
+/// Version 39 drops the choice of a larger word model: there is one model.
+fn upgrade_v38(value: Value) -> Result<Value, ParseError> {
+    let mut value = bump_version(value, 38)?;
+    value
+        .get_mut("pointScan")
+        .and_then(Value::as_object_mut)
+        .and_then(|point_scan| point_scan.remove("largerPredictionModel"))
+        .filter(|choice| {
+            ["off", "ask", "automatic"]
+                .iter()
+                .any(|known| choice == known)
+        })
+        .ok_or_else(|| ParseError::Invalid("it does not match version 38 settings".into()))?;
     Ok(value)
 }
 
@@ -1072,12 +1087,14 @@ pub fn apply(
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 39 {
+        value["pointScan"]["largerPredictionModel"] = Value::from("off");
+    }
     if version < 38 {
         value.as_object_mut().unwrap().remove("abbreviations");
     }
     if version < 36 {
-        let model = &mut value["pointScan"]["largerPredictionModel"];
-        *model = Value::Bool(*model == "automatic");
+        value["pointScan"]["largerPredictionModel"] = Value::Bool(false);
     }
     if version < 35 {
         value["pointScan"]

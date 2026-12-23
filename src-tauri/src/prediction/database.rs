@@ -58,8 +58,8 @@ impl Database {
     }
     /// The TextSlinger runtime in `runtime`. Nothing starts until the first
     /// request.
-    pub fn open(runtime: &Path, model: super::Model) -> Self {
-        match super::textslinger::command(runtime, model) {
+    pub fn open(runtime: &Path) -> Self {
+        match super::textslinger::command(runtime) {
             Ok(argv) => Self::textslinger(argv),
             Err(()) => Self::with_state(State::Unavailable),
         }
@@ -100,40 +100,6 @@ impl Database {
             State::Ready(_) => Status::Ready,
             State::Unavailable => Status::Unavailable,
         }
-    }
-    pub fn poll(&mut self) -> Option<Prediction> {
-        if let State::Ready(model) = &mut self.state {
-            model.poll()
-        } else {
-            None
-        }
-    }
-    pub fn pending(&self) -> bool {
-        matches!(&self.state, State::Ready(model) if model.pending())
-    }
-    pub fn reset(&mut self) {
-        if let State::Ready(model) = &mut self.state {
-            model.reset();
-        }
-    }
-    /// Whether the person can ask for more words, now that `status` is ready.
-    pub fn offers_more(&mut self) -> bool {
-        match &mut self.state {
-            State::Ready(model) => model.offers_more(),
-            _ => false,
-        }
-    }
-    /// Asks the larger model for words other than `shown`; `poll` gives them.
-    /// False when there is nothing to wait for.
-    pub fn more(&mut self, context: &Context, shown: &[String]) -> bool {
-        match &mut self.state {
-            State::Ready(model) => model.more(&context.before, &context.prefix, shown),
-            _ => false,
-        }
-    }
-    /// Whether the last `more` ran out of time.
-    pub fn more_was_late(&self) -> bool {
-        matches!(&self.state, State::Ready(model) if model.more_was_late())
     }
     /// Words for `context`. With `keys`, a word may correct a press that
     /// landed on a nearby key.
@@ -186,7 +152,7 @@ impl Database {
 /// Words that exercise the worker's casing, accent and apostrophe handling,
 /// matched in canonical form and without regard to case.
 #[cfg(test)]
-struct FakeModel;
+pub(in crate::prediction) struct FakeModel;
 #[cfg(test)]
 impl Predict for FakeModel {
     fn predict(&mut self, _before: &str, prefix: &str) -> Result<Prediction, ()> {
@@ -241,7 +207,7 @@ mod tests {
         );
         let missing =
             std::env::temp_dir().join(format!("switchify-missing-runtime-{}", std::process::id()));
-        let mut db = Database::open(&missing, crate::prediction::Model::Small);
+        let mut db = Database::open(&missing);
         assert_eq!(
             db.predict(&context(), &[]),
             (Status::Unavailable, Prediction::default())

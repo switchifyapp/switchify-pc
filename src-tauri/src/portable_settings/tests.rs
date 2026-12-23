@@ -1540,7 +1540,6 @@ fn synced_point_scan_fields_are_deliberate() {
             "keyboardLayout",
             "keyboardNumberLine",
             "keyboardWaitAfterTyping",
-            "largerPredictionModel",
             "mode",
             "mouseRepeatStopEdge",
             "nextKey",
@@ -1732,30 +1731,37 @@ fn old_key_tiles_upgrade_unchanged_and_held_and_repeating_keys_sync() {
 }
 
 #[test]
-fn larger_model_is_opt_in_and_round_trips() {
-    use crate::point_scan::LargerPredictionModel::{Ask, Automatic, Off};
-    let mut local = local();
-    for (choice, from_switch) in [(Off, Off), (Ask, Off), (Automatic, Automatic)] {
-        local.point_scan.larger_prediction_model = choice;
-        let current = serde_json::to_value(local.document()).unwrap();
-        let read = |value, version| {
-            parse(value, version)
-                .unwrap()
-                .point_scan
-                .larger_prediction_model
-        };
-        assert_eq!(read(written_by(current.clone(), 32), 32), Off);
-        // The switch before the choice: on meant while typing.
-        assert_eq!(read(written_by(current.clone(), 35), 35), from_switch);
-        // A version has only its own form of the setting.
-        let mut mixed = current.clone();
-        mixed["pointScan"]["largerPredictionModel"] = json!(true);
-        assert!(parse(mixed, SCHEMA_VERSION).is_err());
-        let mut mixed = written_by(current.clone(), 35);
-        mixed["pointScan"]["largerPredictionModel"] = json!("ask");
-        assert!(parse(mixed, 35).is_err());
-        assert_eq!(read(current, SCHEMA_VERSION), choice);
+fn the_larger_model_choice_is_dropped_from_older_documents() {
+    let original = local().document();
+    let current = serde_json::to_value(&original).unwrap();
+    assert!(current["pointScan"].get("largerPredictionModel").is_none());
+    let with_model = |version, choice: Value| {
+        let mut value = written_by(current.clone(), version);
+        value["pointScan"]["largerPredictionModel"] = choice;
+        parse(value, version)
+    };
+    // A switch until version 35, then a choice of when it suggested words.
+    for (version, choices, refused) in [
+        (35, vec![json!(false), json!(true)], json!("ask")),
+        (
+            38,
+            vec![json!("off"), json!("ask"), json!("automatic")],
+            json!(true),
+        ),
+    ] {
+        for choice in choices {
+            assert_eq!(with_model(version, choice).unwrap(), original);
+        }
+        assert!(matches!(
+            with_model(version, refused),
+            Err(ParseError::Invalid(_))
+        ));
     }
+    // A current document still carrying the choice is refused.
+    assert!(matches!(
+        parse(written_by(current, 38), SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
 }
 
 #[test]

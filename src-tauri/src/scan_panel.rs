@@ -582,7 +582,7 @@ impl Panel {
             let total_weight: f64 = flexible.iter().map(|key| key.weight).sum();
             let cell_unit = (width - column_width - gap * flexible.len().saturating_sub(1) as f64)
                 .max(1.0)
-                / total_weight.max(f64::EPSILON);
+                / total_weight;
             let mut left = x;
             let mut c = 0;
             let is_selected = |key: &PanelKey, column| {

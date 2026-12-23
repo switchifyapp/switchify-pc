@@ -6,10 +6,7 @@
 use super::*;
 use crate::prediction::database::Status;
 use crate::prediction::model::Predict;
-use crate::prediction::textslinger::{
-    command, prediction_reply, TextSlinger, NEURAL_ON_REQUEST, NO_NEURAL,
-};
-use crate::prediction::Model;
+use crate::prediction::textslinger::{command, prediction_reply, TextSlinger};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -25,7 +22,7 @@ fn runtime() -> Option<PathBuf> {
 
 /// The bundled Python running the bridge's synthetic faulty peer.
 fn faulty(runtime: &Path, mode: &str) -> Vec<String> {
-    let mut argv = command(runtime, Model::Small).unwrap();
+    let mut argv = command(runtime).unwrap();
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/textslinger-bridge-test.py");
     // [python, -I, -B, bridge, --runtime, folder] -> [python, -I, -B, script, --fault, mode]
@@ -45,7 +42,7 @@ fn ready(e: &mut Engine) -> Batch {
             status: Status::Ready,
             batch: Some(batch),
             ..
-        } = e.respond(request(vec![], e.revision, None))
+        } = e.respond(request(vec![], e.revision))
         {
             return batch;
         }
@@ -85,7 +82,6 @@ fn sentence_start(e: &mut Engine, text: &str) -> Batch {
         generation: 0,
         edits: vec![edit(Edit::Reset), append(text)],
         revision,
-        displayed: None,
         shift: Shift::Off,
         caps: false,
         sentence_start: true,
@@ -130,149 +126,25 @@ fn searched(e: &mut Engine, text: &str, found: impl Fn(&str) -> bool) -> Option<
     })
 }
 
-/// Whether this Mac runs a macOS older than 14, which the runtime's PyTorch
-/// needs; the bridge then reports the neural model unsupported.
-fn macos_before_14() -> bool {
-    if !cfg!(target_os = "macos") {
-        return false;
-    }
-    let output = std::process::Command::new("sw_vers")
-        .arg("-productVersion")
-        .output()
-        .expect("sw_vers runs on macOS");
-    let version = String::from_utf8_lossy(&output.stdout);
-    let major: u32 = version
-        .trim()
-        .split('.')
-        .next()
-        .and_then(|major| major.parse().ok())
-        .expect("sw_vers prints the macOS version");
-    major < 14
-}
-
-/// The bundled runtime, when it has a neural model this computer can run.
-/// Windows on Arm runs the x64 runtime emulated, where the bridge leaves the
-/// neural model off.
-fn neural_runtime() -> Option<PathBuf> {
-    let runtime = runtime()?;
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(runtime.join("manifest.json")).unwrap()).unwrap();
-    if manifest.get("neural").is_none() {
-        eprintln!("This TextSlinger runtime has no neural model.");
-        return None;
-    }
-    if macos_before_14() {
-        eprintln!("The bridge leaves the neural model off before macOS 14.");
-        return None;
-    }
-    Some(runtime)
-}
-
-/// Asks the real neural model for more words, which can take minutes while
-/// it loads.
-#[test]
-#[ignore = "checks the model's own words; run with --ignored before a release"]
-fn the_bundled_neural_model_gives_more_words_only_when_asked() {
-    let Some(runtime) = neural_runtime() else {
-        return;
-    };
-    let mut e = engine();
-    e.database = Database::open(&runtime, Model::OnRequest);
-    ready(&mut e);
-    let mut batch = batch_for(&mut e, "I'm hungry. Can I have something to ", None);
-    let until = Instant::now() + Duration::from_secs(180);
-    while e.more() == More::Unavailable {
-        assert!(Instant::now() < until, "the neural model did not load");
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    // It has loaded, and still nothing arrives by itself.
-    std::thread::sleep(Duration::from_secs(1));
-    let same = response_batch(e.respond(request_at(&e, Some(batch.token))));
-    assert_eq!(same.token, batch.token);
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..3 {
-        for word in shown(&batch) {
-            assert!(seen.insert(word.to_lowercase()), "{word} was shown again");
-        }
-        e.respond(Request::More {
-            generation: e.generation + 1,
-            revision: e.revision,
-        });
-        assert_eq!(e.more(), More::Finding);
-        while e.more() == More::Finding {
-            std::thread::sleep(Duration::from_millis(20));
-            batch = response_batch(e.respond(request_at(&e, Some(batch.token))));
-        }
-        assert_eq!(e.more(), More::Offered);
-    }
-    assert!(seen.contains("eat"), "{seen:?}");
-}
-
-/// Checks what the neural model suggests, which depends on the model, and can
-/// take minutes while it loads.
-#[test]
-#[ignore = "checks the model's own words; run with --ignored before a release"]
-fn the_bundled_neural_model_reads_earlier_sentences() {
-    let Some(runtime) = neural_runtime() else {
-        return;
-    };
-    let mut e = engine();
-    e.database = Database::open(&runtime, Model::Automatic);
-    ready(&mut e);
-    // The n-gram model answers while the neural model loads. It reads only
-    // the current sentence, so only the neural model knows this is about food.
-    let until = Instant::now() + Duration::from_secs(180);
-    loop {
-        let mut batch = response_batch(e.respond(request(
-            vec![
-                edit(Edit::Reset),
-                append("I'm hungry. Can I have something to "),
-            ],
-            e.revision + 1,
-            None,
-        )));
-        while e.database.pending() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-            batch = response_batch(e.respond(request(vec![], e.revision, Some(batch.token))));
-        }
-        if batch.refined && batch.words.iter().flatten().any(|word| word == "eat") {
-            break;
-        }
-        assert!(Instant::now() < until, "{:?}", batch.words);
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    // With the neural model ready, an empty keyboard still offers the words
-    // that begin sentences: there is no context for it to read.
-    let batch = response_batch(e.respond(request(vec![edit(Edit::End)], e.revision + 1, None)));
-    assert!(shown(&batch).contains(&"I".to_owned()), "{:?}", batch.words);
-}
-
 #[test]
 fn a_runtime_command_needs_a_manifest_an_interpreter_inside_and_the_bridge() {
     let root = std::env::temp_dir().join(format!("switchify-ts-command-{}", std::process::id()));
     let runtime = root.join("runtime");
     std::fs::create_dir_all(runtime.join("bin")).unwrap();
     std::fs::write(runtime.join("bin/python"), b"").unwrap();
-    assert!(command(&runtime, Model::Small).is_err(), "no manifest");
+    assert!(command(&runtime).is_err(), "no manifest");
     std::fs::write(
         runtime.join("manifest.json"),
         r#"{"format_version":1,"python":"bin/python"}"#,
     )
     .unwrap();
-    assert!(
-        command(&runtime, Model::Small).is_err(),
-        "no bridge beside the runtime"
-    );
+    assert!(command(&runtime).is_err(), "no bridge beside the runtime");
     std::fs::write(root.join("bridge.py"), b"").unwrap();
-    let argv = command(&runtime, Model::Small).unwrap();
+    let argv = command(&runtime).unwrap();
     assert_eq!(argv[1..3], ["-I".to_owned(), "-B".to_owned()]);
     assert!(argv[3].ends_with("bridge.py"));
     assert_eq!(argv[4], "--runtime");
-    assert_eq!(argv[6], NO_NEURAL);
-    assert_eq!(command(&runtime, Model::Automatic).unwrap(), argv[..6]);
-    let on_request = command(&runtime, Model::OnRequest).unwrap();
-    assert_eq!(on_request[..6], argv[..6]);
-    assert_eq!(on_request[6..], [NEURAL_ON_REQUEST]);
+    assert_eq!(argv.len(), 6);
     for (manifest, why) in [
         (
             r#"{"format_version":2,"python":"bin/python"}"#,
@@ -285,7 +157,7 @@ fn a_runtime_command_needs_a_manifest_an_interpreter_inside_and_the_bridge() {
     ] {
         std::fs::write(runtime.join("manifest.json"), manifest).unwrap();
         std::fs::write(root.join("outside"), b"").unwrap();
-        assert!(command(&runtime, Model::Small).is_err(), "{why}");
+        assert!(command(&runtime).is_err(), "{why}");
     }
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -345,10 +217,10 @@ fn invalid_candidates_do_not_break_a_valid_reply() {
 fn the_bundled_runtime_loads_suggests_and_inserts() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime, Model::Small);
+    e.database = Database::open(&runtime);
     // The model loads in the background; the keyboard is answered at once.
     let start = Instant::now();
-    let first = e.respond(request(vec![append("I would like a cup of ")], 1, None));
+    let first = e.respond(request(vec![append("I would like a cup of ")], 1));
     assert!(matches!(
         first,
         Response::Suggestions {
@@ -367,7 +239,6 @@ fn the_bundled_runtime_loads_suggests_and_inserts() {
         let batch = response_batch(e.respond(request(
             vec![edit(Edit::Reset), append(text)],
             e.revision + 1,
-            None,
         )));
         let typed = typed(text);
         let word = batch.words[0].clone().unwrap_or_else(|| panic!("{text}"));
@@ -394,10 +265,8 @@ fn the_bundled_runtime_loads_suggests_and_inserts() {
     let old = response_batch(e.respond(request(
         vec![edit(Edit::Reset), append("I would like a cup of co")],
         e.revision + 1,
-        None,
     )));
-    let current =
-        response_batch(e.respond(request(vec![edit(Edit::Backspace)], e.revision + 1, None)));
+    let current = response_batch(e.respond(request(vec![edit(Edit::Backspace)], e.revision + 1)));
     assert_ne!(current.token, old.token);
     assert!(current.words[0].is_some());
     assert!(e.accept(old.token, 0).is_none());
@@ -410,8 +279,8 @@ fn the_bundled_runtime_loads_suggests_and_inserts() {
 fn the_bundled_runtime_corrects_a_nearby_key_and_keeps_correct_typing() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime, Model::Small);
-    e.respond(request(vec![append("hello ")], 1, None));
+    e.database = Database::open(&runtime);
+    e.respond(request(vec![append("hello ")], 1));
     ready(&mut e);
     let layout = Some(KeyboardLayout::Qwerty);
     // With key positions, a word may replace letters that landed on a nearby
@@ -450,8 +319,8 @@ fn the_bundled_runtime_corrects_a_nearby_key_and_keeps_correct_typing() {
 fn the_bundled_runtime_suggests_capitals_and_restores_them() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime, Model::Small);
-    e.respond(request(vec![append("hello ")], 1, None));
+    e.database = Database::open(&runtime);
+    e.respond(request(vec![append("hello ")], 1));
     ready(&mut e);
     // A lowercase letter can begin a capitalised word; accepting it deletes
     // the typed prefix and types the word with its capital.
@@ -486,7 +355,7 @@ fn the_bundled_runtime_suggests_capitals_and_restores_them() {
 fn the_bundled_runtime_suggests_first_words_when_the_keyboard_opens() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime, Model::Small);
+    e.database = Database::open(&runtime);
     // Nothing typed yet: the keyboard has just opened.
     let batch = ready(&mut e);
     let words = shown(&batch);
@@ -518,7 +387,7 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
     e.database = Database::with_predictor(Box::new(
-        TextSlinger::launch(&command(&runtime, Model::Small).unwrap()).unwrap(),
+        TextSlinger::launch(&command(&runtime).unwrap()).unwrap(),
     ));
     for (text, prefix) in [
         ("I am 2", None),
@@ -535,7 +404,6 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
         let batch = response_batch(e.respond(request(
             vec![edit(Edit::Reset), append(text)],
             e.revision + 1,
-            None,
         )));
         assert_eq!(e.status, Status::Ready);
         if let Some(prefix) = prefix {
@@ -551,7 +419,6 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
         let next = response_batch(e.respond(request(
             vec![edit(Edit::Reset), append("I would like a cup of ")],
             e.revision + 1,
-            None,
         )));
         assert!(next.words[0].is_some(), "{text}");
     }
@@ -560,7 +427,7 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
 #[test]
 fn a_bridge_that_stopped_makes_suggestions_unavailable() {
     let Some(runtime) = runtime() else { return };
-    let mut adapter = TextSlinger::launch(&command(&runtime, Model::Small).unwrap()).unwrap();
+    let mut adapter = TextSlinger::launch(&command(&runtime).unwrap()).unwrap();
     assert!(adapter.predict("I would like a cup of ", "").unwrap().words[0].is_some());
     send(
         adapter.input.as_mut().unwrap(),
@@ -574,7 +441,7 @@ fn a_bridge_that_stopped_makes_suggestions_unavailable() {
     adapter.child.wait().unwrap();
     let mut e = engine();
     e.database = Database::with_predictor(Box::new(adapter));
-    let response = e.respond(request(vec![append("I would like a co")], 1, None));
+    let response = e.respond(request(vec![append("I would like a co")], 1));
     assert!(
         matches!(response, Response::Suggestions { status: Status::Unavailable, batch: Some(ref batch), .. } if batch.words.iter().all(Option::is_none))
     );
@@ -591,58 +458,10 @@ fn a_runtime_without_its_model_never_reports_ready() {
         serde_json::from_slice(&std::fs::read(runtime.join("manifest.json")).unwrap()).unwrap();
     manifest["model"] = "model/missing.kenlm".into();
     std::fs::write(copy.join("manifest.json"), manifest.to_string()).unwrap();
-    let mut argv = command(&runtime, Model::Small).unwrap();
+    let mut argv = command(&runtime).unwrap();
     argv[5] = copy.to_string_lossy().into_owned();
     assert!(TextSlinger::launch_within(&argv, Duration::from_secs(60)).is_err());
     std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn a_refinement_cannot_change_what_a_displayed_slot_inserts() {
-    let Some(runtime) = runtime() else { return };
-    let mut adapter = TextSlinger::launch(&faulty(&runtime, "refine")).unwrap();
-    adapter.predict("", "co").unwrap();
-    assert!(adapter.pending());
-    adapter.reset();
-    assert!(!adapter.pending());
-    assert!(adapter.poll().is_none());
-    let mut worker = engine();
-    worker.database = Database::with_predictor(Box::new(adapter));
-    let first = response_batch(worker.respond(request(vec![append("co")], 1, None)));
-    assert_eq!(first.words, crate::prediction::slots(["coffee"]));
-    let refined = response_batch(worker.respond(request(vec![], 1, Some(first.token))));
-    assert!(refined.refined);
-    assert_eq!(refined.words, crate::prediction::slots(["cold"]));
-    assert!(!worker.database.pending());
-    assert_eq!(worker.accept(first.token, 0), Some((0, "ffee ".into())));
-}
-
-#[test]
-fn more_words_understands_every_answer_from_the_bridge() {
-    let Some(runtime) = runtime() else { return };
-    let argv = faulty(&runtime, "more");
-    // A bridge not started for it is never asked.
-    assert!(!TextSlinger::launch(&argv).unwrap().offers_more());
-    let mut adapter =
-        TextSlinger::launch(&[argv, vec![NEURAL_ON_REQUEST.into()]].concat()).unwrap();
-    let shown = ["coffee".to_owned()];
-    adapter.predict("a cup of ", "co").unwrap();
-    for (words, late) in [(None, true), (Some("cold"), false), (None, false)] {
-        assert!(adapter.offers_more());
-        assert!(adapter.more("a cup of ", "co", &shown));
-        assert!(adapter.pending());
-        let found = adapter.poll();
-        assert_eq!(
-            found.map(|prediction| prediction.words),
-            words.map(|word| crate::prediction::slots([word]))
-        );
-        assert!(!adapter.pending());
-        assert_eq!(adapter.more_was_late(), late);
-    }
-    // The neural model has stopped; ordinary suggestions go on.
-    assert!(!adapter.offers_more());
-    assert!(!adapter.more("a cup of ", "co", &shown));
-    assert!(adapter.predict("a cup of ", "co").is_ok());
 }
 
 #[test]
@@ -667,7 +486,7 @@ fn a_stalled_bridge_is_unavailable_before_the_parent_deadline() {
     let mut e = engine();
     e.database = Database::with_predictor(Box::new(adapter));
     let start = Instant::now();
-    let response = e.respond(request(vec![append("I would like a cup of ")], 1, None));
+    let response = e.respond(request(vec![append("I would like a cup of ")], 1));
     let elapsed = start.elapsed();
     assert!(
         matches!(response, Response::Suggestions { status: Status::Unavailable, batch: Some(ref batch), .. } if batch.words.iter().all(Option::is_none))
@@ -696,7 +515,6 @@ fn a_missed_reply_restarts_the_bridge_until_it_fails_three_times_in_a_row() {
         let response = e.respond(request(
             vec![edit(Edit::Reset), append("I would like a cup of ")],
             revision,
-            None,
         ));
         assert!(
             start.elapsed() < Duration::from_secs(2),
@@ -720,12 +538,12 @@ fn a_missed_reply_restarts_the_bridge_until_it_fails_three_times_in_a_row() {
 fn the_bundled_runtime_suggests_the_expected_words() {
     let Some(runtime) = runtime() else { return };
     let mut e = engine();
-    e.database = Database::open(&runtime, Model::Small);
-    e.respond(request(vec![append("I would like a cup of ")], 1, None));
-    assert_eq!(ready(&mut e).words[0].as_deref(), Some("tea"));
+    e.database = Database::open(&runtime);
+    e.respond(request(vec![append("I would like a cup of ")], 1));
+    assert_eq!(ready(&mut e).words[0].as_deref(), Some("coffee"));
     for (text, word) in [
-        ("I would like a co", "couple"),
-        ("please open the ", "app"),
+        ("I would like a co", "copy"),
+        ("please open the ", "door"),
         ("I would like a cup of CO", "COFFEE"),
         ("I would like a cup of co", "coffee"),
     ] {
@@ -749,11 +567,9 @@ fn the_bundled_runtime_suggests_the_expected_words() {
     // Words that begin sentences, in the case they take mid-sentence until
     // the keyboard says a capital is due.
     let revision = e.revision + 1;
-    let first = shown(&response_batch(e.respond(request(
-        vec![edit(Edit::End)],
-        revision,
-        None,
-    ))));
+    let first = shown(&response_batch(
+        e.respond(request(vec![edit(Edit::End)], revision)),
+    ));
     assert_eq!(first.len(), 5, "{first:?}");
     assert!(first.contains(&"I".to_owned()), "{first:?}");
     assert!(first.contains(&"the".to_owned()), "{first:?}");

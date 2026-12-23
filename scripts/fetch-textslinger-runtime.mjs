@@ -31,7 +31,7 @@ export function buildTarget(env = process.env, runner = spawnSync) {
   return host;
 }
 
-// The Windows runtime is about 400 MB: allow a slow connection, about
+// Each runtime is about 300 MB: allow a slow connection, about
 // 4 Mbit/s, the time it needs.
 const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 

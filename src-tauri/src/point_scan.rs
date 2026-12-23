@@ -65,43 +65,6 @@ pub enum PredictionPosition {
     Left,
 }
 
-/// When the larger word model suggests words.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LargerPredictionModel {
-    #[default]
-    Off,
-    /// Only when the person chooses More words on the keyboard.
-    Ask,
-    /// By itself, while they type.
-    Automatic,
-}
-impl From<bool> for LargerPredictionModel {
-    /// The switch this choice replaced: on meant while typing.
-    fn from(on: bool) -> Self {
-        if on {
-            Self::Automatic
-        } else {
-            Self::Off
-        }
-    }
-}
-/// Reads the choice, or the switch saved before it existed.
-fn deserialize_larger_model<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<LargerPredictionModel, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Saved {
-        Switch(bool),
-        Choice(LargerPredictionModel),
-    }
-    Ok(match Saved::deserialize(deserializer)? {
-        Saved::Switch(on) => on.into(),
-        Saved::Choice(choice) => choice,
-    })
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum KeyboardLayout {
@@ -137,8 +100,6 @@ pub struct Config {
     #[serde(deserialize_with = "crate::scan_preferences::deserialize_preferences")]
     pub scan_preferences: crate::scan_preferences::Preferences,
     pub word_prediction: bool,
-    #[serde(deserialize_with = "deserialize_larger_model")]
-    pub larger_prediction_model: LargerPredictionModel,
     pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
     /// Shows a line of digits above the letters on the keyboard.
@@ -173,7 +134,6 @@ impl Default for Config {
             mouse_repeat_stop_edge: MouseRepeatStopEdge::Release,
             scan_preferences: Default::default(),
             word_prediction: true,
-            larger_prediction_model: LargerPredictionModel::Off,
             prediction_position: PredictionPosition::default(),
             keyboard_layout: KeyboardLayout::Qwerty,
             keyboard_number_line: false,
@@ -253,7 +213,6 @@ impl Config {
             keyboard_scan: self.resolved(crate::scan_preferences::Area::Keyboard),
             mouse_scan: self.resolved(crate::scan_preferences::Area::Mouse),
             word_prediction: self.word_prediction,
-            larger_prediction_model: self.larger_prediction_model,
             prediction_position: self.prediction_position,
             keyboard_layout: self.keyboard_layout,
             keyboard_number_line: self.keyboard_number_line,
@@ -288,7 +247,6 @@ pub struct PointSettings {
     pub keyboard_scan: crate::scan_preferences::Resolved,
     pub mouse_scan: crate::scan_preferences::Resolved,
     pub word_prediction: bool,
-    pub larger_prediction_model: LargerPredictionModel,
     pub prediction_position: PredictionPosition,
     pub keyboard_layout: KeyboardLayout,
     /// Shows a line of digits above the letters on the keyboard.
@@ -730,10 +688,11 @@ mod tests {
     fn settings_saved_with_retired_prediction_options_still_load() {
         // Nearby-key and abbreviation suggestions, and the compatibility-only
         // enhanced setting, belonged to the built-in predictor TextSlinger
-        // replaced. Settings saved with them load, keep everything else,
-        // and no longer write them.
+        // replaced, and the larger model's choice went with that model.
+        // Settings saved with them load, keep everything else, and no longer
+        // write them.
         let legacy: Config = serde_json::from_str(
-            r#"{"wordPrediction":false,"nearbyKeyPredictions":true,"abbreviationPredictions":true,"enhancedWordPrediction":true,"keyboardLayout":"commonLetters"}"#,
+            r#"{"wordPrediction":false,"nearbyKeyPredictions":true,"abbreviationPredictions":true,"enhancedWordPrediction":true,"largerPredictionModel":"ask","keyboardLayout":"commonLetters"}"#,
         )
         .unwrap();
         assert!(!legacy.word_prediction);
@@ -744,6 +703,7 @@ mod tests {
             "nearbyKeyPredictions",
             "abbreviationPredictions",
             "enhancedWordPrediction",
+            "largerPredictionModel",
         ] {
             assert!(saved.get(retired).is_none(), "{retired} is no longer saved");
         }
@@ -1382,7 +1342,6 @@ mod tests {
         json["startPanel"] = serde_json::json!("mouse");
         json["mouseRepeatStopEdge"] = serde_json::json!("release");
         json["wordPrediction"] = serde_json::json!(true);
-        json["largerPredictionModel"] = serde_json::json!("off");
         json["predictionPosition"] = serde_json::json!("above");
         json["keyboardLayout"] = serde_json::json!("qwerty");
         json["keyboardNumberLine"] = serde_json::json!(false);
@@ -1408,29 +1367,6 @@ mod tests {
             serde_json::to_value(view).unwrap(),
             serde_json::json!({"config":json,"enabled":true,"phase":"cell","paused":true,"message":"Ready","supported":true,"remote":false})
         );
-    }
-    #[test]
-    fn the_larger_model_choice_reads_the_switch_it_replaced() {
-        for (saved, choice, written) in [
-            (serde_json::json!(false), LargerPredictionModel::Off, "off"),
-            (
-                serde_json::json!(true),
-                LargerPredictionModel::Automatic,
-                "automatic",
-            ),
-            (serde_json::json!("ask"), LargerPredictionModel::Ask, "ask"),
-        ] {
-            let config: Config =
-                serde_json::from_value(serde_json::json!({ "largerPredictionModel": saved }))
-                    .unwrap();
-            assert_eq!(config.larger_prediction_model, choice);
-            assert_eq!(config.point().larger_prediction_model, choice);
-            assert_eq!(
-                serde_json::to_value(&config).unwrap()["largerPredictionModel"],
-                written
-            );
-        }
-        assert!(serde_json::from_str::<Config>(r#"{"largerPredictionModel":"often"}"#).is_err());
     }
     #[test]
     fn legacy_empty_config_and_validation() {

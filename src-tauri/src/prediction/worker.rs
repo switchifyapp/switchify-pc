@@ -48,7 +48,6 @@ pub enum Request {
         generation: u64,
         edits: Vec<RecordedEdit>,
         abbreviations: Option<(PathBuf, u64)>,
-        displayed: Option<u64>,
         revision: u64,
         shift: Shift,
         caps: bool,
@@ -70,31 +69,10 @@ pub enum Request {
         revision: u64,
         index: usize,
     },
-    /// The person asked for words other than those shown. The replies to
-    /// this and to later queries say when they have arrived.
-    More { generation: u64, revision: u64 },
 }
-/// What asking the larger model for more words can do now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum More {
-    /// The larger model is not used on request, or not ready.
-    #[default]
-    Unavailable,
-    /// There is no text for it to read, or not a word it can complete.
-    NothingToRead,
-    Offered,
-    /// Asked, and not answered yet.
-    Finding,
-    /// It has no words that have not been shown.
-    Exhausted,
-}
-/// The most words asked to be left out, and so shown for one word being
-/// typed. Keep in step with `MORE_LIMIT` in `resources/textslinger/bridge.py`.
-const SEEN_LIMIT: usize = 100;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Batch {
     pub token: u64,
-    pub refined: bool,
     pub words: [Option<String>; super::SLOTS],
 }
 #[derive(Serialize, Deserialize)]
@@ -104,9 +82,7 @@ pub enum Response {
         batch: Option<Batch>,
         revision: u64,
         tracking: bool,
-        pending: bool,
         status: Status,
-        more: More,
     },
     Insert {
         generation: u64,
@@ -142,14 +118,6 @@ pub fn receive<T: serde::de::DeserializeOwned>(reader: &mut impl Read) -> Result
 }
 type Inserts = [Option<(usize, String)>; super::SLOTS];
 
-/// The person's request for more words at this point in the text.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Asked {
-    No,
-    Waiting,
-    NoneLeft,
-}
-
 pub struct Engine {
     abbreviations: crate::abbreviations::Book,
     abbreviation_revision: u64,
@@ -179,16 +147,7 @@ pub struct Engine {
     /// Where the letters of `layout` sit, worked out when it changes.
     layout: Option<KeyboardLayout>,
     keys: Vec<KeyPosition>,
-    displayed: Option<(Batch, Inserts)>,
     generation: u64,
-    /// Whether the larger model could read the text of the last query.
-    readable: bool,
-    asked: Asked,
-    /// Every word shown since the text last changed, so asking for more never
-    /// repeats one.
-    seen: Vec<String>,
-    /// Earlier pages for this context only, bounded by SEEN_LIMIT.
-    earlier: Vec<(u64, Inserts)>,
 }
 impl Engine {
     pub fn new(database: Database, tracked: bool) -> Self {
@@ -215,70 +174,16 @@ impl Engine {
             retry_abbreviations: None,
             layout: None,
             keys: Vec::new(),
-            displayed: None,
             generation: 0,
-            readable: false,
-            asked: Asked::No,
-            seen: Vec::new(),
-            earlier: Vec::new(),
         }
     }
     fn clear(&mut self) {
-        self.database.reset();
-        self.readable = false;
-        self.forget_seen();
-        self.displayed = None;
         self.buffer.clear();
         self.fresh = false;
         self.clipped = false;
         self.snapshot = None;
         self.batch = None;
         self.inserts = Default::default();
-    }
-    fn forget_seen(&mut self) {
-        self.asked = Asked::No;
-        self.seen.clear();
-        self.earlier.clear();
-    }
-    /// What the keyboard can offer for the text of the last query.
-    fn more(&mut self) -> More {
-        if self.asked == Asked::Waiting {
-            More::Finding
-        } else if !self.database.offers_more() {
-            More::Unavailable
-        } else if !self.readable {
-            More::NothingToRead
-        } else if self.asked == Asked::NoneLeft || self.seen.len() > SEEN_LIMIT {
-            More::Exhausted
-        } else {
-            More::Offered
-        }
-    }
-    /// Asks the larger model for words not shown yet. The words shown stay
-    /// until its words arrive.
-    fn ask_more(&mut self) {
-        if !self
-            .target
-            .is_some_and(|target| self.stable(target, self.activity))
-        {
-            self.clear();
-        } else if self.more() == More::Offered {
-            let context = context::extract(&self.buffer, self.clipped);
-            if self.database.more(&context, &self.seen) {
-                self.asked = Asked::Waiting;
-            } else {
-                self.found_none();
-            }
-        }
-    }
-    /// The larger model gave no words: there are none left, unless it ran out
-    /// of time, when it can be asked again.
-    fn found_none(&mut self) {
-        self.asked = if self.database.more_was_late() {
-            Asked::No
-        } else {
-            Asked::NoneLeft
-        };
     }
     fn stable(&self, target: usize, epoch: u64) -> bool {
         self.tracked && (self.observe)() == (epoch, true) && (self.foreground)() == Ok(target)
@@ -365,38 +270,22 @@ impl Engine {
         let same = self.snapshot.as_ref() == Some(&self.buffer)
             && self.case == (shift, caps, sentence_start)
             && self.status != Status::Loading;
+        if same {
+            return self.batch.clone();
+        }
         let ctx = context::extract(&self.buffer, self.clipped);
-        let (prediction, refined) = if same {
-            match self.database.poll() {
-                Some(prediction) => (prediction, true),
-                None => {
-                    if self.asked == Asked::Waiting && !self.database.pending() {
-                        self.found_none();
-                    }
-                    return self.batch.clone();
-                }
-            }
-        } else {
-            self.database.reset();
-            self.displayed = None;
-            self.readable = ctx.readable();
-            self.forget_seen();
-            let (status, prediction) = self.database.predict(&ctx, &self.keys);
-            self.status = status;
-            (prediction, false)
-        };
-        let mut inserts = Inserts::default();
+        let (status, prediction) = self.database.predict(&ctx, &self.keys);
+        self.status = status;
+        self.token = self.token.wrapping_add(1);
+        self.inserts = Default::default();
         let mut labels = std::array::from_fn(|_| None);
         // Each shown word takes the next free slot, so none leaves a gap.
         let mut index = 0;
         // Keep the saved spelling even when the keyboard capitalised the shortcut.
-        // More words should only show choices the person hasn't seen yet.
-        if self.asked != Asked::Waiting && self.earlier.is_empty() {
-            if let Some(text) = self.abbreviations.expansion(&ctx.prefix) {
-                labels[0] = Some(text.to_owned());
-                inserts[0] = Some((ctx.prefix.len(), format!("{text} ")));
-                index += 1;
-            }
+        if let Some(text) = self.abbreviations.expansion(&ctx.prefix) {
+            labels[0] = Some(text.to_owned());
+            self.inserts[0] = Some((ctx.prefix.len(), format!("{text} ")));
+            index += 1;
         }
         for word in prediction.words.into_iter().flatten() {
             if index == labels.len() {
@@ -454,35 +343,19 @@ impl Engine {
                 continue;
             }
             labels[index] = Some(label);
-            inserts[index] = Some(insert);
+            self.inserts[index] = Some(insert);
             index += 1;
         }
         if !self.stable(target, epoch) {
             self.clear();
             return None;
         }
-        if self.asked == Asked::Waiting {
-            if index == 0 {
-                // None of its words can be offered, so those shown stay.
-                self.asked = Asked::NoneLeft;
-                return self.batch.clone();
-            }
-            if let Some(batch) = &self.batch {
-                self.earlier
-                    .push((batch.token, std::mem::take(&mut self.inserts)));
-            }
-            self.asked = Asked::No;
-        }
-        self.token = self.token.wrapping_add(1);
-        self.inserts = inserts;
-        self.seen.extend(labels.iter().flatten().cloned());
         self.case = (shift, caps, sentence_start);
         // Loading produces an empty batch, not a reusable prediction. Once the
         // model becomes ready, predict the buffered text even without a new edit.
         self.snapshot = (self.status == Status::Ready).then(|| self.buffer.clone());
         self.batch = Some(Batch {
             token: self.token,
-            refined,
             words: labels,
         });
         self.batch.clone()
@@ -513,7 +386,7 @@ impl Engine {
                 Default::default()
             }
         };
-        // Keep More words and its earlier pages when the current shortcut is unaffected.
+        // Keep the suggestions when the current shortcut is unaffected.
         if let Some(snapshot) = &self.snapshot {
             let prefix = context::extract(snapshot, self.clipped).prefix;
             if self.abbreviations.expansion(&prefix) != book.expansion(&prefix) {
@@ -537,48 +410,14 @@ impl Engine {
             self.clear();
             return None;
         }
-        let inserts = if self.batch.as_ref().is_some_and(|b| b.token == token) {
-            &self.inserts
-        } else if let Some((_, inserts)) = self.earlier.iter().find(|(id, _)| *id == token) {
-            inserts
-        } else if let Some((batch, inserts)) = &self.displayed {
-            if batch.token != token {
-                return None;
-            }
-            inserts
-        } else {
+        if self.batch.as_ref().is_none_or(|b| b.token != token) {
             return None;
-        };
-        let insert = inserts.get(index)?.clone()?;
-        self.forget_seen();
-        self.database.reset();
+        }
+        let insert = self.inserts.get(index)?.clone()?;
         self.batch = None;
-        self.displayed = None;
         self.inserts = Default::default();
         self.snapshot = None;
         Some(insert)
-    }
-    /// The reply to a query or a request for more words.
-    fn suggestions(&mut self, batch: Option<Batch>) -> Response {
-        // A batch goes with the status it was built under. Reading it
-        // again could pair Ready with an empty batch built while the
-        // model loaded, if loading finished in between; the next query
-        // predicts instead.
-        if batch.is_none() {
-            self.status = self.database.status();
-        }
-        let tracking = self
-            .target
-            .is_some_and(|target| self.stable(target, self.activity));
-        Response::Suggestions {
-            generation: self.generation,
-            batch,
-            revision: self.revision,
-            tracking,
-            pending: self.database.pending(),
-            status: self.status,
-            more: self.more(),
-        }
     }
     pub fn respond(&mut self, request: Request) -> Response {
         match request {
@@ -590,16 +429,13 @@ impl Engine {
                     batch: None,
                     revision: self.revision,
                     tracking: false,
-                    pending: false,
                     status: self.status,
-                    more: More::Unavailable,
                 }
             }
             Request::Query {
                 generation,
                 edits,
                 abbreviations,
-                displayed,
                 revision,
                 shift,
                 caps,
@@ -607,39 +443,31 @@ impl Engine {
                 layout,
             } => {
                 if self.generation != generation {
-                    self.database.reset();
-                    self.displayed = None;
                     self.snapshot = None;
                 }
                 self.generation = generation;
-                if let Some(batch) = self.batch.as_ref().filter(|b| Some(b.token) == displayed) {
-                    self.displayed = Some((batch.clone(), self.inserts.clone()));
-                } else if self
-                    .displayed
-                    .as_ref()
-                    .is_none_or(|(b, _)| Some(b.token) != displayed)
-                {
-                    self.displayed = None;
-                }
                 if let Some((folder, revision)) = abbreviations {
                     self.refresh_abbreviations(&folder, revision, std::time::Instant::now());
                 }
                 self.set_layout(layout);
                 let batch = self.query(edits, revision, shift, caps, sentence_start);
-                self.suggestions(batch)
-            }
-            Request::More {
-                generation,
-                revision,
-            } => {
-                // The words shown are still for this text, so unlike a query
-                // under a new generation this keeps them.
-                self.generation = generation;
-                if revision == self.revision {
-                    self.ask_more();
+                // A batch goes with the status it was built under. Reading it
+                // again could pair Ready with an empty batch built while the
+                // model loaded, if loading finished in between; the next query
+                // predicts instead.
+                if batch.is_none() {
+                    self.status = self.database.status();
                 }
-                let batch = self.batch.clone();
-                self.suggestions(batch)
+                let tracking = self
+                    .target
+                    .is_some_and(|target| self.stable(target, self.activity));
+                Response::Suggestions {
+                    generation,
+                    batch,
+                    revision: self.revision,
+                    tracking,
+                    status: self.status,
+                }
             }
             Request::Accept {
                 generation,
@@ -826,8 +654,7 @@ pub fn run_from_args() -> bool {
         }
         // The bundled TextSlinger runtime folder.
         let runtime = PathBuf::from(&args[2]);
-        let (ignored, model): (Vec<u32>, super::Model) =
-            serde_json::from_str(&args[3].to_string_lossy()).map_err(|_| ())?;
+        let ignored: Vec<u32> = serde_json::from_str(&args[3].to_string_lossy()).map_err(|_| ())?;
         if ignored.len() > 129 {
             return Err(());
         }
@@ -854,17 +681,20 @@ pub fn run_from_args() -> bool {
             });
         }
         activity::set_ignored(ignored);
-        let mut engine = Engine::new(Database::open(&runtime, model), false);
         #[cfg(target_os = "windows")]
         {
             let crate::windows_worker_launch::WorkerPipes {
                 mut input,
                 mut output,
             } = pipes;
+            let database = Database::open(&runtime);
+            let mut engine = Engine::new(database, false);
             serve(&mut engine, &mut input, &mut output, activity::start)?;
         }
         #[cfg(target_os = "macos")]
         {
+            let database = Database::open(&runtime);
+            let mut engine = Engine::new(database, false);
             serve(
                 &mut engine,
                 &mut std::io::stdin().lock(),
@@ -906,7 +736,6 @@ mod tests {
             &mut frame,
             &Request::Query {
                 abbreviations: None,
-                displayed: None,
                 generation: 0,
                 edits,
                 revision,
@@ -919,35 +748,12 @@ mod tests {
         .unwrap();
         frame
     }
-    struct Deferred {
-        pending: bool,
-    }
-    impl super::super::model::Predict for Deferred {
-        fn predict(&mut self, _: &str, _: &str) -> Result<super::super::model::Prediction, ()> {
-            self.pending = true;
-            Ok(super::super::model::Prediction {
-                words: crate::prediction::slots(["water", "walk", "waffle"]),
-            })
-        }
-        fn poll(&mut self) -> Option<super::super::model::Prediction> {
-            std::mem::take(&mut self.pending).then(|| super::super::model::Prediction {
-                words: crate::prediction::slots(["water", "walk", "waffle", "walnut", "wavy"]),
-            })
-        }
-        fn pending(&self) -> bool {
-            self.pending
-        }
-        fn reset(&mut self) {
-            self.pending = false;
-        }
-    }
-    fn request(edits: Vec<RecordedEdit>, revision: u64, displayed: Option<u64>) -> Request {
+    fn request(edits: Vec<RecordedEdit>, revision: u64) -> Request {
         Request::Query {
             abbreviations: None,
             generation: revision,
             edits,
             revision,
-            displayed,
             shift: Shift::Off,
             caps: false,
             sentence_start: false,
@@ -955,270 +761,17 @@ mod tests {
         }
     }
     /// A query with nothing new, under the engine's generation and revision.
-    fn request_at(e: &Engine, displayed: Option<u64>) -> Request {
+    fn request_at(e: &Engine) -> Request {
         Request::Query {
             abbreviations: None,
             generation: e.generation,
             edits: vec![],
             revision: e.revision,
-            displayed,
             shift: Shift::Off,
             caps: false,
             sentence_start: false,
             layout: None,
         }
-    }
-    /// The text before, the prefix and the words to leave out of a request.
-    type AskedFor = (String, String, Vec<String>);
-    /// A larger model used on request: each request takes the next answer,
-    /// which arrives on the second poll. It records what it was asked.
-    #[derive(Default)]
-    struct OnRequest {
-        answers: Vec<Vec<&'static str>>,
-        polls: Option<u8>,
-        late: bool,
-        asked: std::sync::Arc<std::sync::Mutex<Vec<AskedFor>>>,
-    }
-    impl super::super::model::Predict for OnRequest {
-        fn predict(&mut self, _: &str, _: &str) -> Result<super::super::model::Prediction, ()> {
-            Ok(super::super::model::Prediction {
-                words: crate::prediction::slots(["water", "walk"]),
-            })
-        }
-        fn poll(&mut self) -> Option<super::super::model::Prediction> {
-            let polls = self.polls?;
-            self.polls = polls.checked_sub(1);
-            if self.polls.is_some() {
-                return None;
-            }
-            let words = self.answers.remove(0);
-            (!words.is_empty()).then(|| super::super::model::Prediction {
-                words: crate::prediction::slots(words),
-            })
-        }
-        fn pending(&self) -> bool {
-            self.polls.is_some()
-        }
-        fn reset(&mut self) {
-            self.polls = None;
-        }
-        fn offers_more(&mut self) -> bool {
-            true
-        }
-        fn more(&mut self, before: &str, prefix: &str, shown: &[String]) -> bool {
-            self.asked
-                .lock()
-                .unwrap()
-                .push((before.into(), prefix.into(), shown.to_vec()));
-            self.polls = Some(1);
-            true
-        }
-        fn more_was_late(&self) -> bool {
-            self.late
-        }
-    }
-    fn replied(response: Response) -> (Batch, More, bool) {
-        match response {
-            Response::Suggestions {
-                batch: Some(batch),
-                more,
-                pending,
-                ..
-            } => (batch, more, pending),
-            _ => panic!("missing batch"),
-        }
-    }
-    fn ask(e: &mut Engine) -> (Batch, More, bool) {
-        let (generation, revision) = (e.generation + 1, e.revision);
-        replied(e.respond(Request::More {
-            generation,
-            revision,
-        }))
-    }
-    #[test]
-    fn asking_for_more_words_replaces_those_shown_without_repeating_any() {
-        let mut e = engine();
-        let model = OnRequest {
-            answers: vec![vec!["wander", "warm"], vec!["wave"], vec![]],
-            ..Default::default()
-        };
-        let asked = model.asked.clone();
-        e.database = Database::with_predictor(Box::new(model));
-        let (first, more, pending) =
-            replied(e.respond(request(vec![append("Hi. We wa")], 1, None)));
-        assert_eq!((more, pending), (More::Offered, false));
-        let mut shown = first.clone();
-        for words in [vec!["wander", "warm"], vec!["wave"]] {
-            // The words shown stay, and can still be chosen, until more come.
-            let (kept, more, pending) = ask(&mut e);
-            assert_eq!(
-                (kept.token, more, pending),
-                (shown.token, More::Finding, true)
-            );
-            // Choosing the key again while it looks asks for nothing.
-            let count = asked.lock().unwrap().len();
-            assert_eq!(ask(&mut e).1, More::Finding);
-            assert_eq!(asked.lock().unwrap().len(), count);
-            let (kept, more, _) = replied(e.respond(request_at(&e, Some(shown.token))));
-            assert_eq!((kept.token, more), (shown.token, More::Finding));
-            let (found, more, pending) = replied(e.respond(request_at(&e, Some(shown.token))));
-            assert_eq!((more, pending), (More::Offered, false));
-            assert_eq!(found.words, crate::prediction::slots(words));
-            shown = found;
-        }
-        ask(&mut e);
-        let (last, more) = loop {
-            let (batch, more, _) = replied(e.respond(request_at(&e, Some(shown.token))));
-            if more != More::Finding {
-                break (batch, more);
-            }
-        };
-        assert_eq!((last.token, more), (shown.token, More::Exhausted));
-        // There is nothing left to ask for until the text changes.
-        assert_eq!(ask(&mut e).1, More::Exhausted);
-        let expected: Vec<_> = [
-            vec!["water", "walk"],
-            vec!["water", "walk", "wander", "warm"],
-            vec!["water", "walk", "wander", "warm", "wave"],
-        ]
-        .into_iter()
-        .map(|seen| {
-            (
-                "Hi. We ".to_owned(),
-                "wa".to_owned(),
-                seen.into_iter().map(str::to_owned).collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-        assert_eq!(*asked.lock().unwrap(), expected);
-        // The last words can be chosen as any other suggestion.
-        assert_eq!(e.accept(last.token, 0), Some((0, "ve ".into())));
-        // Typing brings back the quick words and starts over.
-        let (batch, more, _) = replied(e.respond(request(vec![append("l")], 2, None)));
-        assert_eq!(more, More::Offered);
-        assert_eq!(e.seen, ["walk"]);
-        assert_eq!(batch.words[0].as_deref(), Some("walk"));
-    }
-    #[test]
-    fn earlier_pages_keep_their_own_insert_only_until_the_text_changes() {
-        for edit in [false, true] {
-            let mut e = engine();
-            e.database = Database::with_predictor(Box::new(OnRequest {
-                answers: vec![vec!["wander"], vec!["wave"]],
-                ..Default::default()
-            }));
-            let first = response_batch(e.respond(request(vec![append("Hi. We wa")], 1, None)));
-            let mut shown = first.token;
-            for _ in 0..2 {
-                ask(&mut e);
-                while e.more() == More::Finding {
-                    shown = response_batch(e.respond(request_at(&e, Some(shown)))).token;
-                }
-            }
-            e.respond(request_at(&e, Some(shown)));
-            if edit {
-                e.respond(request(vec![append("l")], 2, None));
-                assert!(e.accept(first.token, 0).is_none());
-            } else {
-                assert_eq!(e.accept(first.token, 0), Some((0, "ter ".into())));
-                assert!(e.accept(shown, 0).is_none());
-            }
-        }
-    }
-    #[test]
-    fn more_words_need_text_a_ready_model_and_an_undisturbed_window() {
-        let with_model = || {
-            let mut e = engine();
-            e.database = Database::with_predictor(Box::new(OnRequest {
-                answers: vec![vec!["wander"]],
-                ..Default::default()
-            }));
-            e
-        };
-        let mut e = with_model();
-        assert_eq!(
-            replied(e.respond(request(vec![], 1, None))).1,
-            More::NothingToRead
-        );
-        assert_eq!(ask(&mut e).1, More::NothingToRead);
-        // A model that is never asked, or not ready, offers nothing.
-        let mut e = engine();
-        assert_eq!(
-            replied(e.respond(request(vec![append("We wa")], 1, None))).1,
-            More::Unavailable
-        );
-        assert_eq!(ask(&mut e).1, More::Unavailable);
-        // A click elsewhere ends the search with the text it was for.
-        for before_asking in [true, false] {
-            let mut e = with_model();
-            e.respond(request(vec![append("We wa")], 1, None));
-            if !before_asking {
-                assert_eq!(ask(&mut e).1, More::Finding);
-            }
-            e.observe = || (1, true);
-            let request = if before_asking {
-                Request::More {
-                    generation: 1,
-                    revision: 1,
-                }
-            } else {
-                request_at(&e, None)
-            };
-            assert!(matches!(
-                e.respond(request),
-                Response::Suggestions {
-                    batch: None,
-                    more: More::NothingToRead,
-                    pending: false,
-                    ..
-                }
-            ));
-        }
-        // So does a new generation, as when the keyboard is reopened.
-        let mut e = with_model();
-        e.respond(request(vec![append("We wa")], 1, None));
-        ask(&mut e);
-        e.generation -= 1;
-        let mut reopened = request_at(&e, None);
-        if let Request::Query { generation, .. } = &mut reopened {
-            *generation += 1;
-        }
-        let (batch, more, pending) = replied(e.respond(reopened));
-        assert_eq!((more, pending), (More::Offered, false));
-        assert_eq!(batch.words[0].as_deref(), Some("water"));
-    }
-    #[test]
-    fn running_out_of_time_lets_the_person_ask_again() {
-        let mut e = engine();
-        e.database = Database::with_predictor(Box::new(OnRequest {
-            answers: vec![vec![], vec!["wander"]],
-            late: true,
-            ..Default::default()
-        }));
-        let first = replied(e.respond(request(vec![append("We wa")], 1, None))).0;
-        for (token, more) in [
-            (first.token, More::Offered),
-            (first.token + 1, More::Offered),
-        ] {
-            assert_eq!(ask(&mut e).1, More::Finding);
-            e.respond(request_at(&e, Some(first.token)));
-            let (batch, now, _) = replied(e.respond(request_at(&e, Some(first.token))));
-            assert_eq!((batch.token, now), (token, more));
-        }
-    }
-    #[test]
-    fn more_words_that_cannot_be_offered_leave_those_shown() {
-        let mut e = engine();
-        e.database = Database::with_predictor(Box::new(OnRequest {
-            answers: vec![vec!["tree"]],
-            ..Default::default()
-        }));
-        let first = replied(e.respond(request(vec![append("We wa")], 1, None))).0;
-        ask(&mut e);
-        e.respond(request_at(&e, Some(first.token)));
-        let (batch, more, _) = replied(e.respond(request_at(&e, Some(first.token))));
-        assert_eq!((batch.token, more), (first.token, More::Exhausted));
-        assert_eq!(e.accept(first.token, 0), Some((0, "ter ".into())));
     }
     fn response_batch(response: Response) -> Batch {
         match response {
@@ -1255,7 +808,6 @@ mod tests {
             generation: 0,
             edits: vec![edit(Edit::Reset), append(text)],
             revision,
-            displayed: None,
             shift: Shift::Off,
             caps: false,
             sentence_start: false,
@@ -1283,14 +835,14 @@ mod tests {
         let retry = now + std::time::Duration::from_secs(2);
         e.refresh_abbreviations(folder.path(), 1, retry);
         assert_eq!(e.snapshot.as_deref(), Some("ty"));
-        let unchanged = response_batch(e.respond(request_at(&e, Some(first.token))));
+        let unchanged = response_batch(e.respond(request_at(&e)));
         assert_eq!(unchanged.token, first.token);
 
         std::fs::write(&file, saved).unwrap();
         e.refresh_abbreviations(folder.path(), 1, retry);
         assert_eq!(e.abbreviations.expansion("ty"), None);
         e.refresh_abbreviations(folder.path(), 1, retry + std::time::Duration::from_secs(2));
-        let recovered = response_batch(e.respond(request_at(&e, Some(first.token))));
+        let recovered = response_batch(e.respond(request_at(&e)));
         assert_eq!(recovered.words[0].as_deref(), Some("Thank you"));
     }
 
@@ -1518,7 +1070,6 @@ mod tests {
             generation: 0,
             edits: vec![],
             revision: 1,
-            displayed: Some(first.token),
             shift: Shift::Off,
             caps: false,
             sentence_start: false,
@@ -1545,78 +1096,21 @@ mod tests {
         }
         let mut e = engine();
         e.database = Database::with_predictor(Box::new(Gappy));
-        let b = response_batch(e.respond(request(vec![append("wa")], 1, None)));
+        let b = response_batch(e.respond(request(vec![append("wa")], 1)));
         assert_eq!(b.words, crate::prediction::slots(["water", "walk", "wavy"]));
         assert_eq!(e.accept(b.token, 1), Some((0, "lk ".into())));
         let mut e = engine();
         e.database = Database::with_predictor(Box::new(Gappy));
-        let b = response_batch(e.respond(request(vec![append("wa")], 1, None)));
+        let b = response_batch(e.respond(request(vec![append("wa")], 1)));
         // The slots after the shown words stay empty.
         assert!(e.accept(b.token, 3).is_none());
         assert_eq!(e.accept(b.token, 2), Some((0, "vy ".into())));
     }
     #[test]
-    fn generated_words_fill_slots_the_instant_words_left() {
-        struct Sparse {
-            pending: bool,
-        }
-        impl super::super::model::Predict for Sparse {
-            fn predict(&mut self, _: &str, _: &str) -> Result<super::super::model::Prediction, ()> {
-                self.pending = true;
-                Ok(super::super::model::Prediction {
-                    words: crate::prediction::slots(["water"]),
-                })
-            }
-            fn poll(&mut self) -> Option<super::super::model::Prediction> {
-                std::mem::take(&mut self.pending).then(|| super::super::model::Prediction {
-                    words: crate::prediction::slots(["water", "walnut", "wavy"]),
-                })
-            }
-            fn pending(&self) -> bool {
-                self.pending
-            }
-        }
-        let mut e = engine();
-        e.database = Database::with_predictor(Box::new(Sparse { pending: false }));
-        let immediate = response_batch(e.respond(request(vec![append("wa")], 1, None)));
-        assert_eq!(immediate.words, crate::prediction::slots(["water"]));
-        let refined = response_batch(e.respond(request(vec![], 1, Some(immediate.token))));
-        assert!(refined.refined);
-        assert_eq!(
-            refined.words,
-            crate::prediction::slots(["water", "walnut", "wavy"])
-        );
-        e.respond(request(vec![], 1, Some(refined.token)));
-        assert_eq!(e.accept(refined.token, 1), Some((0, "lnut ".into())));
-    }
-    #[test]
-    fn refinement_preserves_the_displayed_acceptance_and_retires_it_on_ack() {
-        for accept_old in [true, false] {
-            let mut e = engine();
-            e.database = Database::with_predictor(Box::new(Deferred { pending: false }));
-            let immediate = response_batch(e.respond(request(vec![append("wa")], 1, None)));
-            assert!(!immediate.refined);
-            let refined = response_batch(e.respond(request(vec![], 1, Some(immediate.token))));
-            assert!(refined.refined);
-            assert_eq!(&refined.words[..3], &immediate.words[..3]);
-            assert_eq!(refined.words[3].as_deref(), Some("walnut"));
-            assert_eq!(refined.words[4].as_deref(), Some("wavy"));
-            if accept_old {
-                assert_eq!(e.accept(immediate.token, 0), Some((0, "ter ".into())));
-                assert!(e.accept(refined.token, 0).is_none());
-            } else {
-                e.respond(request(vec![], 1, Some(refined.token)));
-                assert!(e.accept(immediate.token, 0).is_none());
-                assert_eq!(e.accept(refined.token, 4), Some((0, "vy ".into())));
-            }
-        }
-    }
-    #[test]
     fn context_change_and_wrong_generation_reject_prior_batches() {
         let mut e = engine();
-        e.database = Database::with_predictor(Box::new(Deferred { pending: false }));
-        let old = response_batch(e.respond(request(vec![append("wa")], 1, None)));
-        e.respond(request(vec![append("l")], 2, Some(old.token)));
+        let old = response_batch(e.respond(request(vec![append("wa")], 1)));
+        e.respond(request(vec![append("l")], 2));
         assert!(e.accept(old.token, 0).is_none());
         let current = e.batch.as_ref().unwrap().token;
         let result = e.respond(Request::Accept {
@@ -1626,7 +1120,6 @@ mod tests {
             index: 0,
         });
         assert!(matches!(result, Response::Insert { text: None, .. }));
-        assert!(!e.database.pending());
     }
     #[test]
     fn the_observer_starts_once_on_the_first_request() {
@@ -1748,7 +1241,7 @@ mod tests {
     }
     #[test]
     fn a_batch_built_while_loading_is_never_reported_ready() {
-        use crate::prediction::database::Loaded;
+        use crate::prediction::database::{FakeModel, Loaded};
         use std::cell::{Cell, RefCell};
         use std::sync::mpsc::SyncSender;
         thread_local! {
@@ -1766,15 +1259,12 @@ mod tests {
             CALLS.with(|calls| calls.set(calls.get() + 1));
             if CALLS.with(Cell::get) == 3 {
                 if let Some(loaded) = LOADED.with(|slot| slot.borrow_mut().take()) {
-                    loaded
-                        .send(Ok(Box::new(Deferred { pending: false })))
-                        .unwrap();
+                    loaded.send(Ok(Box::new(FakeModel))).unwrap();
                 }
             }
             (0, true)
         };
-        let Response::Suggestions { batch, status, .. } =
-            e.respond(request(vec![append("wa")], 1, None))
+        let Response::Suggestions { batch, status, .. } = e.respond(request(vec![append("wa")], 1))
         else {
             panic!("suggestions expected")
         };
@@ -1783,8 +1273,7 @@ mod tests {
         assert!(batch.unwrap().words.iter().all(Option::is_none));
         assert_eq!(status, Status::Loading);
         // The next query, with no new edit, predicts with the loaded model.
-        let Response::Suggestions { batch, status, .. } = e.respond(request(vec![], 1, None))
-        else {
+        let Response::Suggestions { batch, status, .. } = e.respond(request(vec![], 1)) else {
             panic!("suggestions expected")
         };
         assert_eq!(status, Status::Ready);
@@ -2171,7 +1660,7 @@ mod tests {
             e.database = Database::with_predictor(Box::new(Second(word)));
             // "Send w" leaves the rest of the word and a space to type:
             // exactly the limit, then one more.
-            let row = response_batch(e.respond(request(vec![append("Send w")], 1, None)));
+            let row = response_batch(e.respond(request(vec![append("Send w")], 1)));
             assert_eq!(row.words[0].as_deref(), Some("water"));
             assert_eq!(
                 row.words[1].is_some(),
@@ -2186,7 +1675,6 @@ mod tests {
         assert!(receive::<Request>(&mut &b"bad!"[..]).is_err());
         let request = Request::Query {
             abbreviations: None,
-            displayed: None,
             generation: 0,
             revision: 1,
             edits: vec![append(&"x".repeat(LIMIT))],

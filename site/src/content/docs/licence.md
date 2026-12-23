@@ -113,19 +113,15 @@ Switchify PC is provided as it is, without any warranty, as set out in sections 
 
 Switchify PC includes work from other projects. Each part keeps its own licence. The word prediction parts include their licence files and notices in the installed app; the licences for the other parts are in each project's source code.
 
-- **Word suggestions**: suggestions come from [TextSlinger](https://github.com/kdv123/textslinger). The files that run it are built by [switchify-prediction](https://github.com/switchifyapp/switchify-prediction/releases/tag/v0.10.2) and contain:
+- **Word suggestions**: suggestions come from [TextSlinger](https://github.com/kdv123/textslinger). The files that run it are built by [switchify-prediction](https://github.com/switchifyapp/switchify-prediction/releases/tag/v0.11.0) and contain:
   - TextSlinger, MIT licence;
-  - a small TextSlinger word model from the [Language Models for AAC](https://osf.io/ajm7t/) project, included with its authors' permission;
-  - the larger word model, [GPT-Neo 125M](https://huggingface.co/EleutherAI/gpt-neo-125m) by EleutherAI, MIT licence;
-  - a word list made from a [TextSlinger word model](https://zenodo.org/records/24264594) by Keith Vertanen, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cut down to common words with letters and apostrophes;
-  - [PyTorch](https://pytorch.org), BSD licence and others, [transformers](https://github.com/huggingface/transformers), Apache License 2.0, and the other Python packages they need, each under its own licence;
-  - on Windows, Intel oneMKL, which PyTorch includes, under the Intel Simplified Software License, and Intel's OpenMP runtime, which PyTorch uses, under Intel's End User License Agreement for Developer Tools;
-  - on Windows, the Microsoft Visual C++ runtime files these need, under Microsoft's licence for redistributable files;
+  - a [TextSlinger word model](https://zenodo.org/records/24264594) by Keith Vertanen, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/);
+  - on Windows, Microsoft Visual C++ runtime files, under Microsoft's licence for redistributable files;
   - [KenLM](https://github.com/kpu/kenlm), GNU Lesser General Public License 2.1 or later, built from its unchanged source, which is included;
   - Python 3.12 from [python-build-standalone](https://github.com/astral-sh/python-build-standalone), Python Software Foundation licence, with libraries such as OpenSSL, libffi, SQLite and zlib under their own licences;
   - numpy, BSD licence, with OpenBLAS, LAPACK and GCC runtime libraries under their own licences.
 
-  In the bundled `textslinger/runtime` folder, `notices/NOTICE.md` lists every part, and the licences for Python, KenLM, GPT-Neo and Intel's parts, and the Apache License for Python packages that ship none, are in `notices`. The licences for TextSlinger, numpy and the other Python packages, including their bundled libraries, are in each package's `.dist-info` folder.
+  In the bundled `textslinger/runtime` folder, the licences for Python and KenLM are in `notices`. The licences for TextSlinger and numpy, including numpy's bundled libraries, are in each package's `.dist-info` folder.
 - **Finding a setting**: the [Model2Vec potion-base-2M model](https://huggingface.co/minishlab/potion-base-2M) by Minish Lab, MIT licence, with vocabulary from [BAAI bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5), MIT licence. Its LICENSE and NOTICE ship beside the bundled find model in the app assets.
 - **Typeface**: [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) by the Atkinson Hyperlegible Next Project Authors for the Braille Institute, [SIL Open Font License 1.1](https://openfontlicense.org). The font files are part of the app, so it needs no internet connection to show them, and the licence ships beside them in the app assets.
 - **Bluetooth on a Mac**: [corebluetooth-rs](https://github.com/doom-fish/corebluetooth-rs), MIT or Apache License 2.0.
