@@ -1299,7 +1299,7 @@ mod tests {
             let replies = served(&mut e, vec![query(1, vec![append("wa")])], || {
                 panic!("already running")
             });
-            assert_eq!(replies, [water.clone()]);
+            assert_eq!(replies, std::slice::from_ref(&water));
             OBSERVED.set(false);
             let frames = vec![
                 query(2, edits),
