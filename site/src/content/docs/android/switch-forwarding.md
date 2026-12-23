@@ -18,11 +18,11 @@ Include **Select** for automatic scanning. For manual scanning, include **Next**
 ## Assign switches on Android
 
 1. [Pair your device](/android/pairing/) and connect to the computer.
-2. In PC control, open **Remote** and choose **PC Switches**. Look for the names you chose on the computer.
-3. Choose a PC switch and assign a switch you use on Android. For example, assign your left switch to **Select** and your right switch to **Next**. You can assign up to eight Android switches. Android remembers your choices for each computer.
-4. Choose **Start using PC switches**. Press and release your **Select** switch to start scanning.
+2. In PC control, open **Remote** and choose **PC Switches**. You will see your Android switches.
+3. Choose an Android switch, then pick the PC switch it should control. For example, choose your head switch and pick the PC switch you set up for **Select**. You can use up to eight Android switches at a time. Android remembers your choices for each computer.
+4. Choose **Start**. Press and release your **Select** switch to start scanning on the computer.
 
-If you change a switch on the computer, stop the session and choose **Refresh PC switches**.
+If you change a switch on the computer, stop the session, leave **PC Switches** on Android and open it again. If the list fails to load or the session cannot start, choose **Refresh PC switches**.
 
 During a session the computer's own switch keys are inactive. Escape still resets scanning. The Android reset time shown under **More options** on the Switches page is the longest possible time. If you assign only some of the saved switches, scanning may reset sooner. Your phone may also stop the session sooner if you hold a switch.
 
