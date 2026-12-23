@@ -259,7 +259,7 @@ function reduce(state: State, event: PauseEvent): State {
  * a window focus event, or the page becoming visible with focus (a hidden
  * window shown again may not report focus itself).
  */
-function useWindowFocus(onFocus: () => void) {
+export function useWindowFocus(onFocus: () => void) {
   const [focused, setFocused] = useState(() => document.hasFocus());
   const latest = useRef(onFocus);
   latest.current = onFocus;

@@ -11,13 +11,17 @@ The suggestion is typed one character at a time, with a very short gap between c
 
 ## Save an abbreviation
 
-For a phrase you type often, open **Keyboard**, choose **Suggestions** and turn on **Word prediction**. Select **Manage abbreviations**, then **Add abbreviation**. Enter a shortcut such as `brb` and the full text, such as **Be right back!** Select **Save**.
+For a phrase you type often, open **Keyboard**, choose **Suggestions** and turn on **Word prediction**. Select **Manage abbreviations**. Under **Add an abbreviation**, enter a shortcut such as `brb` and the full text, such as **Be right back!** Select **Add abbreviation**. It joins the list below and the boxes clear, ready for the next one.
+
+If something stops it being saved, a message under the box says what to change. For example, a shortcut cannot have a space in it, and two abbreviations cannot share a shortcut.
 
 Type the whole shortcut on the scanning keyboard. Select the first suggestion to replace the shortcut with your saved text and a space. You can also keep typing. The shortcut matches capitals and lowercase letters. Your full text keeps the capitals and punctuation you saved.
 
 You can save up to 256 abbreviations. Use 1 to 32 letters (A-Z) or digits for the shortcut. The full text can be one line of up to 63 characters. A long phrase may only partly fit on the key.
 
-Select a saved abbreviation to change its shortcut or text, or choose **Delete** and confirm. **Reload list** shows changes made on another computer or through the [command line](/using/other-apps/#abbreviations).
+Select a saved abbreviation to open it in the list. Change its shortcut or text and select **Save**, or choose **Delete** and confirm. **Cancel** or the Escape key closes it without changing anything. Once you have seven or more, a **Search abbreviations** box above the list finds one by its shortcut or its text.
+
+The list picks up changes made on another computer or through the [command line](/using/other-apps/#abbreviations) when you come back to the Switchify PC window. If an abbreviation changed somewhere else while you were editing it, your change is not saved and the list shows the latest version.
 
 When you [sign in](/account-and-privacy/#account), Switchify PC syncs your shortcuts and their full text to your other computers. This includes deletions. If two computers change the same shortcut, the account's text wins. An edit takes priority over a deletion. Turning off **Sync switches** leaves abbreviation sync on. If **Let other apps edit my panels** is on, other apps can read and change them.
 

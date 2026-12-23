@@ -144,7 +144,15 @@ export function Dialog({ dialogRef, initialFocus, returnFocus, fallbackFocus = n
       const items = controls(event.currentTarget);
       const first = items[0], last = items.at(-1);
       if (!first) { event.preventDefault(); event.currentTarget.focus(); }
-      else if (!items.includes(document.activeElement as HTMLElement)) { event.preventDefault(); (event.shiftKey ? last! : first).focus(); }
+      else if (!items.includes(document.activeElement as HTMLElement)) {
+        // Focus is on the dialog or on a part of it that is not a Tab stop, such as a group that was
+        // just opened. Carry on from there in document order rather than from the dialog's edge.
+        const from = document.activeElement ?? event.currentTarget;
+        const next = items.find((item) => from.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING) ?? first;
+        const previous = [...items].reverse().find((item) => from.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_PRECEDING) ?? last!;
+        event.preventDefault();
+        (event.shiftKey ? previous : next).focus();
+      }
       else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last!.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}><ParentDialog.Provider value={{ id, suspended: paused }}>{children}</ParentDialog.Provider></section>

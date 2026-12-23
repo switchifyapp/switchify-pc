@@ -27,6 +27,25 @@ it("contains Tab and Shift+Tab, skips unavailable controls, and restores the ope
   expect(opener).toHaveFocus(); expect(opener.closest("[inert]")).toBeNull();
 });
 
+it("carries Tab on from a focused part of the dialog that is not a Tab stop", () => {
+  render(<Dialog aria-label="List"><button>First</button><div role="group" aria-label="Row" tabIndex={-1}><button>Inside</button></div><button>Last</button></Dialog>);
+  const group = screen.getByRole("group", { name: "Row" });
+  group.focus();
+  fireEvent.keyDown(group, { key: "Tab" });
+  expect(screen.getByRole("button", { name: "Inside" })).toHaveFocus();
+  group.focus();
+  fireEvent.keyDown(group, { key: "Tab", shiftKey: true });
+  expect(screen.getByRole("button", { name: "First" })).toHaveFocus();
+  // From the dialog itself, and past either end, Tab still wraps.
+  const dialog = screen.getByRole("dialog", { name: "List" });
+  dialog.focus();
+  fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+  expect(screen.getByRole("button", { name: "Last" })).toHaveFocus();
+  dialog.focus();
+  fireEvent.keyDown(dialog, { key: "Tab" });
+  expect(screen.getByRole("button", { name: "First" })).toHaveFocus();
+});
+
 it("gives only the nested confirmation focus and restores its parent", () => {
   const parentEscape = vi.fn();
   function Example() {
