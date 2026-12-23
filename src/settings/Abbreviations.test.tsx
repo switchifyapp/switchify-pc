@@ -55,8 +55,15 @@ it("says what is wrong with a field instead of saving it", async () => {
   const { manage } = savedList({ shortcut: "omw", text: "On my way", version: 1 });
   const add = await openManager();
   const shortcut = add.getByRole("textbox", { name: "Shortcut" });
-  fireEvent.click(add.getByRole("button", { name: "Add abbreviation" }));
+  const button = add.getByRole("button", { name: "Add abbreviation" });
+  button.focus();
+  fireEvent.click(button);
   expect(shortcut).toHaveAccessibleDescription(/Enter a shortcut\./);
+  // Focus stays on the button: moving it into a text box would pause switches.
+  expect(button).toHaveFocus();
+  const text = add.getByRole("textbox", { name: "Full text" });
+  text.focus();
+  fireEvent.submit(text);
   expect(shortcut).toHaveFocus();
   expect(add.getByRole("textbox", { name: "Full text" })).toHaveAccessibleDescription(/Enter the full text\./);
   for (const [typed, problem] of [["two words", /letters \(A-Z\) and digits only/], ["x".repeat(33), /32 characters or fewer/], ["OMW", /omw is already saved/]] as const) {
@@ -64,7 +71,9 @@ it("says what is wrong with a field instead of saving it", async () => {
     expect(shortcut).toHaveAccessibleDescription(problem);
   }
   fill(add, "Full text", "x".repeat(41));
-  expect(add.getByRole("textbox", { name: "Full text" })).toHaveAccessibleDescription(/40 characters or fewer\. It has 41\./);
+  expect(text).toHaveAccessibleDescription(/40 characters or fewer\./);
+  fill(add, "Full text", "Be\tright back");
+  expect(text).toHaveAccessibleDescription(/a tab or another hidden character/);
   fireEvent.click(add.getByRole("button", { name: "Add abbreviation" }));
   expect(manage).toHaveBeenCalledTimes(1);
 });
@@ -112,6 +121,56 @@ it("shows the latest list when an abbreviation was changed somewhere else", asyn
   expect(manage).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "delete" }));
 });
 
+it("closes the open row on Escape before the dialog, and drops a confirmation whose abbreviation has gone", async () => {
+  const { changeElsewhere } = savedList({ shortcut: "brb", text: "Be right back", version: 1 }, { shortcut: "ty", text: "Thank you", version: 2 });
+  await openManager();
+  fireEvent.click(await row("Edit brb Be right back"));
+  fireEvent.keyDown(screen.getByRole("group", { name: "Edit brb" }), { key: "Escape" });
+  expect(await row("Edit brb Be right back")).toHaveFocus();
+  expect(screen.getByRole("dialog", { name: "Abbreviations" })).toBeInTheDocument();
+
+  fireEvent.click(await row("Edit brb Be right back"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(screen.getByRole("alertdialog", { name: "Delete brb?" })).toBeInTheDocument();
+  changeElsewhere([{ shortcut: "ty", text: "Thank you", version: 2 }]);
+  fireEvent.focus(window);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  fireEvent.click(await row("Edit ty Thank you"));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+  fireEvent.keyDown(screen.getByRole("group", { name: "Edit ty" }), { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Abbreviations" }), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("says so when a delete finds the abbreviation already gone, and shows a refusal in the form", async () => {
+  const { manage, changeElsewhere } = savedList({ shortcut: "brb", text: "Be right back", version: 1 }, { shortcut: "ty", text: "Thank you", version: 2 });
+  const add = await openManager();
+  fireEvent.click(await row("Edit brb Be right back"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  changeElsewhere([{ shortcut: "ty", text: "Thank you", version: 2 }]);
+  fireEvent.click(screen.getByRole("button", { name: "Delete abbreviation" }));
+  expect(await screen.findByText("brb was already deleted.")).toBeInTheDocument();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+  manage.mockRejectedValueOnce("Switchify PC could not read or save your abbreviations.");
+  fill(add, "Shortcut", "omw");
+  fill(add, "Full text", "On my way");
+  fireEvent.click(add.getByRole("button", { name: "Add abbreviation" }));
+  expect(await add.findByRole("alert")).toHaveTextContent("could not read or save");
+  expect(add.getByRole("textbox", { name: "Shortcut" })).toHaveValue("omw");
+  fill(add, "Full text", "On my way!");
+  expect(add.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("stops offering to add once the list is full", async () => {
+  savedList(...Array.from({ length: limits.maxEntries }, (_, index) => ({ shortcut: `s${index}`, text: "Hello", version: index + 1 })));
+  render(<Abbreviations disabled={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Manage abbreviations" }));
+  expect(await screen.findByText("You have saved all 10 abbreviations. Delete one to add another.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add abbreviation" })).not.toBeInTheDocument();
+});
+
 it("finds an abbreviation in a long list by its shortcut or its text", async () => {
   savedList(...["a", "b", "c", "d", "e", "f"].map((shortcut, index) => ({ shortcut, text: `Phrase ${shortcut}`, version: index + 1 })), { shortcut: "omw", text: "On my way", version: 7 });
   await openManager();
@@ -121,6 +180,16 @@ it("finds an abbreviation in a long list by its shortcut or its text", async () 
   expect(screen.getByRole("button", { name: "Edit omw On my way" })).toBeInTheDocument();
   fireEvent.change(search, { target: { value: "zzz" } });
   expect(screen.getByText("No abbreviation matches “zzz”.")).toBeInTheDocument();
+
+  // A row that is open stays while searching, and the search stops applying once its box has gone.
+  fireEvent.change(search, { target: { value: "omw" } });
+  fireEvent.click(screen.getByRole("button", { name: "Edit omw On my way" }));
+  fireEvent.change(search, { target: { value: "zzz" } });
+  expect(screen.getByRole("group", { name: "Edit omw" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete abbreviation" }));
+  await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(6));
+  expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
 });
 
 it("offers to reload when the list cannot be read", async () => {
