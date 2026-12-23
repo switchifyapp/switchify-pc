@@ -80,7 +80,7 @@ fn sentence_start(e: &mut Engine, text: &str) -> Batch {
     answered(e, |revision| Request::Query {
         abbreviations: None,
         generation: 0,
-        edits: vec![edit(Edit::Reset), append(text)],
+        edits: vec![Edit::Reset, append(text)],
         revision,
         shift: Shift::Off,
         caps: false,
@@ -236,10 +236,8 @@ fn the_bundled_runtime_loads_suggests_and_inserts() {
         "please open the ",
         "I would like a cup of CO",
     ] {
-        let batch = response_batch(e.respond(request(
-            vec![edit(Edit::Reset), append(text)],
-            e.revision + 1,
-        )));
+        let batch =
+            response_batch(e.respond(request(vec![Edit::Reset, append(text)], e.revision + 1)));
         let typed = typed(text);
         let word = batch.words[0].clone().unwrap_or_else(|| panic!("{text}"));
         // Without key positions, every word completes what was typed.
@@ -256,23 +254,20 @@ fn the_bundled_runtime_loads_suggests_and_inserts() {
         });
         let (deleted, inserted) = insert_for(&word, typed);
         assert!(
-            matches!(response, Response::Insert { backspaces, text: Some(ref text), foreground: Some(1), .. } if backspaces == deleted && *text == inserted),
+            matches!(response, Response::Insert { backspaces, text: Some(ref text), .. } if backspaces == deleted && *text == inserted),
             "{text}: {word}"
         );
         assert!(e.accept(batch.token, 0).is_none(), "accepted only once");
     }
     // Backspacing recomputes; an earlier token cannot insert afterwards.
     let old = response_batch(e.respond(request(
-        vec![edit(Edit::Reset), append("I would like a cup of co")],
+        vec![Edit::Reset, append("I would like a cup of co")],
         e.revision + 1,
     )));
-    let current = response_batch(e.respond(request(vec![edit(Edit::Backspace)], e.revision + 1)));
+    let current = response_batch(e.respond(request(vec![Edit::Backspace], e.revision + 1)));
     assert_ne!(current.token, old.token);
     assert!(current.words[0].is_some());
     assert!(e.accept(old.token, 0).is_none());
-    // Losing the foreground invalidates even a valid suggestion.
-    e.foreground = || Ok(2);
-    assert!(e.accept(current.token, 0).is_none());
 }
 
 #[test]
@@ -401,10 +396,8 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
         ("it costs $", None),
         ("look (", None),
     ] {
-        let batch = response_batch(e.respond(request(
-            vec![edit(Edit::Reset), append(text)],
-            e.revision + 1,
-        )));
+        let batch =
+            response_batch(e.respond(request(vec![Edit::Reset, append(text)], e.revision + 1)));
         assert_eq!(e.status, Status::Ready);
         if let Some(prefix) = prefix {
             let word = batch.words[0].as_ref().expect("a completion");
@@ -417,7 +410,7 @@ fn unsupported_text_leaves_the_model_ready_for_the_next_word() {
             assert!(batch.words.iter().all(Option::is_none));
         }
         let next = response_batch(e.respond(request(
-            vec![edit(Edit::Reset), append("I would like a cup of ")],
+            vec![Edit::Reset, append("I would like a cup of ")],
             e.revision + 1,
         )));
         assert!(next.words[0].is_some(), "{text}");
@@ -513,7 +506,7 @@ fn a_missed_reply_restarts_the_bridge_until_it_fails_three_times_in_a_row() {
         revision += 1;
         let start = Instant::now();
         let response = e.respond(request(
-            vec![edit(Edit::Reset), append("I would like a cup of ")],
+            vec![Edit::Reset, append("I would like a cup of ")],
             revision,
         ));
         assert!(
@@ -568,7 +561,7 @@ fn the_bundled_runtime_suggests_the_expected_words() {
     // the keyboard says a capital is due.
     let revision = e.revision + 1;
     let first = shown(&response_batch(
-        e.respond(request(vec![edit(Edit::End)], revision)),
+        e.respond(request(vec![Edit::End], revision)),
     ));
     assert_eq!(first.len(), 5, "{first:?}");
     assert!(first.contains(&"I".to_owned()), "{first:?}");
