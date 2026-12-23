@@ -283,16 +283,16 @@ impl MousePanel {
         match key {
             Key::Page(page) => {
                 self.pages = Pages::Showing(page);
-                self.rebuild_rows();
+                self.show_chosen_page();
             }
             Key::Dock | Key::Back => {
                 self.pages.set_positioning(key == Key::Dock);
-                self.rebuild_rows();
+                self.show_chosen_page();
             }
             Key::Position(dock) => {
                 self.dock = dock;
                 self.pages.set_positioning(false);
-                self.rebuild_rows();
+                self.show_chosen_page();
             }
             // The panel is left behind.
             Key::Home | Key::MoreClicks | Key::Keyboard | Key::Close => self.scan.restart(),
@@ -303,7 +303,7 @@ impl MousePanel {
             {
                 self.scan.restart()
             }
-            // The radar returns through `repeat_stopped` or `restart`.
+            // The radar returns through `repeat_stopped` or `opened`.
             Key::Radar => {}
             _ => self.scan.continue_after_selection(),
         }
@@ -318,7 +318,12 @@ impl MousePanel {
     }
     /// A Reverse tile the user added.
     pub fn reverse(&mut self) {
-        let _ = self.scan.handle(Action::Reverse);
+        self.scan.reverse_after_selection();
+    }
+    /// The page changed by a selection scans from its beginning.
+    fn show_chosen_page(&mut self) {
+        self.rebuild_rows();
+        self.scan.open();
     }
     fn rebuild_rows(&mut self) {
         self.rows = Self::rows(self.pages, self.displays, &self.extras, self.radar_start);
@@ -335,10 +340,6 @@ impl MousePanel {
     }
     pub fn advance(&mut self, ms: u64, period: u64) {
         self.scan.advance(ms, period);
-    }
-    pub fn restart(&mut self) {
-        self.notice = None;
-        self.scan.restart();
     }
     /// Back on the first page, where the pointer is moved.
     pub fn show_movement(&mut self) {
@@ -760,11 +761,16 @@ mod tests {
         panel.handle(Action::Select);
         assert_eq!(message(&panel), None);
         assert_eq!(panel.scan.position(&panel.rows), (0, None));
-        // Changing page is not an action.
-        panel.choose(Key::Page(MousePage::Speed));
-        assert!(!panel.suspended());
-        assert_eq!(message(&panel), None);
-        // Nor is leaving the panel.
+        // Changing page waits too, then scans from the page's beginning.
+        for key in [Key::Page(MousePage::Speed), Key::Dock, Key::Back] {
+            panel.choose(key);
+            assert!(panel.suspended(), "{key:?}");
+            assert_eq!(message(&panel), None);
+            panel.handle(Action::Select);
+            assert!(!panel.suspended(), "{key:?}");
+            assert_eq!(panel.scan.position(&panel.rows), (0, None));
+        }
+        // Leaving the panel does not: there is nothing left to scan.
         panel.handle(Action::Next);
         panel.choose(Key::Keyboard);
         assert!(!panel.suspended());

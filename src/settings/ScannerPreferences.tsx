@@ -79,9 +79,10 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     : { about: 'scanning after a selection', summary: savedWait ?? 'What scanning does after you choose something.',
       detail: area === 'point' ? 'Applies after a click. Scanning still stops at the pass limit.'
         : area === 'shared' ? 'Usually, scanning waits after a click and keeps going after anything else.'
-        : 'Applies after a selection that does something, such as typing a key.' };
+        : area === 'menu' ? 'Applies after you choose an item, and when a menu opens.' : area === 'mouse' ? 'Applies after every selection, such as a click or a page, and when the panel opens.'
+        : 'Applies after every selection, such as a key, a modifier or a page, and when the keyboard opens.' };
   const startAgainNote: NoteProps = area === 'keyboard'
-    ? { about: 'where scanning starts again', summary: 'Where scanning starts after typing a key.', detail: 'After a suggestion or a page change, it starts from the beginning.' }
+    ? { about: 'where scanning starts again', summary: 'Where scanning starts after choosing a key.', detail: 'After a suggestion or a page change, it starts from the beginning.' }
     : { about: 'where scanning starts again', summary: 'Where scanning starts after a selection.', detail: area === 'shared'
       ? 'Usually, menus stay where you selected, and the keyboard and mouse panel start from the beginning.'
       : 'Opening another page or menu starts from its beginning.' };

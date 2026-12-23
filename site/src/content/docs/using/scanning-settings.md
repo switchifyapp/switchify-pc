@@ -84,7 +84,11 @@ On menus, the keyboard and the mouse panel, one outline joins the neighbouring t
 - **After a selection**: keep scanning, or wait for Select.
 - **Start again from**: the beginning, or where I selected.
 
-When the keyboard or the mouse panel opens, it follows its own **After a selection** choice. Set to wait, the panel opens without moving and starts scanning from the beginning when you press Select. This also applies when you go back to the mouse panel, for example after closing the keyboard.
+Set to wait, automatic scanning stops after every selection until you press Select again. That includes choosing a modifier such as Shift, Caps, another page, a setting or **Reverse**, as well as typing a key or clicking.
+
+When the keyboard, the mouse panel or a menu opens, it follows its own **After a selection** choice. Set to wait, it opens without moving and starts scanning from the beginning when you press Select. This also applies when you go back to the mouse panel, for example after closing the keyboard. The one exception is the Select that starts scanning: a menu or mouse panel it opens scans straight away.
+
+Opening a row or group is not a selection, so scanning carries on inside it. Choosing to start a point scan or the radar starts it straight away.
 
 Choosing **Back** in a menu opens the menu above it afresh, scanning from the beginning like any menu you open. It does not carry on from the item you chose before.
 

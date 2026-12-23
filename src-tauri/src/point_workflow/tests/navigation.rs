@@ -456,6 +456,69 @@ fn a_start_menu_waits_after_an_action_where_the_user_chose_to() {
     }
 }
 
+#[test]
+fn menus_wait_when_opened_by_a_selection_but_not_by_the_select_that_starts() {
+    use crate::scan_preferences::NextScan;
+    for next_scan in [NextScan::Standard, NextScan::Automatic, NextScan::Wait] {
+        let waits = next_scan == NextScan::Wait;
+        let mut workflow = scanning_in(ControlMode::Mouse, StartWith::Home);
+        workflow.point.config.menu_scan.next_scan = next_scan;
+        workflow.start();
+        assert!(!workflow.menu.suspended());
+        let check = |workflow: &mut Workflow, step: &str| {
+            assert_eq!(workflow.menu.suspended(), waits, "{next_scan:?} {step}");
+            // A settings change does not end the wait.
+            let config = workflow.point.config.clone();
+            workflow.apply_config(config, false);
+            assert_eq!(workflow.menu.suspended(), waits, "{next_scan:?} {step}");
+            workflow.handle(Action::Select);
+            // Select ended the wait, or went into the first row.
+            assert!(!workflow.menu.suspended(), "{next_scan:?} {step}");
+        };
+        workflow.selected(Item::Group(Kind::Media));
+        check(&mut workflow, "opening a menu");
+        workflow.selected(Item::Setting(crate::scan_menu::Setting::FasterScan));
+        check(&mut workflow, "choosing a setting");
+        workflow.selected(Item::Reverse);
+        check(&mut workflow, "Reverse");
+        workflow.selected(Item::Back);
+        assert_eq!(place(&workflow), Place::Home);
+        check(&mut workflow, "Back");
+        assert!(workflow.open_custom("mine"));
+        check(&mut workflow, "opening a panel");
+    }
+}
+
+#[test]
+fn a_drag_left_alone_until_the_pass_limit_starts_no_wait() {
+    use crate::scan_preferences::NextScan;
+    let mut workflow = scanning_in(ControlMode::Point, StartWith::LastMode);
+    workflow.point.config.menu_scan.next_scan = NextScan::Wait;
+    workflow.open(Kind::Actions);
+    assert!(workflow.menu.suspended());
+    workflow.selected(Item::Drag);
+    for _ in 0..100_000 {
+        if workflow.stage != Stage::Destination {
+            break;
+        }
+        workflow.advance(100);
+    }
+    assert_eq!(place(&workflow), Place::Menu(Kind::Actions));
+    assert!(!workflow.menu.suspended());
+}
+
+#[test]
+fn an_edit_to_an_open_panel_starts_no_wait() {
+    use crate::scan_preferences::NextScan;
+    let mut workflow = panels_on(crate::point_scan::StartPanel::Custom("mine".into()));
+    workflow.point.config.menu_scan.next_scan = NextScan::Wait;
+    let mut panels = workflow.panels.clone();
+    panels[0].version += 1;
+    workflow.set_panels(panels);
+    assert_eq!(place(&workflow), Place::Panel);
+    assert!(!workflow.menu.suspended());
+}
+
 /// Line only or Grid then line, chosen from a keyboard opened from Home,
 /// starts a point scan; a failure in it opens the point action menu, as in
 /// any point scan, rather than Home.

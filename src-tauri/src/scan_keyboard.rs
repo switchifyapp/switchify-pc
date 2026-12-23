@@ -376,8 +376,7 @@ pub struct Keyboard {
     predictions: Option<crate::prediction::worker::Batch>,
     queued_predictions: Option<(usize, crate::prediction::worker::Batch)>,
     prefer_predictions: bool,
-    wait_after_typing: bool,
-    waiting_after_typing: bool,
+    waiting_after_selection: bool,
     owned_space: Option<TypingContext>,
     capitalize_next: bool,
     auto_shift: bool,
@@ -438,8 +437,7 @@ impl Keyboard {
             predictions: None,
             queued_predictions: None,
             prefer_predictions: true,
-            wait_after_typing: false,
-            waiting_after_typing: false,
+            waiting_after_selection: false,
             owned_space: None,
             capitalize_next: false,
             auto_shift: false,
@@ -448,8 +446,13 @@ impl Keyboard {
             close_to: None,
         }
     }
-    pub fn with_wait_after_typing(mut self, enabled: bool) -> Self {
-        self.wait_after_typing = enabled;
+    #[cfg(test)]
+    pub fn with_wait_after_selection(mut self, enabled: bool) -> Self {
+        self.scan.options.next_scan = if enabled {
+            crate::scan_preferences::NextScan::Wait
+        } else {
+            crate::scan_preferences::NextScan::Standard
+        };
         self
     }
     pub fn with_layout(mut self, layout: crate::point_scan::KeyboardLayout) -> Self {
@@ -541,7 +544,7 @@ impl Keyboard {
     pub fn cancel_activation(&mut self) {
         self.activation = None;
         self.pending_typed = None;
-        self.restart();
+        self.continue_after_selection();
     }
     pub fn set_layout(&mut self, layout: crate::point_scan::KeyboardLayout) {
         if self.layout != layout {
@@ -560,7 +563,7 @@ impl Keyboard {
     /// The layout or number line chosen on the keyboard could not be saved.
     pub fn layout_change_failed(&mut self) {
         self.layout_save_error = true;
-        self.restart();
+        self.continue_after_selection();
     }
     #[cfg(test)]
     pub fn enable_predictions(&mut self, enabled: bool) {
@@ -577,10 +580,16 @@ impl Keyboard {
         self.prediction_position = position;
         self.rebuild_rows_keeping_pause();
     }
-    /// Rebuilds the rows without ending a pause or a wait for Select.
+    /// Rebuilds the rows without ending a pause or a wait for Select. A key
+    /// still being acted on, such as a tile that changes the layout, goes on
+    /// holding the scan until its result arrives.
     fn rebuild_rows_keeping_pause(&mut self) {
         let (suspended, waiting) = (self.scan.suspended, self.scan.waiting());
+        let acting = self.activation.is_some();
         self.rebuild_rows();
+        if acting {
+            self.activation = self.scan.begin_activation();
+        }
         self.scan.suspended = suspended;
         if waiting {
             self.scan.wait();
@@ -680,7 +689,7 @@ impl Keyboard {
             }
             return;
         }
-        if self.waiting_after_typing {
+        if self.waiting_after_selection {
             self.predictions = batch;
             self.queued_predictions = None;
             return;
@@ -714,6 +723,7 @@ impl Keyboard {
         self.predictions = None;
         self.queued_predictions = None;
         self.rebuild_rows();
+        self.wait_after_choosing();
     }
     fn disabled(&self) -> bool {
         if !self.shows_predictions() || self.scan.nav.escaping() {
@@ -749,20 +759,20 @@ impl Keyboard {
         self.scan.suspended
     }
     fn restart(&mut self) {
-        self.waiting_after_typing = false;
+        self.waiting_after_selection = false;
         self.prefer_predictions = true;
         self.scan.restart();
         self.skip_disabled(false);
     }
-    /// Carries on from the key just typed, where the user chose to stay.
+    /// Carries on from the key just chosen, where the user chose to stay.
     /// Suggestions then do not pull the highlight to their row.
     /// A suggestion is not stayed at: its row is about to be replaced, and
     /// new suggestions are held back while the highlight is in it.
-    fn restart_after_typing(&mut self) {
+    fn restart_after_selection(&mut self) {
         if !self.scan.stays_at_selection() || self.prediction_row_active() {
             return self.restart();
         }
-        self.waiting_after_typing = false;
+        self.waiting_after_selection = false;
         self.prefer_predictions = false;
         self.scan.restart_in_place();
     }
@@ -791,8 +801,12 @@ impl Keyboard {
         }
         if self.scan.suspended {
             if action == Action::Select {
-                if self.waiting_after_typing && !self.error {
-                    self.restart_after_typing();
+                if self.scan.resumes_in_place() {
+                    self.waiting_after_selection = false;
+                    self.scan.restart_interval();
+                    self.skip_disabled(false);
+                } else if self.waiting_after_selection && !self.error {
+                    self.restart_after_selection();
                 } else {
                     self.error = false;
                     self.error_reason = None;
@@ -920,21 +934,26 @@ impl Keyboard {
             }
             Key::Page(page) => {
                 self.pages = Pages::Showing(page);
-                self.rebuild_rows();
+                self.show_chosen_page();
+                return None;
             }
             Key::Numbers => {
                 let shown = self.shows_number_line();
-                if self.pages.current() != Page::Letters {
+                if self.pages.current() == Page::Letters {
+                    self.continue_after_selection();
+                } else {
                     self.pages = Pages::Showing(Page::Letters);
-                    self.rebuild_rows();
+                    self.show_chosen_page();
                 }
                 // From another page the line may already be on, and only
                 // needed the Letters page to show.
                 if shown || !self.number_line {
                     return Some(Output::NumberLine(!shown));
                 }
+                return None;
             }
             Key::Layout => {
+                self.continue_after_selection();
                 return Some(Output::Layout(match self.layout {
                     crate::point_scan::KeyboardLayout::Qwerty => {
                         crate::point_scan::KeyboardLayout::SimpleQwerty
@@ -949,12 +968,14 @@ impl Keyboard {
             }
             Key::Dock | Key::Back => {
                 self.pages.set_positioning(key == Key::Dock);
-                self.rebuild_rows();
+                self.show_chosen_page();
+                return None;
             }
             Key::Position(dock) => {
                 self.dock = dock;
                 self.pages.set_positioning(false);
-                self.rebuild_rows();
+                self.show_chosen_page();
+                return None;
             }
             Key::Close => return Some(Output::Close),
             Key::Extra(..) | Key::Column(..) => {
@@ -965,7 +986,7 @@ impl Keyboard {
                         return None;
                     }
                     PanelAction::Reverse => {
-                        let _ = self.scan.handle(Action::Reverse);
+                        self.scan.reverse_after_selection();
                         return None;
                     }
                     _ => {}
@@ -992,7 +1013,7 @@ impl Keyboard {
                     && self.owned_space.is_some()
                     && self.owned_space == context
                 {
-                    self.restart();
+                    self.continue_after_selection();
                     return None;
                 }
                 self.predictions = None;
@@ -1022,7 +1043,7 @@ impl Keyboard {
                 return Some(Output::Stroke(stroke));
             }
         }
-        self.restart();
+        self.continue_after_selection();
         None
     }
     pub fn succeeded(&mut self) -> bool {
@@ -1074,14 +1095,26 @@ impl Keyboard {
                 Some(PendingTyped::Prediction) | None => {}
             }
             self.activation = None;
-            self.continue_after_typing();
+            self.continue_after_selection();
         }
         completed
     }
-    fn continue_after_typing(&mut self) {
-        self.restart_after_typing();
-        if self.wait_after_typing && self.scan.options.automatic {
-            self.waiting_after_typing = true;
+    /// Carries on after a selection, as the user chose.
+    fn continue_after_selection(&mut self) {
+        self.restart_after_selection();
+        self.wait_after_choosing();
+    }
+    /// The page changed by a selection scans from its beginning.
+    fn show_chosen_page(&mut self) {
+        self.rebuild_rows();
+        self.restart();
+        self.wait_after_choosing();
+    }
+    /// Waits for Select where the scan is, if the user chose to wait after a
+    /// selection.
+    fn wait_after_choosing(&mut self) {
+        if self.scan.waits_after_selection() {
+            self.waiting_after_selection = true;
             self.prefer_predictions = false;
             self.scan.suspended = true;
         }
@@ -1089,14 +1122,14 @@ impl Keyboard {
     /// The keyboard has opened. It waits for Select first if the user chose
     /// to wait after a selection.
     pub fn opened(&mut self) {
-        if self.wait_after_typing && self.scan.options.automatic {
+        if self.scan.waits_after_selection() {
             self.scan.wait();
         }
     }
     /// A repeating key was stopped by a switch. Scanning carries on as it
     /// does after typing.
     pub fn repeat_stopped(&mut self) {
-        self.continue_after_typing();
+        self.continue_after_selection();
     }
     pub fn prediction_inserted(
         &mut self,
@@ -1127,6 +1160,7 @@ impl Keyboard {
         // A suggestion being typed was abandoned with its window.
         if self.activation.take().is_some() {
             self.restart();
+            self.wait_after_choosing();
         }
     }
     #[cfg(test)]

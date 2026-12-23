@@ -599,12 +599,12 @@ fn typing_in_another_window_leaves_the_keyboard_as_it_is() {
     keyboard.typing_moved();
     assert_eq!(keyboard.modifiers[0], Modifier::Once);
     // A wait, a pause and a failure are kept.
-    let mut keyboard = Keyboard::new(false).with_wait_after_typing(true);
+    let mut keyboard = Keyboard::new(false).with_wait_after_selection(true);
     keyboard.handle(Action::Select);
     assert!(keyboard.handle(Action::Select).is_some());
     keyboard.succeeded();
     keyboard.typing_moved();
-    assert!(keyboard.waiting_after_typing && keyboard.suspended());
+    assert!(keyboard.waiting_after_selection && keyboard.suspended());
     let mut keyboard = Keyboard::new(false);
     keyboard.failed();
     keyboard.typing_moved();
@@ -744,7 +744,7 @@ fn typing_continues_from_the_key_where_the_user_chose_to_stay() {
                 ..Default::default()
             },
         )
-        .with_wait_after_typing(wait);
+        .with_wait_after_selection(wait);
         k.enable_predictions(true);
         k.predictions(None, false);
         k.handle(Action::Select);
@@ -752,7 +752,7 @@ fn typing_continues_from_the_key_where_the_user_chose_to_stay() {
         let key = selected(&k);
         assert!(matches!(k.handle(Action::Select), Some(Output::Stroke(_))));
         assert!(k.succeeded());
-        assert_eq!(k.waiting_after_typing, wait);
+        assert_eq!(k.waiting_after_selection, wait);
         // Suggestions arriving do not move the highlight.
         k.predictions(
             Some(crate::prediction::worker::Batch {
@@ -814,14 +814,14 @@ fn typing_wait_consumes_resume_and_restarts_a_full_interval() {
                             ..Default::default()
                         },
                     )
-                    .with_wait_after_typing(enabled);
+                    .with_wait_after_selection(enabled);
                     assert!(matches!(
                         k.choose(Key::Character('a', 'A')),
                         Some(Output::Stroke(_))
                     ));
                     assert!(k.handle(Action::Select).is_none());
                     k.succeeded();
-                    assert_eq!(k.waiting_after_typing, automatic && enabled);
+                    assert_eq!(k.waiting_after_selection, automatic && enabled);
                     assert_eq!(k.suspended(), automatic && enabled);
                     if automatic && enabled {
                         let position = k.scan.position(&k.rows);
@@ -830,9 +830,9 @@ fn typing_wait_consumes_resume_and_restarts_a_full_interval() {
                         k.handle(Action::Next);
                         k.handle(Action::Back);
                         k.handle(Action::Reverse);
-                        assert!(k.waiting_after_typing);
+                        assert!(k.waiting_after_selection);
                         assert!(k.handle(Action::Select).is_none());
-                        assert!(!k.waiting_after_typing);
+                        assert!(!k.waiting_after_selection);
                         k.advance(999, 1000);
                         assert_eq!(k.scan.position(&k.rows), position);
                         k.advance(1, 1000);
@@ -845,7 +845,7 @@ fn typing_wait_consumes_resume_and_restarts_a_full_interval() {
 }
 #[test]
 fn predictions_and_duplicate_completion_cannot_resume_typing_wait() {
-    let mut k = Keyboard::new(false).with_wait_after_typing(true);
+    let mut k = Keyboard::new(false).with_wait_after_selection(true);
     k.enable_predictions(true);
     k.predictions(
         Some(crate::prediction::worker::Batch {
@@ -869,7 +869,7 @@ fn predictions_and_duplicate_completion_cannot_resume_typing_wait() {
         );
         k.succeeded();
         k.advance(5000, 1000);
-        assert!(k.waiting_after_typing);
+        assert!(k.waiting_after_selection);
         let frame = k.frame(
             Rect {
                 x: 0.0,
@@ -893,37 +893,60 @@ fn predictions_and_duplicate_completion_cannot_resume_typing_wait() {
     assert!(k.handle(Action::Select).is_none());
 }
 #[test]
-fn keyboard_controls_remain_immediate_and_failures_keep_error_recovery() {
+fn every_selection_waits_where_chosen_and_failures_keep_error_recovery() {
+    use crate::scan_preferences::{NextScan, Resolved};
     for key in [
         Key::Modifier(0),
         Key::Caps,
         Key::Dock,
+        Key::Back,
+        Key::Position(crate::scan_panel::Dock::default()),
         Key::Page(Page::Functions),
+        Key::Numbers,
+        Key::Layout,
     ] {
-        let mut k = Keyboard::new(false).with_wait_after_typing(true);
-        assert!(k.choose(key).is_none());
-        assert!(!k.waiting_after_typing);
-        assert!(!k.suspended());
+        for automatic in [false, true] {
+            for next_scan in [NextScan::Standard, NextScan::Automatic, NextScan::Wait] {
+                let mut k = Keyboard::configured(
+                    false,
+                    Resolved {
+                        automatic,
+                        next_scan,
+                        ..Default::default()
+                    },
+                );
+                k.choose(key);
+                let waits = automatic && next_scan == NextScan::Wait;
+                assert_eq!(k.suspended(), waits, "{key:?} {next_scan:?} {automatic}");
+                if waits {
+                    let position = k.scan.position(&k.rows);
+                    k.advance(5000, 1000);
+                    assert_eq!(k.scan.position(&k.rows), position, "{key:?}");
+                    assert!(k.handle(Action::Select).is_none());
+                    assert!(!k.suspended(), "{key:?}");
+                }
+            }
+        }
     }
     for key in [
         Key::Character(' ', ' '),
         Key::Named("Backspace"),
         Key::Named("ArrowLeft"),
     ] {
-        let mut k = Keyboard::new(false).with_wait_after_typing(true);
+        let mut k = Keyboard::new(false).with_wait_after_selection(true);
         k.choose(key);
         k.succeeded();
-        assert!(k.waiting_after_typing);
+        assert!(k.waiting_after_selection);
     }
-    let mut k = Keyboard::new(false).with_wait_after_typing(true);
+    let mut k = Keyboard::new(false).with_wait_after_selection(true);
     k.choose(Key::Named("Enter"));
     k.failed();
-    assert!(!k.waiting_after_typing);
+    assert!(!k.waiting_after_selection);
     assert!(k.error);
     assert!(k.suspended());
     assert!(k.handle(Action::Select).is_none());
     assert!(!k.error);
-    assert!(!k.waiting_after_typing);
+    assert!(!k.waiting_after_selection);
 }
 #[test]
 fn arriving_predictions_receive_a_full_scan_interval() {
@@ -2062,22 +2085,12 @@ fn row_groups_highlight_a_group_of_keys_and_offer_to_go_back_to_groups() {
 
 #[test]
 fn suggestions_span_the_keys_when_columns_are_drawn() {
-    let tile = Cell {
-        label: "Hi".into(),
-        action: PanelAction::Text { text: "Hi".into() },
-        span: 1,
-        color: None,
-        show_icon: false,
-    };
     let mut k = Keyboard::new(false);
     k.enable_predictions(true);
     k.restart();
     // Without columns, rows stretch on their own; slots are one key wide.
     assert_eq!(k.weight(Key::Prediction(0)), 1.0);
-    k.set_extras(PanelExtras {
-        rows: Vec::new(),
-        columns: vec![vec![tile]],
-    });
+    k.set_extras(columns(1));
     k.restart();
     assert!(k.drawn_columns() > 0);
     let slots: Vec<Key> = k.rows[0]
@@ -2116,13 +2129,6 @@ fn suggestions_span_the_keys_when_columns_are_drawn() {
 #[test]
 fn a_tile_beside_the_suggestions_is_reached_under_row_groups() {
     use crate::scan_preferences::Resolved;
-    let tile = Cell {
-        label: "Hi".into(),
-        action: PanelAction::Text { text: "Hi".into() },
-        span: 1,
-        color: None,
-        show_icon: false,
-    };
     let mut k = Keyboard::configured(
         false,
         Resolved {
@@ -2131,10 +2137,7 @@ fn a_tile_beside_the_suggestions_is_reached_under_row_groups() {
         },
     )
     // Two columns, so the top row has seven items and is split into groups.
-    .with_extras(PanelExtras {
-        rows: Vec::new(),
-        columns: vec![vec![tile.clone()], vec![tile]],
-    });
+    .with_extras(columns(2));
     k.enable_predictions(true);
     assert!(crate::scan_items::row_groups(crate::prediction::SLOTS + 2).len() > 1);
     let instant = crate::prediction::worker::Batch {
@@ -2174,13 +2177,6 @@ fn a_tile_beside_the_suggestions_is_reached_under_row_groups() {
 #[test]
 fn row_groups_skip_the_group_of_empty_generated_slots_beside_tiles() {
     use crate::scan_preferences::Resolved;
-    let tile = Cell {
-        label: "Hi".into(),
-        action: PanelAction::Text { text: "Hi".into() },
-        span: 1,
-        color: None,
-        show_icon: false,
-    };
     let mut k = Keyboard::configured(
         false,
         Resolved {
@@ -2188,10 +2184,7 @@ fn row_groups_skip_the_group_of_empty_generated_slots_beside_tiles() {
             ..Default::default()
         },
     )
-    .with_extras(PanelExtras {
-        rows: Vec::new(),
-        columns: vec![vec![tile.clone()], vec![tile]],
-    });
+    .with_extras(columns(2));
     k.enable_predictions(true);
     let slots = crate::prediction::SLOTS;
     // Seven items: the three instant slots, the two generated slots, and
@@ -2272,4 +2265,89 @@ fn close_names_the_start_page_and_shortens_a_long_name() {
         CloseTo::StartPage("Greetings and phrases".into()).label(),
         "Close to\nGreetings a\u{2026}"
     );
+}
+
+/// `count` columns of the user's tiles, one tile in each.
+fn columns(count: usize) -> PanelExtras {
+    let tile = Cell {
+        label: "Hi".into(),
+        action: PanelAction::Text { text: "Hi".into() },
+        span: 1,
+        color: None,
+        show_icon: false,
+    };
+    PanelExtras {
+        rows: Vec::new(),
+        columns: vec![vec![tile]; count],
+    }
+}
+/// Moves the highlight on until `target` alone is highlighted.
+fn reach_key(k: &mut Keyboard, target: Key) {
+    for _ in 0..200 {
+        let (row, columns) = k.scan.highlight(&k.rows);
+        let highlighted = columns.map_or(&k.rows[row][..], |columns| &k.rows[row][columns]);
+        if !k.scan.nav.escaping() && highlighted == [target] {
+            return;
+        }
+        let enter = if k.scan.nav.escaping() {
+            !k.rows[row].contains(&target)
+        } else {
+            highlighted.len() > 1 && highlighted.contains(&target)
+        };
+        k.handle(if enter { Action::Select } else { Action::Next });
+    }
+    panic!("{target:?} was never highlighted");
+}
+
+#[test]
+fn a_modifier_stays_latched_and_scanning_starts_again_where_chosen() {
+    use crate::scan_preferences::{NextScan, Resolved, StartFrom};
+    for (start_from, stays) in [(StartFrom::Selection, true), (StartFrom::Beginning, false)] {
+        let mut k = Keyboard::configured(
+            false,
+            Resolved {
+                next_scan: NextScan::Wait,
+                start_from,
+                ..Default::default()
+            },
+        );
+        reach_key(&mut k, Key::Modifier(1));
+        let position = k.scan.position(&k.rows);
+        assert_eq!(k.handle(Action::Select), None);
+        assert!(k.suspended());
+        assert_eq!(k.handle(Action::Select), None);
+        assert_eq!(k.modifiers[1], Modifier::Once);
+        assert_eq!(k.scan.position(&k.rows) == position, stays);
+    }
+}
+
+#[test]
+fn a_tile_that_changes_the_layout_waits_like_any_selection() {
+    for wait in [false, true] {
+        let mut k = Keyboard::new(false)
+            .with_extras(columns(1))
+            .with_wait_after_selection(wait);
+        k.choose(Key::Modifier(0));
+        k.handle(Action::Select);
+        assert!(k.choose(Key::Column(0, 0)).is_some());
+        // The new layout arrives before the result does.
+        k.set_layout(crate::point_scan::KeyboardLayout::SimpleQwerty);
+        k.advance(5000, 1000);
+        assert!(k.scan.pending());
+        assert!(k.succeeded());
+        assert_eq!(k.suspended(), wait);
+        assert_eq!(k.modifiers[0], Modifier::Off);
+    }
+}
+
+#[test]
+fn a_selected_retry_waits() {
+    let mut k = Keyboard::new(false).with_wait_after_selection(true);
+    k.enable_predictions(true);
+    k.predictions(None, true);
+    assert_eq!(
+        k.choose(Key::RetryPrediction),
+        Some(Output::RetryPrediction)
+    );
+    assert!(k.suspended());
 }

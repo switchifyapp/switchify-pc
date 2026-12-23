@@ -285,10 +285,7 @@ impl Workflow {
                 keyboard_options,
             )
             .with_layout(config.keyboard_layout)
-            .with_number_line(config.keyboard_number_line)
-            .with_wait_after_typing(
-                config.keyboard_scan.next_scan == crate::scan_preferences::NextScan::Wait,
-            ),
+            .with_number_line(config.keyboard_number_line),
             keyboard_layout_pending: false,
             keyboard_area: screen,
             mouse: crate::scan_mouse::MousePanel::new(mouse_options, 1, 100)
@@ -410,6 +407,8 @@ impl Workflow {
                 if repeating {
                     self.pending = None;
                 }
+                // An edit is not a selection, so it starts no wait of its own.
+                self.menu.restart_interval();
                 if suspended {
                     self.menu.suspend();
                 }
@@ -497,9 +496,6 @@ impl Workflow {
         )
         .with_layout(self.point.config.keyboard_layout)
         .with_number_line(self.point.config.keyboard_number_line)
-        .with_wait_after_typing(
-            self.point.config.keyboard_scan.next_scan == crate::scan_preferences::NextScan::Wait,
-        )
         .with_extras(self.extras_for(ExtraTarget::Keyboard));
         keyboard.dock = self.dock;
         keyboard
@@ -726,7 +722,7 @@ impl Workflow {
             self.block_hop = None;
             self.scroll_repeat = None;
             self.pending = None;
-            self.mouse.restart();
+            self.mouse.opened();
         }
     }
     /// A switch click was refused, for example during a drag. The mouse panel
@@ -770,7 +766,7 @@ impl Workflow {
             self.move_repeat = None;
             self.block_hop = None;
             self.pending = None;
-            self.mouse.restart();
+            self.mouse.opened();
         }
     }
     /// One block in a direction on the display under the pointer.
@@ -1094,7 +1090,14 @@ impl Workflow {
         if kind == Kind::Home && self.returns_to == Some(ReturnTo::StartPage) {
             self.returns_to = None;
         }
-        self.menu = self.build(kind);
+        let menu = self.build(kind);
+        self.show_menu(menu);
+    }
+    /// Shows a menu that a selection has just opened. One opened any other
+    /// way then calls `scan_menu_at_once`.
+    fn show_menu(&mut self, menu: Menu) {
+        self.menu = menu;
+        self.menu.opened();
         self.stage = Stage::Menu;
     }
     /// The point a panel opened from the point's page acts at, as that page's
@@ -1131,8 +1134,8 @@ impl Workflow {
     fn open_custom(&mut self, id: &str) -> bool {
         match self.panels.iter().find(|panel| panel.id == id) {
             Some(panel) => {
-                self.menu = Menu::custom(panel, self.point.config.menu_scan);
-                self.stage = Stage::Menu;
+                let menu = Menu::custom(panel, self.point.config.menu_scan);
+                self.show_menu(menu);
                 true
             }
             None => {
@@ -1143,9 +1146,15 @@ impl Workflow {
     }
     /// Opens `next` with the current page on the Back stack.
     fn push_menu(&mut self, next: Menu) {
-        let previous = std::mem::replace(&mut self.menu, next);
-        self.parent_menu.push(previous.page_ref());
-        self.stage = Stage::Menu;
+        self.parent_menu.push(self.menu.page_ref());
+        self.show_menu(next);
+    }
+    /// The open menu was not opened by a selection to wait after: the Select
+    /// that starts scanning opened it, or a drag ran out of passes.
+    fn scan_menu_at_once(&mut self) {
+        if self.stage == Stage::Menu {
+            self.menu.restart_interval();
+        }
     }
     /// The point has been used. The next scan waits for Select unless the
     /// user chose to have it start by itself.
@@ -1394,9 +1403,7 @@ impl Workflow {
             }
             PanelAction::Reverse => {
                 match origin {
-                    TileOrigin::BuiltInMenu | TileOrigin::Panel => {
-                        self.menu.handle(Action::Reverse);
-                    }
+                    TileOrigin::BuiltInMenu | TileOrigin::Panel => self.menu.reverse(),
                     TileOrigin::Added(ExtraTarget::Mouse) => self.mouse.reverse(),
                     TileOrigin::Added(ExtraTarget::Keyboard) => {}
                 }
@@ -1439,8 +1446,7 @@ impl Workflow {
             TileOrigin::BuiltInMenu | TileOrigin::Panel => self.push_menu(next),
             TileOrigin::Added(target) => {
                 self.leave_for_page(target);
-                self.menu = next;
-                self.stage = Stage::Menu;
+                self.show_menu(next);
             }
         }
     }
@@ -1973,7 +1979,10 @@ impl Workflow {
                 }
                 return Some(Request::Command { command, point });
             }
-            Item::Setting(setting) => return Some(Request::Setting(setting)),
+            Item::Setting(setting) => {
+                self.menu.continue_after_selection();
+                return Some(Request::Setting(setting));
+            }
             Item::Key { keys, repeat, .. } => {
                 // Every built-in key item parses; a test checks them all.
                 let press = crate::key_press::KeyPress::parse(keys).ok()?;
@@ -1989,10 +1998,7 @@ impl Workflow {
             }
             Item::Display(next) => return Some(Request::Display(next)),
             Item::Pause => self.menu.suspend(),
-            Item::Reverse => {
-                self.menu.handle(Action::Reverse);
-            }
-
+            Item::Reverse => self.menu.reverse(),
             Item::LeftClick | Item::RightClick | Item::DoubleClick => {
                 self.used();
                 return Some(if item == Item::LeftClick {
@@ -2182,11 +2188,13 @@ impl Technique for Workflow {
     }
     fn start(&mut self) -> Option<Request> {
         if self.resume || self.point.config.start_with == crate::point_scan::StartWith::LastMode {
-            // The Select that starts scanning is not waited after.
-            self.resume_mode(false)
+            let request = self.resume_mode(false);
+            self.scan_menu_at_once();
+            request
         } else {
             self.reset();
             self.open_home();
+            self.scan_menu_at_once();
             None
         }
     }
@@ -2327,13 +2335,11 @@ impl Technique for Workflow {
                             !self.panels.is_empty(),
                         );
                         self.source = target;
-                        self.menu = menu;
+                        self.show_menu(menu);
                         self.elapsed = 0;
-                        self.stage = if self.point.config.auto_select_enabled {
-                            Stage::Countdown
-                        } else {
-                            Stage::Menu
-                        };
+                        if self.point.config.auto_select_enabled {
+                            self.stage = Stage::Countdown;
+                        }
                     }
                 }
             }
@@ -2390,6 +2396,7 @@ impl Technique for Workflow {
                         self.stage = Stage::Idle;
                     } else {
                         self.restore_actions();
+                        self.scan_menu_at_once();
                     }
                 }
             }
