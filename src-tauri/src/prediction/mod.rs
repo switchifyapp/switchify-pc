@@ -514,8 +514,9 @@ struct Service {
         bool,
         crate::point_scan::KeyboardLayout,
     )>,
-    /// A worker starts its observer only once. Replace it on close if it
-    /// reported lost tracking, but allow a first query to finish.
+    /// The last reply said the worker could not vouch for its text. It tries
+    /// to recover by itself, but closing still replaces it. A first query is
+    /// allowed to finish.
     lost_tracking: bool,
 }
 /// How an accepted suggestion that was not fully typed left the text.

@@ -134,6 +134,8 @@ pub struct Engine {
     activity: u64,
     /// When the observer was last asked to start.
     observer_attempt: Option<Instant>,
+    /// The observer was found not running since the last query it covered.
+    unobserved: bool,
     buffer: String,
     /// The buffer began where a new text is known to start: the keyboard
     /// had just opened, or Enter or Tab was pressed. Only then does an empty
@@ -159,6 +161,7 @@ impl Engine {
             database,
             status: Status::Loading,
             observer_attempt: None,
+            unobserved: false,
             foreground: || crate::scan_host::foreground().map_err(|_| ()),
             observe: activity::snapshot,
             last_activity: activity::last_change,
@@ -193,10 +196,13 @@ impl Engine {
     /// longer than its wait, and a running observer can be lost, so this is
     /// checked on every request.
     fn ensure_observed(&mut self, now: Instant, start: &mut impl FnMut() -> bool) {
-        if (self.observe)().1
-            || self
-                .observer_attempt
-                .is_some_and(|at| now.duration_since(at) < OBSERVER_RETRY)
+        if (self.observe)().1 {
+            return;
+        }
+        self.unobserved = true;
+        if self
+            .observer_attempt
+            .is_some_and(|at| now.duration_since(at) < OBSERVER_RETRY)
         {
             return;
         }
@@ -258,9 +264,14 @@ impl Engine {
             }
         };
         let (epoch, healthy) = (self.observe)();
-        if !healthy {
-            // Nothing can be trusted until the observer runs. If nothing has
-            // been typed by then, the text still starts where it did.
+        // An observer that has just come up did not cover the text so far.
+        // Dropping any is reported once, as lost tracking, so the parent
+        // knows a word may be in progress.
+        let missed = std::mem::replace(&mut self.unobserved, !healthy)
+            && !(edits.is_empty() && self.buffer.is_empty());
+        if !healthy || missed {
+            // If nothing has been typed by the time the observer runs, the
+            // text still starts where it did.
             let fresh = self.fresh && self.target.is_none() && edits.is_empty();
             self.clear();
             self.fresh = fresh;
@@ -632,11 +643,9 @@ fn cased(suffix: &str, whole_word: bool, sentence_start: bool, shift: Shift, cap
 /// Answers requests until the pipe closes. The observer starts on the first
 /// request, which means a keyboard is open: a spare worker waiting for one
 /// loads the model and observes nothing. An observer that is not running on
-/// a later request is started again. Starting can take up to 500 ms of
-/// the parent's two-second reply deadline, which holds because the first
-/// request is sent before anything is typed: it runs no inference while the
-/// model loads, and a loaded model's first words take well under the 1.2 s
-/// the bridge is allowed.
+/// a later request is started again. Starting can take up to 500 ms of the
+/// parent's two-second reply deadline, which still leaves the 1.2 s the
+/// bridge is allowed for a prediction.
 fn serve(
     engine: &mut Engine,
     input: &mut impl Read,
@@ -1142,13 +1151,30 @@ mod tests {
     thread_local! {
         /// Whether the fake observer of `unobserved` runs.
         static OBSERVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Its epoch, which also stands for the time of the last change.
+        static OBSERVED_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
     /// An engine whose observer is not running until `OBSERVED` is set.
     fn unobserved() -> Engine {
         OBSERVED.set(false);
         let mut e = engine();
-        e.observe = || (0, OBSERVED.get());
+        OBSERVED_EPOCH.set(0);
+        e.observe = || (OBSERVED_EPOCH.get(), OBSERVED.get());
+        e.last_activity = || OBSERVED_EPOCH.get();
         e
+    }
+    /// Brings the fake observer up as the real one does: earlier edits, at
+    /// time 10, are older than its start.
+    fn come_up() -> bool {
+        OBSERVED_EPOCH.set(10);
+        OBSERVED.set(true);
+        true
+    }
+    fn typed_at(time: u64, text: &str) -> RecordedEdit {
+        RecordedEdit {
+            time,
+            ..append(text)
+        }
     }
     /// Serves `frames`, giving for each reply whether it was tracking and
     /// its first word.
@@ -1181,8 +1207,7 @@ mod tests {
         let started = std::cell::Cell::new(0);
         let start = || {
             started.set(started.get() + 1);
-            OBSERVED.set(true);
-            true
+            come_up()
         };
         // A spare worker: the pipe closes before any request arrives.
         served(&mut unobserved(), vec![], start);
@@ -1204,7 +1229,7 @@ mod tests {
         assert!(output.is_empty());
         assert_eq!(warmed.status, Status::Ready);
 
-        let frames = vec![query(1, vec![append("wa")]), query(2, vec![append("t")])];
+        let frames = vec![query(0, vec![]), query(1, vec![typed_at(20, "wa")])];
         let water = (true, Some("water".to_owned()));
         assert_eq!(
             served(&mut unobserved(), frames, start),
@@ -1225,7 +1250,7 @@ mod tests {
         assert_eq!(replies, [(false, None), (false, None)]);
         assert_eq!(starts, 1);
         // It finishes late. Nothing was typed, so first words are offered.
-        OBSERVED.set(true);
+        come_up();
         let replies = served(&mut e, vec![empty()], || panic!("already running"));
         assert_eq!(replies, [(true, Some("water".to_owned()))]);
     }
@@ -1245,6 +1270,7 @@ mod tests {
         // Running, it is left alone; lost later, it is started again.
         OBSERVED.set(true);
         e.ensure_observed(now + OBSERVER_RETRY * 2, &mut || panic!("running"));
+        assert!(e.query(vec![], 0, Shift::Off, false, false).is_some());
         assert!(e
             .query(vec![append("wa")], 1, Shift::Off, false, false)
             .is_some());
@@ -1261,6 +1287,38 @@ mod tests {
             .query(vec![append("wa")], 2, Shift::Off, false, false)
             .unwrap();
         assert_eq!(batch.words[0].as_deref(), Some("water"));
+    }
+    #[test]
+    fn text_lost_to_an_instant_restart_is_reported_once() {
+        let water = (true, Some("water".to_owned()));
+        // Text the worker already had, then a restart within one request,
+        // with and without a letter typed since.
+        for edits in [vec![], vec![append("t")]] {
+            let mut e = unobserved();
+            OBSERVED.set(true);
+            let replies = served(&mut e, vec![query(1, vec![append("wa")])], || {
+                panic!("already running")
+            });
+            assert_eq!(replies, [water.clone()]);
+            OBSERVED.set(false);
+            let frames = vec![
+                query(2, edits),
+                query(2, vec![]),
+                query(3, vec![typed_at(20, "wa")]),
+            ];
+            let replies = served(&mut e, frames, come_up);
+            assert_eq!(replies, [(false, None), (true, None), water.clone()]);
+        }
+        // A letter typed before a late start came up.
+        let mut e = unobserved();
+        served(&mut e, vec![query(0, vec![])], || false);
+        come_up();
+        let replies = served(
+            &mut e,
+            vec![query(1, vec![append("w")]), query(1, vec![])],
+            || panic!("already running"),
+        );
+        assert_eq!(replies, [(false, None), (true, None)]);
     }
     #[test]
     fn text_typed_while_the_observer_was_down_leaves_no_first_words() {
