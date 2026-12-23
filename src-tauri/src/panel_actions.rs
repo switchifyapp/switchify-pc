@@ -94,6 +94,8 @@ pub enum PanelAction {
     OpenCustomPanel { id: String },
     /// Open the list of the user's panels.
     MyPanels,
+    /// Open suggested words from a tile added to the keyboard.
+    Predictions,
     /// Pause or resume scanning.
     Pause,
     /// Reverse the scan direction.
@@ -120,6 +122,8 @@ fn read_steps<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<PanelA
         })
         .collect()
 }
+
+pub(crate) const PREDICTIONS_LABEL: &str = "Predictions";
 
 impl PanelAction {
     /// Short default label for a tile, which the editor lets people change.
@@ -165,6 +169,7 @@ impl PanelAction {
                 BuiltInPanel::Menu(kind) => kind.label().into(),
             },
             Self::OpenCustomPanel { .. } => "Panel".into(),
+            Self::Predictions => PREDICTIONS_LABEL.into(),
             Self::MyPanels => "My panels".into(),
             Self::Pause => "Pause scanning".into(),
             Self::Reverse => "Reverse direction".into(),
@@ -173,6 +178,13 @@ impl PanelAction {
             Self::Back => "Back".into(),
             Self::Close => "Close".into(),
         }
+    }
+
+    pub(crate) fn validate_outside_keyboard(&self) -> Result<(), String> {
+        if self == &Self::Predictions {
+            return Err("Predictions is only available on the keyboard.".into());
+        }
+        Ok(())
     }
 
     /// Checks the action can be stored and run. Text content is never quoted
@@ -527,6 +539,13 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
                 },
             )
         },
+        entry(
+            "predictions",
+            PanelAction::Predictions.label(),
+            Category::Typing,
+            &["word prediction", "suggestions", "keyboard"],
+            PanelAction::Predictions,
+        ),
     ];
     for (name, keys, keywords) in [
         ("Enter", "Enter", &["return", "new line"][..]),
@@ -811,6 +830,7 @@ mod tests {
             .validate()
             .is_err());
         for invalid in [
+            PanelAction::Predictions,
             PanelAction::Close,
             PanelAction::Text {
                 text: String::new(),
@@ -939,6 +959,15 @@ mod tests {
             r#"{"type":"setting","setting":{"keyboardLayout":"commonLetters"}}"#
         );
         assert_eq!(serde_json::from_str::<PanelAction>(&json).unwrap(), setting);
+        let predictions = serde_json::json!({"type": "predictions"});
+        assert_eq!(
+            serde_json::to_value(PanelAction::Predictions).unwrap(),
+            predictions
+        );
+        assert_eq!(
+            serde_json::from_value::<PanelAction>(predictions).unwrap(),
+            PanelAction::Predictions
+        );
         let template = catalogue()
             .into_iter()
             .find(|entry| entry.id == "text")

@@ -113,6 +113,7 @@ export type PanelAction =
   | { type: "openPanel"; panel: BuiltInPanel }
   | { type: "openCustomPanel"; id: string }
   | { type: "myPanels" }
+  | { type: "predictions" }
   | { type: "pause" }
   | { type: "reverse" }
   | { type: "display"; next: boolean }
@@ -341,7 +342,7 @@ export type PointScanConfig = {
   mouseRepeatStopEdge: "press" | "release";
   scanPreferences?: ScanPreferences;
   wordPrediction: boolean;
-  predictionPosition: "above" | "left";
+  predictionPosition: "above" | "left" | "tile";
   keyboardLayout: KeyboardLayout;
   /** Set with the scanned keyboard's Show numbers key; a settings save leaves it as it is. */
   keyboardNumberLine: boolean;

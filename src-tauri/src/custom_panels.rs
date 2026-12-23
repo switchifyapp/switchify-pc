@@ -167,6 +167,7 @@ impl CustomPanel {
                 ));
             }
             for (cell_index, cell) in row.iter().enumerate() {
+                cell.action.validate_outside_keyboard()?;
                 cell.validate(&format!("Row {}, tile {}", row_index + 1, cell_index + 1))?;
             }
         }
@@ -1053,7 +1054,7 @@ impl Contents {
             return Err(Refusal::ExtrasConflict);
         }
         let extras = extras.normalized();
-        extras.validate().map_err(Refusal::Invalid)?;
+        extras.validate_for(target).map_err(Refusal::Invalid)?;
         let mut next = self.clone();
         if extras.is_empty() {
             next.extras.remove(target.key());
@@ -1477,7 +1478,10 @@ mod tests {
     #[test]
     fn validation_covers_ids_names_rows_tiles_and_actions() {
         assert_eq!(sample("ok", "Ok").validate(), Ok(()));
-        let mut panel = sample("Bad Id", "Ok");
+        let mut panel = sample("ok", "Ok");
+        panel.rows[0][0].action = PanelAction::Predictions;
+        assert!(panel.validate().is_err());
+        panel = sample("Bad Id", "Ok");
         assert!(panel.validate().is_err());
         panel = sample("ok", "   ");
         assert!(panel.validate().is_err());

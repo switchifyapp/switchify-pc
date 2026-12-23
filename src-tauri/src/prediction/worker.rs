@@ -73,7 +73,7 @@ pub struct Batch {
 pub enum Response {
     Suggestions {
         generation: u64,
-        batch: Option<Batch>,
+        batch: Option<Box<Batch>>,
         revision: u64,
         status: Status,
     },
@@ -396,7 +396,7 @@ impl Engine {
                 }
                 Response::Suggestions {
                     generation,
-                    batch,
+                    batch: batch.map(Box::new),
                     revision: self.revision,
                     status: self.status,
                 }
@@ -652,7 +652,7 @@ mod tests {
     }
     fn response_batch(response: Response) -> Batch {
         match response {
-            Response::Suggestions { batch: Some(b), .. } => b,
+            Response::Suggestions { batch: Some(b), .. } => *b,
             _ => panic!("missing batch"),
         }
     }
@@ -936,15 +936,9 @@ mod tests {
         struct Gappy;
         impl super::super::model::Predict for Gappy {
             fn predict(&mut self, _: &str, _: &str) -> Result<super::super::model::Prediction, ()> {
-                Ok(super::super::model::Prediction {
-                    words: [
-                        None,
-                        Some("water".into()),
-                        Some("tree".into()),
-                        Some("walk".into()),
-                        Some("wavy".into()),
-                    ],
-                })
+                let mut words = crate::prediction::slots(["water", "tree", "walk", "wavy"]);
+                words.rotate_right(1);
+                Ok(super::super::model::Prediction { words })
             }
         }
         let mut e = engine();

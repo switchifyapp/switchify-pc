@@ -1,5 +1,100 @@
 use super::*;
 
+const DEFAULT_ROW: usize = SIDE_WORDS + 1;
+
+fn full_batch(token: u64) -> crate::prediction::worker::Batch {
+    crate::prediction::worker::Batch {
+        token,
+        words: std::array::from_fn(|i| Some(format!("word{i}"))),
+    }
+}
+
+#[test]
+fn more_scans_remaining_words_and_preserves_the_original_index_until_insertion() {
+    for position in [PredictionPosition::Above, PredictionPosition::Left] {
+        let mut k = Keyboard::new(false);
+        k.fit_predictions(1920.);
+        k.configure_predictions(true, position);
+        k.predictions(Some(full_batch(7)), false);
+        k.restart();
+        let visible = if position == PredictionPosition::Left {
+            SIDE_WORDS
+        } else {
+            MAX_ABOVE
+        };
+        assert_eq!(
+            k.rows
+                .iter()
+                .flatten()
+                .filter(|key| matches!(key, Key::Prediction(_)))
+                .count(),
+            visible
+        );
+        assert!(k
+            .rows
+            .iter()
+            .flatten()
+            .any(|key| *key == Key::MorePredictions));
+        k.choose(Key::MorePredictions);
+        assert_eq!(k.rows[0][0], Key::Prediction(visible));
+        assert_eq!(k.rows.last().unwrap(), &[Key::Back]);
+        k.handle(Action::Select);
+        assert_eq!(
+            k.handle(Action::Select),
+            Some(Output::Prediction {
+                token: 7,
+                index: visible
+            })
+        );
+        k.predictions(None, false);
+        assert!(k.succeeded());
+        assert!(k.rows.iter().flatten().any(|key| *key == Key::Close));
+        assert!(k.unavailable(Key::MorePredictions));
+    }
+}
+
+#[test]
+fn tile_only_shows_all_words_and_back_keeps_the_batch_but_focus_loss_discards_it() {
+    let mut k = Keyboard::new(false);
+    k.configure_predictions(true, PredictionPosition::Tile);
+    k.predictions(Some(full_batch(8)), false);
+    assert!(k.rows.iter().flatten().any(|key| *key == Key::Predictions));
+    assert!(!k
+        .rows
+        .iter()
+        .flatten()
+        .any(|key| matches!(key, Key::Prediction(_))));
+    k.choose(Key::Predictions);
+    assert_eq!(k.rows[0][0], Key::Prediction(0));
+    assert_eq!(k.rows[3][4], Key::Prediction(19));
+    k.choose(Key::Back);
+    assert_eq!(k.displayed_prediction(), Some(8));
+    k.choose(Key::Predictions);
+    k.typing_moved();
+    assert!(k.grid_start.is_none());
+    assert_eq!(k.choose(Key::Prediction(19)), None);
+}
+
+#[test]
+fn resizing_the_keyboard_changes_capacity_without_losing_the_batch() {
+    let mut k = Keyboard::new(false);
+    k.enable_predictions(true);
+    k.predictions(Some(full_batch(1)), false);
+    for (width, count) in [(1600., MAX_ABOVE), (700., SIDE_WORDS)] {
+        k.fit_predictions(width);
+        assert_eq!(k.rows[0].len(), count + 1);
+        assert_eq!(k.rows[0].last(), Some(&Key::MorePredictions));
+        assert_eq!(k.displayed_prediction(), Some(1));
+    }
+}
+
+fn sparse_words(fifth: bool) -> [Option<String>; crate::prediction::SLOTS] {
+    let mut words = crate::prediction::slots(["one"]);
+    words[2] = Some("three".into());
+    words[4] = fifth.then(|| "five".into());
+    words
+}
+
 #[test]
 fn left_suggestions_scan_with_their_rows_and_replaced_words_wait_for_the_scan_to_move() {
     let mut k = Keyboard::new(false);
@@ -50,18 +145,12 @@ fn prediction_slots_skip_internal_gaps_in_both_directions() {
         k.predictions(
             Some(crate::prediction::worker::Batch {
                 token: 19,
-                words: [
-                    Some("one".into()),
-                    None,
-                    Some("three".into()),
-                    None,
-                    Some("five".into()),
-                ],
+                words: sparse_words(true),
             }),
             false,
         );
         k.restart();
-        assert_eq!(k.rows[0].len(), 5);
+        assert_eq!(k.rows[0].len(), DEFAULT_ROW);
         let mut seen = std::collections::BTreeSet::new();
         for _ in 0..k.rows.iter().map(Vec::len).sum::<usize>() * 3 {
             if let (0, Some(column)) = k.scan.position(&k.rows) {
@@ -91,7 +180,7 @@ fn prediction_slots_skip_internal_gaps_in_both_directions() {
         assert!(row.iter().filter(|t| t.text.is_empty()).all(|t| t
             .style
             .is_some_and(|s| s.role == crate::scanning::TileRole::Placeholder)));
-        assert!(frame.tiles[8].rect.y > row[0].rect.y);
+        assert!(frame.tiles[9].rect.y > row[0].rect.y);
 
         k.configure_predictions(true, PredictionPosition::Left);
         let left = k.frame(screen, 1.);
@@ -163,7 +252,7 @@ fn empty_slots_draw_placeholders_and_never_replace_the_scan_prompt() {
             .inspect(|tile| assert!(tile.text.is_empty() && !tile.selected))
             .count()
     };
-    assert_eq!(placeholders(&keyboard), crate::prediction::SLOTS);
+    assert_eq!(placeholders(&keyboard), DEFAULT_ROW);
     let keys = |keyboard: &Keyboard| silent(keyboard).tiles.len();
     let loading = keys(&keyboard);
     keyboard.predictions(None, false);
@@ -190,7 +279,7 @@ fn empty_slots_draw_placeholders_and_never_replace_the_scan_prompt() {
         loading,
         "one suggestion takes the place of one placeholder"
     );
-    assert_eq!(placeholders(&keyboard), crate::prediction::SLOTS - 1);
+    assert_eq!(placeholders(&keyboard), DEFAULT_ROW - 1);
 }
 
 #[test]
@@ -1730,7 +1819,7 @@ fn layouts_and_predictions_keep_bounds_independent_of_text() {
                         .style
                         .is_some_and(|s| s.role == crate::scanning::TileRole::Placeholder))
                     .count(),
-                crate::prediction::SLOTS
+                DEFAULT_ROW
             );
             keyboard.predictions(
                 Some(crate::prediction::worker::Batch {
@@ -1745,7 +1834,7 @@ fn layouts_and_predictions_keep_bounds_independent_of_text() {
                 before.tiles.iter().map(|t| t.rect).collect::<Vec<_>>(),
                 after.tiles.iter().map(|t| t.rect).collect::<Vec<_>>()
             );
-            assert_eq!(keyboard.rows[0].len(), crate::prediction::SLOTS);
+            assert_eq!(keyboard.rows[0].len(), DEFAULT_ROW);
         }
     }
 }
@@ -2096,10 +2185,10 @@ fn suggestions_span_the_keys_when_columns_are_drawn() {
     let slots: Vec<Key> = k.rows[0]
         .iter()
         .copied()
-        .filter(|key| matches!(key, Key::Prediction(_)))
+        .filter(|key| matches!(key, Key::Prediction(_) | Key::MorePredictions))
         .collect();
-    assert_eq!(slots.len(), crate::prediction::SLOTS);
-    // The five slots and the gaps between them are exactly as wide as the
+    assert_eq!(slots.len(), DEFAULT_ROW);
+    // The words, More and the gaps between them are exactly as wide as the
     // widest row of keys, so no blank is drawn beside them.
     let gap = crate::scan_panel::KEY_GAP / 68.0;
     let width =
@@ -2139,7 +2228,7 @@ fn a_tile_beside_the_suggestions_is_reached_under_row_groups() {
     // Two columns, so the top row has seven items and is split into groups.
     .with_extras(columns(2));
     k.enable_predictions(true);
-    assert!(crate::scan_items::row_groups(crate::prediction::SLOTS + 2).len() > 1);
+    assert!(crate::scan_items::row_groups(DEFAULT_ROW + 2).len() > 1);
     let instant = crate::prediction::worker::Batch {
         token: 1,
         words: crate::prediction::slots(["one", "two", "three"]),
@@ -2166,7 +2255,7 @@ fn a_tile_beside_the_suggestions_is_reached_under_row_groups() {
         let mut reached = false;
         for _ in 0..12 {
             if let (0, Some(columns)) = k.scan.highlight(&k.rows) {
-                reached |= columns.end > crate::prediction::SLOTS;
+                reached |= columns.end > DEFAULT_ROW;
             }
             k.handle(Action::Next);
         }
@@ -2186,8 +2275,8 @@ fn row_groups_skip_the_group_of_empty_generated_slots_beside_tiles() {
     )
     .with_extras(columns(2));
     k.enable_predictions(true);
-    let slots = crate::prediction::SLOTS;
-    // Seven items: the three instant slots, the two generated slots, and
+    let slots = DEFAULT_ROW;
+    // Eight items: the first three slots, the remaining words and More, and
     // the two tiles each form a group.
     assert_eq!(
         crate::scan_items::row_groups(slots + 2),
@@ -2219,12 +2308,12 @@ fn row_groups_skip_the_group_of_empty_generated_slots_beside_tiles() {
 }
 
 #[test]
-fn row_groups_scan_the_five_slots_as_one_group_skipping_empty_ones() {
+fn row_groups_scan_the_default_row_as_one_group_skipping_empty_ones() {
     use crate::scan_preferences::Resolved;
-    // Five slots are too few to split into groups.
+    // Six slots are too few to split into groups.
     assert_eq!(
-        crate::scan_items::row_groups(crate::prediction::SLOTS),
-        vec![0..crate::prediction::SLOTS]
+        crate::scan_items::row_groups(DEFAULT_ROW),
+        vec![0..DEFAULT_ROW]
     );
     let mut k = Keyboard::configured(
         false,
@@ -2237,16 +2326,16 @@ fn row_groups_scan_the_five_slots_as_one_group_skipping_empty_ones() {
     k.predictions(
         Some(crate::prediction::worker::Batch {
             token: 1,
-            words: [Some("one".into()), None, Some("three".into()), None, None],
+            words: sparse_words(false),
         }),
         false,
     );
     k.restart();
     k.handle(Action::Select);
     let mut seen = std::collections::BTreeSet::new();
-    for _ in 0..crate::prediction::SLOTS * 3 {
+    for _ in 0..DEFAULT_ROW * 3 {
         if let (0, Some(column)) = k.scan.position(&k.rows) {
-            if column < crate::prediction::SLOTS {
+            if column < DEFAULT_ROW {
                 seen.insert(column);
             }
         }

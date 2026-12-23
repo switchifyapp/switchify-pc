@@ -41,6 +41,8 @@ impl Modifier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Prediction(usize),
+    MorePredictions,
+    Predictions,
     RetryPrediction,
     /// Starts or stops the system's dictation, beside Space on the Letters page.
     Dictation,
@@ -348,6 +350,9 @@ fn rows_for(page: Page, mac: bool, layout: crate::point_scan::KeyboardLayout) ->
 
 /// The width of a key, before scaling. The Position page uses wider keys.
 const KEY_WIDTH: f64 = 68.0;
+const SIDE_WORDS: usize = 5;
+const GRID_COLUMNS: usize = 5;
+const MAX_ABOVE: usize = 8;
 
 pub struct Keyboard {
     pub pages: Pages<Page>,
@@ -371,6 +376,9 @@ pub struct Keyboard {
     activation: Option<u64>,
     prediction_enabled: bool,
     prediction_position: PredictionPosition,
+    available_width: f64,
+    above_words: usize,
+    grid_start: Option<usize>,
     prediction_failed: bool,
     pub(crate) prediction_loading: bool,
     predictions: Option<crate::prediction::worker::Batch>,
@@ -432,6 +440,9 @@ impl Keyboard {
             activation: None,
             prediction_enabled: false,
             prediction_position: PredictionPosition::default(),
+            available_width: 0.0,
+            above_words: SIDE_WORDS,
+            grid_start: None,
             prediction_failed: false,
             prediction_loading: false,
             predictions: None,
@@ -521,7 +532,13 @@ impl Keyboard {
                     .drawn_keys(keys)
                     .into_iter()
                     .filter(|key| {
-                        !matches!(key, Key::Extra(..) | Key::Column(..) | Key::Prediction(_))
+                        !matches!(
+                            key,
+                            Key::Extra(..)
+                                | Key::Column(..)
+                                | Key::Prediction(_)
+                                | Key::MorePredictions
+                        )
                     })
                     .collect();
                 if fixed.is_empty() {
@@ -534,7 +551,7 @@ impl Keyboard {
     }
     /// The columns drawn on the current page: none while positioning.
     fn drawn_columns(&self) -> usize {
-        if self.pages.positioning() {
+        if self.pages.positioning() || self.grid_start.is_some() {
             0
         } else {
             self.extras.columns.len()
@@ -569,6 +586,19 @@ impl Keyboard {
     pub fn enable_predictions(&mut self, enabled: bool) {
         self.configure_predictions(enabled, self.prediction_position);
     }
+    // Budget one word-width for More. Keep the scan stable as words change.
+    pub(crate) fn fit_predictions(&mut self, logical_width: f64) {
+        let width = logical_width / self.scan.options.panel_size.scale();
+        if self.available_width != width {
+            self.available_width = width;
+            if self.shows_predictions()
+                && self.prediction_position == PredictionPosition::Above
+                && self.grid_start.is_none()
+            {
+                self.rebuild_rows_keeping_pause();
+            }
+        }
+    }
     pub fn configure_predictions(&mut self, enabled: bool, position: PredictionPosition) {
         if self.prediction_enabled != enabled {
             self.prediction_enabled = enabled;
@@ -577,6 +607,7 @@ impl Keyboard {
         } else if self.prediction_position == position || !enabled {
             return;
         }
+        self.grid_start = None;
         self.prediction_position = position;
         self.rebuild_rows_keeping_pause();
     }
@@ -596,6 +627,22 @@ impl Keyboard {
         }
     }
     fn rebuild_rows(&mut self) {
+        if let Some(start) = self.grid_start {
+            let words: Vec<_> = (start..crate::prediction::SLOTS)
+                .filter(|&i| self.prediction_word(i).is_some())
+                .map(Key::Prediction)
+                .collect();
+            self.rows = words.chunks(GRID_COLUMNS).map(<[_]>::to_vec).collect();
+            self.rows.push(vec![Key::Back]);
+        } else {
+            self.keyboard_rows();
+        }
+        self.scan.replace_rows(&self.rows);
+        self.scan.restart();
+        self.activation = None;
+        self.skip_disabled(false);
+    }
+    fn keyboard_rows(&mut self) {
         self.rows = if self.pages.positioning() {
             crate::scan_panel::position_rows(Key::Position, Key::Back)
         } else {
@@ -608,18 +655,21 @@ impl Keyboard {
             self.rows.insert(0, number_line());
         }
         if self.left_predictions() {
-            for (slot, row) in self
-                .rows
-                .iter_mut()
-                .take(crate::prediction::SLOTS)
-                .enumerate()
-            {
+            for (slot, row) in self.rows.iter_mut().take(SIDE_WORDS).enumerate() {
                 row.insert(0, Key::Prediction(slot));
             }
-        } else if self.shows_predictions() {
+            if let Some(row) = self.rows.last_mut() {
+                row.push(Key::MorePredictions);
+            }
+        } else if self.shows_predictions() && self.prediction_position == PredictionPosition::Above
+        {
+            self.above_words = self.words_that_fit();
             self.rows.insert(
                 0,
-                (0..crate::prediction::SLOTS).map(Key::Prediction).collect(),
+                (0..self.above_words)
+                    .map(Key::Prediction)
+                    .chain([Key::MorePredictions])
+                    .collect(),
             );
         }
         if self.prediction_enabled && self.prediction_failed && !self.pages.positioning() {
@@ -630,10 +680,32 @@ impl Keyboard {
         if !self.pages.positioning() {
             self.extras.append_columns(&mut self.rows, Key::Column);
         }
-        self.scan.replace_rows(&self.rows);
-        self.scan.restart();
-        self.activation = None;
-        self.skip_disabled(false);
+        if self.shows_predictions()
+            && self.prediction_position == PredictionPosition::Tile
+            && !self.rows.iter().flatten().any(|&key| {
+                self.cell(key)
+                    .is_some_and(|cell| cell.action == PanelAction::Predictions)
+            })
+        {
+            if let Some(row) = self.rows.last_mut() {
+                let end = row
+                    .iter()
+                    .position(|key| matches!(key, Key::Column(..)))
+                    .unwrap_or(row.len());
+                row.insert(end, Key::Predictions);
+            }
+        }
+    }
+    fn words_that_fit(&self) -> usize {
+        const WORD_PITCH: f64 = 112.0;
+        let gap = crate::scan_panel::KEY_GAP;
+        let columns = (0..self.drawn_columns())
+            .map(|column| self.extras.column_width(column) * KEY_WIDTH + gap)
+            .sum::<f64>();
+        let keys = self.widest_keys() * KEY_WIDTH;
+        let width = (self.available_width - 32.0) * keys / (keys + columns);
+        let cells = ((width.min(keys) + gap) / WORD_PITCH) as usize;
+        cells.saturating_sub(1).clamp(SIDE_WORDS, MAX_ABOVE)
     }
     fn shows_number_line(&self) -> bool {
         self.number_line && self.pages == Pages::Showing(Page::Letters)
@@ -647,15 +719,20 @@ impl Keyboard {
         self.shows_predictions() && self.modifiers[1..].iter().all(|m| *m == Modifier::Off)
     }
     fn left_predictions(&self) -> bool {
-        self.shows_predictions() && self.prediction_position == PredictionPosition::Left
+        self.grid_start.is_none()
+            && self.shows_predictions()
+            && self.prediction_position == PredictionPosition::Left
     }
     fn prediction_row_active(&self) -> bool {
         if !self.shows_predictions() {
             return false;
         }
         let (row, columns) = self.scan.highlight(&self.rows);
+        if self.grid_start.is_some() {
+            return self.rows[row].first() != Some(&Key::Back);
+        }
         if !self.left_predictions() {
-            return row == 0;
+            return self.prediction_position == PredictionPosition::Above && row == 0;
         }
         // An invalidated word must stay unavailable until the scanner moves.
         if columns.as_ref().is_some_and(|range| range == &(0..1)) {
@@ -671,20 +748,28 @@ impl Keyboard {
         self.predictions.as_ref().map(|b| b.token)
     }
     pub fn predictions(&mut self, batch: Option<crate::prediction::worker::Batch>, failed: bool) {
-        let retry_changed = self.prediction_failed != failed;
+        let leave_grid = self.grid_start.is_some()
+            && (failed
+                || batch.is_none()
+                || self.predictions.as_ref().map(|b| b.token) != batch.as_ref().map(|b| b.token));
+        if leave_grid {
+            self.grid_start = None;
+            self.predictions = None;
+        }
+        let layout_changed = self.prediction_failed != failed || leave_grid;
         self.prediction_failed = failed;
         self.prediction_loading = false;
         if failed {
             self.predictions = None;
             self.queued_predictions = None;
         }
-        if retry_changed {
+        if layout_changed {
             self.rebuild_rows_keeping_pause();
         }
         if batch.is_none() {
             self.predictions = None;
             self.queued_predictions = None;
-            if retry_changed && !self.scan.suspended {
+            if layout_changed && !self.scan.suspended {
                 self.skip_disabled(false);
             }
             return;
@@ -704,6 +789,7 @@ impl Keyboard {
             self.predictions = batch;
             self.queued_predictions = None;
             if self.prefer_predictions
+                && self.prediction_position != PredictionPosition::Tile
                 && !self.pages.positioning()
                 && self.scan.options.direction == crate::scan_preferences::Direction::Forward
                 && self
@@ -725,16 +811,50 @@ impl Keyboard {
         self.rebuild_rows();
         self.wait_after_choosing();
     }
+    fn more_start(&self) -> usize {
+        if self.left_predictions() {
+            SIDE_WORDS
+        } else {
+            self.above_words
+        }
+    }
+    fn has_words_from(&self, start: usize) -> bool {
+        (start..crate::prediction::SLOTS).any(|i| self.prediction_word(i).is_some())
+    }
+    fn unavailable(&self, key: Key) -> bool {
+        match key {
+            Key::Prediction(slot) => self.prediction_word(slot).is_none(),
+            Key::MorePredictions => !self.has_words_from(self.more_start()),
+            Key::Predictions => !self.has_words_from(0),
+            Key::Extra(..) | Key::Column(..)
+                if self
+                    .cell(key)
+                    .is_some_and(|cell| cell.action == PanelAction::Predictions) =>
+            {
+                !self.accepts_predictions() || !self.has_words_from(0)
+            }
+            _ => false,
+        }
+    }
+    pub(crate) fn open_predictions(&mut self) {
+        self.open_grid(0);
+    }
+    fn open_grid(&mut self, start: usize) {
+        if !self.accepts_predictions() || self.prediction_failed || !self.has_words_from(start) {
+            self.cancel_activation();
+            return;
+        }
+        self.grid_start = Some(start);
+        self.show_chosen_page();
+    }
     fn disabled(&self) -> bool {
-        if !self.shows_predictions() || self.scan.nav.escaping() {
+        if self.scan.nav.escaping() {
             return false;
         }
         let (row, columns) = self.scan.highlight(&self.rows);
         let keys = &self.rows[row];
         let highlighted = columns.map_or(keys.as_slice(), |range| &keys[range]);
-        highlighted.iter().all(
-            |key| matches!(key, Key::Prediction(slot) if self.prediction_word(*slot).is_none()),
-        )
+        highlighted.iter().all(|&key| self.unavailable(key))
     }
     fn skip_disabled(&mut self, automatic: bool) {
         for _ in 0..self.rows.iter().map(Vec::len).sum::<usize>() + 1 {
@@ -890,6 +1010,19 @@ impl Keyboard {
     fn choose_with_context(&mut self, key: Key, context: Option<TypingContext>) -> Option<Output> {
         self.discard_stale_context(context);
         match key {
+            Key::Predictions => {
+                self.open_predictions();
+                return None;
+            }
+            Key::MorePredictions => {
+                self.open_grid(self.more_start());
+                return None;
+            }
+            Key::Back if self.grid_start.is_some() => {
+                self.grid_start = None;
+                self.show_chosen_page();
+                return None;
+            }
             Key::RetryPrediction if self.prediction_failed => {
                 self.retry_predictions();
                 return Some(Output::RetryPrediction);
@@ -1233,6 +1366,9 @@ impl Keyboard {
     fn label(&self, key: Key) -> String {
         match key {
             Key::Prediction(i) => self.prediction_word(i).unwrap_or_default().to_owned(),
+            Key::MorePredictions | Key::Predictions if self.unavailable(key) => String::new(),
+            Key::MorePredictions => "More".into(),
+            Key::Predictions => PanelAction::Predictions.label(),
             Key::RetryPrediction => "Retry predictions".into(),
             Key::Dictation => "Dictation".into(),
             Key::Character(' ', _) => "Space".into(),
@@ -1322,7 +1458,8 @@ impl Keyboard {
             | Key::Dictation => 1.5,
             // Room for "Navigation" on the narrow pages.
             Key::Page(_) => 1.3,
-            Key::Prediction(_) => self.prediction_weight(),
+            Key::Predictions => 2.0,
+            Key::Prediction(_) | Key::MorePredictions => self.prediction_weight(),
             _ => 1.0,
         }
     }
@@ -1334,7 +1471,11 @@ impl Keyboard {
         if self.drawn_columns() == 0 && !self.left_predictions() {
             return 1.0;
         }
-        let slots = crate::prediction::SLOTS as f64;
+        let slots = if self.left_predictions() {
+            SIDE_WORDS
+        } else {
+            self.above_words + 1
+        } as f64;
         let gaps = (slots - 1.0) * crate::scan_panel::KEY_GAP / KEY_WIDTH;
         ((self.widest_keys() - gaps) / slots).max(1.0)
     }
@@ -1354,6 +1495,8 @@ impl Keyboard {
                 | Key::Dock
                 | Key::Back
                 | Key::Close
+                | Key::MorePredictions
+                | Key::Predictions
                 | Key::RetryPrediction => TileRole::Toolbar,
                 _ => TileRole::Utility,
             },
@@ -1388,11 +1531,17 @@ impl Keyboard {
             &self.scan,
             &self.rows,
             repeating.is_none() && !self.scan.suspended && !self.disabled(),
-            crate::panel_extras::Target::Keyboard.title(),
+            if self.grid_start.is_some() {
+                crate::panel_actions::PREDICTIONS_LABEL
+            } else {
+                crate::panel_extras::Target::Keyboard.title()
+            },
             crate::builtin_panels::panel_color(crate::panel_actions::BuiltInPanel::Keyboard),
         );
         Panel {
-            key_width: if self.pages.positioning() {
+            key_width: if self.grid_start.is_some() {
+                190.0
+            } else if self.pages.positioning() {
                 128.0
             } else {
                 KEY_WIDTH
@@ -1420,7 +1569,7 @@ impl Keyboard {
             blank: false,
             // An empty suggestion slot keeps its place so the others do
             // not move under the scan.
-            hidden: matches!(key, Key::Prediction(_)) && self.label(key).is_empty(),
+            hidden: self.unavailable(key),
         };
         if repeating == Some(key) {
             tile.repeating(Repeat::for_key(self.cell(key).map(|cell| &cell.action)))

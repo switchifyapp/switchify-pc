@@ -1096,7 +1096,13 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool) {
                         revision,
                         status,
                     } => {
-                        s.received_suggestions(keyboard, generation, revision, batch, status);
+                        s.received_suggestions(
+                            keyboard,
+                            generation,
+                            revision,
+                            batch.map(|batch| *batch),
+                            status,
+                        );
                     }
                     Response::Insert {
                         generation,

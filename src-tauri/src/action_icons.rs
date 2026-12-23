@@ -14,7 +14,7 @@ impl PanelAction {
                 [key] => key_icon(key),
                 _ => "Keyboard",
             },
-            Self::Text { .. } => "TextCursorInput",
+            Self::Text { .. } | Self::Predictions => "TextCursorInput",
             Self::Command { command } => command.icon(),
             Self::Setting { setting } => match setting {
                 Setting::FasterScan | Setting::FasterLine => "FastForward",

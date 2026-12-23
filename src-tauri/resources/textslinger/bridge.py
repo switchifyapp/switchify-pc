@@ -7,7 +7,7 @@ connection and never logs, saves or prints the text it receives.
 Requests and replies:
   -> {"id": <1..2**64-1>, "before": <accepted text>, "prefix": <word being typed>,
       "keys": [[<letter>, <x>, <y>], ...]}
-  <- {"id": <same>, "words": [<up to five words>]}
+  <- {"id": <same>, "words": [<up to 20 words>]}
 "keys" is optional: where each letter sits on the keyboard, in key widths.
 With it, a prefix of two or more letters on those keys is read as presses
 that may have landed on a nearby key, so a word can correct the prefix
@@ -38,7 +38,9 @@ CONTEXT_LIMIT = 1024
 REQUEST_WATCHDOG_SECONDS = 30
 SPELLING = tuple("abcdefghijklmnopqrstuvwxyz'")
 CASED_SPELLING = tuple("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'")
-SUGGESTIONS = 5
+# Keep in step with prediction::SLOTS and prediction_reply in Rust.
+SUGGESTIONS = 20
+WORD_LIMIT = 128
 # With a cased model, how likely a press is to mean its key in the other case,
 # so a lowercase "i" still offers "I". Case variants of one word share a slot,
 # so twice as many words are asked for before they merge.
@@ -175,10 +177,17 @@ def merged(words):
     take one slot: "money" and "Money" are one suggestion."""
     seen, result = set(), []
     for word in words:
-        if word.lower() not in seen:
-            seen.add(word.lower())
+        # A long prefix repeated across a full batch can exceed the frame
+        # limit. Rust would discard these words anyway.
+        if not word or len(word) > WORD_LIMIT:
+            continue
+        key = word.lower()
+        if key not in seen:
+            seen.add(key)
             result.append(word)
-    return result[:SUGGESTIONS]
+            if len(result) == SUGGESTIONS:
+                break
+    return result
 
 
 def channel_words(model, before, prefix, positions, cased=False):
@@ -275,9 +284,9 @@ def suggestions(model, before, prefix, positions=None, cased=False):
                 words = [w for w in words if w.lower().startswith(prefix.lower())]
                 if len(merged(words)) < SUGGESTIONS:
                     words += completions(model, before, prefix, cased)
-            return merged(words) if cased else words
+            return merged(words)
     words = completions(model, before, prefix, cased)
-    return merged(words) if cased else words
+    return merged(words)
 
 
 def serve(model, source, target, cased=False):

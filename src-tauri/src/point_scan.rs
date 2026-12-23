@@ -63,6 +63,7 @@ pub enum PredictionPosition {
     #[default]
     Above,
     Left,
+    Tile,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -683,6 +684,23 @@ impl Technique for Engine {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn prediction_positions_round_trip() {
+        for (name, position) in [
+            ("above", PredictionPosition::Above),
+            ("left", PredictionPosition::Left),
+            ("tile", PredictionPosition::Tile),
+        ] {
+            let config: Config =
+                serde_json::from_value(serde_json::json!({"predictionPosition": name})).unwrap();
+            assert_eq!(config.prediction_position, position);
+            assert_eq!(
+                serde_json::to_value(config).unwrap()["predictionPosition"],
+                name
+            );
+        }
+    }
 
     #[test]
     fn settings_saved_with_retired_prediction_options_still_load() {

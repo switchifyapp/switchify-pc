@@ -44,7 +44,7 @@ fn ready(e: &mut Engine) -> Batch {
             ..
         } = e.respond(request(vec![], e.revision))
         {
-            return batch;
+            return *batch;
         }
         assert!(Instant::now() < until, "TextSlinger did not become ready");
         std::thread::sleep(Duration::from_millis(10));
@@ -101,7 +101,7 @@ fn answered(e: &mut Engine, at: impl Fn(u64) -> Request) -> Batch {
             ..
         } = e.respond(at(revision))
         {
-            return batch;
+            return *batch;
         }
         ready(e);
     }
@@ -177,7 +177,7 @@ fn reply_ids_and_envelopes_fail_closed() {
     for value in [
         serde_json::json!({"id": 1, "words": ["coffee"]}),
         serde_json::json!({"id": 2, "words": ["coffee"], "extra": true}),
-        serde_json::json!({"id": 2, "words": ["a", "b", "c", "d", "e", "f"]}),
+        serde_json::json!({"id": 2, "words": vec!["a"; crate::prediction::SLOTS + 1]}),
         serde_json::json!({"id": 2, "words": [null]}),
     ] {
         assert!(prediction_reply(value, 2, "", false).is_err());
@@ -231,15 +231,17 @@ fn the_bundled_runtime_loads_suggests_and_inserts() {
     assert!(start.elapsed() < Duration::from_millis(500));
     // Text typed while it loaded is predicted once it is ready.
     assert!(ready(&mut e).words[0].is_some());
-    for text in [
-        "I would like a co",
-        "please open the ",
-        "I would like a cup of CO",
+    for (text, index) in [
+        ("I would like a co", 0),
+        ("please open the ", crate::prediction::SLOTS - 1),
+        ("I would like a cup of CO", 0),
     ] {
         let batch =
             response_batch(e.respond(request(vec![Edit::Reset, append(text)], e.revision + 1)));
         let typed = typed(text);
-        let word = batch.words[0].clone().unwrap_or_else(|| panic!("{text}"));
+        let word = batch.words[index]
+            .clone()
+            .unwrap_or_else(|| panic!("{text}"));
         // Without key positions, every word completes what was typed.
         assert!(
             word.to_lowercase().starts_with(&typed.to_lowercase()),
@@ -250,14 +252,14 @@ fn the_bundled_runtime_loads_suggests_and_inserts() {
             generation: e.generation,
             token: batch.token,
             revision: e.revision,
-            index: 0,
+            index,
         });
         let (deleted, inserted) = insert_for(&word, typed);
         assert!(
             matches!(response, Response::Insert { backspaces, text: Some(ref text), .. } if backspaces == deleted && *text == inserted),
             "{text}: {word}"
         );
-        assert!(e.accept(batch.token, 0).is_none(), "accepted only once");
+        assert!(e.accept(batch.token, index).is_none(), "accepted only once");
     }
     // Backspacing recomputes; an earlier token cannot insert afterwards.
     let old = response_batch(e.respond(request(
@@ -563,7 +565,7 @@ fn the_bundled_runtime_suggests_the_expected_words() {
     let first = shown(&response_batch(
         e.respond(request(vec![Edit::End], revision)),
     ));
-    assert_eq!(first.len(), 5, "{first:?}");
+    assert_eq!(first.len(), crate::prediction::SLOTS, "{first:?}");
     assert!(first.contains(&"I".to_owned()), "{first:?}");
     assert!(first.contains(&"the".to_owned()), "{first:?}");
     let capitals = shown(&sentence_start(&mut e, "Done. "));

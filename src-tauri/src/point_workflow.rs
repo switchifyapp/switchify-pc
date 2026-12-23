@@ -614,6 +614,8 @@ impl Workflow {
     }
     pub fn prediction_keyboard(&mut self) -> Option<&mut crate::scan_keyboard::Keyboard> {
         if self.stage == Stage::Keyboard {
+            self.keyboard
+                .fit_predictions(self.keyboard_area.width / self.point.units_per_logical_pixel);
             self.keyboard.configure_predictions(
                 self.point.config.word_prediction,
                 self.point.config.prediction_position,
@@ -1388,6 +1390,12 @@ impl Workflow {
                 self.open_page(next, origin);
                 None
             }
+            PanelAction::Predictions => {
+                if origin == TileOrigin::Added(ExtraTarget::Keyboard) {
+                    self.keyboard.open_predictions();
+                }
+                None
+            }
             PanelAction::MyPanels => {
                 let next = Menu::panel_list(&self.panels, self.point.config.menu_scan);
                 self.open_page(next, origin);
@@ -1744,13 +1752,17 @@ impl Workflow {
             }
             Some(crate::scan_keyboard::Output::Tile(key)) => {
                 let action = self.keyboard.cell(key)?.action.clone();
+                // Opening predictions handles activation and positions the scan itself.
+                let predictions = action == PanelAction::Predictions;
                 let request = self.panel_action(action, TileOrigin::Added(ExtraTarget::Keyboard));
                 if let Some(repeat) = self.key_repeat.as_mut() {
                     repeat.mark = RepeatMark::Keyboard(key);
                 }
                 // Nothing to wait for: the keyboard scans on.
                 if request.is_none() && self.stage == Stage::Keyboard {
-                    self.keyboard.cancel_activation();
+                    if !predictions {
+                        self.keyboard.cancel_activation();
+                    }
                     self.error = None;
                 }
                 request

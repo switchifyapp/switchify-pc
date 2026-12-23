@@ -101,7 +101,11 @@ export function PanelEditor({ panel, panels, library: suppliedLibrary, theme, ac
   const [pick, setPick] = useState(0);
   const choose = (selection: Selection) => { setSelected(selection); setPick((count) => count + 1); };
   const [confirmation, setConfirmation] = useState<"discard" | "delete" | null>(null);
-  const library = usePanelActions(suppliedLibrary);
+  const actions = usePanelActions(suppliedLibrary);
+  const library = useMemo(() => actions.status === "failed" || extras?.target === "keyboard"
+    ? actions
+    : { ...actions, catalogue: actions.catalogue.filter((entry) => entry.action.type !== "predictions") },
+  [actions, extras?.target]);
   const { catalogue } = library;
   const backRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -499,6 +503,7 @@ function TileInspector({ pick, selection, cell, library, panels, self, problem, 
         </Select>
       </label>}
       <p className="tile-action-current" aria-live="polite">{describeAction(currentAction, catalogue, panels)}</p>
+      {currentAction.type === "predictions" && <p className="capability-note">Opens suggested words on the Letters page when word prediction is on.</p>}
       {currentAction.type === "myPanels" && <p className="capability-note">Shown once you have made a panel.</p>}
       {currentAction.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={currentAction.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}
       {!chained && currentAction.type === "key" && keysRepeat(currentAction.keys) && <Toggle label="Repeat this key" checked={currentAction.repeat === true} onChange={(repeat) => { if (currentAction.type === "key") onAction(keyAction(currentAction.keys, repeat ? "repeat" : "once")); }}

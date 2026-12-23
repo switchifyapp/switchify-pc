@@ -1,8 +1,9 @@
 //! What a word predictor gives the worker. Only the isolated worker holds
 //! typed context.
 
-/// Prediction slots: five words.
-pub const SLOTS: usize = 5;
+/// Maximum words in one batch, shared by the keyboard row and grid.
+/// Keep in step with SUGGESTIONS in the TextSlinger bridge.
+pub const SLOTS: usize = 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Prediction {
