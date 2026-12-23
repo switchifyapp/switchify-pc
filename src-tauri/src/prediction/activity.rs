@@ -35,6 +35,26 @@ fn needs_exit_invalidation(flag: &AtomicBool) -> bool {
 pub fn snapshot() -> (u64, bool) {
     (EPOCH.load(Ordering::SeqCst), HEALTHY.load(Ordering::SeqCst))
 }
+/// Whether an observer thread is starting or running.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+static OBSERVING: AtomicBool = AtomicBool::new(false);
+/// Held by the one observer thread. A start that outlasts its caller's wait
+/// still counts, so trying again never installs a second set of hooks.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+struct Observing<'a>(&'a AtomicBool);
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+impl<'a> Observing<'a> {
+    fn claim(flag: &'a AtomicBool) -> Option<Self> {
+        // Built only once claimed: dropping one releases the flag.
+        (!flag.swap(true, Ordering::SeqCst)).then(|| Self(flag))
+    }
+}
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+impl Drop for Observing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
 fn unavailable() {
     HEALTHY.store(false, Ordering::SeqCst);
     changed();
@@ -87,6 +107,9 @@ pub fn start() -> bool {
         // is ignored by CallNextHookEx, so null is allowed.
         unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
     }
+    let Some(observing) = Observing::claim(&OBSERVING) else {
+        return snapshot().1;
+    };
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     // SAFETY: the hooks are installed, pumped and removed on this one thread,
     // as low-level hooks require; the callbacks are `extern "system"` functions
@@ -94,6 +117,7 @@ pub fn start() -> bool {
     // executable. `message` is a zeroed MSG (valid as plain data) that outlives
     // each call, and each handle is unhooked only if it was installed.
     std::thread::spawn(move || unsafe {
+        let _observing = observing;
         let k = SetWindowsHookExW(
             WH_KEYBOARD_LL,
             Some(keyboard),
@@ -135,10 +159,14 @@ pub fn start() -> bool {
         CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
         CallbackResult,
     };
+    let Some(observing) = Observing::claim(&OBSERVING) else {
+        return snapshot().1;
+    };
     let disabled = std::sync::Arc::new(AtomicBool::new(false));
     let callback_disabled = disabled.clone();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
+        let _observing = observing;
         let ready = tx.clone();
         let _ = CGEventTap::with_enabled(
             CGEventTapLocation::Session,
@@ -205,6 +233,18 @@ mod tests {
         assert!(!ignored_key(32));
         assert!(ignored_key(120));
         set_ignored(Vec::new());
+    }
+
+    #[test]
+    fn only_one_observer_runs_until_it_ends() {
+        let flag = AtomicBool::new(false);
+        let running = Observing::claim(&flag);
+        assert!(running.is_some());
+        // A refused claim does not release the running one.
+        assert!(Observing::claim(&flag).is_none());
+        assert!(Observing::claim(&flag).is_none());
+        drop(running);
+        assert!(Observing::claim(&flag).is_some());
     }
 
     #[test]

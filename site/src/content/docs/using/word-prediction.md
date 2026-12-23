@@ -47,7 +47,7 @@ When you return to Letters from another keyboard page or finish moving the keybo
 
 A slot with no suggestion shows a faint dashed outline instead of a word. The outline keeps the slot's place, so the other suggestions stay where they were, and the scan skips it.
 
-When there are no suggestions at all, you see five empty outlines and the scan skips them. Nothing is written across the keyboard. If suggestions stop working, a **Retry predictions** key appears on the keyboard; typing still works.
+When there are no suggestions at all, you see five empty outlines and the scan skips them. Nothing is written across the keyboard. If suggestions stop working, a **Retry predictions** key appears on the keyboard; typing still works. If Switchify PC briefly cannot check for clicks and keys from outside its keyboard, the slots stay empty and it keeps trying. You do not need to close the keyboard. If you were partway through a word, suggestions start again after a space or punctuation.
 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 
