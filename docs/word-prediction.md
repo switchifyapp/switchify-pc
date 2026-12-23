@@ -12,7 +12,7 @@ When context is cleared inside a word and the caret has not moved away, the lett
 |---|---|
 | A key that failed to type, a failed acceptance, Retry predictions, or a worker replaced after a missed deadline | When a word is in progress |
 | A shortcut | When a word is in progress |
-| The worker's activity observer not running, or only just ready, when text was typed | When a word is in progress |
+| The worker's activity observer stopping after text was typed, or not running or only just ready when it was typed | When a word is in progress |
 | An arrow key, Home, End, Page Up, Page Down, Delete or another key that is not typed text | Always, because the caret is then in text Switchify never saw and is taken to be inside a word |
 | Backspace that deletes text the worker does not have, such as text that was there before the keyboard opened | When the character before the caret is part of a word or is unknown |
 | Enter or Tab | Never; a new line or field begins |
