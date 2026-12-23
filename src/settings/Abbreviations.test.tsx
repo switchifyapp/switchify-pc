@@ -15,7 +15,9 @@ function savedList(...initial: Abbreviation[]) {
   const manage = vi.spyOn(api, "manageAbbreviations").mockImplementation(async (action: AbbreviationAction): Promise<AbbreviationResult> => {
     if (action.kind === "list") return { entries, limits };
     const kept = action.kind === "create" ? entries : entries.filter((entry) => entry.shortcut !== action.shortcut);
-    if (action.kind !== "create" && entries.find((entry) => entry.shortcut === action.shortcut)?.version !== action.ifVersion) throw "That abbreviation already exists or has changed. Reload the list before editing.";
+    const current = action.kind === "create" ? undefined : entries.find((entry) => entry.shortcut === action.shortcut);
+    if (action.kind !== "create" && !current) throw "No abbreviation has that shortcut.";
+    if (action.kind !== "create" && current?.version !== action.ifVersion) throw "That abbreviation already exists or has changed. Reload the list before editing.";
     if (action.kind === "delete") { entries = kept; return { entries: [], limits }; }
     const saved = { shortcut: (action.kind === "update" ? action.newShortcut : action.shortcut).toLowerCase(), text: action.text, version: ++version };
     entries = [...kept, saved];
@@ -150,7 +152,7 @@ it("says so when a delete finds the abbreviation already gone, and shows a refus
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   changeElsewhere([{ shortcut: "ty", text: "Thank you", version: 2 }]);
   fireEvent.click(screen.getByRole("button", { name: "Delete abbreviation" }));
-  expect(await screen.findByText("brb was already deleted.")).toBeInTheDocument();
+  expect(await screen.findByText("brb is no longer in the list. No abbreviation has that shortcut.")).toBeInTheDocument();
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 
   manage.mockRejectedValueOnce("Switchify PC could not read or save your abbreviations.");
@@ -190,6 +192,28 @@ it("finds an abbreviation in a long list by its shortcut or its text", async () 
   fireEvent.click(screen.getByRole("button", { name: "Delete abbreviation" }));
   await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(6));
   expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+
+  // The box comes back empty, so the row just added is in view.
+  const add = within(screen.getByRole("region", { name: "Add an abbreviation" }));
+  fill(add, "Shortcut", "ty");
+  fill(add, "Full text", "Thank you");
+  fireEvent.click(add.getByRole("button", { name: "Add abbreviation" }));
+  expect(await row("Edit ty Thank you")).toBeInTheDocument();
+  expect(screen.getByRole("searchbox", { name: "Search abbreviations" })).toHaveValue("");
+});
+
+it("leaves another row open when an earlier save finishes late", async () => {
+  const { manage } = savedList({ shortcut: "brb", text: "Be right back", version: 1 }, { shortcut: "ty", text: "Thank you", version: 2 });
+  await openManager();
+  fireEvent.click(await row("Edit brb Be right back"));
+  let finish = () => {};
+  manage.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ entries: [{ shortcut: "brb", text: "Back soon", version: 3 }], limits }); }));
+  fill(within(screen.getByRole("group", { name: "Edit brb" })), "Full text", "Back soon");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit ty Thank you" }));
+  finish();
+  expect(await row("Edit brb Back soon")).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Edit ty" })).toBeInTheDocument();
 });
 
 it("offers to reload when the list cannot be read", async () => {

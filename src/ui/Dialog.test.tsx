@@ -36,6 +36,14 @@ it("carries Tab on from a focused part of the dialog that is not a Tab stop", ()
   group.focus();
   fireEvent.keyDown(group, { key: "Tab", shiftKey: true });
   expect(screen.getByRole("button", { name: "First" })).toHaveFocus();
+  // From the dialog itself, and past either end, Tab still wraps.
+  const dialog = screen.getByRole("dialog", { name: "List" });
+  dialog.focus();
+  fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+  expect(screen.getByRole("button", { name: "Last" })).toHaveFocus();
+  dialog.focus();
+  fireEvent.keyDown(dialog, { key: "Tab" });
+  expect(screen.getByRole("button", { name: "First" })).toHaveFocus();
 });
 
 it("gives only the nested confirmation focus and restores its parent", () => {

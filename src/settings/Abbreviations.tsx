@@ -102,8 +102,13 @@ function AbbreviationManager({ close }: { close: () => void }) {
   // An abbreviation that has left the list takes its editor and its confirmation with it.
   if (editing && !entries.some((entry) => entry.shortcut === editing.entry.shortcut)) setEditing(null);
   const open = editing?.entry ?? null;
+  // What is open now, for a save that finishes after another row was opened.
+  const latestOpen = useRef(open);
+  latestOpen.current = open;
   const taken = new Set(entries.map((entry) => entry.shortcut));
   const searchable = entries.length >= searchFrom;
+  // A search left behind when its box went would hide rows once the box came back.
+  if (book && !searchable && query) setQuery("");
   const needle = searchable ? query.trim().toLowerCase() : "";
   // The open row stays whatever is searched for, so a search never drops what was typed in it.
   const shown = needle ? entries.filter((entry) => entry.shortcut === open?.shortcut || entry.shortcut.includes(needle) || entry.text.toLowerCase().includes(needle)) : entries;
@@ -115,6 +120,8 @@ function AbbreviationManager({ close }: { close: () => void }) {
       changes.current += 1;
       setBook((current) => current && { ...current, entries: merged(current.entries, action.kind === "create" ? null : action.shortcut, result.entries) });
       setStatus(done);
+      // A search that does not match what was just saved would hide it.
+      if (action.kind !== "delete") setQuery("");
       return { kind: "saved" };
     } catch (reason) {
       const refused: Outcome = { kind: "refused", reason: String(reason) };
@@ -122,18 +129,20 @@ function AbbreviationManager({ close }: { close: () => void }) {
       if (!fresh) return refused;
       const shortcut = action.shortcut.toLowerCase();
       const current = fresh.entries.find((entry) => entry.shortcut === shortcut);
-      if (action.kind === "create") return current ? { kind: "refused", reason: `${shortcut} was saved somewhere else a moment ago.` } : refused;
+      if (action.kind === "create") return current ? { kind: "refused", reason: "That shortcut was saved somewhere else." } : refused;
       if (current?.version === action.ifVersion) return refused;
       stopEditing(shortcut);
+      // With the abbreviation gone, the backend's reason says whether it was deleted or the whole list was set aside.
       setStatus(current ? `${shortcut} was changed somewhere else, so your change was not saved. The list now shows the latest.`
-        : action.kind === "delete" ? `${shortcut} was already deleted.`
-        : `${shortcut} was deleted somewhere else, so your change was not saved.`);
+        : `${shortcut} is no longer in the list. ${refused.reason}`);
       return { kind: "stale" };
     }
   };
 
-  const stopEditing = (shortcut: string) => {
-    focusNext.current = shortcut;
+  /** Closes the row for `shortcut` and moves focus to `focus`, unless another row was opened in the meantime. */
+  const stopEditing = (shortcut: string, focus = shortcut) => {
+    if (latestOpen.current?.shortcut !== shortcut) return;
+    focusNext.current = focus;
     setEditing(null);
     redraw();
   };
@@ -142,7 +151,7 @@ function AbbreviationManager({ close }: { close: () => void }) {
     const next = shown[shown.findIndex((other) => other.shortcut === entry.shortcut) + 1]?.shortcut ?? "";
     const outcome = await change({ kind: "delete", shortcut: entry.shortcut, ifVersion: entry.version }, `Deleted ${entry.shortcut}.`);
     if (outcome.kind === "refused") setEditing({ entry, confirm: { busy: false, error: outcome.reason } });
-    else if (outcome.kind === "saved") stopEditing(next);
+    else if (outcome.kind === "saved") stopEditing(entry.shortcut, next);
   };
 
   // Escape leaves the open row first, so it never throws away an edit along with the whole list.
@@ -176,7 +185,7 @@ function AbbreviationManager({ close }: { close: () => void }) {
               submit={async ({ shortcut, text }) => {
                 const newShortcut = shortcut.toLowerCase();
                 const outcome = await change({ kind: "update", shortcut: open.shortcut, newShortcut, text, ifVersion: open.version }, `Saved ${newShortcut}.`);
-                if (outcome.kind === "saved") stopEditing(newShortcut);
+                if (outcome.kind === "saved") stopEditing(open.shortcut, newShortcut);
                 return refusal(outcome);
               }}
               cancel={() => stopEditing(open.shortcut)} remove={() => setEditing({ entry: open, confirm: { busy: false, error: "" } })} />
@@ -265,7 +274,8 @@ function AbbreviationFields({ limits, taken, initial = empty, action, clearOnSav
     saving.current = false;
     if (refused) return setError(refused);
     if (!clearOnSave) return;
-    setDraft(empty);
+    // Anything typed while the save was on its way is kept.
+    setDraft((current) => current === draft ? empty : current);
     setTried(false);
     focusIfTyping("shortcut");
   };

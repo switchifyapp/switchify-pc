@@ -19,7 +19,7 @@ Type the whole shortcut on the scanning keyboard. Select the first suggestion to
 
 You can save up to 256 abbreviations. Use 1 to 32 letters (A-Z) or digits for the shortcut. The full text can be one line of up to 63 characters. A long phrase may only partly fit on the key.
 
-Select a saved abbreviation to open it in the list. Change its shortcut or text and select **Save**, or choose **Delete** and confirm. **Cancel** closes it without changing anything. Once you have seven or more, a **Search abbreviations** box above the list finds one by its shortcut or its text.
+Select a saved abbreviation to open it in the list. Change its shortcut or text and select **Save**, or choose **Delete** and confirm. **Cancel** or the Escape key closes it without changing anything. Once you have seven or more, a **Search abbreviations** box above the list finds one by its shortcut or its text.
 
 The list picks up changes made on another computer or through the [command line](/using/other-apps/#abbreviations) when you come back to the Switchify PC window. If an abbreviation changed somewhere else while you were editing it, your change is not saved and the list shows the latest version.
 
