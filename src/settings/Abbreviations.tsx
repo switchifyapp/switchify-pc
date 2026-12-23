@@ -111,7 +111,8 @@ function AbbreviationManager({ close }: { close: () => void }) {
   if (book && !searchable && query) setQuery("");
   const needle = searchable ? query.trim().toLowerCase() : "";
   // The open row stays whatever is searched for, so a search never drops what was typed in it.
-  const shown = needle ? entries.filter((entry) => entry.shortcut === open?.shortcut || entry.shortcut.includes(needle) || entry.text.toLowerCase().includes(needle)) : entries;
+  const matches = (entry: Abbreviation) => entry.shortcut.includes(needle) || entry.text.toLowerCase().includes(needle);
+  const shown = needle ? entries.filter((entry) => entry.shortcut === open?.shortcut || matches(entry)) : entries;
 
   /** Runs a change and puts its result in the list. A refused change reloads the list, which may be why it was refused. */
   const change = async (action: Exclude<AbbreviationAction, { kind: "list" }>, done: string): Promise<Outcome> => {
@@ -121,7 +122,7 @@ function AbbreviationManager({ close }: { close: () => void }) {
       setBook((current) => current && { ...current, entries: merged(current.entries, action.kind === "create" ? null : action.shortcut, result.entries) });
       setStatus(done);
       // A search that does not match what was just saved would hide it.
-      if (action.kind !== "delete") setQuery("");
+      if (!result.entries.every(matches)) setQuery("");
       return { kind: "saved" };
     } catch (reason) {
       const refused: Outcome = { kind: "refused", reason: String(reason) };
@@ -141,7 +142,7 @@ function AbbreviationManager({ close }: { close: () => void }) {
 
   /** Closes the row for `shortcut` and moves focus to `focus`, unless another row was opened in the meantime. */
   const stopEditing = (shortcut: string, focus = shortcut) => {
-    if (latestOpen.current?.shortcut !== shortcut) return;
+    if (latestOpen.current && latestOpen.current.shortcut !== shortcut) return;
     focusNext.current = focus;
     setEditing(null);
     redraw();
@@ -247,6 +248,8 @@ function AbbreviationFields({ limits, taken, initial = empty, action, clearOnSav
   const typing = useTypingPauseField({ field: "abbreviation", fieldRef: form });
   // One save at a time. Nothing is disabled meanwhile, so focus stays where it is.
   const saving = useRef(false);
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
   const found = problems(draft, limits, taken, initial.shortcut, tried);
   const field = (name: FieldName) => form.current?.querySelector<HTMLInputElement>(`input[name="${name}"]`);
   // Focus only moves between text boxes. Moving it from a button into one would pause switches for someone who is not typing.
@@ -273,9 +276,9 @@ function AbbreviationFields({ limits, taken, initial = empty, action, clearOnSav
     const refused = await submit({ shortcut: draft.shortcut.trim(), text: draft.text });
     saving.current = false;
     if (refused) return setError(refused);
-    if (!clearOnSave) return;
-    // Anything typed while the save was on its way is kept.
-    setDraft((current) => current === draft ? empty : current);
+    // Anything typed while the save was on its way is kept, and focus stays with it.
+    if (!clearOnSave || latestDraft.current !== draft) return;
+    setDraft(empty);
     setTried(false);
     focusIfTyping("shortcut");
   };

@@ -183,6 +183,18 @@ it("finds an abbreviation in a long list by its shortcut or its text", async () 
   fireEvent.change(search, { target: { value: "zzz" } });
   expect(screen.getByText("No abbreviation matches “zzz”.")).toBeInTheDocument();
 
+  // Adding something the search does not match clears the search, so the new row is in view.
+  const add = within(screen.getByRole("region", { name: "Add an abbreviation" }));
+  fill(add, "Shortcut", "gm");
+  fill(add, "Full text", "Good morning");
+  fireEvent.click(add.getByRole("button", { name: "Add abbreviation" }));
+  expect(await row("Edit gm Good morning")).toBeInTheDocument();
+  expect(search).toHaveValue("");
+  fireEvent.click(await row("Edit gm Good morning"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete abbreviation" }));
+  await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(7));
+
   // A row that is open stays while searching, and the search stops applying once its box has gone.
   fireEvent.change(search, { target: { value: "omw" } });
   fireEvent.click(screen.getByRole("button", { name: "Edit omw On my way" }));
@@ -194,7 +206,6 @@ it("finds an abbreviation in a long list by its shortcut or its text", async () 
   expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
 
   // The box comes back empty, so the row just added is in view.
-  const add = within(screen.getByRole("region", { name: "Add an abbreviation" }));
   fill(add, "Shortcut", "ty");
   fill(add, "Full text", "Thank you");
   fireEvent.click(add.getByRole("button", { name: "Add abbreviation" }));
