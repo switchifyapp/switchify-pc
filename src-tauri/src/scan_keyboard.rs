@@ -1150,13 +1150,18 @@ impl Keyboard {
             self.clear_auto_capital();
         }
     }
+    /// The caret may be somewhere else. The suggestions, the automatic capital
+    /// and the automatic space belonged to the text typed before.
+    pub fn forget_typed(&mut self) {
+        self.owned_space = None;
+        self.clear_auto_capital();
+        self.predictions(None, self.prediction_failed);
+    }
     /// Typing continues in another window. What was typed and suggested
     /// stays behind; the keys latched and the highlight do not change.
     pub fn typing_moved(&mut self) {
-        self.owned_space = None;
-        self.clear_auto_capital();
+        self.forget_typed();
         self.pending_typed = None;
-        self.predictions(None, self.prediction_failed);
         // A suggestion being typed was abandoned with its window.
         if self.activation.take().is_some() {
             self.restart();

@@ -477,6 +477,9 @@ struct Service {
     epoch: Option<u64>,
     /// The window typing goes to, to notice another one coming to the front.
     target: Option<usize>,
+    /// Choosing a suggestion found that typing had moved. The keyboard still
+    /// shows the old suggestions until the next poll.
+    outdated: bool,
     /// Characters the worker has had since its context was last cleared.
     known: usize,
     failed: bool,
@@ -645,7 +648,7 @@ impl Service {
     /// chosen but not yet asked for fails; one already asked for is refused
     /// by its generation.
     fn left_suggestions(&mut self, keyboard: &mut Keyboard) {
-        keyboard.predictions(None, self.failed);
+        keyboard.forget_typed();
         if self.accept.take().is_some() {
             keyboard.failed();
         }
@@ -979,6 +982,7 @@ pub fn select(token: u64, index: usize) -> Result<(), String> {
         // last poll has not seen, or edits not yet sent, make it stale.
         let scope = InputScope::capture();
         let moved = s.observe(scope.activity, scope.foreground);
+        s.outdated |= moved;
         if moved
             || s.reset
             || !s.edit.is_empty()
@@ -1051,8 +1055,9 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool) {
     };
     SERVICE.with(|slot| {
         let mut s = slot.borrow_mut();
-        let scope = InputScope::capture();
-        if s.observe(scope.activity, scope.foreground) {
+        let polled = InputScope::capture();
+        let moved = s.observe(polled.activity, polled.foreground);
+        if std::mem::take(&mut s.outdated) || moved {
             s.left_suggestions(keyboard);
         }
         s.sync_keyboard(keyboard);
@@ -1106,8 +1111,11 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool) {
                                     failure = InsertFailure::classify(false, !left);
                                     return Err(());
                                 }
-                                let started = activity::snapshot();
-                                if !may_delete(backspaces, s.accept_activity, started) {
+                                // From the start of this poll, which found
+                                // that typing had not moved.
+                                let started = polled.activity;
+                                if !may_delete(backspaces, s.accept_activity, activity::snapshot())
+                                {
                                     return Err(());
                                 }
                                 // A click or key from outside Switchify may
@@ -1396,6 +1404,32 @@ mod tests {
             ready,
         );
         assert_eq!(keyboard.displayed_prediction(), None);
+    }
+    #[test]
+    fn moving_drops_a_capital_due_in_the_old_place() {
+        let mut keyboard = Keyboard::new(false);
+        keyboard.enable_predictions(true);
+        keyboard.choose(Key::Character('.', '.'));
+        assert!(keyboard.succeeded());
+        assert!(keyboard.prediction_sentence_start());
+        Service::default().left_suggestions(&mut keyboard);
+        assert!(!keyboard.prediction_sentence_start());
+    }
+    #[test]
+    fn a_choice_that_finds_typing_moved_is_refused_and_outdates_the_rest() {
+        let mut s = service("wa");
+        s.client = Some(sleeper());
+        s.take_edits();
+        // Captured in tests as window 1.
+        s.target = Some(2);
+        SERVICE.with(|slot| *slot.borrow_mut() = s);
+        assert!(select(1, 0).is_err());
+        SERVICE.with(|slot| {
+            let mut s = slot.borrow_mut();
+            assert!(s.outdated && s.accept.is_none());
+            assert_eq!(sent(&mut s), "$");
+        });
+        stop();
     }
     #[test]
     fn a_suggestion_is_refused_until_the_worker_has_the_current_text() {
