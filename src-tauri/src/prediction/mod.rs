@@ -605,16 +605,14 @@ impl Service {
     /// Input from outside Switchify, or another window in front, may have
     /// moved the caret, so what was typed before says nothing about where the
     /// next letter lands. An observer that is not running cannot tell, and
-    /// changes nothing; its own restart is not outside input either. Neither
-    /// is a moment with no window in front, given as 0. Returns whether
-    /// typing moved.
+    /// changes nothing. When it comes back, the caret may have moved from any
+    /// text typed before, so that text is lost. A moment with no window in
+    /// front, given as 0, is not another window. Returns whether the context
+    /// changed.
     fn observe(&mut self, (epoch, healthy): (u64, bool), foreground: usize) -> bool {
-        let input = if healthy {
-            self.epoch.replace(epoch).is_some_and(|seen| seen != epoch)
-        } else {
-            self.epoch = None;
-            false
-        };
+        let seen = std::mem::replace(&mut self.epoch, healthy.then_some(epoch));
+        let input = healthy && seen.is_some_and(|seen| seen != epoch);
+        let unwatched = healthy && seen.is_none() && self.known > 0;
         let window = foreground != 0
             && self
                 .target
@@ -622,14 +620,21 @@ impl Service {
                 .is_some_and(|seen| seen != foreground);
         if input || window {
             self.moved();
+        } else if unwatched {
+            self.outdate();
+            self.interrupt();
         }
-        input || window
+        input || window || unwatched
+    }
+    /// Makes replies for the text so far stale, and asks again at once.
+    fn outdate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.last = None;
     }
     /// The context is lost and typing continues somewhere else. Suggestions
     /// start afresh there, and any made for the old place are stale.
     fn moved(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        self.last = None;
+        self.outdate();
         self.shape.clear();
         self.beyond = false;
         self.held = false;
@@ -1406,6 +1411,22 @@ mod tests {
         assert_eq!(keyboard.displayed_prediction(), None);
     }
     #[test]
+    fn text_from_before_the_observer_came_back_is_lost() {
+        // Inside a word, suggestions wait for the next one.
+        for (text, edits) in [("hel", "|"), ("hello ", "$")] {
+            let mut s = service(text);
+            s.take_edits();
+            assert!(!s.observe((5, false), 1));
+            assert!(s.observe((6, true), 1));
+            assert_eq!((s.known, s.held), (0, edits == "|"));
+            assert_eq!(sent(&mut s), edits);
+        }
+        // With nothing typed, its first start changes nothing.
+        let mut s = Service::default();
+        assert!(!s.observe((0, false), 1) && !s.observe((1, true), 1));
+        assert!(!s.reset);
+    }
+    #[test]
     fn moving_drops_a_capital_due_in_the_old_place() {
         let mut keyboard = Keyboard::new(false);
         keyboard.enable_predictions(true);
@@ -1634,6 +1655,8 @@ mod tests {
     }
     fn service(text: &str) -> Service {
         let mut service = Service::default();
+        // The observer runs before anything is typed.
+        service.observe((4, true), 1);
         for c in text.chars() {
             service.stroke(key(c), true, true);
         }
