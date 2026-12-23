@@ -25,8 +25,6 @@ pub enum Request {
         token: u64,
         index: usize,
     },
-    /// Ask the larger word model for words not offered yet.
-    PredictionMore,
     PredictionRetry,
     OpenKeyboard,
     /// Shows the Switchify window. Scanning has ended.
@@ -869,16 +867,8 @@ impl Workflow {
         self.end_key_repeat();
         self.keyboard.typing_moved();
     }
-    pub fn prediction_model(&self) -> Option<crate::prediction::Model> {
-        use crate::{point_scan::LargerPredictionModel, prediction::Model};
-        let config = &self.point.config;
-        config
-            .word_prediction
-            .then_some(match config.larger_prediction_model {
-                LargerPredictionModel::Off => Model::Small,
-                LargerPredictionModel::Ask => Model::OnRequest,
-                LargerPredictionModel::Automatic => Model::Automatic,
-            })
+    pub fn prediction_enabled(&self) -> bool {
+        self.point.config.word_prediction
     }
 
     pub fn set_keyboard_area(&mut self, area: Rect) {
@@ -1722,7 +1712,6 @@ impl Workflow {
             Some(crate::scan_keyboard::Output::Prediction { token, index }) => {
                 Some(Request::Prediction { token, index })
             }
-            Some(crate::scan_keyboard::Output::MoreWords) => Some(Request::PredictionMore),
             Some(crate::scan_keyboard::Output::RetryPrediction) => Some(Request::PredictionRetry),
             // The same as a Dictation tile added to the keyboard.
             Some(crate::scan_keyboard::Output::Dictation) => self.panel_action(

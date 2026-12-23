@@ -887,21 +887,13 @@ it("saves first-item and in-group timing, which start off", async () => {
 });
 
 
-it("keeps the model and prediction position when word prediction is turned off", async () => {
+it("keeps the prediction position when word prediction is turned off", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
   const prediction = screen.getByRole("checkbox", { name: "Word prediction" });
   expect(prediction).toBeChecked();
-  const larger = screen.getByRole("group", { name: "Larger prediction model" });
-  const choice = (name: string) => within(larger).getByRole("button", { name });
-  expect(choice("Off")).toHaveAttribute("aria-pressed", "true");
-  for (const [name, value] of [["Automatically", "automatic"], ["When I ask", "ask"]]) {
-    fireEvent.click(choice(name));
-    await waitFor(() => expect(choice(name)).toHaveAttribute("aria-pressed", "true"));
-    expect(mocks.invoke.mock.lastCall?.[1].config.largerPredictionModel).toBe(value);
-  }
   expect(prediction).toHaveAccessibleDescription("Runs on this computer.");
   for (const retired of ["Nearby-key suggestions", "Abbreviation suggestions", "Learn from my typing"]) {
     expect(screen.queryByRole("checkbox", { name: retired })).toBeNull();
@@ -912,9 +904,8 @@ it("keeps the model and prediction position when word prediction is turned off",
   fireEvent.click(left);
   await waitFor(() => expect(left).toHaveAttribute("aria-pressed", "true"));
   fireEvent.click(prediction);
-  await waitFor(() => expect(choice("When I ask")).toBeDisabled());
   await waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith("configure_point_scan", {
-    config: expect.objectContaining({ wordPrediction: false, largerPredictionModel: "ask", predictionPosition: "left" })
+    config: expect.objectContaining({ wordPrediction: false, predictionPosition: "left" })
   }));
 });
 

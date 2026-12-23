@@ -23,7 +23,7 @@ pub fn execute<I: InputInjector>(
             Ok(())
         }
         Request::Disconnect => Err("Disconnect requires the scan controller.".into()),
-        Request::Prediction { .. } | Request::PredictionMore | Request::PredictionRetry => {
+        Request::Prediction { .. } | Request::PredictionRetry => {
             Err("Prediction requires the scan controller.".into())
         }
         Request::OpenKeyboard

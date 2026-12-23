@@ -258,18 +258,6 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
         note={{ summary: 'Runs on this computer.' }} />
       <Abbreviations disabled={disabled} />
-      <OptionGroup<PointScanConfig['largerPredictionModel']>
-        legend="Larger prediction model"
-        disabled={disabled || !config.wordPrediction}
-        value={config.largerPredictionModel}
-        onChange={value => update('largerPredictionModel', value)}
-        options={[
-          { value: 'off', label: 'Off' },
-          { value: 'ask', label: 'When I ask' },
-          { value: 'automatic', label: 'Automatically' },
-        ]}
-        note={{ about: 'the larger prediction model', summary: 'Uses earlier sentences and needs about 2 GB of memory.', detail: 'When I ask adds a More words key to the scanning keyboard once the model has loaded. Automatically updates the suggestions while you type. Suggestions come from the smaller model while the larger one loads or if this computer cannot run it.' }}
-      />
       <OptionGroup<PointScanConfig['predictionPosition']>
         legend="Prediction position"
         disabled={disabled || !config.wordPrediction}

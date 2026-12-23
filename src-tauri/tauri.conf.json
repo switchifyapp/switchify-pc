@@ -39,7 +39,6 @@
     "resources": [
       "icons/panel.ico",
       "resources/textslinger/bridge.py",
-      "resources/textslinger/neural.py",
       "resources/textslinger/runtime/**/*"
     ],
     "active": true,

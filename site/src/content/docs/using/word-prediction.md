@@ -5,7 +5,7 @@ description: Show up to five word suggestions above the keys or to their left. S
 
 The Letters page of the scanning [keyboard](/using/keyboard/) shows up to five word suggestions. Select one to insert it and a space.
 
-Suggestions come from [TextSlinger](https://github.com/kdv123/textslinger) word models, which are included with Switchify PC and run on your computer. They start loading when scanning starts, so suggestions are usually ready by the time you open the keyboard. If they are still loading, the slots stay empty for a moment. You can still type.
+Suggestions come from the [TextSlinger](https://github.com/kdv123/textslinger) word model, which is included with Switchify PC and runs on your computer. It starts loading when scanning starts, so it is usually ready by the time you open the keyboard. If it is still loading, the slots stay empty for a moment. You can still type.
 
 The suggestion is typed one character at a time, with a very short gap between characters. This gives slower apps, such as Notepad, time to keep up. A normal word still appears almost at once.
 
@@ -51,35 +51,7 @@ When there are no suggestions at all, you see five empty outlines and the scan s
 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 
-Switchify PC shows the first suggestions without waiting for the model that reads earlier sentences. If you set that model to **Automatically**, it may update the list while you type. Once the scan highlights the suggestions, the words stay in place until the scan moves on.
-
-## Earlier sentences
-
-Switchify PC uses the smaller model by default. It also includes a larger model. To use it, open **Keyboard** in the sidebar. Under **Suggestions**, turn on **Word prediction**, then choose when the larger model helps under **Larger prediction model**:
-
-- **Off** (the default): suggestions come from the smaller model.
-- **When I ask**: a **More words** key on the keyboard asks the larger model. See [More words](#more-words).
-- **Automatically**: the larger model updates the suggestions while you type.
-
-The larger model takes account of what you have typed since you last pressed Enter, clicked or switched windows, up to the last 500 or so characters, including earlier sentences. The smaller model only looks at the last few letters of the sentence you are in.
-
-For example, after *I'm hungry. Can I have something to*, the larger model can offer *eat*, because it reads the first sentence too.
-
-The larger model starts to load when scanning starts. It takes a little longer than the smaller one, usually under half a minute. Until it is ready, suggestions come from the smaller model. The model stays loaded when you close the keyboard. If the computer cannot keep up with it, Switchify PC uses the smaller model instead and tries the larger one again the next day. A computer that is too slow for **Automatically** may still manage **When I ask**, because it has more time to answer. The larger model needs about 2 GB of memory, so it is not used on computers with less than 6 GB.
-
-On a Mac, the larger model needs macOS 14 or later. On macOS 13, suggestions always come from the smaller model. On Windows on Arm, they also always come from the smaller model, because the larger one would be too slow there.
-
-## More words
-
-If you choose **When I ask**, the Letters page gets a **More words** key once the larger model is ready. Look for the three dots beside **More words**. The key comes after the last suggestion, at the right end of the row or at the bottom of the left column.
-
-1. Select **More words**. The scan pauses for up to about three seconds. An hourglass replaces the suggestions and the keyboard says **Finding more words…**.
-2. When new suggestions appear, look for the **More words** heading and blue keys. The scan starts on the first new word, or the last one if you scan in reverse.
-3. Choose a word, select **Next words** for another set, or select **Previous words** to go back. You can go all the way back to the original suggestions.
-
-**No more words** means you have reached the last set. You can still choose a word or go back if there was an earlier set. If the larger model becomes unavailable, you can still browse the sets you have already seen. If the search times out, select **More words** or **Next words** to try again. Typing a letter or choosing a word brings back the quick suggestions and clears the earlier sets.
-
-The larger model needs some text to read, so the key is an empty outline until you have typed a word and a space. The outline also shows while suggestions are paused, and while you type a word that starts after a bracket, a quote or a hyphen. The scan skips it. If there is no **More words** key at all, the model is still loading or this computer cannot run it.
+The words stay the same until you type or choose something. Suggestions look at the sentence you are in, not the ones before it.
 
 ## Nearby keys
 
@@ -95,7 +67,7 @@ Suggestions come from the model alone. It does not learn from your typing. It ca
 
 ## It stays on the computer
 
-Prediction runs on your computer. The models come with Switchify PC. The text used to predict your next word stays on this computer. Saved abbreviations and their full text sync when you sign in.
+Prediction runs on your computer. The model comes with Switchify PC. The text used to predict your next word stays on this computer. Saved abbreviations and their full text sync when you sign in.
 
 Switchify PC only looks at what you type with its own keyboard. It never reads text fields, documents or other apps.
 

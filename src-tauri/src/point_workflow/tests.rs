@@ -4345,7 +4345,6 @@ fn another_window_in_front_takes_the_suggestions_and_nothing_else() {
     keyboard.caps = true;
     keyboard.predictions(
         Some(crate::prediction::worker::Batch {
-            refined: false,
             token: 7,
             words: crate::prediction::slots(vec!["water".to_owned()]),
         }),
