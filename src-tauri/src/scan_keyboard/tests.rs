@@ -96,6 +96,45 @@ fn sparse_words(fifth: bool) -> [Option<String>; crate::prediction::SLOTS] {
 }
 
 #[test]
+fn rows_below_the_last_left_word_do_not_hold_back_a_new_batch() {
+    let mut k = Keyboard::new(false).with_number_line(true);
+    k.configure_predictions(true, PredictionPosition::Left);
+    k.predictions(Some(full_batch(1)), false);
+    k.restart();
+    for _ in 0..SIDE_WORDS {
+        k.handle(Action::Next);
+    }
+    assert_eq!(k.scan.highlight(&k.rows), (SIDE_WORDS, None));
+    k.predictions(Some(full_batch(2)), false);
+    assert_eq!(k.displayed_prediction(), Some(2));
+}
+
+#[test]
+fn left_more_keeps_the_custom_column_aligned_with_the_controls() {
+    let mut k = Keyboard::new(false).with_layout(crate::point_scan::KeyboardLayout::CommonLetters);
+    let mut extras = columns(1);
+    let tile = extras.columns[0][0].clone();
+    extras.columns[0].resize(k.rows.len(), tile);
+    k.set_extras(extras);
+    k.configure_predictions(true, PredictionPosition::Left);
+    k.predictions(Some(full_batch(1)), false);
+    let frame = k.frame(
+        Rect {
+            x: 0.,
+            y: 0.,
+            width: 1920.,
+            height: 1080.,
+        },
+        1.,
+    );
+    let column: Vec<_> = frame.tiles.iter().filter(|t| t.text == "Hi").collect();
+    assert_eq!(column.len(), k.rows.len());
+    assert!(column
+        .iter()
+        .all(|tile| (tile.rect.x - column[0].rect.x).abs() < 0.01));
+}
+
+#[test]
 fn left_suggestions_scan_with_their_rows_and_replaced_words_wait_for_the_scan_to_move() {
     let mut k = Keyboard::new(false);
     k.configure_predictions(true, PredictionPosition::Left);

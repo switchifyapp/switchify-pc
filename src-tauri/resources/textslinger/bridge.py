@@ -66,8 +66,7 @@ RADIUS = 1.5
 NEARBY_MIN_PREFIX = 2
 NEARBY_MAX_PREFIX = 8
 # Longest a nearby-key search may run before the prefix is completed instead,
-# so a slow computer still answers well within the reply deadline: the
-# completion that follows takes about 0.05 s more.
+# leaving time for a completion before the reply deadline.
 NEARBY_BUDGET_SECONDS = 0.6
 # How widely the model searches: spellings this much less likely than the best
 # word found (as a log probability) are dropped, and at most this many, or as

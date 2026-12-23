@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 39;
+pub const SCHEMA_VERSION: u32 = 40;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -281,7 +281,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 "panelColors",
                 Value::Bool(true),
             )?,
-            22 | 23 | 25 | 30 | 33 => bump_version(value, version)?,
+            22 | 23 | 25 | 30 | 33 | 39 => bump_version(value, version)?,
             24 | 29 => add_setting(
                 value,
                 version,

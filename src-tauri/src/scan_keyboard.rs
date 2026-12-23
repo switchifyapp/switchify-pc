@@ -531,14 +531,10 @@ impl Keyboard {
                 let fixed: Vec<Key> = self
                     .drawn_keys(keys)
                     .into_iter()
-                    .filter(|key| {
-                        !matches!(
-                            key,
-                            Key::Extra(..)
-                                | Key::Column(..)
-                                | Key::Prediction(_)
-                                | Key::MorePredictions
-                        )
+                    .filter(|key| match key {
+                        Key::Extra(..) | Key::Column(..) | Key::Prediction(_) => false,
+                        Key::MorePredictions => self.left_predictions(),
+                        _ => true,
                     })
                     .collect();
                 if fixed.is_empty() {
@@ -734,11 +730,13 @@ impl Keyboard {
         if !self.left_predictions() {
             return self.prediction_position == PredictionPosition::Above && row == 0;
         }
+        let Some(&Key::Prediction(slot)) = self.rows[row].first() else {
+            return false;
+        };
         // An invalidated word must stay unavailable until the scanner moves.
-        if columns.as_ref().is_some_and(|range| range == &(0..1)) {
-            return matches!(self.rows[row].first(), Some(Key::Prediction(_)));
-        }
-        columns.is_none_or(|range| range.contains(&0)) && self.prediction_word(row).is_some()
+        columns.as_ref().is_some_and(|range| range == &(0..1))
+            || (columns.is_none_or(|range| range.contains(&0))
+                && self.prediction_word(slot).is_some())
     }
     fn prediction_word(&self, slot: usize) -> Option<&str> {
         self.predictions.as_ref()?.words.get(slot)?.as_deref()
@@ -1459,6 +1457,7 @@ impl Keyboard {
             // Room for "Navigation" on the narrow pages.
             Key::Page(_) => 1.3,
             Key::Predictions => 2.0,
+            Key::MorePredictions if self.left_predictions() => 1.5,
             Key::Prediction(_) | Key::MorePredictions => self.prediction_weight(),
             _ => 1.0,
         }
