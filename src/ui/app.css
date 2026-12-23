@@ -878,6 +878,29 @@ fieldset:disabled .color-options label:not(:has(input:checked)):hover { backgrou
 :is(.setup-dialog, .standard-dialog, .feedback-dialog) > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; border-top: 1px solid var(--border); padding-top: 20px; }
 :is(.setup-dialog, .standard-dialog, .feedback-dialog) > footer > span { flex: 1; }
 .confirm-dialog > footer { border-top: 0; padding-top: 0; }
+.abbreviation-section { margin-top: 24px; }
+.abbreviation-section:focus { outline: none; }
+.abbreviation-section:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.abbreviation-section .section-header { margin-bottom: 0; }
+.abbreviation-section .empty-state { margin-top: 12px; padding: 28px 24px; }
+.abbreviation-section .empty-state h4 { margin-top: 0; }
+.abbreviation-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; gap: 0 16px; }
+.abbreviation-fields .field { margin-top: 12px; }
+.abbreviation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+.abbreviation-actions > span { flex: 1; }
+.abbreviation-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.abbreviation-list .action-row-text small { overflow-wrap: anywhere; }
+.abbreviation-editing { border: 1px solid var(--border-strong); border-radius: var(--radius-card); padding: 4px 16px 16px; background: var(--surface); }
+.abbreviation-editing:focus { outline: 3px solid var(--focus); outline-offset: 3px; }
+.abbreviations-dialog .switch-typing { margin-top: 16px; }
+/* In a roomy window Done stays in view however long the list is. Sticky positions are inset by the dialog's padding, so the footer is moved out over it,
+   and scroll padding keeps a focused row clear of it. */
+@media (min-width: 681px) and (min-height: 600px) {
+  .abbreviations-dialog { scroll-padding-bottom: 128px; }
+  .abbreviations-dialog > footer { position: sticky; z-index: 1; bottom: -28px; margin-bottom: -28px; padding-bottom: 28px; background: var(--app-background); }
+}
+.abbreviations-dialog > footer .setting-note { margin: 0; }
+@media (max-width: 560px) { .abbreviation-fields { grid-template-columns: minmax(0, 1fr); } }
 
 /* The setup guide sizes to its step, up to the window, and scrolls only its
    middle so the step rail and the navigation stay in view. */
