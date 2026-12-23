@@ -681,20 +681,17 @@ pub fn run_from_args() -> bool {
             });
         }
         activity::set_ignored(ignored);
+        let mut engine = Engine::new(Database::open(&runtime), false);
         #[cfg(target_os = "windows")]
         {
             let crate::windows_worker_launch::WorkerPipes {
                 mut input,
                 mut output,
             } = pipes;
-            let database = Database::open(&runtime);
-            let mut engine = Engine::new(database, false);
             serve(&mut engine, &mut input, &mut output, activity::start)?;
         }
         #[cfg(target_os = "macos")]
         {
-            let database = Database::open(&runtime);
-            let mut engine = Engine::new(database, false);
             serve(
                 &mut engine,
                 &mut std::io::stdin().lock(),
