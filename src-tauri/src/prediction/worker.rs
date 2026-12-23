@@ -1,5 +1,5 @@
 use super::{
-    activity, context,
+    context,
     database::{Database, Status},
     nearby::{correctable, KeyPosition},
 };
@@ -13,8 +13,6 @@ use std::{
 use unicode_segmentation::UnicodeSegmentation;
 pub const ARG: &str = "--switchify-prediction-worker";
 pub const LIMIT: usize = 16384;
-/// How long to leave an observer that is not running before starting it again.
-const OBSERVER_RETRY: Duration = Duration::from_secs(1);
 
 /// The keyboard's Shift as it applies to a suggestion. Once acts like it does
 /// on a typed letter: it changes the first character only.
@@ -29,19 +27,12 @@ pub enum Shift {
 pub enum Edit {
     Append(String),
     Backspace,
+    /// Forget the text. The caret is inside a word that was never seen, so
+    /// nothing is offered until more is typed.
     Reset,
-    /// Like `Reset`, after text that is finished, such as before Enter or
-    /// Tab: its last word is complete.
+    /// Forget the text and start afresh with first words, as after Enter or
+    /// Tab, or in another place.
     End,
-}
-
-// Each edit is scoped before injection begins. Queued edits from before an
-// external activity or window change cannot become context for the new target.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct RecordedEdit {
-    pub edit: Edit,
-    pub foreground: usize,
-    pub time: u64,
 }
 
 // Private inherited-pipe payloads. Never log these or forward them to Tauri.
@@ -49,7 +40,7 @@ pub struct RecordedEdit {
 pub enum Request {
     Query {
         generation: u64,
-        edits: Vec<RecordedEdit>,
+        edits: Vec<Edit>,
         abbreviations: Option<(PathBuf, u64)>,
         revision: u64,
         shift: Shift,
@@ -84,7 +75,6 @@ pub enum Response {
         generation: u64,
         batch: Option<Batch>,
         revision: u64,
-        tracking: bool,
         status: Status,
     },
     Insert {
@@ -94,7 +84,6 @@ pub enum Response {
         /// landed on a nearby key. Never more than the owned prefix.
         backspaces: usize,
         text: Option<String>,
-        foreground: Option<usize>,
     },
 }
 pub fn send<T: Serialize>(writer: &mut impl Write, value: &T) -> Result<(), ()> {
@@ -121,28 +110,17 @@ pub fn receive<T: serde::de::DeserializeOwned>(reader: &mut impl Read) -> Result
 }
 type Inserts = [Option<(usize, String)>; super::SLOTS];
 
+/// Holds what Switchify typed and predicts from it. The main process alone
+/// watches for outside input and window changes, and says when to forget.
 pub struct Engine {
     abbreviations: crate::abbreviations::Book,
     abbreviation_revision: u64,
     retry_abbreviations: Option<(u64, Instant)>,
     database: Database,
     status: Status,
-    foreground: fn() -> Result<usize, ()>,
-    observe: fn() -> (u64, bool),
-    last_activity: fn() -> u64,
-    target: Option<usize>,
-    activity: u64,
-    /// When the observer was last asked to start.
-    observer_attempt: Option<Instant>,
-    /// The observer was found not running since the last query it covered.
-    unobserved: bool,
-    /// When the observer had last come up. It covers no edit before this.
-    covered_since: u64,
     buffer: String,
-    /// The buffer began where a new text is known to start: the keyboard
-    /// had just opened, or Enter or Tab was pressed. Only then does an empty
-    /// buffer offer the first words of a sentence. After any other clear the
-    /// caret may sit inside or just after a word they would join.
+    /// The buffer began where a new text is taken to start. Only then does an
+    /// empty buffer offer the first words of a sentence.
     fresh: bool,
     clipped: bool,
     revision: u64,
@@ -162,14 +140,6 @@ impl Engine {
         Self {
             database,
             status: Status::Loading,
-            observer_attempt: None,
-            unobserved: false,
-            covered_since: 0,
-            foreground: || crate::scan_host::foreground().map_err(|_| ()),
-            observe: activity::snapshot,
-            last_activity: activity::last_change,
-            target: None,
-            activity: 0,
             buffer: String::new(),
             fresh: true,
             clipped: false,
@@ -194,28 +164,6 @@ impl Engine {
         self.snapshot = None;
         self.batch = None;
         self.inserts = Default::default();
-    }
-    /// Starts the observer if it is not running. A start can fail or take
-    /// longer than its wait, and a running observer can be lost, so this is
-    /// checked on every request.
-    fn ensure_observed(&mut self, now: Instant, start: &mut impl FnMut() -> bool) {
-        if (self.observe)().1 {
-            return;
-        }
-        self.unobserved = true;
-        if self
-            .observer_attempt
-            .is_some_and(|at| now.duration_since(at) < OBSERVER_RETRY)
-        {
-            return;
-        }
-        self.observer_attempt = Some(now);
-        // The result only says whether it was running within the wait; the
-        // query reads its state afresh.
-        let _ = start();
-    }
-    fn stable(&self, target: usize, epoch: u64) -> bool {
-        (self.observe)() == (epoch, true) && (self.foreground)() == Ok(target)
     }
     fn apply_edit(&mut self, edit: Edit) {
         match edit {
@@ -247,7 +195,7 @@ impl Engine {
     }
     fn query(
         &mut self,
-        edits: Vec<RecordedEdit>,
+        edits: Vec<Edit>,
         revision: u64,
         shift: Shift,
         caps: bool,
@@ -258,60 +206,12 @@ impl Engine {
             return None;
         }
         self.revision = revision;
-        let target = match (self.foreground)() {
-            Ok(target) => target,
-            Err(()) => {
-                self.clear();
-                self.target = None;
-                return None;
-            }
-        };
-        let (epoch, healthy) = (self.observe)();
-        let came_up = healthy && self.unobserved;
-        self.unobserved = !healthy;
-        let last_activity = (self.last_activity)();
-        // Activity before the observer came up means the system clock went
-        // back, and edits are timed by the new clock.
-        if came_up || last_activity < self.covered_since {
-            self.covered_since = last_activity;
-        }
-        // Text the observer did not cover is dropped. That is reported as
-        // lost tracking, so the parent knows a word may be in progress. An
-        // edit made during a start can arrive a request after it.
-        let missed = (came_up && !self.buffer.is_empty())
-            || edits.iter().any(|edit| edit.time <= self.covered_since);
-        if !healthy || missed {
-            // If nothing has been typed by the time the observer runs, the
-            // text still starts where it did.
-            let fresh = self.fresh && self.target.is_none() && edits.is_empty();
-            self.clear();
-            self.fresh = fresh;
-            self.target = None;
-            return None;
-        }
-        if self.target != Some(target) || self.activity != epoch {
-            // The first query finds no target yet; nothing has been typed.
-            let first = self.target.is_none() && self.fresh;
-            self.clear();
-            self.fresh = first;
-        }
-        self.target = Some(target);
-        self.activity = epoch;
         if edits.len() > 512 {
             self.clear();
             return None;
         }
-        let last_activity = (self.last_activity)();
-        for recorded in edits {
-            if recorded.foreground == target && recorded.time > last_activity {
-                self.apply_edit(recorded.edit);
-            } else {
-                self.clear();
-            }
-        }
-        if !self.stable(target, epoch) {
-            self.clear();
-            return None;
+        for edit in edits {
+            self.apply_edit(edit);
         }
         if self.buffer.is_empty() && !self.fresh {
             self.clear();
@@ -397,10 +297,6 @@ impl Engine {
             self.inserts[index] = Some(insert);
             index += 1;
         }
-        if !self.stable(target, epoch) {
-            self.clear();
-            return None;
-        }
         self.case = (shift, caps, sentence_start);
         // Loading produces an empty batch, not a reusable prediction. Once the
         // model becomes ready, predict the buffered text even without a new edit.
@@ -451,10 +347,6 @@ impl Engine {
         }
     }
     fn accept(&mut self, token: u64, index: usize) -> Option<(usize, String)> {
-        if !self.stable(self.target?, self.activity) {
-            self.clear();
-            return None;
-        }
         if self.batch.as_ref().is_none_or(|b| b.token != token) {
             return None;
         }
@@ -473,7 +365,6 @@ impl Engine {
                     generation: self.generation,
                     batch: None,
                     revision: self.revision,
-                    tracking: false,
                     status: self.status,
                 }
             }
@@ -503,14 +394,10 @@ impl Engine {
                 if batch.is_none() {
                     self.status = self.database.status();
                 }
-                let tracking = self
-                    .target
-                    .is_some_and(|target| self.stable(target, self.activity));
                 Response::Suggestions {
                     generation,
                     batch,
                     revision: self.revision,
-                    tracking,
                     status: self.status,
                 }
             }
@@ -529,7 +416,6 @@ impl Engine {
                 let (backspaces, text) = insert.map_or((0, None), |(n, text)| (n, Some(text)));
                 Response::Insert {
                     generation,
-                    foreground: self.target,
                     backspaces,
                     text,
                 }
@@ -651,26 +537,14 @@ fn cased(suffix: &str, whole_word: bool, sentence_start: bool, shift: Shift, cap
     }
 }
 
-/// Answers requests until the pipe closes. The observer starts on the first
-/// request, which means a keyboard is open: a spare worker waiting for one
-/// loads the model and observes nothing. An observer that is not running on
-/// a later request is started again. Starting can take up to 500 ms of the
-/// parent's two-second reply deadline, which still leaves the 1.2 s the
-/// bridge is allowed for a prediction.
-fn serve(
-    engine: &mut Engine,
-    input: &mut impl Read,
-    output: &mut impl Write,
-    mut start: impl FnMut() -> bool,
-) -> Result<(), ()> {
+/// Answers requests until the pipe closes.
+fn serve(engine: &mut Engine, input: &mut impl Read, output: &mut impl Write) -> Result<(), ()> {
     while let Ok(request) = receive::<Request>(input) {
-        // Warming starts the model only: no reply, and no activity observer
-        // until the keyboard sends text.
+        // Warming starts the model only: it has no reply.
         if matches!(request, Request::Warm) {
             engine.status = engine.database.status();
             continue;
         }
-        engine.ensure_observed(Instant::now(), &mut start);
         send(output, &engine.respond(request))?;
     }
     Ok(())
@@ -686,19 +560,15 @@ pub fn run_from_args() -> bool {
         // to it over named pipes named at the end of the command line.
         #[cfg(target_os = "windows")]
         let pipes = match crate::windows_worker_launch::connect_from_args(&args) {
-            Some((4, pipes)) => pipes.map_err(|_| ())?,
+            Some((3, pipes)) => pipes.map_err(|_| ())?,
             _ => return Err(()),
         };
         #[cfg(not(target_os = "windows"))]
-        if args.len() != 4 {
+        if args.len() != 3 {
             return Err(());
         }
         // The bundled TextSlinger runtime folder.
         let runtime = PathBuf::from(&args[2]);
-        let ignored: Vec<u32> = serde_json::from_str(&args[3].to_string_lossy()).map_err(|_| ())?;
-        if ignored.len() > 129 {
-            return Err(());
-        }
         #[cfg(target_os = "macos")]
         {
             // SAFETY: getppid takes no arguments and cannot fail.
@@ -721,7 +591,6 @@ pub fn run_from_args() -> bool {
                 }
             });
         }
-        activity::set_ignored(ignored);
         let mut engine = Engine::new(Database::open(&runtime));
         #[cfg(target_os = "windows")]
         {
@@ -729,7 +598,7 @@ pub fn run_from_args() -> bool {
                 mut input,
                 mut output,
             } = pipes;
-            serve(&mut engine, &mut input, &mut output, activity::start)?;
+            serve(&mut engine, &mut input, &mut output)?;
         }
         #[cfg(target_os = "macos")]
         {
@@ -737,7 +606,6 @@ pub fn run_from_args() -> bool {
                 &mut engine,
                 &mut std::io::stdin().lock(),
                 &mut std::io::stdout().lock(),
-                activity::start,
             )?;
         }
         Ok(())
@@ -752,41 +620,12 @@ mod tests {
 
     use super::*;
     fn engine() -> Engine {
-        let mut e = Engine::new(Database::fixture());
-        e.foreground = || Ok(1);
-        e.observe = || (0, true);
-        e.last_activity = || 0;
-        e
+        Engine::new(Database::fixture())
     }
-    fn edit(edit: Edit) -> RecordedEdit {
-        RecordedEdit {
-            edit,
-            foreground: 1,
-            time: 10,
-        }
+    fn append(s: &str) -> Edit {
+        Edit::Append(s.into())
     }
-    fn append(s: &str) -> RecordedEdit {
-        edit(Edit::Append(s.into()))
-    }
-    fn query(revision: u64, edits: Vec<RecordedEdit>) -> Vec<u8> {
-        let mut frame = Vec::new();
-        send(
-            &mut frame,
-            &Request::Query {
-                abbreviations: None,
-                generation: 0,
-                edits,
-                revision,
-                shift: Shift::Off,
-                caps: false,
-                sentence_start: false,
-                layout: None,
-            },
-        )
-        .unwrap();
-        frame
-    }
-    fn request(edits: Vec<RecordedEdit>, revision: u64) -> Request {
+    fn request(edits: Vec<Edit>, revision: u64) -> Request {
         Request::Query {
             abbreviations: None,
             generation: revision,
@@ -844,7 +683,7 @@ mod tests {
         Request::Query {
             abbreviations: None,
             generation: 0,
-            edits: vec![edit(Edit::Reset), append(text)],
+            edits: vec![Edit::Reset, append(text)],
             revision,
             shift: Shift::Off,
             caps: false,
@@ -1006,20 +845,14 @@ mod tests {
         // After Enter the buffer is empty again, and first words come back.
         let mut e = engine();
         e.database = Database::with_predictor(Box::new(FirstWords));
-        e.query(
-            vec![append("hi"), edit(Edit::End)],
-            1,
-            Shift::Off,
-            false,
-            false,
-        )
-        .unwrap();
+        e.query(vec![append("hi"), Edit::End], 1, Shift::Off, false, false)
+            .unwrap();
         let again = e.query(vec![], 1, Shift::Off, false, false).unwrap();
         assert_eq!(again.words, crate::prediction::slots(["the", "I"]));
         // Deleting what was typed returns to that start.
         let back = e
             .query(
-                vec![append("a"), edit(Edit::Backspace)],
+                vec![append("a"), Edit::Backspace],
                 2,
                 Shift::Off,
                 false,
@@ -1028,31 +861,13 @@ mod tests {
             .unwrap();
         assert_eq!(back.words, crate::prediction::slots(["the", "I"]));
 
-        // After any other clear the caret may be inside or just after a
-        // word, so nothing is offered until something is typed.
-        let mut e = engine();
-        e.database = Database::with_predictor(Box::new(FirstWords));
-        assert!(e
-            .query(vec![edit(Edit::Reset)], 1, Shift::Off, false, false)
-            .is_none());
-        let mut e = engine();
-        e.database = Database::with_predictor(Box::new(FirstWords));
-        assert!(e.query(vec![], 1, Shift::Off, false, false).is_some());
-        // Outside input, such as a click into a word.
-        e.observe = || (1, true);
-        assert!(e.query(vec![], 2, Shift::Off, false, false).is_none());
-        // A Backspace past the start of the buffer.
-        let mut e = engine();
-        e.database = Database::with_predictor(Box::new(FirstWords));
-        assert!(e
-            .query(vec![edit(Edit::Backspace)], 1, Shift::Off, false, false)
-            .is_none());
-        // Another window.
-        let mut e = engine();
-        e.database = Database::with_predictor(Box::new(FirstWords));
-        assert!(e.query(vec![], 1, Shift::Off, false, false).is_some());
-        e.foreground = || Ok(2);
-        assert!(e.query(vec![], 2, Shift::Off, false, false).is_none());
+        // Inside a word, or after a Backspace past the start of the buffer,
+        // nothing is offered until something is typed.
+        for lost in [Edit::Reset, Edit::Backspace] {
+            let mut e = engine();
+            e.database = Database::with_predictor(Box::new(FirstWords));
+            assert!(e.query(vec![lost], 1, Shift::Off, false, false).is_none());
+        }
     }
     #[test]
     fn words_that_read_the_same_once_cased_take_one_slot() {
@@ -1083,7 +898,7 @@ mod tests {
         // A lowercase "i" offers "I", restored by retyping the one letter.
         let batch = e
             .query(
-                vec![edit(Edit::Reset), append("so i")],
+                vec![Edit::Reset, append("so i")],
                 2,
                 Shift::Off,
                 false,
@@ -1159,208 +974,27 @@ mod tests {
         });
         assert!(matches!(result, Response::Insert { text: None, .. }));
     }
-    thread_local! {
-        /// Whether the fake observer of `unobserved` runs.
-        static OBSERVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// Its epoch, which also stands for the time of the last change.
-        static OBSERVED_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    }
-    /// An engine whose observer is not running until `OBSERVED` is set.
-    fn unobserved() -> Engine {
-        OBSERVED.set(false);
-        let mut e = engine();
-        OBSERVED_EPOCH.set(0);
-        e.observe = || (OBSERVED_EPOCH.get(), OBSERVED.get());
-        e.last_activity = || OBSERVED_EPOCH.get();
-        e
-    }
-    /// Brings the fake observer up as the real one does: earlier edits, at
-    /// time 10, are older than its start.
-    fn come_up() -> bool {
-        OBSERVED_EPOCH.set(10);
-        OBSERVED.set(true);
-        true
-    }
-    fn typed_at(time: u64, text: &str) -> RecordedEdit {
-        RecordedEdit {
-            time,
-            ..append(text)
-        }
-    }
-    /// Serves `frames`, giving for each reply whether it was tracking and
-    /// its first word.
-    fn served(
-        e: &mut Engine,
-        frames: Vec<Vec<u8>>,
-        start: impl FnMut() -> bool,
-    ) -> Vec<(bool, Option<String>)> {
-        let count = frames.len();
-        let mut output = Vec::new();
-        serve(
-            e,
-            &mut std::io::Cursor::new(frames.concat()),
-            &mut output,
-            start,
-        )
-        .unwrap();
-        let mut replies = std::io::Cursor::new(output);
-        (0..count)
-            .map(|_| match receive(&mut replies) {
-                Ok(Response::Suggestions {
-                    tracking, batch, ..
-                }) => (tracking, batch.and_then(|b| b.words[0].clone())),
-                _ => panic!("suggestions expected"),
-            })
-            .collect()
-    }
     #[test]
-    fn the_observer_starts_once_on_the_first_request() {
-        let started = std::cell::Cell::new(0);
-        let start = || {
-            started.set(started.get() + 1);
-            come_up()
-        };
-        // A spare worker: the pipe closes before any request arrives.
-        served(&mut unobserved(), vec![], start);
-        assert_eq!(started.get(), 0);
-
-        // A warmed spare loads its model, without a reply or an observer.
-        let mut warmed = unobserved();
+    fn warming_loads_the_model_without_a_reply() {
+        let mut e = engine();
         let mut frame = Vec::new();
         send(&mut frame, &Request::Warm).unwrap();
         let mut output = Vec::new();
-        serve(
-            &mut warmed,
-            &mut std::io::Cursor::new(frame),
-            &mut output,
-            start,
-        )
-        .unwrap();
-        assert_eq!(started.get(), 0);
+        serve(&mut e, &mut std::io::Cursor::new(frame), &mut output).unwrap();
         assert!(output.is_empty());
-        assert_eq!(warmed.status, Status::Ready);
-
-        let frames = vec![query(0, vec![]), query(1, vec![typed_at(20, "wa")])];
-        let water = (true, Some("water".to_owned()));
-        assert_eq!(
-            served(&mut unobserved(), frames, start),
-            [water.clone(), water]
-        );
-        assert_eq!(started.get(), 1);
+        assert_eq!(e.status, Status::Ready);
     }
     #[test]
-    fn suggestions_come_back_when_a_slow_observer_start_finishes() {
-        let mut e = unobserved();
-        let empty = || query(0, vec![]);
-        // The start outlasts its wait, and is not repeated straight away.
-        let mut starts = 0;
-        let replies = served(&mut e, vec![empty(), empty()], || {
-            starts += 1;
-            false
-        });
-        assert_eq!(replies, [(false, None), (false, None)]);
-        assert_eq!(starts, 1);
-        // It finishes late. Nothing was typed, so first words are offered.
-        come_up();
-        let replies = served(&mut e, vec![empty()], || panic!("already running"));
-        assert_eq!(replies, [(true, Some("water".to_owned()))]);
-    }
-    #[test]
-    fn an_observer_that_failed_or_was_lost_is_started_again() {
-        let mut e = unobserved();
-        let now = Instant::now();
-        let mut starts = 0;
-        let mut fails = || {
-            starts += 1;
-            false
-        };
-        e.ensure_observed(now, &mut fails);
-        e.ensure_observed(now + OBSERVER_RETRY / 2, &mut fails);
-        e.ensure_observed(now + OBSERVER_RETRY, &mut fails);
-        assert_eq!(starts, 2);
-        // Running, it is left alone; lost later, it is started again.
-        OBSERVED.set(true);
-        e.ensure_observed(now + OBSERVER_RETRY * 2, &mut || panic!("running"));
-        assert!(e.query(vec![], 0, Shift::Off, false, false).is_some());
-        assert!(e
-            .query(vec![append("wa")], 1, Shift::Off, false, false)
-            .is_some());
-        OBSERVED.set(false);
-        assert!(e.query(vec![], 1, Shift::Off, false, false).is_none());
-        e.ensure_observed(now + OBSERVER_RETRY * 3, &mut || {
-            OBSERVED.set(true);
-            true
-        });
-        // The caret may have moved meanwhile: no first words, and the text
-        // from before is gone, but typing brings suggestions back.
-        assert!(e.query(vec![], 1, Shift::Off, false, false).is_none());
-        let batch = e
-            .query(vec![append("wa")], 2, Shift::Off, false, false)
-            .unwrap();
-        assert_eq!(batch.words[0].as_deref(), Some("water"));
-    }
-    #[test]
-    fn text_lost_to_an_instant_restart_is_reported_once() {
-        let water = (true, Some("water".to_owned()));
-        // Text the worker already had, then a restart within one request,
-        // with and without a letter typed since.
-        for edits in [vec![], vec![append("t")]] {
-            let mut e = unobserved();
-            OBSERVED.set(true);
-            let replies = served(&mut e, vec![query(1, vec![append("wa")])], || {
-                panic!("already running")
-            });
-            assert_eq!(replies, std::slice::from_ref(&water));
-            OBSERVED.set(false);
-            let frames = vec![
-                query(2, edits),
-                query(2, vec![]),
-                query(3, vec![typed_at(20, "wa")]),
-            ];
-            let replies = served(&mut e, frames, come_up);
-            assert_eq!(replies, [(false, None), (true, None), water.clone()]);
-        }
-        // A letter typed before a late start came up.
-        let mut e = unobserved();
-        served(&mut e, vec![query(0, vec![])], || false);
-        come_up();
-        let replies = served(
-            &mut e,
-            vec![query(1, vec![append("w")]), query(1, vec![])],
-            || panic!("already running"),
-        );
-        assert_eq!(replies, [(false, None), (true, None)]);
-        // A letter typed during a start that succeeds arrives a request
-        // later; one typed after it is covered.
-        let frames = vec![
-            query(0, vec![]),
-            query(1, vec![typed_at(5, "w")]),
-            query(2, vec![typed_at(20, "wa")]),
-        ];
-        assert_eq!(
-            served(&mut unobserved(), frames, come_up),
-            [water.clone(), (false, None), water]
-        );
-    }
-    #[test]
-    fn a_clock_set_back_does_not_leave_suggestions_empty() {
-        let mut e = unobserved();
-        served(&mut e, vec![query(0, vec![])], come_up);
-        // Outside activity and then typing, both timed by the new clock.
-        OBSERVED_EPOCH.set(3);
-        let replies = served(&mut e, vec![query(1, vec![typed_at(5, "wa")])], || {
-            panic!("already running")
-        });
-        assert_eq!(replies, [(true, Some("water".to_owned()))]);
-    }
-    #[test]
-    fn text_typed_while_the_observer_was_down_leaves_no_first_words() {
-        let mut e = unobserved();
-        assert!(e
-            .query(vec![append("wa")], 1, Shift::Off, false, false)
-            .is_none());
-        OBSERVED.set(true);
-        assert!(e.query(vec![], 1, Shift::Off, false, false).is_none());
+    fn a_lost_context_offers_first_words_unless_the_caret_is_inside_a_word() {
+        let mut e = engine();
+        e.respond(request(vec![append("wa")], 1));
+        let first = response_batch(e.respond(request(vec![Edit::End], 2)));
+        assert_eq!(first.words[0].as_deref(), Some("water"));
+        // The old text is gone: "l" begins a word.
+        e.respond(request(vec![append("l")], 3));
+        assert_eq!(e.buffer, "l");
+        let held = e.respond(request(vec![Edit::Reset], 4));
+        assert!(matches!(held, Response::Suggestions { batch: None, .. }));
     }
     #[test]
     fn normalized_prefixes_preserve_typed_graphemes_and_apostrophes() {
@@ -1420,46 +1054,6 @@ mod tests {
         );
     }
     #[test]
-    fn a_batch_built_while_loading_is_never_reported_ready() {
-        use crate::prediction::database::{FakeModel, Loaded};
-        use std::cell::{Cell, RefCell};
-        use std::sync::mpsc::SyncSender;
-        thread_local! {
-            static CALLS: Cell<u8> = const { Cell::new(0) };
-            static LOADED: RefCell<Option<SyncSender<Loaded>>> =
-                const { RefCell::new(None) };
-        }
-        let mut e = engine();
-        let (loading, loaded) = Database::pending_fixture();
-        e.database = loading;
-        LOADED.with(|slot| *slot.borrow_mut() = Some(loaded));
-        // The third look at activity is the check after the batch is built:
-        // the model finishes loading just then.
-        e.observe = || {
-            CALLS.with(|calls| calls.set(calls.get() + 1));
-            if CALLS.with(Cell::get) == 3 {
-                if let Some(loaded) = LOADED.with(|slot| slot.borrow_mut().take()) {
-                    loaded.send(Ok(Box::new(FakeModel))).unwrap();
-                }
-            }
-            (0, true)
-        };
-        let Response::Suggestions { batch, status, .. } = e.respond(request(vec![append("wa")], 1))
-        else {
-            panic!("suggestions expected")
-        };
-        // Once more for tracking, after the model was delivered.
-        assert_eq!(CALLS.with(Cell::get), 4);
-        assert!(batch.unwrap().words.iter().all(Option::is_none));
-        assert_eq!(status, Status::Loading);
-        // The next query, with no new edit, predicts with the loaded model.
-        let Response::Suggestions { batch, status, .. } = e.respond(request(vec![], 1)) else {
-            panic!("suggestions expected")
-        };
-        assert_eq!(status, Status::Ready);
-        assert_eq!(batch.unwrap().words[0].as_deref(), Some("water"));
-    }
-    #[test]
     fn first_letter_and_completion_chain_use_only_buffer() {
         let mut e = engine();
         let first = e
@@ -1476,55 +1070,15 @@ mod tests {
         assert!(e.accept(b.token, 0).is_none());
         e.query(vec![append(&suffix)], 3, Shift::Off, false, false);
         assert_eq!(e.buffer, "water ");
-        e.query(
-            vec![edit(Edit::Reset), append("wa")],
-            4,
-            Shift::Off,
-            false,
-            false,
-        )
-        .unwrap();
-        assert_eq!(e.buffer, "wa");
-    }
-    #[test]
-    fn delayed_observer_start_discards_unobserved_edits() {
-        let mut e = engine();
-        // A Switchify edit at 10 and external activity at 11 both precede
-        // observer startup at 12. Only typing after startup is trustworthy.
-        e.last_activity = || 12;
-        e.query(vec![append("wa")], 1, Shift::Off, false, false);
-        assert!(e.buffer.is_empty());
-        let mut fresh = append("w");
-        fresh.time = 13;
-        assert!(e.query(vec![fresh], 2, Shift::Off, false, false).is_some());
-        assert_eq!(e.buffer, "w");
-    }
-    #[test]
-    fn queued_edits_are_scoped_to_window_and_external_activity() {
-        let mut e = engine();
-        let b = e
-            .query(vec![append("wa")], 1, Shift::Off, false, false)
+        e.query(vec![Edit::Reset, append("wa")], 4, Shift::Off, false, false)
             .unwrap();
-        e.observe = || (1, true);
-        e.last_activity = || 11;
-        assert!(e.accept(b.token, 0).is_none());
-        let mut fresh = append("he");
-        fresh.time = 12;
-        e.query(vec![append("ter"), fresh], 2, Shift::Off, false, false);
-        assert_eq!(e.buffer, "he");
-        e.foreground = || Ok(2);
-        e.query(vec![append("wa")], 3, Shift::Off, false, false);
-        assert!(e.buffer.is_empty());
+        assert_eq!(e.buffer, "wa");
     }
     #[test]
     fn unicode_backspace_bounds_and_failed_edits_reset_context() {
         let mut e = engine();
         e.query(
-            vec![
-                append("wae\u{301}👩‍💻"),
-                edit(Edit::Backspace),
-                edit(Edit::Backspace),
-            ],
+            vec![append("wae\u{301}👩‍💻"), Edit::Backspace, Edit::Backspace],
             1,
             Shift::Off,
             false,
@@ -1542,13 +1096,13 @@ mod tests {
         }
         assert!(e.buffer.chars().count() <= 512);
         assert!(e.clipped);
-        e.query(vec![edit(Edit::Reset)], 10, Shift::Off, false, false);
+        e.query(vec![Edit::Reset], 10, Shift::Off, false, false);
         assert!(e.buffer.is_empty());
         e.query(vec![append("wa"); 513], 11, Shift::Off, false, false);
         assert!(e.buffer.is_empty());
     }
     #[test]
-    fn stale_revisions_health_and_foreground_races_reject_acceptance() {
+    fn stale_revisions_reject_acceptance() {
         let mut e = engine();
         let b = e
             .query(vec![append("wa")], 1, Shift::Off, false, false)
@@ -1566,14 +1120,6 @@ mod tests {
         e.query(vec![append("wa")], 2, Shift::Off, false, false);
         assert!(e
             .query(vec![append("wa")], 2, Shift::Off, false, false)
-            .is_none());
-        let b = e
-            .query(vec![append("wa")], 3, Shift::Off, false, false)
-            .unwrap();
-        e.observe = || (0, false);
-        assert!(e.accept(b.token, 0).is_none());
-        assert!(e
-            .query(vec![append("wa")], 4, Shift::Off, false, false)
             .is_none());
     }
     #[test]
@@ -1609,11 +1155,7 @@ mod tests {
         // The edits the service queues afterwards leave the buffer reading
         // as the screen does.
         e.query(
-            vec![
-                edit(Edit::Backspace),
-                edit(Edit::Backspace),
-                append("WhatsApp "),
-            ],
+            vec![Edit::Backspace, Edit::Backspace, append("WhatsApp ")],
             2,
             Shift::Off,
             false,
@@ -1622,25 +1164,13 @@ mod tests {
         assert_eq!(e.buffer, "WhatsApp ");
         // A capital the person typed is kept, and nothing is deleted.
         let b = e
-            .query(
-                vec![edit(Edit::Reset), append("Wh")],
-                3,
-                Shift::Off,
-                false,
-                false,
-            )
+            .query(vec![Edit::Reset, append("Wh")], 3, Shift::Off, false, false)
             .unwrap();
         assert_eq!(b.words, crate::prediction::slots(["WhatsApp"]));
         assert_eq!(e.accept(b.token, 0).unwrap(), (0, "atsApp ".to_owned()));
         // A word in capitals is never retyped.
         let b = e
-            .query(
-                vec![edit(Edit::Reset), append("WH")],
-                4,
-                Shift::Off,
-                false,
-                false,
-            )
+            .query(vec![Edit::Reset, append("WH")], 4, Shift::Off, false, false)
             .unwrap();
         assert_eq!(e.accept(b.token, 0).unwrap(), (0, "ATSAPP ".to_owned()));
         match e.respond(Request::Accept {
@@ -1680,14 +1210,8 @@ mod tests {
             "WATER"
         );
         // One capital is a capitalised word, not a word in capitals.
-        e.query(
-            vec![edit(Edit::Reset), append("W")],
-            2,
-            Shift::Off,
-            false,
-            false,
-        )
-        .unwrap();
+        e.query(vec![Edit::Reset, append("W")], 2, Shift::Off, false, false)
+            .unwrap();
         assert_eq!(
             e.query(vec![], 2, Shift::Off, false, false).unwrap().words[0]
                 .as_deref()
@@ -1800,7 +1324,7 @@ mod tests {
                 // "Send " leaves a buffer whose current word is empty.
                 let buffer = format!("Send {prefix}");
                 e.query(
-                    vec![edit(Edit::Reset), append(&buffer)],
+                    vec![Edit::Reset, append(&buffer)],
                     revision,
                     Off,
                     false,

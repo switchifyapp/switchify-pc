@@ -189,8 +189,7 @@ struct Client {
 impl Client {
     /// A worker for the TextSlinger runtime in `runtime`. It is contained
     /// before this returns, and told to start loading the model.
-    fn start(runtime: &Path, ignored: Vec<u32>) -> Result<Self, ()> {
-        let ignored = serde_json::to_string(&ignored).map_err(|_| ())?;
+    fn start(runtime: &Path) -> Result<Self, ()> {
         #[cfg(target_os = "windows")]
         {
             // Through the Shell: a UIAccess build cannot start a copy of
@@ -198,11 +197,7 @@ impl Client {
             // the scan thread, so the wait for the worker to connect happens
             // on the reader thread, which also sends the warm-up.
             let job = Job::new()?;
-            let args = [
-                worker::ARG.into(),
-                runtime.as_os_str().to_owned(),
-                ignored.into(),
-            ];
+            let args = [worker::ARG.into(), runtime.as_os_str().to_owned()];
             let (process, pending) =
                 crate::windows_worker_launch::start(&args, |handle| job.assign(handle))
                     .map_err(|_| ())?;
@@ -238,7 +233,7 @@ impl Client {
         #[cfg(not(target_os = "windows"))]
         {
             let mut command = Command::new(std::env::current_exe().map_err(|_| ())?);
-            command.arg(worker::ARG).arg(runtime).arg(ignored);
+            command.arg(worker::ARG).arg(runtime);
             let mut client = Self::spawn(command)?;
             worker::send(&mut client.input, &Request::Warm)?;
             Ok(client)
@@ -419,21 +414,11 @@ const RECOVERY: Duration = Duration::from_secs(60);
 /// Replacements one keyboard gets, however far apart. A slow scanner on a
 /// machine that stalls on every call would otherwise never be offered Retry.
 const RECOVERIES: u8 = 2;
-/// Preloaded before the first keyboard open, without text or an activity observer.
-struct Spare {
-    client: Client,
-    ignored: Vec<u32>,
-}
-impl Spare {
-    fn usable(&mut self, ignored: &[u32]) -> bool {
-        self.ignored == ignored && matches!(self.client.child.exited(), Ok(false))
-    }
-}
-/// The spare worker for this keyboard open, if it is still usable. Any
-/// other spare is killed and reaped.
-fn adopt(spare: &mut Option<Spare>, ignored: &[u32]) -> Option<Client> {
-    let mut spare = spare.take()?;
-    spare.usable(ignored).then_some(spare.client)
+/// The spare worker for this keyboard open, if it is still running. One that
+/// has exited is reaped.
+fn adopt(spare: &mut Option<Client>) -> Option<Client> {
+    let mut client = spare.take()?;
+    matches!(client.child.exited(), Ok(false)).then_some(client)
 }
 
 /// Earlier versions could learn from typing into this file, and its SQLite
@@ -490,13 +475,18 @@ struct Service {
     held: bool,
     /// The activity epoch last seen, to notice input from outside.
     epoch: Option<u64>,
+    /// The window typing goes to, to notice another one coming to the front.
+    target: Option<usize>,
+    /// Choosing a suggestion found that typing had moved. The keyboard still
+    /// shows the old suggestions until the next poll.
+    outdated: bool,
     /// Characters the worker has had since its context was last cleared.
     known: usize,
     failed: bool,
     generation: u64,
     outstanding: Option<Instant>,
     last: Option<Instant>,
-    edit: Vec<worker::RecordedEdit>,
+    edit: Vec<Edit>,
     edit_revision: u64,
     acknowledged_revision: u64,
     reset: bool,
@@ -514,10 +504,6 @@ struct Service {
         bool,
         crate::point_scan::KeyboardLayout,
     )>,
-    /// The last reply said the worker could not vouch for its text. It tries
-    /// to recover by itself, but closing still replaces it. A first query is
-    /// allowed to finish.
-    lost_tracking: bool,
 }
 /// How an accepted suggestion that was not fully typed left the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -543,7 +529,7 @@ impl InsertFailure {
 #[derive(Clone, Copy)]
 pub struct InputScope {
     foreground: usize,
-    time: u64,
+    activity: (u64, bool),
 }
 impl InputScope {
     pub fn capture() -> Self {
@@ -553,26 +539,22 @@ impl InputScope {
         let foreground = 1;
         Self {
             foreground,
-            time: activity::now(),
+            activity: activity::snapshot(),
         }
     }
     fn unchanged(self) -> bool {
         self.foreground != 0 && Self::capture().foreground == self.foreground
     }
-    fn record(self, edit: Edit) -> worker::RecordedEdit {
-        worker::RecordedEdit {
-            edit,
-            foreground: self.foreground,
-            time: self.time,
-        }
+    /// Whether typing stayed in one place: the same window, and no click or
+    /// key from outside Switchify meanwhile.
+    fn undisturbed(self) -> bool {
+        self.unchanged() && still_undisturbed(self.activity, activity::snapshot())
     }
 }
 pub fn reset() {
     SERVICE.with(|s| {
         let mut s = s.borrow_mut();
-        s.generation = s.generation.wrapping_add(1);
         s.moved();
-        s.last = None;
         s.accept = None;
     });
 }
@@ -620,24 +602,39 @@ impl Service {
         self.edit.clear();
         self.reset = true;
     }
-    /// Input from outside Switchify may have moved the caret, so what was
-    /// typed before says nothing about where the next letter lands. An
-    /// observer that is not running cannot tell, and changes nothing; its
-    /// own restart is not outside input either.
-    fn observe(&mut self, (epoch, healthy): (u64, bool)) {
-        if !healthy {
-            self.epoch = None;
-        } else if self.epoch.replace(epoch).is_some_and(|seen| seen != epoch) {
-            self.shape.clear();
-            self.beyond = false;
-            self.held = false;
-            // The worker saw it too and cleared its own context.
-            self.known = 0;
+    /// Input from outside Switchify, or another window in front, may have
+    /// moved the caret, so what was typed before says nothing about where the
+    /// next letter lands. An observer that is not running cannot tell, and
+    /// changes nothing. When it comes back, the caret may have moved from any
+    /// text typed before, so that text is lost. A moment with no window in
+    /// front, given as 0, is not another window. Returns whether the context
+    /// changed.
+    fn observe(&mut self, (epoch, healthy): (u64, bool), foreground: usize) -> bool {
+        let seen = std::mem::replace(&mut self.epoch, healthy.then_some(epoch));
+        let input = healthy && seen.is_some_and(|seen| seen != epoch);
+        let unwatched = healthy && seen.is_none() && self.known > 0;
+        let window = foreground != 0
+            && self
+                .target
+                .replace(foreground)
+                .is_some_and(|seen| seen != foreground);
+        if input || window {
+            self.moved();
+        } else if unwatched {
+            self.outdate();
+            self.interrupt();
         }
+        input || window || unwatched
     }
-    /// The context is lost and typing continues somewhere else: another
-    /// window, or a new line or field.
+    /// Makes replies for the text so far stale, and asks again at once.
+    fn outdate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.last = None;
+    }
+    /// The context is lost and typing continues somewhere else. Suggestions
+    /// start afresh there, and any made for the old place are stale.
     fn moved(&mut self) {
+        self.outdate();
         self.shape.clear();
         self.beyond = false;
         self.held = false;
@@ -645,12 +642,21 @@ impl Service {
     }
     /// Enter or Tab: the text so far is finished, so its last word is
     /// complete, and typing continues on a new line or field.
-    fn finish(&mut self, scope: InputScope) {
+    fn finish(&mut self) {
         self.shape.clear();
         self.beyond = false;
         self.held = false;
         self.known = 0;
-        self.queue_edit(Edit::End, scope);
+        self.queue_edit(Edit::End);
+    }
+    /// Typing moved, so the suggestions shown belong to the old place. One
+    /// chosen but not yet asked for fails; one already asked for is refused
+    /// by its generation.
+    fn left_suggestions(&mut self, keyboard: &mut Keyboard) {
+        keyboard.forget_typed();
+        if self.accept.take().is_some() {
+            keyboard.failed();
+        }
     }
     /// The context is lost and the caret has not moved. Inside a word,
     /// suggestions wait for the next one.
@@ -677,24 +683,16 @@ impl Service {
         self.beyond = self.held;
         self.forget();
     }
-    /// Start with first words only when the caret isn't in an unfinished
-    /// word. Keep the shape so deleting a boundary can restore the hold.
-    fn resume_if_between_words(&mut self, scope: InputScope) {
-        if !self.held {
-            self.queue_edit(Edit::End, scope);
-        }
-    }
     /// A successful edit. It is sent to the worker unless suggestions are
     /// held, or it deletes text the worker never had and leaves the caret
     /// inside a word. A character that ends the word, or a Backspace that
     /// reaches one, releases the hold.
-    fn typed(&mut self, edit: Edit, scope: InputScope) {
+    fn typed(&mut self, edit: Edit) {
         let unknown = matches!(edit, Edit::Backspace) && self.known == 0;
         self.shaped(&edit);
         if self.held || unknown {
             self.held = self.in_word();
             self.forget();
-            self.resume_if_between_words(scope);
             return;
         }
         match &edit {
@@ -702,7 +700,7 @@ impl Service {
             Edit::Backspace => self.known -= 1,
             Edit::Reset | Edit::End => {}
         }
-        self.queue_edit(edit, scope);
+        self.queue_edit(edit);
     }
     fn sync_keyboard(&mut self, keyboard: &mut Keyboard) {
         let case = (
@@ -731,9 +729,9 @@ impl Service {
             .is_some_and(|sent| now.duration_since(sent) >= deadline)
     }
 
-    /// One keyboard stroke. `unchanged` is whether the foreground window
-    /// stayed the same while it was typed.
-    fn stroke(&mut self, stroke: Stroke, success: bool, unchanged: bool, scope: InputScope) {
+    /// One keyboard stroke. `unchanged` is whether typing stayed in one
+    /// place meanwhile.
+    fn stroke(&mut self, stroke: Stroke, success: bool, unchanged: bool) {
         if !unchanged {
             self.moved();
             return;
@@ -745,7 +743,6 @@ impl Service {
         }
         if stroke.shortcut() {
             self.displaced(false);
-            self.resume_if_between_words(scope);
             return;
         }
         let edit = stroke
@@ -756,24 +753,26 @@ impl Service {
                     .then_some(Edit::Backspace)
             });
         match edit {
-            Some(edit) => self.typed(edit, scope),
+            Some(edit) => self.typed(edit),
             // Enter and Tab start a new line or field.
-            None if matches!(stroke.key, Key::Named("Enter" | "Tab")) => self.finish(scope),
+            None if matches!(stroke.key, Key::Named("Enter" | "Tab")) => self.finish(),
             None => self.displaced(true),
         }
     }
-    fn queue_edit(&mut self, edit: Edit, scope: InputScope) {
+    fn queue_edit(&mut self, edit: Edit) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         if self.edit.len() >= 512 {
             self.forget();
         }
-        self.edit.push(scope.record(edit));
+        self.edit.push(edit);
     }
-    fn take_edits(&mut self) -> Vec<worker::RecordedEdit> {
+    /// The edits to send. After a lost context they begin afresh with first
+    /// words, unless suggestions are held inside a word.
+    fn take_edits(&mut self) -> Vec<Edit> {
         let mut edits = std::mem::take(&mut self.edit);
         if std::mem::take(&mut self.reset) {
             self.edit_revision = self.edit_revision.wrapping_add(1);
-            edits.insert(0, InputScope::capture().record(Edit::Reset));
+            edits.insert(0, if self.held { Edit::Reset } else { Edit::End });
         }
         edits
     }
@@ -784,7 +783,6 @@ impl Service {
         generation: u64,
         revision: u64,
         batch: Option<worker::Batch>,
-        tracking: bool,
         status: database::Status,
     ) {
         if revision < self.acknowledged_revision || revision > self.edit_revision {
@@ -792,28 +790,16 @@ impl Service {
             return;
         }
         self.acknowledged_revision = revision;
-        self.lost_tracking = !tracking;
         if generation == self.generation && revision == self.edit_revision {
-            self.suggestions(keyboard, batch, tracking, status);
-        } else if !tracking {
-            self.interrupt();
+            self.suggestions(keyboard, batch, status);
         }
     }
     fn suggestions(
         &mut self,
         keyboard: &mut Keyboard,
         batch: Option<worker::Batch>,
-        tracking: bool,
         status: database::Status,
     ) {
-        if !tracking {
-            self.edit.clear();
-            // The worker lost what it had. Inside a word, the letters that
-            // follow must not be completed as if they began one.
-            if self.known > 0 {
-                self.interrupt();
-            }
-        }
         keyboard.predictions(
             batch.filter(|_| keyboard.accepts_predictions()),
             status == database::Status::Unavailable,
@@ -850,7 +836,6 @@ impl Service {
     /// Kills and reaps the worker and fails an acceptance waiting on it.
     fn discard(&mut self, keyboard: &mut Keyboard, failed: bool) {
         self.client = None;
-        self.lost_tracking = false;
         self.edit.clear();
         self.outstanding = None;
         keyboard.predictions(None, failed);
@@ -862,7 +847,7 @@ impl Service {
     }
 }
 thread_local! { static SERVICE: RefCell<Service> = RefCell::new(Service::default()); }
-thread_local! { static SPARE: RefCell<Option<Spare>> = const { RefCell::new(None) }; }
+thread_local! { static SPARE: RefCell<Option<Client>> = const { RefCell::new(None) }; }
 // 0 = idle, 1 = starting, 2 = running. A failed or disabled hook can retry.
 static KEYBOARD_ACTIVITY: AtomicU8 = AtomicU8::new(0);
 
@@ -919,8 +904,7 @@ pub fn stop() {
 pub fn close() {
     SERVICE.with(|slot| {
         let mut service = slot.borrow_mut();
-        if service.failed || service.accepting || service.lost_tracking || service.client.is_none()
-        {
+        if service.failed || service.accepting || service.client.is_none() {
             *service = Service::default();
             return;
         }
@@ -937,28 +921,14 @@ thread_local! {
     static PRELOADED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// Starts a spare worker so the first keyboard open finds the model loaded.
-fn preload(app: &AppHandle, ignored: &[String]) {
+fn preload(app: &AppHandle) {
     if PRELOADED.with(|p| p.replace(true)) || SERVICE.with(|s| s.borrow().client.is_some()) {
         return;
     }
     let Ok(runtime) = runtime_folder(app) else {
         return;
     };
-    let ignored = ignored_keys(ignored);
-    SPARE.with(|s| {
-        *s.borrow_mut() = Client::start(&runtime, ignored.clone())
-            .ok()
-            .map(|client| Spare { client, ignored });
-    });
-}
-fn ignored_keys(names: &[String]) -> Vec<u32> {
-    let mut ignored: Vec<u32> = names
-        .iter()
-        .filter_map(|name| crate::switch_input::prediction_key_code(name))
-        .collect();
-    ignored.sort_unstable();
-    ignored.dedup();
-    ignored
+    SPARE.with(|s| *s.borrow_mut() = Client::start(&runtime).ok());
 }
 /// Restart only prediction. The keyboard and its scan session remain open,
 /// while the old worker and its private text context are discarded.
@@ -966,13 +936,19 @@ pub fn retry() {
     let kept = SERVICE.with(|s| {
         let mut s = s.borrow_mut();
         s.interrupt();
-        (std::mem::take(&mut s.shape), s.beyond, s.held, s.epoch)
+        (
+            std::mem::take(&mut s.shape),
+            s.beyond,
+            s.held,
+            s.epoch,
+            s.target,
+        )
     });
     stop();
     SERVICE.with(|s| {
         let mut s = s.borrow_mut();
-        (s.shape, s.beyond, s.held, s.epoch) = kept;
-        // The new worker starts with the caret mid-text, not somewhere fresh.
+        (s.shape, s.beyond, s.held, s.epoch, s.target) = kept;
+        // Tells the new worker if suggestions are held.
         s.reset = true;
     });
 }
@@ -981,8 +957,8 @@ pub fn record(stroke: Stroke, success: bool, scope: InputScope) {
         let mut s = s.borrow_mut();
         s.generation = s.generation.wrapping_add(1);
         s.last = None;
-        s.observe(activity::snapshot());
-        s.stroke(stroke, success, scope.unchanged(), scope);
+        s.observe(activity::snapshot(), scope.foreground);
+        s.stroke(stroke, success, scope.undisturbed());
     });
 }
 pub fn record_punctuation(mark: char, removed_space: bool, success: bool, scope: InputScope) {
@@ -990,13 +966,13 @@ pub fn record_punctuation(mark: char, removed_space: bool, success: bool, scope:
         let mut s = s.borrow_mut();
         s.generation = s.generation.wrapping_add(1);
         s.last = None;
-        s.observe(activity::snapshot());
-        let unchanged = scope.unchanged();
+        s.observe(activity::snapshot(), scope.foreground);
+        let unchanged = scope.undisturbed();
         if success && unchanged {
             if removed_space {
-                s.typed(Edit::Backspace, scope);
+                s.typed(Edit::Backspace);
             }
-            s.typed(Edit::Append(format!("{mark} ")), scope);
+            s.typed(Edit::Append(format!("{mark} ")));
         } else if unchanged {
             s.interrupt();
         } else {
@@ -1007,17 +983,28 @@ pub fn record_punctuation(mark: char, removed_space: bool, success: bool, scope:
 pub fn select(token: u64, index: usize) -> Result<(), String> {
     SERVICE.with(|s| {
         let mut s = s.borrow_mut();
-        if s.failed || s.client.is_none() || s.accept.is_some() || s.accepting {
+        // The suggestion was made for the text the worker has now. Input the
+        // last poll has not seen, or edits not yet sent, make it stale.
+        let scope = InputScope::capture();
+        let moved = s.observe(scope.activity, scope.foreground);
+        s.outdated |= moved;
+        if moved
+            || s.reset
+            || !s.edit.is_empty()
+            || s.failed
+            || s.client.is_none()
+            || s.accept.is_some()
+            || s.accepting
+        {
             return Err("Prediction is unavailable.".into());
         }
         s.accept = Some((token, index));
-        s.accept_activity = activity::snapshot();
+        s.accept_activity = scope.activity;
         Ok(())
     })
 }
-/// Whether an accepted suggestion may delete typed characters. The worker
-/// checked for outside input up to its reply; this covers the time since the
-/// suggestion was chosen. Any keyboard or mouse activity not made by
+/// Whether an accepted suggestion may delete typed characters. This covers
+/// the time since the suggestion was chosen. Any keyboard or mouse activity not made by
 /// Switchify, or an observer that cannot vouch for the interval, refuses the
 /// deletion. Appending without deleting keeps its existing checks.
 fn may_delete(backspaces: usize, chosen: (u64, bool), now: (u64, bool)) -> bool {
@@ -1058,35 +1045,35 @@ fn runtime_resource(
         .ok_or(())
 }
 
-pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ignored: &[String]) {
+pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool) {
     if !enabled {
         stop();
         if let Some(keyboard) = keyboard {
             keyboard.predictions(None, false);
-            // Typing goes on without prediction, so a worker started when it
-            // comes back must not take the caret for a fresh start.
-            SERVICE.with(|s| s.borrow_mut().reset = true);
         }
         return;
     }
     let Some(keyboard) = keyboard else {
         close();
-        preload(app, ignored);
+        preload(app);
         return;
     };
     SERVICE.with(|slot| {
         let mut s = slot.borrow_mut();
-        s.observe(activity::snapshot());
+        let polled = InputScope::capture();
+        let moved = s.observe(polled.activity, polled.foreground);
+        if std::mem::take(&mut s.outdated) || moved {
+            s.left_suggestions(keyboard);
+        }
         s.sync_keyboard(keyboard);
         if s.failed {
             keyboard.predictions(None, true);
             return;
         }
         if s.client.is_none() {
-            let ignored = ignored_keys(ignored);
             s.client = SPARE
-                .with(|spare| adopt(&mut spare.borrow_mut(), &ignored))
-                .or_else(|| Client::start(&runtime_folder(app).ok()?, ignored).ok());
+                .with(|spare| adopt(&mut spare.borrow_mut()))
+                .or_else(|| Client::start(&runtime_folder(app).ok()?).ok());
             if s.client.is_none() {
                 s.failed = true;
                 keyboard.predictions(None, true);
@@ -1107,18 +1094,14 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ign
                         generation,
                         batch,
                         revision,
-                        tracking,
                         status,
                     } => {
-                        s.received_suggestions(
-                            keyboard, generation, revision, batch, tracking, status,
-                        );
+                        s.received_suggestions(keyboard, generation, revision, batch, status);
                     }
                     Response::Insert {
                         generation,
                         backspaces,
                         text,
-                        foreground,
                     } => {
                         s.accepting = false;
                         let mut failure = InsertFailure::Untouched;
@@ -1126,14 +1109,18 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ign
                             text.ok_or(()).and_then(|text| {
                                 crate::point_scan_ready(app).map_err(|_| ())?;
                                 let scope = InputScope::capture();
+                                let foreground = s.target;
                                 if Some(scope.foreground) != foreground || !scope.unchanged() {
                                     let left = foreground.is_some_and(|f| f != scope.foreground)
                                         || !scope.unchanged();
                                     failure = InsertFailure::classify(false, !left);
                                     return Err(());
                                 }
-                                let started = activity::snapshot();
-                                if !may_delete(backspaces, s.accept_activity, started) {
+                                // From the start of this poll, which found
+                                // that typing had not moved.
+                                let started = polled.activity;
+                                if !may_delete(backspaces, s.accept_activity, activity::snapshot())
+                                {
                                     return Err(());
                                 }
                                 // A click or key from outside Switchify may
@@ -1158,9 +1145,9 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, ign
                                 let trailing_space = text.ends_with(' ');
                                 let contains_letter = text.chars().any(char::is_alphabetic);
                                 for _ in 0..backspaces {
-                                    s.typed(Edit::Backspace, scope);
+                                    s.typed(Edit::Backspace);
                                 }
-                                s.typed(Edit::Append(text), scope);
+                                s.typed(Edit::Append(text));
                                 Ok((trailing_space, contains_letter))
                             })
                         } else {
@@ -1273,9 +1260,7 @@ mod tests {
             let mut service = slot.borrow_mut();
             service.failed = true;
             service.generation = 17;
-            service
-                .edit
-                .push(InputScope::capture().record(Edit::Append("test".into())));
+            service.edit.push(Edit::Append("test".into()));
             service.accept = Some((3, 0));
         });
         retry();
@@ -1322,15 +1307,15 @@ mod tests {
         stop();
         SERVICE.with(|slot| {
             let mut service = slot.borrow_mut();
-            service.typed(Edit::Append(" ".into()), InputScope::capture());
+            service.typed(Edit::Append(" ".into()));
             service.edit.clear();
         });
         record_punctuation('.', true, true, InputScope::capture());
         SERVICE.with(|slot| {
             let service = slot.borrow();
             assert_eq!(service.edit.len(), 2);
-            assert!(matches!(service.edit[0].edit, Edit::Backspace));
-            assert!(matches!(service.edit[1].edit, Edit::Append(ref text) if text == ". "));
+            assert!(matches!(service.edit[0], Edit::Backspace));
+            assert!(matches!(service.edit[1], Edit::Append(ref text) if text == ". "));
         });
         record_punctuation('?', true, false, InputScope::capture());
         SERVICE.with(|slot| {
@@ -1341,70 +1326,146 @@ mod tests {
         stop();
     }
     #[test]
-    fn closing_discards_workers_with_lost_tracking_or_an_acceptance_in_flight() {
-        for (tracking, accepting) in [(false, false), (true, true), (true, false)] {
+    fn closing_discards_only_a_worker_with_an_acceptance_in_flight() {
+        for accepting in [false, true] {
             let worker = sleeper();
             let held = worker.child.id();
             SERVICE.with(|slot| {
-                let mut s = slot.borrow_mut();
-                *s = Service {
+                *slot.borrow_mut() = Service {
                     client: Some(worker),
+                    accepting,
                     ..Default::default()
                 };
-                s.received_suggestions(
-                    &mut Keyboard::new(false),
-                    0,
-                    0,
-                    None,
-                    tracking,
-                    database::Status::Ready,
-                );
-                if accepting {
-                    s.accepting = true;
-                    s.outstanding = Some(Instant::now());
-                }
             });
-            assert!(alive(held));
             close();
-            let retained = tracking && !accepting;
-            assert_eq!(alive(held), retained);
+            assert_eq!(alive(held), !accepting);
             SERVICE.with(|slot| {
                 let s = slot.borrow();
-                assert!(!s.failed && !s.accepting && !s.lost_tracking);
-                assert!(s.outstanding.is_none());
-                assert_eq!(s.client.is_some(), retained);
+                assert!(!s.accepting);
+                assert_eq!(s.client.is_some(), !accepting);
             });
             stop();
         }
     }
     #[test]
-    fn a_worker_that_lost_its_text_waits_for_the_next_word() {
-        for (typed, held) in [("he", true), ("he ", false), ("", false)] {
-            // Whether or not more was typed since the worker was asked.
-            for stale in [false, true] {
-                let mut s = Service::default();
-                if !typed.is_empty() {
-                    s.typed(Edit::Append(typed.into()), InputScope::capture());
-                }
-                s.take_edits();
-                let revision = s.edit_revision;
-                if stale {
-                    s.generation += 1;
-                }
-                s.received_suggestions(
-                    &mut Keyboard::new(false),
-                    0,
-                    revision,
-                    None,
-                    false,
-                    database::Status::Ready,
-                );
-                assert_eq!(s.held, held, "{typed:?} {stale}");
-                assert_eq!(s.known, 0);
-                // Repeated replies while the observer is down change nothing
-                // for text that has not been typed.
-                assert_eq!(s.reset, stale || !typed.is_empty());
+    fn suggestions_start_afresh_after_outside_input_or_another_window() {
+        // A click, a scroll or a key; then another app.
+        for (activity, window) in [((5, true), 1), ((4, true), 2)] {
+            for text in ["", "hel", "hello "] {
+                let mut s = service(text);
+                assert!(!s.observe((4, true), 1));
+                let generation = s.generation;
+                assert!(s.observe(activity, window));
+                assert_ne!(s.generation, generation, "older replies are stale");
+                assert!(s.last.is_none(), "the worker is asked at once");
+                // First words with nothing typed, then completions as usual.
+                assert_eq!(sent(&mut s), "$");
+                s.stroke(key('w'), true, true);
+                assert!(!s.observe(activity, window));
+                assert_eq!(sent(&mut s), "w");
             }
+        }
+        // It ends a hold too.
+        let mut s = service("hel");
+        s.observe((4, true), 1);
+        s.interrupt();
+        assert_eq!(sent(&mut s), "|");
+        s.observe((4, true), 2);
+        assert_eq!(sent(&mut s), "$");
+        // A moment with no window in front is not another window.
+        let mut s = service("hel");
+        s.observe((4, true), 1);
+        assert!(!s.observe((4, true), 0) && !s.observe((4, true), 1));
+        assert_eq!(sent(&mut s), "hel");
+    }
+    #[test]
+    fn a_suggestion_for_the_place_left_is_not_typed() {
+        let mut keyboard = Keyboard::new(false);
+        keyboard.enable_predictions(true);
+        let mut s = service("wa");
+        s.sync_keyboard(&mut keyboard);
+        let (generation, revision) = (s.generation, s.edit_revision);
+        let ready = database::Status::Ready;
+        s.received_suggestions(
+            &mut keyboard,
+            generation,
+            revision,
+            Some(test_batch()),
+            ready,
+        );
+        assert_eq!(keyboard.displayed_prediction(), Some(1));
+        s.observe((4, true), 1);
+        s.accept = Some((1, 0));
+        assert!(s.observe((5, true), 1));
+        s.left_suggestions(&mut keyboard);
+        assert_eq!(keyboard.displayed_prediction(), None);
+        assert!(s.accept.is_none() && keyboard.error);
+        // A reply made before the move is not shown.
+        s.received_suggestions(
+            &mut keyboard,
+            generation,
+            revision,
+            Some(test_batch()),
+            ready,
+        );
+        assert_eq!(keyboard.displayed_prediction(), None);
+    }
+    #[test]
+    fn text_from_before_the_observer_came_back_is_lost() {
+        // Inside a word, suggestions wait for the next one.
+        for (text, edits) in [("hel", "|"), ("hello ", "$")] {
+            let mut s = service(text);
+            s.take_edits();
+            assert!(!s.observe((5, false), 1));
+            assert!(s.observe((6, true), 1));
+            assert_eq!((s.known, s.held), (0, edits == "|"));
+            assert_eq!(sent(&mut s), edits);
+        }
+        // With nothing typed, its first start changes nothing.
+        let mut s = Service::default();
+        assert!(!s.observe((0, false), 1) && !s.observe((1, true), 1));
+        assert!(!s.reset);
+    }
+    #[test]
+    fn moving_drops_a_capital_due_in_the_old_place() {
+        let mut keyboard = Keyboard::new(false);
+        keyboard.enable_predictions(true);
+        keyboard.choose(Key::Character('.', '.'));
+        assert!(keyboard.succeeded());
+        assert!(keyboard.prediction_sentence_start());
+        Service::default().left_suggestions(&mut keyboard);
+        assert!(!keyboard.prediction_sentence_start());
+    }
+    #[test]
+    fn a_choice_that_finds_typing_moved_is_refused_and_outdates_the_rest() {
+        let mut s = service("wa");
+        s.client = Some(sleeper());
+        s.take_edits();
+        // Captured in tests as window 1.
+        s.target = Some(2);
+        SERVICE.with(|slot| *slot.borrow_mut() = s);
+        assert!(select(1, 0).is_err());
+        SERVICE.with(|slot| {
+            let mut s = slot.borrow_mut();
+            assert!(s.outdated && s.accept.is_none());
+            assert_eq!(sent(&mut s), "$");
+        });
+        stop();
+    }
+    #[test]
+    fn a_suggestion_is_refused_until_the_worker_has_the_current_text() {
+        for (stale, chosen) in [(false, true), (true, false)] {
+            let mut s = service("wa");
+            s.client = Some(sleeper());
+            s.take_edits();
+            if stale {
+                s.typed(Edit::Append("t".into()));
+            }
+            SERVICE.with(|slot| *slot.borrow_mut() = s);
+            assert_eq!(select(1, 0).is_ok(), chosen);
+            // Chosen, or refused, the text typed so far is kept.
+            SERVICE.with(|slot| assert!(slot.borrow().in_word()));
+            stop();
         }
     }
     #[test]
@@ -1436,14 +1497,14 @@ mod tests {
         SERVICE.with(|s| {
             let s = s.borrow();
             assert_eq!(s.edit_revision, 1);
-            assert!(matches!(&s.edit[0].edit, Edit::Append(text) if text == "a"));
+            assert!(matches!(&s.edit[0], Edit::Append(text) if text == "a"));
         });
         record(stroke, false, InputScope::capture());
         SERVICE.with(|s| {
             let mut s = s.borrow_mut();
             assert!(s.edit.is_empty());
             assert!(s.reset);
-            assert!(matches!(s.take_edits()[0].edit, Edit::Reset));
+            assert!(matches!(s.take_edits()[0], Edit::Reset));
         });
         record(
             Stroke {
@@ -1463,7 +1524,7 @@ mod tests {
             client: Some(sleeper()),
             outstanding: Some(Instant::now()),
             edit_revision: 1,
-            edit: vec![InputScope::capture().record(Edit::Append("test".into()))],
+            edit: vec![Edit::Append("test".into())],
             ..Default::default()
         };
         let now = Instant::now();
@@ -1480,10 +1541,9 @@ mod tests {
             service.generation,
             1,
             Some(test_batch()),
-            true,
             database::Status::Ready,
         );
-        assert!(!service.lost_tracking && !keyboard.prediction_loading);
+        assert!(!keyboard.prediction_loading);
         service.client = Some(sleeper());
         let held = service.client.as_ref().unwrap().child.id();
         service.timed_out(&mut keyboard, now + RECOVERY - Duration::from_secs(1));
@@ -1569,7 +1629,6 @@ mod tests {
                     generation,
                     s.edit_revision,
                     Some(test_batch()),
-                    true,
                     database::Status::Ready,
                 );
             };
@@ -1596,8 +1655,10 @@ mod tests {
     }
     fn service(text: &str) -> Service {
         let mut service = Service::default();
+        // The observer runs before anything is typed.
+        service.observe((4, true), 1);
         for c in text.chars() {
-            service.stroke(key(c), true, true, InputScope::capture());
+            service.stroke(key(c), true, true);
         }
         service
     }
@@ -1605,7 +1666,7 @@ mod tests {
         service
             .take_edits()
             .into_iter()
-            .map(|e| match e.edit {
+            .map(|edit| match edit {
                 Edit::Append(text) => text,
                 Edit::Backspace => "<".into(),
                 Edit::Reset => "|".into(),
@@ -1615,31 +1676,30 @@ mod tests {
     }
     #[test]
     fn context_lost_inside_a_word_holds_suggestions_until_the_next_word() {
-        let scope = InputScope::capture();
         let mut s = service("hel");
         s.interrupt();
         assert!(s.held);
         for c in "lo".chars() {
-            s.stroke(key(c), true, true, scope);
+            s.stroke(key(c), true, true);
             assert!(s.held && s.edit.is_empty() && s.reset);
         }
-        s.stroke(named("Backspace"), true, true, scope);
+        s.stroke(named("Backspace"), true, true);
         assert!(s.held);
-        s.stroke(key(' '), true, true, scope);
+        s.stroke(key(' '), true, true);
         assert!(!s.held);
-        assert_eq!(sent(&mut s), "|$");
+        assert_eq!(sent(&mut s), "$");
         for c in "wa".chars() {
-            s.stroke(key(c), true, true, scope);
+            s.stroke(key(c), true, true);
         }
         assert_eq!(sent(&mut s), "wa");
 
         // Punctuation ends the word too, with the space it removes ignored.
         let mut s = service("hel");
         s.interrupt();
-        s.typed(Edit::Backspace, scope);
-        s.typed(Edit::Append(". ".into()), scope);
+        s.typed(Edit::Backspace);
+        s.typed(Edit::Append(". ".into()));
         assert!(!s.held);
-        assert_eq!(sent(&mut s), "|$");
+        assert_eq!(sent(&mut s), "$");
     }
     #[test]
     fn a_failed_suggestion_is_classified_with_focus_leaving_first() {
@@ -1651,7 +1711,6 @@ mod tests {
     }
     #[test]
     fn a_suggestion_not_fully_typed_resets_context_by_where_it_stopped() {
-        let scope = InputScope::capture();
         // Nothing typed after a space: suggestions carry on as before.
         let mut s = service("say ");
         s.insert_failed(InsertFailure::Untouched);
@@ -1661,80 +1720,76 @@ mod tests {
         let mut s = service("say ");
         s.insert_failed(InsertFailure::Changed);
         assert!(s.held && s.beyond);
-        s.stroke(key(' '), true, true, scope);
+        s.stroke(key(' '), true, true);
         assert!(!s.held);
         // Another window took focus: typing starts fresh there.
         let mut s = service("say hel");
         s.insert_failed(InsertFailure::Left);
         assert!(!s.held && !s.beyond);
         for c in "hi".chars() {
-            s.stroke(key(c), true, true, scope);
+            s.stroke(key(c), true, true);
         }
         assert!(sent(&mut s).ends_with("hi"));
     }
     #[test]
     fn deleting_the_rest_of_the_word_releases_the_hold() {
-        let scope = InputScope::capture();
         let mut s = service("say hel");
         s.interrupt();
         for _ in 0..2 {
-            s.stroke(named("Backspace"), true, true, scope);
+            s.stroke(named("Backspace"), true, true);
             assert!(s.held);
         }
-        s.stroke(named("Backspace"), true, true, scope);
+        s.stroke(named("Backspace"), true, true);
         assert!(!s.held);
         for c in "hello".chars() {
-            s.stroke(key(c), true, true, scope);
+            s.stroke(key(c), true, true);
         }
-        assert_eq!(sent(&mut s), "|$hello");
+        assert_eq!(sent(&mut s), "$hello");
     }
     #[test]
     fn deleting_into_text_the_worker_never_had_holds() {
-        let scope = InputScope::capture();
         // Released by a space, which is then deleted: the caret is back
         // inside the word whose start the worker never saw.
         let mut s = service("hel");
         s.interrupt();
-        s.stroke(key(' '), true, true, scope);
+        s.stroke(key(' '), true, true);
         assert!(!s.held);
-        s.stroke(named("Backspace"), true, true, scope);
+        s.stroke(named("Backspace"), true, true);
         assert!(s.held);
-        s.stroke(key('l'), true, true, scope);
+        s.stroke(key('l'), true, true);
         assert_eq!(sent(&mut s), "|");
         // Text that was there before the keyboard opened.
         let mut s = Service::default();
-        s.stroke(named("Backspace"), true, true, scope);
+        s.stroke(named("Backspace"), true, true);
         assert!(s.held);
         // A space typed and deleted again leaves the caret where it was.
         for start in ["End", "Backspace"] {
             let mut s = service("");
-            s.stroke(named(start), true, true, scope);
-            s.stroke(key(' '), true, true, scope);
+            s.stroke(named(start), true, true);
+            s.stroke(key(' '), true, true);
             assert!(!s.held);
-            s.stroke(named("Backspace"), true, true, scope);
+            s.stroke(named("Backspace"), true, true);
             assert!(s.held, "{start}");
         }
         // Deleting what the worker has is an ordinary edit.
         let mut s = service("hello ");
-        s.stroke(named("Backspace"), true, true, scope);
-        s.stroke(named("Backspace"), true, true, scope);
+        s.stroke(named("Backspace"), true, true);
+        s.stroke(named("Backspace"), true, true);
         assert!(!s.held);
         assert_eq!(sent(&mut s), "hello <<");
     }
     #[test]
     fn context_lost_between_words_holds_nothing() {
-        let scope = InputScope::capture();
         for text in ["", "hello ", "hello. ", "hello\n"] {
             let mut s = service(text);
             s.interrupt();
             assert!(!s.held, "{text:?}");
-            s.stroke(key('w'), true, true, scope);
-            assert_eq!(sent(&mut s), "|w");
+            s.stroke(key('w'), true, true);
+            assert_eq!(sent(&mut s), "$w");
         }
     }
     #[test]
     fn only_a_loss_that_leaves_the_caret_nearby_holds() {
-        let scope = InputScope::capture();
         let shortcut = |key: Stroke| Stroke {
             modifiers: [false, true, false, false],
             ..key
@@ -1742,7 +1797,7 @@ mod tests {
         // A key that failed, whatever it was, and a replaced worker.
         for failed in [key('l'), named("Enter"), named("Tab"), shortcut(key('s'))] {
             let mut s = service("hel");
-            s.stroke(failed, false, true, scope);
+            s.stroke(failed, false, true);
             assert!(s.held && s.reset, "{failed:?}");
         }
         let mut s = service("hel");
@@ -1750,53 +1805,53 @@ mod tests {
         assert!(s.held && !s.failed);
         // A shortcut holds inside a word only.
         let mut s = service("hel");
-        s.stroke(shortcut(key('s')), true, true, scope);
+        s.stroke(shortcut(key('s')), true, true);
         assert!(s.held);
         let mut s = service("hello ");
-        s.stroke(shortcut(key('a')), true, true, scope);
+        s.stroke(shortcut(key('a')), true, true);
         assert!(!s.held && s.reset);
-        assert_eq!(sent(&mut s), "|$");
+        assert_eq!(sent(&mut s), "$");
         // A navigation key lands in text never seen, so it always holds.
         for name in ["ArrowLeft", "ArrowUp", "Home", "End", "Delete"] {
             let mut s = service("hello ");
-            s.stroke(named(name), true, true, scope);
+            s.stroke(named(name), true, true);
             assert!(s.held, "{name}");
-            s.stroke(key(' '), true, true, scope);
+            s.stroke(key(' '), true, true);
             assert!(!s.held);
         }
         // Another window, a new line and outside input hold nothing.
         let mut s = service("hel");
-        s.stroke(key('l'), true, false, scope);
+        s.stroke(key('l'), true, false);
         assert!(!s.held && s.reset && !s.in_word());
         // A new line or field finishes the text, so its last word is complete.
         for name in ["Enter", "Tab"] {
             let mut s = service("hel");
-            s.stroke(named(name), true, true, scope);
+            s.stroke(named(name), true, true);
             assert!(!s.held && !s.in_word() && s.known == 0);
-            assert!(matches!(s.edit.last().map(|e| &e.edit), Some(Edit::End)));
+            assert!(matches!(s.edit.last(), Some(Edit::End)));
         }
         let mut s = service("hel");
-        s.observe((4, true));
-        s.observe((4, true));
+        s.observe((4, true), 1);
+        s.observe((4, true), 1);
         assert!(s.in_word());
-        s.observe((5, true));
+        s.observe((5, true), 1);
         s.interrupt();
         assert!(!s.held);
         // Outside input also ends a hold: the caret may be anywhere now.
         let mut s = service("hel");
-        s.observe((4, true));
+        s.observe((4, true), 1);
         s.interrupt();
-        s.observe((5, true));
+        s.observe((5, true), 1);
         assert!(!s.held);
         // An observer that is not running cannot say anything happened,
         // and the epoch it starts again at is its own doing.
         let mut s = service("hel");
-        s.observe((4, true));
+        s.observe((4, true), 1);
         s.interrupt();
-        s.observe((5, false));
-        s.observe((6, true));
+        s.observe((5, false), 1);
+        s.observe((6, true), 1);
         assert!(s.held);
-        s.observe((7, true));
+        s.observe((7, true), 1);
         assert!(!s.held);
     }
     #[test]
@@ -1871,12 +1926,12 @@ mod tests {
     fn the_word_shape_holds_no_text_and_stays_bounded() {
         let mut s = service("it's 4pm");
         assert_eq!(s.shape, [true, true, true, true, false, true, true, true]);
-        s.typed(Edit::Append("a ".repeat(400)), InputScope::capture());
+        s.typed(Edit::Append("a ".repeat(400)));
         assert_eq!(s.shape.len(), 512);
         assert_eq!(s.known, 512);
         // What slid off the start is remembered as the text underneath.
         assert!(!s.beyond);
-        s.typed(Edit::Append("b".into()), InputScope::capture());
+        s.typed(Edit::Append("b".into()));
         assert!(s.beyond);
     }
     #[test]
@@ -1887,7 +1942,7 @@ mod tests {
             ..Default::default()
         };
         let mut keyboard = Keyboard::new(false);
-        service.received_suggestions(&mut keyboard, 0, 4, None, true, database::Status::Ready);
+        service.received_suggestions(&mut keyboard, 0, 4, None, database::Status::Ready);
         assert!(service.failed);
     }
 
@@ -2015,33 +2070,22 @@ mod tests {
         command.stdin(Stdio::piped());
         Client::spawn(command).expect("fake worker starts")
     }
-    fn spare(ignored: &[u32]) -> Option<Spare> {
-        Some(Spare {
-            client: sleeper(),
-            ignored: ignored.to_vec(),
-        })
-    }
     #[test]
     fn a_waiting_spare_worker_is_adopted_by_the_next_keyboard() {
-        let mut slot = spare(&[32]);
-        let id = slot.as_ref().unwrap().client.child.id();
-        let mut client = adopt(&mut slot, &[32]).unwrap();
+        let mut slot = Some(sleeper());
+        let id = slot.as_ref().unwrap().child.id();
+        let mut client = adopt(&mut slot).unwrap();
         assert!(slot.is_none());
         assert_eq!(client.child.id(), id);
         assert!(client.child.try_wait().unwrap().is_none());
     }
     #[test]
-    fn a_stale_spare_worker_is_discarded_not_adopted() {
-        // Started for other switch keys.
-        let mut slot = spare(&[32]);
-        assert!(adopt(&mut slot, &[13]).is_none());
-        assert!(slot.is_none());
-        // Already exited.
-        let mut slot = spare(&[32]);
-        let child = &mut slot.as_mut().unwrap().client.child;
+    fn a_spare_worker_that_exited_is_not_adopted() {
+        let mut slot = Some(sleeper());
+        let child = &mut slot.as_mut().unwrap().child;
         child.kill().unwrap();
         wait_for_exit(child);
-        assert!(adopt(&mut slot, &[32]).is_none());
+        assert!(adopt(&mut slot).is_none());
     }
     /// Waits until the worker has exited, without reaping it.
     fn wait_for_exit(child: &mut Process) {
@@ -2127,7 +2171,7 @@ mod tests {
             assert!(alive(held));
             assert!(s.accept.is_none());
             assert!(s.in_word());
-            s.stroke(named("Enter"), true, true, InputScope::capture());
+            s.stroke(named("Enter"), true, true);
             assert_eq!(sent(&mut s), "hel$");
             assert!(!s.in_word());
         });
@@ -2148,7 +2192,7 @@ mod tests {
         SERVICE.with(|slot| assert_eq!(slot.borrow().generation, 0));
         SPARE.with(|slot| assert!(slot.borrow().is_none()));
         // Closing again keeps a spare that is waiting; ending prediction kills it.
-        SPARE.with(|slot| *slot.borrow_mut() = spare(&[]));
+        SPARE.with(|slot| *slot.borrow_mut() = Some(sleeper()));
         close();
         SPARE.with(|slot| assert!(slot.borrow().is_some()));
         stop();
@@ -2165,7 +2209,7 @@ mod tests {
     #[test]
     fn each_scan_session_preloads_again() {
         PRELOADED.with(|p| p.set(true));
-        SPARE.with(|slot| *slot.borrow_mut() = spare(&[]));
+        SPARE.with(|slot| *slot.borrow_mut() = Some(sleeper()));
         stop();
         assert!(!PRELOADED.with(std::cell::Cell::get));
         SPARE.with(|slot| assert!(slot.borrow().is_none()));
