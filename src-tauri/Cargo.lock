@@ -4024,7 +4024,7 @@ dependencies = [
 
 [[package]]
 name = "switchify-panel-ipc"
-version = "1.40.3"
+version = "1.41.0"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
@@ -4032,7 +4032,7 @@ dependencies = [
 
 [[package]]
 name = "switchify-pc"
-version = "1.40.3"
+version = "1.41.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
