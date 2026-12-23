@@ -41,7 +41,7 @@ Ctrl, Alt and the Windows key pause suggestions. On a Mac, these keys are Contro
 
 After a shortcut such as Ctrl+V, Switchify PC forgets the earlier text. If you were between words, it offers first words again. Check where the cursor is before choosing one. If the shortcut pasted text without a space at the end, type a space first.
 
-If you used a shortcut partway through a word, moved with the arrow keys or chose Dictation, type a space or punctuation to start suggestions again. You can also press Enter or Tab to start fresh.
+If you used a shortcut partway through a word, moved with the arrow keys or chose Dictation, type a space or punctuation to start suggestions again. You can also press Enter or Tab to start fresh. The same can happen if Switchify PC briefly could not check for clicks and keys from outside its keyboard while you were typing a word.
 
 When you return to Letters from another keyboard page or finish moving the keyboard, suggestions refresh automatically.
 
