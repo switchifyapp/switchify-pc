@@ -4346,6 +4346,50 @@ fn a_keyboard_that_fails_to_open_from_the_mouse_panel_returns_to_it() {
         Some("Mouse action failed · Select to resume")
     );
 }
+fn suggest_water(keyboard: &mut crate::scan_keyboard::Keyboard) {
+    keyboard.predictions(
+        Some(crate::prediction::worker::Batch {
+            token: 7,
+            words: crate::prediction::slots(["water"]),
+        }),
+        false,
+    );
+}
+
+#[test]
+fn predictions_tile_opens_the_current_suggestions_only_from_the_keyboard() {
+    let mut workflow = with_added_tiles(
+        ExtraTarget::Keyboard,
+        vec![extra("Words", PanelAction::Predictions, 1)],
+    );
+    open_keyboard_from_home(&mut workflow);
+    workflow
+        .keyboard
+        .configure_predictions(true, crate::point_scan::PredictionPosition::Tile);
+    suggest_water(&mut workflow.keyboard);
+    let before = workflow.frame();
+    for origin in [
+        TileOrigin::Panel,
+        TileOrigin::BuiltInMenu,
+        TileOrigin::Added(ExtraTarget::Mouse),
+    ] {
+        assert_eq!(
+            workflow.panel_action(PanelAction::Predictions, origin),
+            None
+        );
+        assert_eq!(workflow.frame(), before);
+    }
+    assert_eq!(
+        workflow.choose_key(crate::scan_keyboard::Key::Extra(0, 0)),
+        None
+    );
+    assert!(workflow
+        .frame()
+        .tiles
+        .iter()
+        .any(|tile| tile.text == "water"));
+}
+
 #[test]
 fn another_window_in_front_takes_the_suggestions_and_nothing_else() {
     let mut s = session(false);
@@ -4354,13 +4398,7 @@ fn another_window_in_front_takes_the_suggestions_and_nothing_else() {
     let keyboard = &mut s.technique.keyboard;
     keyboard.modifiers[1] = crate::scan_keyboard::Modifier::Locked;
     keyboard.caps = true;
-    keyboard.predictions(
-        Some(crate::prediction::worker::Batch {
-            token: 7,
-            words: crate::prediction::slots(vec!["water".to_owned()]),
-        }),
-        false,
-    );
+    suggest_water(keyboard);
     s.action(Action::Next);
     s.action(Action::Next);
     s.action(Action::Select);

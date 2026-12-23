@@ -905,14 +905,11 @@ mod tests {
             keyboard.predictions(
                 Some(crate::prediction::worker::Batch {
                     token: 1,
-                    words: [
-                        Some("I"),
-                        Some("the"),
-                        Some("extraordinarily"),
-                        None,
-                        Some("misunderstanding"),
-                    ]
-                    .map(|word| word.map(str::to_owned)),
+                    words: {
+                        let mut words = crate::prediction::slots(["I", "the", "extraordinarily"]);
+                        words[4] = Some("misunderstanding".into());
+                        words
+                    },
                 }),
                 false,
             );

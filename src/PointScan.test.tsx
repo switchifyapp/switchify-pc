@@ -900,6 +900,8 @@ it("keeps the prediction position when word prediction is turned off", async () 
   }
   expect(screen.queryByRole("button", { name: /Forget learned words/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Above the keys" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Predictions tile only" }));
+  await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.predictionPosition).toBe("tile"));
   const left = screen.getByRole("button", { name: "Left of the keys" });
   fireEvent.click(left);
   await waitFor(() => expect(left).toHaveAttribute("aria-pressed", "true"));

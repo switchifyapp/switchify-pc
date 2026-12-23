@@ -129,6 +129,15 @@ impl PanelExtras {
         validate_rows(&self.rows)?;
         validate_columns(&self.columns)
     }
+    pub(crate) fn validate_for(&self, target: Target) -> Result<(), String> {
+        self.validate()?;
+        if target != Target::Keyboard {
+            for cell in self.rows.iter().chain(&self.columns).flatten() {
+                cell.action.validate_outside_keyboard()?;
+            }
+        }
+        Ok(())
+    }
     /// A column is as wide as its widest tile, in key widths.
     pub fn column_width(&self, column: usize) -> f64 {
         self.columns.get(column).map_or(1.0, |cells| {
@@ -289,11 +298,11 @@ pub fn validate_columns(columns: &[Vec<Cell>]) -> Result<(), String> {
 /// takes extra tiles, and no panel is listed with none.
 pub fn validate_all(extras: &Extras) -> Result<(), String> {
     for (key, panel) in extras {
-        Target::from_key(key).ok_or("That panel cannot be changed.")?;
+        let target = Target::from_key(key).ok_or("That panel cannot be changed.")?;
         if panel.is_empty() {
             return Err("A panel without extra tiles is not listed.".into());
         }
-        panel.validate()?;
+        panel.validate_for(target)?;
     }
     Ok(())
 }
@@ -316,13 +325,14 @@ pub fn role(cell: &Cell) -> TileRole {
     }
 }
 
-/// Whether choosing the tile leaves the panel it is on.
+/// Whether choosing the tile leaves the current page without sending input.
 pub fn leaves(action: &PanelAction) -> bool {
     matches!(
         action,
         PanelAction::OpenPanel { .. }
             | PanelAction::OpenCustomPanel { .. }
             | PanelAction::MyPanels
+            | PanelAction::Predictions
             | PanelAction::Back
             | PanelAction::Close
     )
@@ -429,6 +439,21 @@ mod tests {
     }
 
     #[test]
+    fn predictions_only_save_on_the_keyboard() {
+        let tiles = vec![vec![tile("Words", PanelAction::Predictions)]];
+        for extras in [
+            PanelExtras::rows(tiles.clone()),
+            PanelExtras {
+                columns: tiles,
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(extras.validate_for(Target::Keyboard), Ok(()));
+            assert!(extras.validate_for(Target::Mouse).is_err());
+        }
+    }
+
+    #[test]
     fn rows_and_columns_are_checked_like_panel_rows_and_capped() {
         let hello = tile(
             "Hello",
@@ -485,6 +510,7 @@ mod tests {
             role(&close),
             TileRole::Tinted(crate::panel_theme::TileColor::Red)
         );
+        assert!(leaves(&PanelAction::Predictions));
         assert!(leaves(&PanelAction::Back));
         assert!(leaves(&PanelAction::MyPanels));
         assert!(!leaves(&PanelAction::Text { text: "x".into() }));

@@ -18,6 +18,7 @@ export function canChain(action: PanelAction) {
     case "setting":
     case "openPanel":
     case "openCustomPanel":
+    case "predictions":
     case "myPanels":
     case "pause":
     case "reverse":

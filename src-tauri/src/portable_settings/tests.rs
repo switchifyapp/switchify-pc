@@ -1765,7 +1765,7 @@ fn the_larger_model_choice_is_dropped_from_older_documents() {
 }
 
 #[test]
-fn existing_keyboards_keep_predictions_above_and_left_round_trips() {
+fn prediction_positions_upgrade_without_changing_the_keyboard() {
     use crate::point_scan::PredictionPosition;
     let mut local = local();
     local.point_scan.prediction_position = PredictionPosition::Left;
@@ -1776,11 +1776,14 @@ fn existing_keyboards_keep_predictions_above_and_left_round_trips() {
         PredictionPosition::Above
     );
     assert_eq!(
-        parse(current, SCHEMA_VERSION)
-            .unwrap()
-            .point_scan
-            .prediction_position,
-        PredictionPosition::Left
+        parse(written_by(current, 39), 39).unwrap(),
+        local.document()
+    );
+    local.point_scan.prediction_position = PredictionPosition::Tile;
+    let document = local.document();
+    assert_eq!(
+        parse(serde_json::to_value(&document).unwrap(), SCHEMA_VERSION).unwrap(),
+        document
     );
 }
 

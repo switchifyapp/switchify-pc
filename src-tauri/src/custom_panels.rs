@@ -21,8 +21,8 @@ pub const MAX_LABEL_CHARS: usize = 40;
 pub const MAX_SPAN: u8 = 4;
 /// Version 2 added the built-in menu overrides and the extra rows on the
 /// mouse panel and the keyboard; version 3 added tile colours.
-/// Version 4 adds optional action icons.
-const STORE_SCHEMA: u32 = 4;
+/// Version 4 added optional action icons. Version 5 adds Predictions tiles.
+const STORE_SCHEMA: u32 = 5;
 
 /// One tile. The label is what people read; the action is what Select does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -167,6 +167,7 @@ impl CustomPanel {
                 ));
             }
             for (cell_index, cell) in row.iter().enumerate() {
+                cell.action.validate_outside_keyboard()?;
                 cell.validate(&format!("Row {}, tile {}", row_index + 1, cell_index + 1))?;
             }
         }
@@ -342,7 +343,8 @@ pub(crate) struct Contents {
 impl Contents {
     /// The lowest store version that can hold these contents, so an older
     /// build can still read the file after a rollback: 1 with only panels,
-    /// 2 with rearranged menus or extra tiles, 3 for colours, 4 for icons.
+    /// 2 with rearranged menus or extra tiles, 3 for colours, 4 for icons,
+    /// 5 for the Predictions action.
     /// A build that cannot read a version sets the file aside untouched.
     fn schema(&self) -> u32 {
         let cells = self
@@ -362,11 +364,13 @@ impl Contents {
             2
         };
         for cell in cells {
-            if cell.show_icon {
+            if cell.action == PanelAction::Predictions {
                 return STORE_SCHEMA;
             }
-            if cell.color.is_some() {
-                version = 3;
+            if cell.show_icon {
+                version = 4;
+            } else if cell.color.is_some() {
+                version = version.max(3);
             }
         }
         version
@@ -1053,7 +1057,7 @@ impl Contents {
             return Err(Refusal::ExtrasConflict);
         }
         let extras = extras.normalized();
-        extras.validate().map_err(Refusal::Invalid)?;
+        extras.validate_for(target).map_err(Refusal::Invalid)?;
         let mut next = self.clone();
         if extras.is_empty() {
             next.extras.remove(target.key());
@@ -1339,6 +1343,25 @@ mod tests {
     }
 
     #[test]
+    fn predictions_raise_the_store_version_only_while_present() {
+        let folder = test_folder();
+        let mut contents = Contents::with_panels(vec![sample("a", "A")]);
+        let mut tile = contents.panels[0].rows[0][0].clone();
+        tile.action = PanelAction::Predictions;
+        contents.extras.insert(
+            "keyboard".into(),
+            crate::panel_extras::PanelExtras::rows(vec![vec![tile]]),
+        );
+        assert_eq!(contents.schema(), 5);
+        contents.panels[0].rows[0][0].show_icon = true;
+        assert_eq!(contents.schema(), 5);
+        persist(&folder, &Contents::default(), &contents).unwrap();
+        assert_eq!(read_folder(&folder), contents);
+        contents.extras.clear();
+        assert_eq!(contents.schema(), 4);
+    }
+
+    #[test]
     fn only_serialized_icon_flags_need_store_version_four() {
         let folder = test_folder();
         let mut contents = Contents::with_panels(vec![sample("a", "A")]);
@@ -1477,7 +1500,10 @@ mod tests {
     #[test]
     fn validation_covers_ids_names_rows_tiles_and_actions() {
         assert_eq!(sample("ok", "Ok").validate(), Ok(()));
-        let mut panel = sample("Bad Id", "Ok");
+        let mut panel = sample("ok", "Ok");
+        panel.rows[0][0].action = PanelAction::Predictions;
+        assert!(panel.validate().is_err());
+        panel = sample("Bad Id", "Ok");
         assert!(panel.validate().is_err());
         panel = sample("ok", "   ");
         assert!(panel.validate().is_err());

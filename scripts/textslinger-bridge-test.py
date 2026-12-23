@@ -89,7 +89,7 @@ class Serving(unittest.TestCase):
         replies = self.run_requests(Model(), [{"id": 7, "before": "I want ", "prefix": "CO"}])
         self.assertEqual(replies, [{"ready": True}, {"id": 7, "words": ["coffee"]}, {"stopped": True}])
         self.assertEqual(calls[0]["left_context"], "i want co")
-        self.assertEqual(calls[0]["nbest"], 5)
+        self.assertEqual(calls[0]["nbest"], bridge.SUGGESTIONS)
         self.assertEqual(calls[0]["config"], SimpleNamespace(
             beam_best=bridge.BEAM_BEST, max_active_hypotheses=bridge.MAX_ACTIVE_HYPOTHESES))
 
@@ -237,10 +237,10 @@ class Serving(unittest.TestCase):
                 {"id": 2, "before": "", "prefix": "i"}], cased=True)
         # Case variants of one word share a slot, the first one kept.
         self.assertEqual(replies[1], {"id": 1, "words": ["money", "month", "Monday", "monkey", "mon"]})
-        # The second channel search leaves no word that continues "i", so
-        # plain completion tops it up.
-        first, second, top_up = calls
-        self.assertNotIn("input_sequence", top_up)
+        # Both searches leave room for plain completions.
+        first, first_fill, second, second_fill = calls
+        for fill in (first_fill, second_fill):
+            self.assertNotIn("input_sequence", fill)
         self.assertEqual(first["left_context"], "See you on ")
         self.assertFalse(first["predict_lower"])
         self.assertEqual(first["word_spelling_characters"], bridge.CASED_SPELLING)
@@ -250,6 +250,21 @@ class Serving(unittest.TestCase):
         # Nothing before the word is the middle of a sentence, never a start.
         self.assertEqual(second["left_context"], bridge.MID_SENTENCE)
         self.assertEqual(dict(second["input_sequence"][0].alternatives), {"i": 0.0, "I": bridge.OTHER_CASE})
+
+    def test_full_batch_keeps_rank_and_first_spelling_without_another_search(self):
+        calls = []
+        words = ["Mo" + letter for letter in bridge.LETTERS]
+        model = self.cased_model(calls, channel=[words[0].lower(), *words])
+        with patch.dict(sys.modules, self.textslinger_types()):
+            replies = self.run_requests(model, [{"id": 1, "before": "", "prefix": "mo"}], cased=True)
+        self.assertEqual(replies[1]["words"], ["moa", *words[1:20]])
+        self.assertEqual(len(calls), 1)
+
+    def test_long_prefix_cannot_overflow_a_batch(self):
+        model = SimpleNamespace(predict_words=completions(*bridge.LETTERS))
+        prefix = "a" * bridge.CONTEXT_LIMIT
+        replies = self.run_requests(model, [{"id": 1, "before": "", "prefix": prefix}])
+        self.assertEqual(replies[1]["words"], [])
 
     def test_a_case_only_search_keeps_continuations_and_tops_them_up(self):
         calls = []
@@ -312,8 +327,8 @@ class Serving(unittest.TestCase):
         # "The", "You" and "If" are likelier lowercase mid-sentence; "I" and
         # "I'm" are not, and "So" is not among the mid-sentence words at all.
         # "the" repeats "the", so it takes no slot.
-        self.assertEqual(replies[1], {"id": 1, "words": ["I", "the", "you", "I'm", "if"]})
-        self.assertEqual(replies[2], {"id": 2, "words": ["I", "the", "you", "I'm", "if"]})
+        self.assertEqual(replies[1], {"id": 1, "words": ["I", "the", "you", "I'm", "if", "So"]})
+        self.assertEqual(replies[2], {"id": 2, "words": ["I", "the", "you", "I'm", "if", "So"]})
         middle, sentence_start = calls[:2]
         self.assertEqual((sentence_start["nbest"], middle["nbest"]),
                          (bridge.CASED_CANDIDATES, bridge.FIRST_WORDS_CASES))
@@ -417,7 +432,7 @@ class Runtime(unittest.TestCase):
         self.assertEqual(created, [(str(path), ("a", " "))])
         self.assertEqual(calls[0]["word_spelling_characters"], bridge.SPELLING)
         self.assertEqual(calls[0]["word_ending_characters"], (" ",))
-        self.assertEqual(calls[0]["nbest"], 5)
+        self.assertEqual(calls[0]["nbest"], bridge.SUGGESTIONS)
         self.assertTrue(calls[0]["predict_lower"])
 
     def test_a_model_with_capitals_is_cased(self):

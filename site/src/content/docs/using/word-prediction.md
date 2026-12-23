@@ -1,9 +1,9 @@
 ---
 title: Word prediction
-description: Show up to five word suggestions above the keys or to their left. Save shortcuts for words and phrases you use often.
+description: Choose suggestions above the keys, on the left or from a Predictions tile. Save shortcuts for words and phrases you use often.
 ---
 
-The Letters page of the scanning [keyboard](/using/keyboard/) shows up to five word suggestions. Select one to insert it and a space.
+The Letters page of the scanning [keyboard](/using/keyboard/) can suggest up to 20 words. Select one to insert it and a space.
 
 Suggestions come from the [TextSlinger](https://github.com/kdv123/textslinger) word model, which is included with Switchify PC and runs on your computer. It starts loading when scanning starts, so it is usually ready by the time you open the keyboard. If it is still loading, the slots stay empty for a moment. You can still type.
 
@@ -23,9 +23,19 @@ When you [sign in](/account-and-privacy/#account), Switchify PC syncs your short
 
 ## Choose where suggestions appear
 
-Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction position**, choose **Above the keys** (the default) or **Left of the keys**. With row scanning, suggestions above the keys form their own row. On the left, each suggestion scans with the keys beside it.
+Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction position**, choose where you want to scan for words.
+
+- **Above the keys** puts suggestions in their own row. This is the default. The row has room for five to eight words, depending on the space available.
+- **Left of the keys** puts a suggestion beside each of the first five rows. It scans with that row.
+- **Predictions tile only** hides the row or column. Choose **Predictions** in the bottom row to see the full list. If you add your own Predictions tile, the keyboard uses it instead.
 
 To choose a suggestion on the left, select its row. If you use **Rows, groups, then items** and the row splits into groups, select the leftmost group next. In forward scanning, the suggestion comes first. If the slot is empty, the scan starts on the first key.
+
+## See more words
+
+If there are more suggestions, choose **More** at the end of the suggestion row or in the bottom row for left-side suggestions. The grid starts with the next word you haven't seen. Choose a word to insert it and return to the keyboard, or choose **Back** to return without typing.
+
+To put the full list where you can reach it easily, open **Panels**, choose **Keyboard** and [add a tile](/using/panels/#add-tiles-around-the-mouse-panels-and-the-keyboards-keys) in a row or column. Choose **Predictions** as its action and save your changes. You can use this tile with any prediction position. It opens the list on the Letters page when word prediction is on and words are available.
 
 ## Choosing a word
 
@@ -49,7 +59,7 @@ When you return to Letters from another keyboard page or finish moving the keybo
 
 A slot with no suggestion shows a faint dashed outline instead of a word. The outline keeps the slot's place, so the other suggestions stay where they were, and the scan skips it.
 
-When there are no suggestions at all, you see five empty outlines and the scan skips them. Nothing is written across the keyboard. If suggestions stop working, a **Retry predictions** key appears on the keyboard; typing still works.
+When there are no suggestions at all, the scan skips the empty outlines. Nothing is written across the keyboard. If suggestions stop working, a **Retry predictions** key appears on the keyboard; typing still works.
 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 

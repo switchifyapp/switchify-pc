@@ -267,6 +267,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
         options={[
           { value: 'above', label: 'Above the keys' },
           { value: 'left', label: 'Left of the keys' },
+          { value: 'tile', label: 'Predictions tile only' },
         ]}
       />
     </SettingGroup>}
