@@ -269,8 +269,11 @@ impl Engine {
         let (epoch, healthy) = (self.observe)();
         let came_up = healthy && self.unobserved;
         self.unobserved = !healthy;
-        if came_up {
-            self.covered_since = (self.last_activity)();
+        let last_activity = (self.last_activity)();
+        // Activity before the observer came up means the system clock went
+        // back, and edits are timed by the new clock.
+        if came_up || last_activity < self.covered_since {
+            self.covered_since = last_activity;
         }
         // Text the observer did not cover is dropped. That is reported as
         // lost tracking, so the parent knows a word may be in progress. An
@@ -1338,6 +1341,17 @@ mod tests {
             served(&mut unobserved(), frames, come_up),
             [water.clone(), (false, None), water]
         );
+    }
+    #[test]
+    fn a_clock_set_back_does_not_leave_suggestions_empty() {
+        let mut e = unobserved();
+        served(&mut e, vec![query(0, vec![])], come_up);
+        // Outside activity and then typing, both timed by the new clock.
+        OBSERVED_EPOCH.set(3);
+        let replies = served(&mut e, vec![query(1, vec![typed_at(5, "wa")])], || {
+            panic!("already running")
+        });
+        assert_eq!(replies, [(true, Some("water".to_owned()))]);
     }
     #[test]
     fn text_typed_while_the_observer_was_down_leaves_no_first_words() {

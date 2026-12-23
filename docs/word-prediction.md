@@ -12,6 +12,7 @@ When context is cleared inside a word and the caret has not moved away, the lett
 |---|---|
 | A key that failed to type, a failed acceptance, Retry predictions, or a worker replaced after a missed deadline | When a word is in progress |
 | A shortcut | When a word is in progress |
+| The worker's activity observer not running, or only just ready, when text was typed | When a word is in progress |
 | An arrow key, Home, End, Page Up, Page Down, Delete or another key that is not typed text | Always, because the caret is then in text Switchify never saw and is taken to be inside a word |
 | Backspace that deletes text the worker does not have, such as text that was there before the keyboard opened | When the character before the caret is part of a word or is unknown |
 | Enter or Tab | Never; a new line or field begins |
@@ -19,7 +20,7 @@ When context is cleared inside a word and the caret has not moved away, the lett
 
 Backspace releases a hold once it has deleted back to a space or punctuation Switchify typed. A hold costs at most the suggestions for one word; it never changes what is typed. To know whether a word is in progress, the main process remembers for each character Switchify typed only whether it was part of a word, never the character, for at most 512 characters. While the activity observer is not running, outside activity cannot be seen and does not end a hold, and neither does the observer starting again. Changing the switch key assignments counts as outside activity.
 
-A passive observer records only an activity counter and timestamp, never external text. Prediction is unavailable if this observer cannot start or loses access. Edits made before the observer is ready are discarded because intervening activity cannot be verified. Each queued edit is scoped to its foreground target and the time before injection, so edits preceding an observed external change are discarded. Changes within an application that produce no observed input cannot be detected without inspecting its fields.
+A passive observer records only an activity counter and timestamp, never external text. There are no suggestions while the worker's observer is not running, whether it could not start, is slow to start or lost access. The worker starts it again when a request finds it down, at most once a second, and suggestions return without reopening the keyboard. Edits made before the observer is ready are discarded because intervening activity cannot be verified, and the worker reports them as lost tracking. Each queued edit is scoped to its foreground target and the time before injection, so edits preceding an observed external change are discarded. Changes within an application that produce no observed input cannot be detected without inspecting its fields.
 
 ## TextSlinger
 
