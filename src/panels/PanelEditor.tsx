@@ -101,11 +101,13 @@ export function PanelEditor({ panel, panels, library: suppliedLibrary, theme, ac
   const [pick, setPick] = useState(0);
   const choose = (selection: Selection) => { setSelected(selection); setPick((count) => count + 1); };
   const [confirmation, setConfirmation] = useState<"discard" | "delete" | null>(null);
+  const named = !builtin && !extras;
   const actions = usePanelActions(suppliedLibrary);
   const library = useMemo(() => actions.status === "failed" || extras?.target === "keyboard"
     ? actions
-    : { ...actions, catalogue: actions.catalogue.filter((entry) => entry.action.type !== "predictions") },
-  [actions, extras?.target]);
+    : { ...actions, catalogue: actions.catalogue.filter(({ action }) =>
+      action.type !== "predictions" && (named || action.type !== "prediction")) },
+  [actions, extras?.target, named]);
   const { catalogue } = library;
   const backRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -115,7 +117,6 @@ export function PanelEditor({ panel, panels, library: suppliedLibrary, theme, ac
   // Switches pause while the name or description has focus, so a switch on
   // a letter or Space types there instead of running its action.
   const detailsRef = useRef<HTMLFormElement>(null);
-  const named = !builtin && !extras;
   const typingDetails = useTypingPauseField({ field: named ? panel.id : null, fieldRef: detailsRef });
   const rowsRef = useRef<HTMLElement>(null);
   const ids = useId();
@@ -503,6 +504,7 @@ function TileInspector({ pick, selection, cell, library, panels, self, problem, 
         </Select>
       </label>}
       <p className="tile-action-current" aria-live="polite">{describeAction(currentAction, catalogue, panels)}</p>
+      {currentAction.type === "prediction" && <p className="capability-note">Shows one suggested word when word prediction is on. Only Prediction tiles count, from left to right and top to bottom. The scan skips empty tiles.</p>}
       {currentAction.type === "predictions" && <p className="capability-note">Opens suggested words on the Letters page when word prediction is on.</p>}
       {currentAction.type === "myPanels" && <p className="capability-note">Shown once you have made a panel.</p>}
       {currentAction.type === "key" && <label className="field"><span>Keys</span><Input className="key-recorder" placeholder="Select, then press the keys" value={currentAction.keys.map(friendlyKey).join(" + ")} readOnly aria-invalid={parameterProblem ? true : undefined} aria-describedby={parameterProblem ? `${ids}-parameter-error` : undefined} onKeyDown={recordKeys} /></label>}

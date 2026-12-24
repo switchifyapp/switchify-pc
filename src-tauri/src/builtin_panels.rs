@@ -178,6 +178,9 @@ pub fn validate_override(kind: Kind, panel: &CustomPanel) -> Result<(), String> 
     }
     panel.validate()?;
     let actions = || panel.rows.iter().flatten().map(|cell| &cell.action);
+    for action in actions() {
+        action.validate_static_tile()?;
+    }
     if !actions().any(|action| matches!(action, PanelAction::Back | PanelAction::Close)) {
         return Err("Keep a Back or Close tile so the menu can be left.".into());
     }
@@ -376,6 +379,9 @@ mod tests {
             .unwrap()
             .retain(|cell| cell.action != PanelAction::Close);
         assert!(validate_override(Kind::Home, &rearranged).is_err());
+        let mut prediction = default_document(Kind::Editing);
+        prediction.rows[0][0].action = PanelAction::Prediction;
+        assert!(validate_override(Kind::Editing, &prediction).is_err());
         let mut no_exit = default_document(Kind::Editing);
         no_exit.rows.last_mut().unwrap().clear();
         no_exit.rows.retain(|row| !row.is_empty());

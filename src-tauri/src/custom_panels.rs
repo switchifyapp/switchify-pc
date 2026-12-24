@@ -21,8 +21,9 @@ pub const MAX_LABEL_CHARS: usize = 40;
 pub const MAX_SPAN: u8 = 4;
 /// Version 2 added the built-in menu overrides and the extra rows on the
 /// mouse panel and the keyboard; version 3 added tile colours.
-/// Version 4 added optional action icons. Version 5 adds Predictions tiles.
-const STORE_SCHEMA: u32 = 5;
+/// Version 4 added optional action icons. Version 5 added the Predictions list.
+/// Version 6 adds individual Prediction tiles.
+const STORE_SCHEMA: u32 = 6;
 
 /// One tile. The label is what people read; the action is what Select does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -344,7 +345,7 @@ impl Contents {
     /// The lowest store version that can hold these contents, so an older
     /// build can still read the file after a rollback: 1 with only panels,
     /// 2 with rearranged menus or extra tiles, 3 for colours, 4 for icons,
-    /// 5 for the Predictions action.
+    /// 5 for the Predictions list, 6 for individual Prediction tiles.
     /// A build that cannot read a version sets the file aside untouched.
     fn schema(&self) -> u32 {
         let cells = self
@@ -364,11 +365,13 @@ impl Contents {
             2
         };
         for cell in cells {
-            if cell.action == PanelAction::Predictions {
+            if cell.action == PanelAction::Prediction {
                 return STORE_SCHEMA;
             }
-            if cell.show_icon {
-                version = 4;
+            if cell.action == PanelAction::Predictions {
+                version = 5;
+            } else if cell.show_icon {
+                version = version.max(4);
             } else if cell.color.is_some() {
                 version = version.max(3);
             }
@@ -1357,6 +1360,12 @@ mod tests {
         assert_eq!(contents.schema(), 5);
         persist(&folder, &Contents::default(), &contents).unwrap();
         assert_eq!(read_folder(&folder), contents);
+        let original = contents.clone();
+        contents.panels[0].rows[0][0].action = PanelAction::Prediction;
+        assert_eq!(contents.schema(), 6);
+        persist(&folder, &original, &contents).unwrap();
+        assert_eq!(read_folder(&folder), contents);
+        let mut contents = original;
         contents.extras.clear();
         assert_eq!(contents.schema(), 4);
     }

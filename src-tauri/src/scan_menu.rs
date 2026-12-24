@@ -169,6 +169,7 @@ pub struct Menu {
     rows: Vec<Vec<Item>>,
     /// The open custom panel's tiles, indexed by `Item::Custom`.
     cells: Vec<Cell>,
+    prediction_cells: Vec<usize>,
     /// Panel names and ids on the list page, indexed by `Item::OpenCustom`.
     names: Vec<String>,
     ids: Vec<String>,
@@ -227,6 +228,7 @@ impl Menu {
             disconnect_label: None,
             rows,
             cells: Vec::new(),
+            prediction_cells: Vec::new(),
             names: Vec::new(),
             ids: Vec::new(),
             scan,
@@ -304,7 +306,14 @@ impl Menu {
         let mut menu = Self::with_rows(Kind::Custom, rows, options);
         menu.custom_id = Some(panel.id.clone());
         menu.title = Some(panel.name.clone());
+        for (index, cell) in cells.iter_mut().enumerate() {
+            if cell.action == PanelAction::Prediction {
+                menu.prediction_cells.push(index);
+                cell.label.clear();
+            }
+        }
         menu.cells = cells;
+        menu.skip_empty_predictions(false);
         menu
     }
     /// What Back should reopen to come back to this page.
@@ -329,6 +338,45 @@ impl Menu {
     }
     pub fn cell(&self, index: usize) -> Option<&Cell> {
         self.cells.get(index)
+    }
+    pub fn has_predictions(&self) -> bool {
+        !self.prediction_cells.is_empty()
+    }
+    pub fn prediction_index(&self, cell: usize) -> Option<usize> {
+        self.prediction_cells.binary_search(&cell).ok()
+    }
+    pub fn update_predictions(&mut self, keyboard: &crate::scan_keyboard::Keyboard) {
+        // Never replace a selectable word under the highlight. Leave its
+        // slot empty until the scan moves past it.
+        let chosen = self.chosen().map(|(row, column)| self.rows[row][column]);
+        for (slot, &index) in self.prediction_cells.iter().enumerate() {
+            let label = &mut self.cells[index].label;
+            let word = keyboard.prediction_word(slot).unwrap_or_default();
+            if chosen == Some(Item::Custom(index)) && label != word {
+                label.clear();
+            } else if label != word {
+                word.clone_into(label);
+            }
+        }
+        self.skip_empty_predictions(false);
+    }
+    fn empty_prediction(&self, item: Item) -> bool {
+        matches!(item, Item::Custom(index) if self.prediction_index(index).is_some() && self.cells[index].label.is_empty())
+    }
+    fn skip_empty_predictions(&mut self, automatic: bool) {
+        if !self.has_predictions() {
+            return;
+        }
+        for _ in 0..=self.cells.len() {
+            if self.scan.nav.escaping() {
+                break;
+            }
+            let highlighted = self.scan.highlighted(&self.rows);
+            if !highlighted.iter().all(|&item| self.empty_prediction(item)) {
+                break;
+            }
+            self.scan.skip_disabled(automatic);
+        }
     }
     fn item_label(&self, item: Item) -> String {
         match item {
@@ -394,6 +442,7 @@ impl Menu {
     /// wait after a selection.
     pub fn opened(&mut self) {
         self.scan.open();
+        self.skip_empty_predictions(false);
     }
     /// The menu's Reverse tile was chosen.
     pub fn reverse(&mut self) {
@@ -402,15 +451,20 @@ impl Menu {
     /// An item that leaves the menu open was chosen.
     pub fn continue_after_selection(&mut self) {
         self.scan.continue_after_selection();
+        self.skip_empty_predictions(false);
     }
     pub fn remaining(&self) -> Option<crate::scanning::ScanProgress> {
         self.scan.remaining(self.period, &self.rows)
     }
     pub fn advance(&mut self, ms: u64) {
-        self.scan.advance(ms, self.period);
+        if self.scan.advance(ms, self.period) {
+            self.skip_empty_predictions(true);
+        }
     }
     pub fn handle(&mut self, action: Action) -> Option<Item> {
-        self.scan.handle(action)
+        let selected = self.scan.handle(action);
+        self.skip_empty_predictions(false);
+        selected.filter(|item| !self.empty_prediction(*item))
     }
 
     /// Draws the menu as a docked panel. Nothing is written beside it:
@@ -449,6 +503,11 @@ impl Menu {
                         .map(|(c, item)| {
                             let key = PanelKey {
                                 icon: match item {
+                                    Item::Custom(index)
+                                        if self.prediction_index(*index).is_some() =>
+                                    {
+                                        None
+                                    }
                                     Item::Custom(index) => self.cell(*index).map(Cell::icon),
                                     _ => crate::action_icons::item_icon(*item),
                                 },
@@ -456,7 +515,7 @@ impl Menu {
                                 weight: self.item_weight(*item),
                                 role: self.item_role(*item),
                                 active: false,
-                                blank: false,
+                                blank: self.empty_prediction(*item),
                                 hidden: false,
                             };
                             if repeating == Some((r, c)) {

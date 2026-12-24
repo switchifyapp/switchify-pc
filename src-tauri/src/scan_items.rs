@@ -174,6 +174,18 @@ impl<T: Clone> ItemScanner<T> {
         };
         (row, columns)
     }
+    pub fn highlighted<'a>(&self, rows: &'a [Vec<T>]) -> &'a [T] {
+        let (row, columns) = self.highlight(rows);
+        let items = &rows[row];
+        columns.map_or(items.as_slice(), |range| &items[range])
+    }
+    pub fn skip_disabled(&mut self, automatic: bool) {
+        if automatic {
+            self.skip_automatic();
+        } else {
+            self.skip();
+        }
+    }
     pub fn pending(&self) -> bool {
         self.pending
     }

@@ -133,7 +133,7 @@ impl PanelExtras {
         self.validate()?;
         if target != Target::Keyboard {
             for cell in self.rows.iter().chain(&self.columns).flatten() {
-                cell.action.validate_outside_keyboard()?;
+                cell.action.validate_static_tile()?;
             }
         }
         Ok(())
@@ -440,16 +440,18 @@ mod tests {
 
     #[test]
     fn predictions_only_save_on_the_keyboard() {
-        let tiles = vec![vec![tile("Words", PanelAction::Predictions)]];
-        for extras in [
-            PanelExtras::rows(tiles.clone()),
-            PanelExtras {
-                columns: tiles,
-                ..Default::default()
-            },
-        ] {
-            assert_eq!(extras.validate_for(Target::Keyboard), Ok(()));
-            assert!(extras.validate_for(Target::Mouse).is_err());
+        for action in [PanelAction::Prediction, PanelAction::Predictions] {
+            let tiles = vec![vec![tile("Words", action)]];
+            for extras in [
+                PanelExtras::rows(tiles.clone()),
+                PanelExtras {
+                    columns: tiles,
+                    ..Default::default()
+                },
+            ] {
+                assert_eq!(extras.validate_for(Target::Keyboard), Ok(()));
+                assert!(extras.validate_for(Target::Mouse).is_err());
+            }
         }
     }
 
@@ -510,6 +512,7 @@ mod tests {
             role(&close),
             TileRole::Tinted(crate::panel_theme::TileColor::Red)
         );
+        assert!(!leaves(&PanelAction::Prediction));
         assert!(leaves(&PanelAction::Predictions));
         assert!(leaves(&PanelAction::Back));
         assert!(leaves(&PanelAction::MyPanels));

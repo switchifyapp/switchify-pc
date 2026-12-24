@@ -1,9 +1,9 @@
 ---
 title: Word prediction
-description: Choose suggestions above the keys, on the left or from a Predictions tile. Save shortcuts for words and phrases you use often.
+description: Show suggestions on your own panels or on the keyboard. Save shortcuts for words and phrases you use often.
 ---
 
-The Letters page of the scanning [keyboard](/using/keyboard/) can suggest up to 20 words. Select one to insert it and a space.
+You can see up to 20 suggested words on your own panels or on the Letters page of the scanning [keyboard](/using/keyboard/). Select one to insert it and a space.
 
 Suggestions come from the [TextSlinger](https://github.com/kdv123/textslinger) word model, which is included with Switchify PC and runs on your computer. It starts loading when scanning starts, so it is usually ready by the time you open the keyboard. If it is still loading, the slots stay empty for a moment. You can still type.
 
@@ -34,6 +34,14 @@ Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction 
 - **Predictions tile only** hides the row or column. Choose **Predictions** in the bottom row to see the full list. If you add your own Predictions tile, the keyboard uses it instead.
 
 To choose a suggestion on the left, select its row. If you use **Rows, groups, then items** and the row splits into groups, select the leftmost group next. In forward scanning, the suggestion comes first. If the slot is empty, the scan starts on the first key.
+
+## Put one word on each tile
+
+Turn on **Word prediction** under **Keyboard** > **Suggestions**. Open **Panels** and edit one of your own panels or choose **Keyboard** to add a row or column. Choose **Prediction** under **Typing** for each tile where you want a word, then save your changes.
+
+Switchify PC fills only the **Prediction** tiles, from left to right across each row, starting at the top. For example, if you put a Back tile between two Prediction tiles, you still get the first and second suggestions. The scan skips empty tiles, including any beyond the first 20. Select a word to insert it and a space.
+
+On the keyboard, these tiles show words only on the **Letters** page. To open the full list from one keyboard tile, choose **Predictions**.
 
 ## See more words
 

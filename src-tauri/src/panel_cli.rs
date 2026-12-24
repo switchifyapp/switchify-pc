@@ -708,6 +708,7 @@ pub(crate) fn reference() -> Value {
         "menus": menus,
         "rules": [
             "Every panel needs a way out: a Back or Close tile. A rearranged menu must keep one too, and Home must keep Close and Scanning.",
+            "Use prediction on custom panels or keyboard extras for one suggestion per tile in reading order. Use predictions on keyboard extras to open the full list.",
             "Tiles in a row share the row's width by their span.",
             "Open custom panel tiles name another panel by its id, as panels create or panels list returned it; the id panels validate shows is only a placeholder. Create the panel being opened first. Selecting a tile whose panel was deleted shows that the panel is missing.",
             "Set hold to true on a single key to hold it down until a switch stops it. Leave repeat off.",

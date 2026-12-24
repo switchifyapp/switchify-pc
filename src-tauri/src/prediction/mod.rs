@@ -495,6 +495,7 @@ struct Service {
     /// unchanged and the observer healthy at the moment of injection.
     accept_activity: (u64, bool),
     accepting: bool,
+    panel: bool,
     /// Shift, Caps, suggestion visibility, sentence start and the keyboard layout:
     /// a change makes every shown suggestion stale.
     case: Option<(
@@ -910,6 +911,7 @@ pub fn close() {
         }
         service.accept = None;
         service.case = None;
+        service.panel = false;
         service.recovered = None;
         service.recoveries = 0;
     });
@@ -952,33 +954,70 @@ pub fn retry() {
         s.reset = true;
     });
 }
+/// Only typing from an open prediction panel belongs to its word context.
+/// Shortcuts and navigation retain the normal panel reset behaviour.
+pub fn panel_edit(request: &crate::point_workflow::Request) -> Option<Edit> {
+    use crate::{key_press::Key as Pressed, point_workflow::Request as Action};
+    if !SERVICE.with(|slot| slot.borrow().panel) {
+        return None;
+    }
+    match request {
+        Action::Text(text) => Some(Edit::Append(text.clone())),
+        Action::Press(press) => match press.keys() {
+            [Pressed::Character(c)] => Some(Edit::Append(c.to_ascii_lowercase().to_string())),
+            [Pressed::Named("Shift"), Pressed::Character(c)] if c.is_ascii_alphabetic() => {
+                Some(Edit::Append(c.to_ascii_uppercase().to_string()))
+            }
+            [Pressed::Named("Space")] => Some(Edit::Append(" ".into())),
+            [Pressed::Named("Backspace")] => Some(Edit::Backspace),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+pub fn record_panel(edit: Edit, success: bool, scope: InputScope) {
+    record_edit(edit, false, success, scope);
+}
 pub fn record(stroke: Stroke, success: bool, scope: InputScope) {
     SERVICE.with(|s| {
         let mut s = s.borrow_mut();
-        s.generation = s.generation.wrapping_add(1);
-        s.last = None;
+        s.outdate();
         s.observe(activity::snapshot(), scope.foreground);
         s.stroke(stroke, success, scope.undisturbed());
     });
 }
 pub fn record_punctuation(mark: char, removed_space: bool, success: bool, scope: InputScope) {
+    record_edit(
+        Edit::Append(format!("{mark} ")),
+        removed_space,
+        success,
+        scope,
+    );
+}
+fn record_edit(edit: Edit, removed_space: bool, success: bool, scope: InputScope) {
     SERVICE.with(|s| {
         let mut s = s.borrow_mut();
-        s.generation = s.generation.wrapping_add(1);
-        s.last = None;
+        s.outdate();
         s.observe(activity::snapshot(), scope.foreground);
+        s.outdated |= s.panel;
         let unchanged = scope.undisturbed();
         if success && unchanged {
             if removed_space {
                 s.typed(Edit::Backspace);
             }
-            s.typed(Edit::Append(format!("{mark} ")));
+            s.typed(edit);
         } else if unchanged {
             s.interrupt();
         } else {
             s.moved();
         }
     });
+}
+pub fn inserting() -> bool {
+    SERVICE.with(|slot| {
+        let service = slot.borrow();
+        service.accept.is_some() || service.accepting
+    })
 }
 pub fn select(token: u64, index: usize) -> Result<(), String> {
     SERVICE.with(|s| {
@@ -1045,7 +1084,7 @@ fn runtime_resource(
         .ok_or(())
 }
 
-pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool) {
+pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, panel: bool) {
     if !enabled {
         stop();
         if let Some(keyboard) = keyboard {
@@ -1060,6 +1099,7 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool) {
     };
     SERVICE.with(|slot| {
         let mut s = slot.borrow_mut();
+        s.panel = panel;
         let polled = InputScope::capture();
         let moved = s.observe(polled.activity, polled.foreground);
         if std::mem::take(&mut s.outdated) || moved {
@@ -1658,6 +1698,28 @@ mod tests {
             assert_eq!(keyboard.displayed_prediction(), None);
         }
         assert_eq!(sent(&mut s), "wa");
+    }
+    #[test]
+    fn only_plain_panel_typing_contributes_to_predictions() {
+        use crate::point_workflow::Request as Action;
+        let press = |keys: &[&str]| Action::Press(crate::key_press::KeyPress::parse(keys).unwrap());
+        assert!(panel_edit(&press(&["A"])).is_none());
+        SERVICE.with(|slot| slot.borrow_mut().panel = true);
+        let mut service = Service::default();
+        for action in [
+            press(&["Shift", "W"]),
+            press(&["A"]),
+            press(&["Backspace"]),
+            Action::Text("ord".into()),
+            press(&["Space"]),
+        ] {
+            service.typed(panel_edit(&action).unwrap());
+        }
+        assert_eq!(sent(&mut service), "Wa<ord ");
+        assert!(panel_edit(&press(&["Ctrl", "A"])).is_none());
+        assert!(panel_edit(&press(&["ArrowLeft"])).is_none());
+        close();
+        assert!(panel_edit(&press(&["A"])).is_none());
     }
     fn service(text: &str) -> Service {
         let mut service = Service::default();
