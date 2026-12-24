@@ -41,6 +41,8 @@ Turn on **Word prediction** under **Keyboard** > **Suggestions**. Open **Panels*
 
 Switchify PC fills only the **Prediction** tiles, from left to right across each row, starting at the top. For example, if you put a Back tile between two Prediction tiles, you still get the first and second suggestions. The scan skips empty tiles, including any beyond the first 20. Select a word to insert it and a space.
 
+On a custom panel, suggestions follow single letter or number keys, Shift with a letter, Space, Backspace and **Type text** tiles. Shortcuts and arrow keys start suggestions afresh. The panel does not automatically capitalise the first word of a sentence.
+
 On the keyboard, these tiles show words only on the **Letters** page. To open the full list from one keyboard tile, choose **Predictions**.
 
 ## See more words
@@ -95,13 +97,13 @@ Suggestions come from the model alone. It does not learn from your typing. It ca
 
 Prediction runs on your computer. The model comes with Switchify PC. The text used to predict your next word stays on this computer. Saved abbreviations and their full text sync when you sign in.
 
-Switchify PC only looks at what you type with its own keyboard. It never reads text fields, documents or other apps.
+Prediction uses what you type on the scanning keyboard. On a custom panel with **Prediction** tiles, it also uses letters, numbers, spaces and backspaces you enter with key tiles and text you enter with **Type text** tiles. Switchify PC never reads text fields, documents or other apps.
 
 Earlier versions could learn words from your typing. Switchify PC now deletes any learned words it finds from those versions.
 
 ## Capitals
 
-Suggestions follow Shift, Caps and the start of a sentence: the first word after a full stop is capitalised, and a word you start in capitals continues in capitals.
+On the keyboard, suggestions follow Shift, Caps and the start of a sentence. the first word after a full stop is capitalised, and a word you start in capitals continues in capitals.
 
 Words that are written with a capital come with it, such as *I*, *London* and *Monday*, even if you typed the first letter in lowercase: typing *i* can offer *I*, and *mon* can offer *Monday*. Choosing one deletes the letters you typed and types the word with its capital and a space. Nothing changes until you choose it.
 

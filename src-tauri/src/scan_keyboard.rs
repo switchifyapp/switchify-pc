@@ -987,6 +987,9 @@ impl Keyboard {
     pub(crate) fn choose(&mut self, key: Key) -> Option<Output> {
         self.choose_with_context(key, None)
     }
+    pub(crate) fn prediction_pending(&self) -> bool {
+        self.pending_typed == Some(PendingTyped::Prediction)
+    }
     pub(crate) fn choose_prediction(&mut self, index: usize) -> Option<Output> {
         if !self.accepts_predictions() {
             return None;

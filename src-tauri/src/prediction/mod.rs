@@ -556,6 +556,7 @@ pub fn reset() {
     SERVICE.with(|s| {
         let mut s = s.borrow_mut();
         s.moved();
+        s.outdated |= s.panel;
         s.accept = None;
     });
 }
@@ -569,6 +570,7 @@ pub fn dictation_toggled() {
         let mut s = s.borrow_mut();
         s.generation = s.generation.wrapping_add(1);
         s.displaced(true);
+        s.outdated |= s.panel;
         s.last = None;
         s.accept = None;
     });
@@ -1698,6 +1700,15 @@ mod tests {
             assert_eq!(keyboard.displayed_prediction(), None);
         }
         assert_eq!(sent(&mut s), "wa");
+    }
+    #[test]
+    fn moving_the_caret_or_dictating_invalidates_panel_words() {
+        for change in [reset, dictation_toggled] {
+            SERVICE.with(|slot| slot.borrow_mut().panel = true);
+            change();
+            SERVICE.with(|slot| assert!(slot.borrow().outdated));
+            close();
+        }
     }
     #[test]
     fn only_plain_panel_typing_contributes_to_predictions() {

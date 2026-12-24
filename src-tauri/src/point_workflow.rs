@@ -617,13 +617,19 @@ impl Workflow {
     }
     pub fn sync_panel_predictions(&mut self) {
         if self.prediction_panel_open() {
-            self.menu.update_predictions(&self.keyboard);
             if self.keyboard.error {
-                self.error = Some("Could not insert that suggestion.".into());
-                self.keyboard
-                    .prepare_panel_predictions(self.prediction_enabled());
+                self.panel_prediction_failed("Could not insert that suggestion.".into());
+            } else {
+                self.menu.update_predictions(&self.keyboard);
             }
         }
+    }
+    fn panel_prediction_failed(&mut self, message: String) {
+        self.error = Some(message);
+        self.keyboard
+            .prepare_panel_predictions(self.prediction_enabled());
+        self.menu.update_predictions(&self.keyboard);
+        self.menu.suspend();
     }
     pub fn prediction_keyboard(&mut self) -> Option<&mut crate::scan_keyboard::Keyboard> {
         if self.stage == Stage::Keyboard {
@@ -2131,6 +2137,10 @@ impl Technique for Workflow {
     type Phase = Phase;
     fn execution_failed(&mut self, message: String) {
         self.key_repeat = None;
+        if self.prediction_panel_open() && self.keyboard.prediction_pending() {
+            self.panel_prediction_failed(message);
+            return;
+        }
         if self.stage == Stage::Keyboard {
             self.pending = None;
             if self.keyboard_layout_pending {

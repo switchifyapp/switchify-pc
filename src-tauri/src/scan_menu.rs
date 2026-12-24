@@ -348,7 +348,10 @@ impl Menu {
     pub fn update_predictions(&mut self, keyboard: &crate::scan_keyboard::Keyboard) {
         // Never replace a selectable word under the highlight. Leave its
         // slot empty until the scan moves past it.
-        let chosen = self.chosen().map(|(row, column)| self.rows[row][column]);
+        let chosen = match self.scan.nav.current() {
+            Some(crate::scan_tree::Node::Leaf(item)) => Some(*item),
+            _ => None,
+        };
         for (slot, &index) in self.prediction_cells.iter().enumerate() {
             let label = &mut self.cells[index].label;
             let word = keyboard.prediction_word(slot).unwrap_or_default();
@@ -358,21 +361,24 @@ impl Menu {
                 word.clone_into(label);
             }
         }
-        self.skip_empty_predictions(false);
     }
     fn empty_prediction(&self, item: Item) -> bool {
         matches!(item, Item::Custom(index) if self.prediction_index(index).is_some() && self.cells[index].label.is_empty())
+    }
+    fn empty_highlight(&self) -> bool {
+        !self.scan.nav.escaping()
+            && self
+                .scan
+                .highlighted(&self.rows)
+                .iter()
+                .all(|&item| self.empty_prediction(item))
     }
     fn skip_empty_predictions(&mut self, automatic: bool) {
         if !self.has_predictions() {
             return;
         }
         for _ in 0..=self.cells.len() {
-            if self.scan.nav.escaping() {
-                break;
-            }
-            let highlighted = self.scan.highlighted(&self.rows);
-            if !highlighted.iter().all(|&item| self.empty_prediction(item)) {
+            if !self.empty_highlight() {
                 break;
             }
             self.scan.skip_disabled(automatic);
@@ -462,9 +468,22 @@ impl Menu {
         }
     }
     pub fn handle(&mut self, action: Action) -> Option<Item> {
+        // A word can disappear during its interval. A press meant for it
+        // must never activate the following tile or enter an empty group.
+        if self.has_predictions()
+            && !self.suspended()
+            && action == Action::Select
+            && self.empty_highlight()
+        {
+            self.scan.restart_interval();
+            self.skip_empty_predictions(false);
+            return None;
+        }
         let selected = self.scan.handle(action);
-        self.skip_empty_predictions(false);
-        selected.filter(|item| !self.empty_prediction(*item))
+        if !self.suspended() {
+            self.skip_empty_predictions(false);
+        }
+        selected
     }
 
     /// Draws the menu as a docked panel. Nothing is written beside it:
@@ -515,8 +534,8 @@ impl Menu {
                                 weight: self.item_weight(*item),
                                 role: self.item_role(*item),
                                 active: false,
-                                blank: self.empty_prediction(*item),
-                                hidden: false,
+                                blank: false,
+                                hidden: self.empty_prediction(*item),
                             };
                             if repeating == Some((r, c)) {
                                 let action = match item {
