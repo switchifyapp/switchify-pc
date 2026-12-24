@@ -170,6 +170,7 @@ pub struct Menu {
     /// The open custom panel's tiles, indexed by `Item::Custom`.
     cells: Vec<Cell>,
     prediction_cells: Vec<usize>,
+    awaiting_next_words: bool,
     /// Panel names and ids on the list page, indexed by `Item::OpenCustom`.
     names: Vec<String>,
     ids: Vec<String>,
@@ -229,6 +230,7 @@ impl Menu {
             rows,
             cells: Vec::new(),
             prediction_cells: Vec::new(),
+            awaiting_next_words: false,
             names: Vec::new(),
             ids: Vec::new(),
             scan,
@@ -346,6 +348,16 @@ impl Menu {
         self.prediction_cells.binary_search(&cell).ok()
     }
     pub fn update_predictions(&mut self, keyboard: &crate::scan_keyboard::Keyboard) {
+        if keyboard.prediction_pending() {
+            return;
+        }
+        // After choosing a word, the next batch can fill the same slot.
+        // Give the new word a full interval without cancelling a wait.
+        let fresh = self.awaiting_next_words && keyboard.displayed_prediction().is_some();
+        if fresh {
+            self.awaiting_next_words = false;
+            self.scan.reset_clock();
+        }
         // Never replace a selectable word under the highlight. Leave its
         // slot empty until the scan moves past it.
         let chosen = match self.scan.nav.current() {
@@ -355,7 +367,7 @@ impl Menu {
         for (slot, &index) in self.prediction_cells.iter().enumerate() {
             let label = &mut self.cells[index].label;
             let word = keyboard.prediction_word(slot).unwrap_or_default();
-            if chosen == Some(Item::Custom(index)) && label != word {
+            if !fresh && chosen == Some(Item::Custom(index)) && label != word {
                 label.clear();
             } else if label != word {
                 word.clone_into(label);
@@ -454,6 +466,10 @@ impl Menu {
     pub fn reverse(&mut self) {
         self.scan.reverse_after_selection();
     }
+    pub fn prediction_selected(&mut self) {
+        self.continue_after_selection();
+        self.awaiting_next_words = true;
+    }
     /// An item that leaves the menu open was chosen.
     pub fn continue_after_selection(&mut self) {
         self.scan.continue_after_selection();
@@ -464,10 +480,12 @@ impl Menu {
     }
     pub fn advance(&mut self, ms: u64) {
         if self.scan.advance(ms, self.period) {
+            self.awaiting_next_words = false;
             self.skip_empty_predictions(true);
         }
     }
     pub fn handle(&mut self, action: Action) -> Option<Item> {
+        self.awaiting_next_words = false;
         // A word can disappear during its interval. A press meant for it
         // must never activate the following tile or enter an empty group.
         if self.has_predictions()

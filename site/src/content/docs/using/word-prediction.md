@@ -75,7 +75,7 @@ When you return to Letters from another keyboard page or finish moving the keybo
 
 A slot with no suggestion shows a faint dashed outline instead of a word. The outline keeps the slot's place, so the other suggestions stay where they were, and the scan skips it.
 
-When there are no suggestions at all, the scan skips the empty outlines. Nothing is written across the keyboard. If suggestions stop working, a **Retry predictions** key appears on the keyboard; typing still works.
+When there are no suggestions, the scan skips the empty outlines. If suggestions stop working, choose **Retry predictions** on the keyboard. On a custom panel, go back to Home and reopen the panel to try again. You can still type while suggestions are unavailable.
 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 
@@ -103,7 +103,7 @@ Earlier versions could learn words from your typing. Switchify PC now deletes an
 
 ## Capitals
 
-On the keyboard, suggestions follow Shift, Caps and the start of a sentence. the first word after a full stop is capitalised, and a word you start in capitals continues in capitals.
+On the keyboard, suggestions follow Shift, Caps and the start of a sentence. The first word after a full stop is capitalised, and a word you start in capitals continues in capitals.
 
 Words that are written with a capital come with it, such as *I*, *London* and *Monday*, even if you typed the first letter in lowercase: typing *i* can offer *I*, and *mon* can offer *Monday*. Choosing one deletes the letters you typed and types the word with its capital and a space. Nothing changes until you choose it.
 

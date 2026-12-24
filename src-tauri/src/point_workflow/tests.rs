@@ -4396,6 +4396,22 @@ fn custom_predictions_follow_only_prediction_cells_and_skip_missing_words() {
         Some(Request::Prediction { token: 7, index: 0 })
     );
     assert!(workflow.menu_open());
+    workflow.keyboard.predictions(None, false);
+    assert!(workflow.keyboard.succeeded());
+    workflow.sync_panel_predictions();
+    workflow.keyboard.predictions(
+        Some(crate::prediction::worker::Batch {
+            token: 8,
+            words: crate::prediction::slots(["please"]),
+        }),
+        false,
+    );
+    workflow.sync_panel_predictions();
+    assert_eq!(workflow.menu.frame_labels()[0][0], "please");
+    assert_eq!(
+        workflow.handle(Action::Select),
+        Some(Request::Prediction { token: 8, index: 0 })
+    );
 }
 
 #[test]

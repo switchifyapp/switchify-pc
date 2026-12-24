@@ -2112,7 +2112,7 @@ impl Workflow {
             Item::Custom(index) => {
                 if let Some(slot) = self.menu.prediction_index(index) {
                     let output = self.keyboard.choose_prediction(slot)?;
-                    self.menu.continue_after_selection();
+                    self.menu.prediction_selected();
                     return self.keyboard_output(Some(output));
                 }
                 let action = self.menu.cell(index)?.action.clone();
