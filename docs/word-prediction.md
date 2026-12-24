@@ -1,6 +1,6 @@
 # Word prediction
 
-Word prediction is enabled by default in Scanning settings. On Letters, the keyboard shows five to eight suggestions above the keys, five on the left or a single Predictions tile. The scan skips empty slots. More opens a grid of the remaining words. A Predictions tile opens the full list and can be placed in an added row or column. Both views reuse the current batch and keep the original suggestion indices. Back returns without inserting a word. When the batch changes, the grid closes.
+Word prediction is enabled by default in Scanning settings. On Letters, the keyboard shows five to eight suggestions above the keys, five on the left or a single Predictions tile. The scan skips empty slots. More follows the last slot in the row or sits beneath the fifth slot on the left. It opens a grid of the remaining words. A Predictions tile opens the full list and can be placed in an added row or column. Both views reuse the current batch and keep the original suggestion indices. Back returns without inserting a word. When the batch changes, the grid closes.
 
 Settings schema 40 adds the tile position and the Predictions action. A local panel file needs version 5 only when it contains that action. Older builds set aside panel files they cannot read as `panels.json.bad`.
 
