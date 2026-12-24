@@ -37,7 +37,7 @@ To choose a suggestion on the left, select its row. If you use **Rows, groups, t
 
 ## See more words
 
-If there are more suggestions, choose **More** at the end of the suggestion row or in the bottom row for left-side suggestions. The grid starts with the next word you haven't seen. Choose a word to insert it and return to the keyboard, or choose **Back** to return without typing.
+If there are more suggestions, choose **More** at the end of the suggestion row or directly below the fifth suggestion on the left. The grid starts with the next word you haven't seen. Choose a word to insert it and return to the keyboard, or choose **Back** to return without typing.
 
 To put the full list where you can reach it easily, open **Panels**, choose **Keyboard** and [add a tile](/using/panels/#add-tiles-around-the-mouse-panels-and-the-keyboards-keys) in a row or column. Choose **Predictions** as its action and save your changes. You can use this tile with any prediction position. It opens the list on the Letters page when word prediction is on and words are available.
 

@@ -110,6 +110,55 @@ fn rows_below_the_last_left_word_do_not_hold_back_a_new_batch() {
 }
 
 #[test]
+fn left_more_is_directly_below_word_five_and_opens_the_remaining_words() {
+    use crate::point_scan::KeyboardLayout;
+    for layout in [
+        KeyboardLayout::Qwerty,
+        KeyboardLayout::SimpleQwerty,
+        KeyboardLayout::CommonLetters,
+    ] {
+        for numbers in [false, true] {
+            let mut k = Keyboard::new(false)
+                .with_layout(layout)
+                .with_number_line(numbers);
+            let rows = k.rows.len();
+            k.configure_predictions(true, PredictionPosition::Left);
+            let screen = Rect {
+                x: 0.,
+                y: 0.,
+                width: 1920.,
+                height: 1080.,
+            };
+            let empty = k.frame(screen, 1.);
+            assert_eq!(k.rows.len(), rows.max(SIDE_WORDS + 1));
+            assert_eq!(k.rows[SIDE_WORDS][0], Key::MorePredictions);
+            assert!(!empty.tiles.iter().any(|tile| tile.text == "More"));
+            k.predictions(Some(full_batch(1)), false);
+            let filled = k.frame(screen, 1.);
+            assert_eq!(empty.tiles[0].rect, filled.tiles[0].rect);
+            let rect = |name: &str| {
+                filled
+                    .tiles
+                    .iter()
+                    .find(|tile| tile.text == name)
+                    .unwrap()
+                    .rect
+            };
+            let fifth = rect("word4");
+            let more = rect("More");
+            assert_eq!(more.x, fifth.x);
+            assert_eq!(more.width, fifth.width);
+            assert!(more.y > fifth.y + fifth.height);
+            reach_key(&mut k, Key::MorePredictions);
+            k.handle(Action::Select);
+            assert_eq!(k.rows[0][0], Key::Prediction(SIDE_WORDS));
+            k.choose(Key::Back);
+            assert_eq!(k.rows[SIDE_WORDS][0], Key::MorePredictions);
+        }
+    }
+}
+
+#[test]
 fn left_more_keeps_the_custom_column_aligned_with_the_controls() {
     let mut k = Keyboard::new(false).with_layout(crate::point_scan::KeyboardLayout::CommonLetters);
     let mut extras = columns(1);
@@ -1370,7 +1419,9 @@ fn the_highlight_shows_what_is_scanned_in_every_pattern_and_never_the_current_pa
                     break;
                 }
                 if entered == 0 {
-                    while keyboard.scan.position(&keyboard.rows).0 != keyboard.rows.len() - 1 {
+                    while !keyboard.rows[keyboard.scan.position(&keyboard.rows).0]
+                        .contains(&Key::Close)
+                    {
                         keyboard.handle(Action::Next);
                     }
                 }

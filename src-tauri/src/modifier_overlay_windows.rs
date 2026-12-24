@@ -894,11 +894,15 @@ mod tests {
                 100,
             );
             mouse.dock = Dock { row: 0, column: 0 };
-            let mut keyboard = crate::scan_keyboard::Keyboard::new(false);
-            keyboard.dock = mouse.dock;
-            keyboard.set_panel_size(size);
-            keyboard.set_panel_theme(theme);
-            keyboard.enable_predictions(true);
+            let keyboard_at = |position| {
+                let mut keyboard = crate::scan_keyboard::Keyboard::new(false);
+                keyboard.dock = mouse.dock;
+                keyboard.set_panel_size(size);
+                keyboard.set_panel_theme(theme);
+                keyboard.configure_predictions(true, position);
+                keyboard
+            };
+            let mut keyboard = keyboard_at(crate::point_scan::PredictionPosition::Above);
             let keyboard_frame = keyboard.frame(screen, 1.0);
             // Some slots filled, an empty placeholder, and words long
             // enough to need shrinking.
@@ -914,6 +918,14 @@ mod tests {
                 false,
             );
             let predictions_frame = keyboard.frame(screen, 1.0);
+            let mut left = keyboard_at(crate::point_scan::PredictionPosition::Left);
+            left.predictions(
+                Some(crate::prediction::worker::Batch {
+                    token: 1,
+                    words: crate::prediction::slots(["the", "a", "my", "this", "your", "our"]),
+                }),
+                false,
+            );
             // A tile beside the keys: the suggestions still span the key area.
             keyboard.set_extras(crate::panel_extras::PanelExtras {
                 rows: Vec::new(),
@@ -1007,6 +1019,7 @@ mod tests {
                 ("mouse-more", mouse_more_frame),
                 ("keyboard", keyboard_frame),
                 ("keyboard-predictions", predictions_frame),
+                ("keyboard-predictions-left", left.frame(screen, 1.0)),
                 ("keyboard-predictions-columns", columns_frame),
                 ("keyboard-numbers", numbers_frame),
                 ("keyboard-symbols", symbols_frame),

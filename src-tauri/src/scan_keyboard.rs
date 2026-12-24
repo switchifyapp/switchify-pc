@@ -531,10 +531,14 @@ impl Keyboard {
                 let fixed: Vec<Key> = self
                     .drawn_keys(keys)
                     .into_iter()
-                    .filter(|key| match key {
-                        Key::Extra(..) | Key::Column(..) | Key::Prediction(_) => false,
-                        Key::MorePredictions => self.left_predictions(),
-                        _ => true,
+                    .filter(|key| {
+                        !matches!(
+                            key,
+                            Key::Extra(..)
+                                | Key::Column(..)
+                                | Key::Prediction(_)
+                                | Key::MorePredictions
+                        )
                     })
                     .collect();
                 if fixed.is_empty() {
@@ -650,27 +654,27 @@ impl Keyboard {
         if self.shows_number_line() {
             self.rows.insert(0, number_line());
         }
-        if self.left_predictions() {
-            for (slot, row) in self.rows.iter_mut().take(SIDE_WORDS).enumerate() {
-                row.insert(0, Key::Prediction(slot));
-            }
-            if let Some(row) = self.rows.last_mut() {
-                row.push(Key::MorePredictions);
-            }
-        } else if self.shows_predictions() && self.prediction_position == PredictionPosition::Above
-        {
-            self.above_words = self.words_that_fit();
-            self.rows.insert(
-                0,
-                (0..self.above_words)
-                    .map(Key::Prediction)
-                    .chain([Key::MorePredictions])
-                    .collect(),
-            );
-        }
         if self.prediction_enabled && self.prediction_failed && !self.pages.positioning() {
             if let Some(row) = self.rows.last_mut() {
                 row.push(Key::RetryPrediction);
+            }
+        }
+        if self.shows_predictions() && self.prediction_position != PredictionPosition::Tile {
+            if !self.left_predictions() {
+                self.above_words = self.words_that_fit();
+            }
+            let suggestions = (0..self.more_start())
+                .map(Key::Prediction)
+                .chain([Key::MorePredictions]);
+            if self.left_predictions() {
+                // Reserve row six even when More is empty so typing never moves the keys.
+                self.rows
+                    .resize_with(self.rows.len().max(SIDE_WORDS + 1), Vec::new);
+                for (row, key) in self.rows.iter_mut().zip(suggestions) {
+                    row.insert(0, key);
+                }
+            } else {
+                self.rows.insert(0, suggestions.collect());
             }
         }
         if !self.pages.positioning() {
@@ -1457,7 +1461,6 @@ impl Keyboard {
             // Room for "Navigation" on the narrow pages.
             Key::Page(_) => 1.3,
             Key::Predictions => 2.0,
-            Key::MorePredictions if self.left_predictions() => 1.5,
             Key::Prediction(_) | Key::MorePredictions => self.prediction_weight(),
             _ => 1.0,
         }
@@ -1579,7 +1582,9 @@ impl Keyboard {
     /// One row of keys as the keyboard draws it, with the columns beside it.
     fn drawn_row(&self, row: &[Key], repeating: Option<Key>) -> Vec<PanelKey> {
         let (left, row) = match row.split_first() {
-            Some((&key @ Key::Prediction(_), rest)) if self.left_predictions() => {
+            Some((&key @ (Key::Prediction(_) | Key::MorePredictions), rest))
+                if self.left_predictions() =>
+            {
                 (Some(self.tile(key, repeating)), rest)
             }
             _ => (None, row),
