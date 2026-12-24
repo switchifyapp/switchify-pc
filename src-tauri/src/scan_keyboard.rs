@@ -734,13 +734,18 @@ impl Keyboard {
         if !self.left_predictions() {
             return self.prediction_position == PredictionPosition::Above && row == 0;
         }
-        let Some(&Key::Prediction(slot)) = self.rows[row].first() else {
-            return false;
-        };
-        // An invalidated word must stay unavailable until the scanner moves.
-        columns.as_ref().is_some_and(|range| range == &(0..1))
-            || (columns.is_none_or(|range| range.contains(&0))
-                && self.prediction_word(slot).is_some())
+        // A replacement must not become selectable under the highlight.
+        // More can occupy a whole row or share one with ordinary keys.
+        let first_only = columns.as_ref().is_some_and(|range| range == &(0..1));
+        match self.rows[row].first() {
+            Some(Key::MorePredictions) => first_only || self.rows[row].len() == 1,
+            Some(Key::Prediction(slot)) => {
+                first_only
+                    || (columns.is_none_or(|range| range.contains(&0))
+                        && self.prediction_word(*slot).is_some())
+            }
+            _ => false,
+        }
     }
     fn prediction_word(&self, slot: usize) -> Option<&str> {
         self.predictions.as_ref()?.words.get(slot)?.as_deref()

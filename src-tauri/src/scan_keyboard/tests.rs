@@ -96,6 +96,23 @@ fn sparse_words(fifth: bool) -> [Option<String>; crate::prediction::SLOTS] {
 }
 
 #[test]
+fn a_new_batch_waits_while_more_alone_is_highlighted() {
+    for numbers in [false, true] {
+        let mut k = Keyboard::new(false).with_number_line(numbers);
+        k.configure_predictions(true, PredictionPosition::Left);
+        k.predictions(Some(full_batch(1)), false);
+        reach_key(&mut k, Key::MorePredictions);
+        let position = k.scan.position(&k.rows);
+        k.predictions(Some(full_batch(2)), false);
+        assert_eq!(k.scan.position(&k.rows), position);
+        assert_eq!(k.displayed_prediction(), None);
+        k.handle(Action::Select);
+        assert!(k.grid_start.is_none());
+        assert_eq!(k.displayed_prediction(), Some(2));
+    }
+}
+
+#[test]
 fn rows_below_the_last_left_word_do_not_hold_back_a_new_batch() {
     let mut k = Keyboard::new(false).with_number_line(true);
     k.configure_predictions(true, PredictionPosition::Left);

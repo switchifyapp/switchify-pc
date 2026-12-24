@@ -13,7 +13,7 @@ Rows highlight in turn. Press Select on a row, then on a key. The escape slot at
 
 The keyboard stays open after Space, Backspace, Enter and Tab, so you can keep writing. The Close key takes you back to wherever you opened the keyboard from: the mouse panel, Home, the panel Panel scanning starts on (also when you opened the keyboard from a page you reached from it), or the scan you were in. It says where it goes: **Close to Home**, **Close to Mouse** (the mouse panel), **Close to Point** (point scanning), or **Close to** and the name of the panel chosen under [Panel scanning starts on](/using/scanning-settings/#starting), such as **Close to Media**.
 
-Rows of your own tiles can sit just above the bottom row on every page, and columns of them to the right of the keys: a phrase, a shortcut, or a link to one of your panels. Add them in the [Panels](/using/panels/) section.
+Rows of your own tiles can sit just above the page controls on every page, and columns of them to the right of the keys: a phrase, a shortcut, or a link to one of your panels. Add them in the [Panels](/using/panels/) section.
 
 ## Layouts
 
@@ -29,11 +29,11 @@ Open **Keyboard** in the sidebar and choose **Layout**. You can also change the 
 - **Navigation**: Escape, F1 to F12, arrows, Home, End, Page Up, Page Down, Delete and more.
 - **Symbols**: each symbol from the main keys of a UK keyboard gets a key of its own, so nothing is hidden behind Shift. Each key types what it shows. Common punctuation such as `@` `.` `,` `?` `!` comes first, then brackets, then maths signs such as `+` `-` `*`, then `£` `$` `&` `#` and the rarer symbols.
 
-The three pages are joined in one strip in the bottom row. The page you are on is filled with the keyboard's blue, or with grey if you turned off **Colour the built-in panels** in [Scanning settings](/using/scanning-settings/). The highlight passes over the page you are on, so there is one step less to scan.
+The three pages are joined in one strip beside the Close key. The page you are on is filled with the keyboard's blue, or with grey if you turned off **Colour the built-in panels** in [Scanning settings](/using/scanning-settings/). The highlight passes over the page you are on, so there is one step less to scan.
 
 ## Numbers
 
-Choose **Show numbers** in the bottom row, just after the page keys, to show a line of digits above the letters on the Letters page: 1 to 9, then 0, then a full stop. The key then says **Hide numbers**; choose it again to hide the line.
+Choose **Show numbers** just after the page keys to show a line of digits above the letters on the Letters page: 1 to 9, then 0, then a full stop. The key then says **Hide numbers**; choose it again to hide the line.
 
 The letters stay where you can see them, so you can mix numbers and words without changing page. When the line appears, scanning starts again from the top. Word suggestions stay above the line, or beside the keys if you chose that. When there are no suggestions, scanning goes straight to the digits.
 
