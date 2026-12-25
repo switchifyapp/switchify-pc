@@ -94,6 +94,8 @@ pub enum PanelAction {
     OpenCustomPanel { id: String },
     /// Open the list of the user's panels.
     MyPanels,
+    /// Show one suggestion in reading order.
+    Prediction,
     /// Open suggested words from a tile added to the keyboard.
     Predictions,
     /// Pause or resume scanning.
@@ -169,6 +171,7 @@ impl PanelAction {
                 BuiltInPanel::Menu(kind) => kind.label().into(),
             },
             Self::OpenCustomPanel { .. } => "Panel".into(),
+            Self::Prediction => "Prediction".into(),
             Self::Predictions => PREDICTIONS_LABEL.into(),
             Self::MyPanels => "My panels".into(),
             Self::Pause => "Pause scanning".into(),
@@ -183,6 +186,14 @@ impl PanelAction {
     pub(crate) fn validate_outside_keyboard(&self) -> Result<(), String> {
         if self == &Self::Predictions {
             return Err("Predictions is only available on the keyboard.".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_static_tile(&self) -> Result<(), String> {
+        self.validate_outside_keyboard()?;
+        if self == &Self::Prediction {
+            return Err("Prediction is only available on custom panels and the keyboard.".into());
         }
         Ok(())
     }
@@ -540,6 +551,13 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
             )
         },
         entry(
+            "prediction",
+            PanelAction::Prediction.label(),
+            Category::Typing,
+            &["word", "suggestion", "keyboard"],
+            PanelAction::Prediction,
+        ),
+        entry(
             "predictions",
             PanelAction::Predictions.label(),
             Category::Typing,
@@ -830,6 +848,7 @@ mod tests {
             .validate()
             .is_err());
         for invalid in [
+            PanelAction::Prediction,
             PanelAction::Predictions,
             PanelAction::Close,
             PanelAction::Text {
@@ -959,15 +978,17 @@ mod tests {
             r#"{"type":"setting","setting":{"keyboardLayout":"commonLetters"}}"#
         );
         assert_eq!(serde_json::from_str::<PanelAction>(&json).unwrap(), setting);
-        let predictions = serde_json::json!({"type": "predictions"});
-        assert_eq!(
-            serde_json::to_value(PanelAction::Predictions).unwrap(),
-            predictions
-        );
-        assert_eq!(
-            serde_json::from_value::<PanelAction>(predictions).unwrap(),
-            PanelAction::Predictions
-        );
+        for (action, name) in [
+            (PanelAction::Prediction, "prediction"),
+            (PanelAction::Predictions, "predictions"),
+        ] {
+            let value = serde_json::json!({"type": name});
+            assert_eq!(serde_json::to_value(&action).unwrap(), value);
+            assert_eq!(
+                serde_json::from_value::<PanelAction>(value).unwrap(),
+                action
+            );
+        }
         let template = catalogue()
             .into_iter()
             .find(|entry| entry.id == "text")

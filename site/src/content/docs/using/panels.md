@@ -110,7 +110,7 @@ If the newer copy has exactly the same tiles, name and description as the one yo
 
 ## What a tile can do
 
-- **Typing**: press keys such as Enter, Tab or an arrow, press a shortcut such as Ctrl and S, or type a phrase.
+- **Typing**: press keys such as Enter, Tab or an arrow, press a shortcut such as Ctrl and S, or type a phrase. On your own panels, choose [Prediction](/using/word-prediction/#put-one-word-on-each-tile) to show one suggested word per tile.
 - **Editing**: copy, cut, paste, select all, undo, redo, save, find, and [Dictation](/using/home-menu/#dictation), which starts the computer's own dictation.
 - **Apps and windows**: switch app forward or backward, app overview, show desktop, minimise, maximise or restore, close window, move the window in front to a half, a corner, the centre or the next display, and **Start**, which opens the Start menu on Windows (called **Spotlight** on a Mac, where it opens Spotlight search).
 - **Browser**: back, forward, reload, tabs, address bar, zoom.
@@ -160,7 +160,7 @@ Rearranged menus are saved on this computer and, if you sign in to your account,
 
 Up to four rows fit above the last row of keys, and each row shares the panel's width between its tiles, as on your own panels. Up to two columns of up to six tiles run down the right of the keys from the top row; a column longer than the panel adds rows of its own below it, and a column is as wide as its widest tile.
 
-On the keyboard, choose the **Predictions** action to open [all the suggested words](/using/word-prediction/#see-more-words) from your own tile. It works on the Letters page with **Word prediction** on. When no words are available or you leave Letters, the tile keeps its place as a blank outline and the scan skips it. Choose **Predictions tile only** in the keyboard settings to hide the usual suggestion row or column.
+On the keyboard, choose **Prediction** to [show one word on each tile](/using/word-prediction/#put-one-word-on-each-tile). Choose **Predictions** to open [all the suggested words](/using/word-prediction/#see-more-words) from your own tile. Both actions work on the Letters page with **Word prediction** on. When no words are available or you leave Letters, the tile keeps its place as a blank outline and the scan skips it. Choose **Predictions tile only** in the keyboard settings to hide the usual suggestion row or column.
 
 The rows appear on the mouse panel's Movement page and on every keyboard page, just above the row of page buttons. Columns appear on the right and can extend below the page buttons. All of them scan like the rest: a column's tiles are the last in their rows. A tile acts as it does on your panels. On the keyboard, a tile that types waits for the text to land before scanning on, like a key. **Back** and **Close** leave the panel: from the keyboard they close it, and from the mouse panel they stop scanning, as its own Close key does. A tile that opens a menu or one of your panels from the mouse panel comes back to it with Back; from the keyboard, Back goes to Home.
 

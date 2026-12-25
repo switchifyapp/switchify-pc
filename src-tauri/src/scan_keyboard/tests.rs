@@ -9,6 +9,110 @@ fn full_batch(token: u64) -> crate::prediction::worker::Batch {
     }
 }
 
+fn keyboard_with_prediction_cells() -> Keyboard {
+    let mut extras = columns(2);
+    let prediction = Cell {
+        action: PanelAction::Prediction,
+        span: 2,
+        ..extras.columns[0][0].clone()
+    };
+    extras.columns[0].push(prediction.clone());
+    extras.columns[1][0] = prediction.clone();
+    extras.rows.push(vec![
+        Cell {
+            action: PanelAction::Predictions,
+            ..prediction.clone()
+        },
+        prediction,
+    ]);
+    let mut keyboard = Keyboard::new(false).with_extras(extras);
+    keyboard.configure_predictions(true, PredictionPosition::Tile);
+    keyboard
+}
+
+#[test]
+fn prediction_cells_count_only_single_words_in_visual_order_and_keep_their_size() {
+    let mut keyboard = keyboard_with_prediction_cells();
+    let first = Key::Column(1, 0);
+    let gap = Key::Column(0, 1);
+    let last = Key::Extra(0, 1);
+    let widths = [first, gap, last].map(|key| keyboard.weight(key));
+    keyboard.predictions(
+        Some(crate::prediction::worker::Batch {
+            token: 9,
+            words: sparse_words(false),
+        }),
+        false,
+    );
+    assert_eq!(keyboard.display(first), "one");
+    assert!(keyboard.tile(gap, None).hidden);
+    assert_eq!(keyboard.choose(gap), None);
+    assert_eq!(keyboard.display(last), "three");
+    assert_eq!(
+        widths,
+        [first, gap, last].map(|key| keyboard.tile(key, None).weight)
+    );
+    assert!(!keyboard
+        .rows
+        .iter()
+        .flatten()
+        .any(|key| *key == Key::Predictions));
+    reach_key(&mut keyboard, last);
+    assert_eq!(
+        keyboard.handle(Action::Select),
+        Some(Output::Prediction { token: 9, index: 2 })
+    );
+}
+
+#[test]
+fn prediction_cells_require_letters_and_do_not_replace_a_highlighted_word() {
+    let mut keyboard = keyboard_with_prediction_cells();
+    let key = Key::Column(1, 0);
+    keyboard.predictions(Some(full_batch(1)), false);
+    reach_key(&mut keyboard, key);
+    keyboard.predictions(Some(full_batch(2)), false);
+    assert!(keyboard.tile(key, None).hidden);
+    assert_eq!(keyboard.handle(Action::Select), None);
+    assert_eq!(keyboard.displayed_prediction(), Some(2));
+    for page in [Page::Symbols, Page::Functions] {
+        keyboard.choose(Key::Page(page));
+        assert!(keyboard.tile(key, None).hidden);
+        assert_eq!(keyboard.display(key), "");
+        assert_eq!(keyboard.choose(key), None);
+    }
+    keyboard.choose(Key::Page(Page::Letters));
+    keyboard.enable_predictions(false);
+    assert!(keyboard.tile(key, None).hidden);
+    assert_eq!(keyboard.choose(key), None);
+}
+
+#[test]
+fn panel_predictions_start_fresh_and_leave_waiting_to_the_panel_scanner() {
+    let mut keyboard = Keyboard::new(false).with_wait_after_selection(true);
+    keyboard.caps = true;
+    keyboard.modifiers = [Modifier::Locked; 4];
+    keyboard.pages = Pages::Showing(Page::Functions);
+    keyboard.choose(Key::Named("Enter"));
+    keyboard.prepare_panel_predictions(true);
+    assert!(keyboard.accepts_predictions());
+    assert!(!keyboard.caps);
+    assert_eq!(keyboard.modifiers, [Modifier::Off; 4]);
+    assert!(!keyboard.succeeded());
+    for token in [1, 2] {
+        keyboard.predictions(Some(full_batch(token)), false);
+        assert_eq!(keyboard.prediction_word(0), Some("word0"));
+        assert_eq!(
+            keyboard.choose_prediction(0),
+            Some(Output::Prediction { token, index: 0 })
+        );
+        assert_eq!(keyboard.choose_prediction(0), None);
+        assert!(keyboard.succeeded());
+    }
+    keyboard.prepare_panel_predictions(false);
+    assert!(!keyboard.accepts_predictions());
+    assert_eq!(keyboard.prediction_word(0), None);
+}
+
 #[test]
 fn more_scans_remaining_words_and_preserves_the_original_index_until_insertion() {
     for position in [PredictionPosition::Above, PredictionPosition::Left] {

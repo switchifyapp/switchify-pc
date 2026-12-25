@@ -1765,6 +1765,20 @@ fn the_larger_model_choice_is_dropped_from_older_documents() {
 }
 
 #[test]
+fn individual_predictions_round_trip_and_version_40_panels_still_load() {
+    let mut local = local();
+    let previous = local.document();
+    let value = written_by(serde_json::to_value(&previous).unwrap(), 40);
+    assert_eq!(parse(value, 40).unwrap(), previous);
+    local.panels[0].rows[0][0].action = crate::panel_actions::PanelAction::Prediction;
+    let document = local.document();
+    assert_eq!(
+        parse(serde_json::to_value(&document).unwrap(), SCHEMA_VERSION).unwrap(),
+        document
+    );
+}
+
+#[test]
 fn prediction_positions_upgrade_without_changing_the_keyboard() {
     use crate::point_scan::PredictionPosition;
     let mut local = local();

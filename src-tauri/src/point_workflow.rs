@@ -612,6 +612,25 @@ impl Workflow {
             self.begin_point();
         }
     }
+    pub fn prediction_panel_open(&self) -> bool {
+        self.menu_open() && self.menu.has_predictions()
+    }
+    pub fn sync_panel_predictions(&mut self) {
+        if self.prediction_panel_open() {
+            if self.keyboard.error {
+                self.panel_prediction_failed("Could not insert that suggestion.".into());
+            } else {
+                self.menu.update_predictions(&self.keyboard);
+            }
+        }
+    }
+    fn panel_prediction_failed(&mut self, message: String) {
+        self.error = Some(message);
+        self.keyboard
+            .prepare_panel_predictions(self.prediction_enabled());
+        self.menu.update_predictions(&self.keyboard);
+        self.menu.suspend();
+    }
     pub fn prediction_keyboard(&mut self) -> Option<&mut crate::scan_keyboard::Keyboard> {
         if self.stage == Stage::Keyboard {
             self.keyboard
@@ -619,6 +638,12 @@ impl Workflow {
             self.keyboard.configure_predictions(
                 self.point.config.word_prediction,
                 self.point.config.prediction_position,
+            );
+            Some(&mut self.keyboard)
+        } else if self.prediction_panel_open() {
+            self.keyboard.configure_predictions(
+                self.prediction_enabled(),
+                crate::point_scan::PredictionPosition::Tile,
             );
             Some(&mut self.keyboard)
         } else {
@@ -1098,6 +1123,12 @@ impl Workflow {
     /// Shows a menu that a selection has just opened. One opened any other
     /// way then calls `scan_menu_at_once`.
     fn show_menu(&mut self, menu: Menu) {
+        if menu.has_predictions() {
+            // The menu owns scanning and waits. Only the prediction session
+            // and its checked insertion are shared with the keyboard.
+            self.keyboard
+                .prepare_panel_predictions(self.prediction_enabled());
+        }
         self.menu = menu;
         self.menu.opened();
         self.stage = Stage::Menu;
@@ -1390,6 +1421,8 @@ impl Workflow {
                 self.open_page(next, origin);
                 None
             }
+            // Individual words need the selected cell index.
+            PanelAction::Prediction => None,
             PanelAction::Predictions => {
                 if origin == TileOrigin::Added(ExtraTarget::Keyboard) {
                     self.keyboard.open_predictions();
@@ -2077,6 +2110,11 @@ impl Workflow {
                 }
             }
             Item::Custom(index) => {
+                if let Some(slot) = self.menu.prediction_index(index) {
+                    let output = self.keyboard.choose_prediction(slot)?;
+                    self.menu.prediction_selected();
+                    return self.keyboard_output(Some(output));
+                }
                 let action = self.menu.cell(index)?.action.clone();
                 let origin = if self.menu.custom_id.is_some() {
                     TileOrigin::Panel
@@ -2099,6 +2137,10 @@ impl Technique for Workflow {
     type Phase = Phase;
     fn execution_failed(&mut self, message: String) {
         self.key_repeat = None;
+        if self.prediction_panel_open() && self.keyboard.prediction_pending() {
+            self.panel_prediction_failed(message);
+            return;
+        }
         if self.stage == Stage::Keyboard {
             self.pending = None;
             if self.keyboard_layout_pending {
@@ -2272,6 +2314,9 @@ impl Technique for Workflow {
         self.stage != Stage::Executing
     }
     fn handle(&mut self, action: Action) -> Option<Request> {
+        if self.prediction_panel_open() && crate::prediction::inserting() {
+            return None;
+        }
         self.following = false;
         self.leaving_home = false;
         // Anything that reaches a repeating key stops it, and only an
@@ -2412,6 +2457,7 @@ impl Technique for Workflow {
                     }
                 }
             }
+            Stage::Menu if self.prediction_panel_open() && crate::prediction::inserting() => {}
             Stage::Menu => self.menu.advance(ms),
             _ => {}
         }

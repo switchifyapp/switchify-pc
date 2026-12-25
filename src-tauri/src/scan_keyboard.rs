@@ -516,6 +516,22 @@ impl Keyboard {
             _ => None,
         }
     }
+    fn is_prediction_cell(&self, key: Key) -> bool {
+        self.cell(key)
+            .is_some_and(|cell| cell.action == PanelAction::Prediction)
+    }
+    // Columns start above the extra rows. Count the finished layout in
+    // reading order, keeping the original keys for their widths and spans.
+    fn extra_prediction_index(&self, key: Key) -> Option<usize> {
+        if !self.is_prediction_cell(key) {
+            return None;
+        }
+        self.rows
+            .iter()
+            .flatten()
+            .filter(|&&candidate| self.is_prediction_cell(candidate))
+            .position(|&candidate| candidate == key)
+    }
     /// A row with the current page's key, which is drawn but not scanned.
     fn drawn_keys(&self, row: &[Key]) -> Vec<Key> {
         self.pages.current().drawn_row(row, Key::Page)
@@ -718,6 +734,15 @@ impl Keyboard {
     pub(crate) fn accepts_predictions(&self) -> bool {
         self.shows_predictions() && self.modifiers[1..].iter().all(|m| *m == Modifier::Off)
     }
+    /// Call once on entering a custom panel. Its scanner owns any wait after
+    /// selecting a word, so the off-screen keyboard must not wait as well.
+    pub(crate) fn prepare_panel_predictions(&mut self, enabled: bool) {
+        let mut keyboard = Self::configured(self.mac, Default::default());
+        keyboard.dock = self.dock;
+        keyboard.layout = self.layout;
+        keyboard.configure_predictions(enabled, PredictionPosition::Tile);
+        *self = keyboard;
+    }
     fn left_predictions(&self) -> bool {
         self.grid_start.is_none()
             && self.shows_predictions()
@@ -730,6 +755,12 @@ impl Keyboard {
         let (row, columns) = self.scan.highlight(&self.rows);
         if self.grid_start.is_some() {
             return self.rows[row].first() != Some(&Key::Back);
+        }
+        let highlighted = self.scan.highlighted(&self.rows);
+        if highlighted.iter().any(|&key| {
+            self.is_prediction_cell(key) && (highlighted.len() == 1 || !self.unavailable(key))
+        }) {
+            return true;
         }
         if !self.left_predictions() {
             return self.prediction_position == PredictionPosition::Above && row == 0;
@@ -747,10 +778,9 @@ impl Keyboard {
             _ => false,
         }
     }
-    fn prediction_word(&self, slot: usize) -> Option<&str> {
+    pub(crate) fn prediction_word(&self, slot: usize) -> Option<&str> {
         self.predictions.as_ref()?.words.get(slot)?.as_deref()
     }
-    #[cfg(test)]
     pub(crate) fn displayed_prediction(&self) -> Option<u64> {
         self.predictions.as_ref().map(|b| b.token)
     }
@@ -758,7 +788,7 @@ impl Keyboard {
         let leave_grid = self.grid_start.is_some()
             && (failed
                 || batch.is_none()
-                || self.predictions.as_ref().map(|b| b.token) != batch.as_ref().map(|b| b.token));
+                || self.displayed_prediction() != batch.as_ref().map(|b| b.token));
         if leave_grid {
             self.grid_start = None;
             self.predictions = None;
@@ -787,7 +817,7 @@ impl Keyboard {
             return;
         }
         if self.prediction_row_active() {
-            if self.predictions.as_ref().map(|b| b.token) != batch.as_ref().map(|b| b.token) {
+            if self.displayed_prediction() != batch.as_ref().map(|b| b.token) {
                 self.predictions = None;
                 self.queued_predictions =
                     batch.map(|batch| (self.scan.position(&self.rows).0, batch));
@@ -829,6 +859,9 @@ impl Keyboard {
         (start..crate::prediction::SLOTS).any(|i| self.prediction_word(i).is_some())
     }
     fn unavailable(&self, key: Key) -> bool {
+        if let Some(index) = self.extra_prediction_index(key) {
+            return !self.accepts_predictions() || self.prediction_word(index).is_none();
+        }
         match key {
             Key::Prediction(slot) => self.prediction_word(slot).is_none(),
             Key::MorePredictions => !self.has_words_from(self.more_start()),
@@ -858,10 +891,10 @@ impl Keyboard {
         if self.scan.nav.escaping() {
             return false;
         }
-        let (row, columns) = self.scan.highlight(&self.rows);
-        let keys = &self.rows[row];
-        let highlighted = columns.map_or(keys.as_slice(), |range| &keys[range]);
-        highlighted.iter().all(|&key| self.unavailable(key))
+        self.scan
+            .highlighted(&self.rows)
+            .iter()
+            .all(|&key| self.unavailable(key))
     }
     fn skip_disabled(&mut self, automatic: bool) {
         for _ in 0..self.rows.iter().map(Vec::len).sum::<usize>() + 1 {
@@ -875,11 +908,7 @@ impl Keyboard {
             if !self.disabled() {
                 break;
             }
-            if automatic {
-                self.scan.skip_automatic();
-            } else {
-                self.scan.skip();
-            }
+            self.scan.skip_disabled(automatic);
         }
     }
     pub fn suspended(&self) -> bool {
@@ -957,6 +986,19 @@ impl Keyboard {
     #[cfg(test)]
     pub(crate) fn choose(&mut self, key: Key) -> Option<Output> {
         self.choose_with_context(key, None)
+    }
+    pub(crate) fn prediction_pending(&self) -> bool {
+        self.pending_typed == Some(PendingTyped::Prediction)
+    }
+    pub(crate) fn choose_prediction(&mut self, index: usize) -> Option<Output> {
+        if !self.accepts_predictions() {
+            return None;
+        }
+        self.prediction_word(index)?;
+        let token = self.displayed_prediction()?;
+        self.activation = Some(self.scan.begin_activation()?);
+        self.pending_typed = Some(PendingTyped::Prediction);
+        Some(Output::Prediction { token, index })
     }
     fn stroke(&self, key: Key) -> Stroke {
         let mut modifiers = self.modifiers.map(|m| m != Modifier::Off);
@@ -1044,19 +1086,7 @@ impl Keyboard {
                 self.pending_typed = Some(PendingTyped::Dictation);
                 return Some(Output::Dictation);
             }
-            Key::Prediction(index) => {
-                let batch = self.predictions.as_ref()?;
-                if batch.words.get(index).is_none_or(Option::is_none) {
-                    return None;
-                }
-                self.activation = self.scan.begin_activation();
-                self.activation?;
-                self.pending_typed = Some(PendingTyped::Prediction);
-                return Some(Output::Prediction {
-                    token: batch.token,
-                    index,
-                });
-            }
+            Key::Prediction(index) => return self.choose_prediction(index),
             Key::Modifier(i) => {
                 if i == 0 && self.capitalize_next {
                     let automatic = self.auto_shift;
@@ -1121,6 +1151,9 @@ impl Keyboard {
             Key::Extra(..) | Key::Column(..) => {
                 let action = self.cell(key)?.action.clone();
                 match action {
+                    PanelAction::Prediction => {
+                        return self.choose_prediction(self.extra_prediction_index(key)?);
+                    }
                     PanelAction::Pause => {
                         self.scan.wait();
                         return None;
@@ -1371,6 +1404,13 @@ impl Keyboard {
         }
     }
     fn label(&self, key: Key) -> String {
+        if let Some(index) = self.extra_prediction_index(key) {
+            return if self.accepts_predictions() {
+                self.label(Key::Prediction(index))
+            } else {
+                String::new()
+            };
+        }
         match key {
             Key::Prediction(i) => self.prediction_word(i).unwrap_or_default().to_owned(),
             Key::MorePredictions | Key::Predictions if self.unavailable(key) => String::new(),

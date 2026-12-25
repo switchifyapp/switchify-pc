@@ -21,6 +21,7 @@ fn cycles_and_shared_links_travel_once_without_local_identity() {
         sample("private", "Private"),
     ];
     source[0].rows[0][0].show_icon = true;
+    source[0].rows[0][1].action = PanelAction::Prediction;
     let bytes = Bundle::select(&source, vec!["first".into(), "second".into()])
         .unwrap()
         .encode()
@@ -30,6 +31,7 @@ fn cycles_and_shared_links_travel_once_without_local_identity() {
     assert!(file["panels"][0].get("version").is_none());
     let bundle = Bundle::decode(&bytes).unwrap();
     assert_eq!(bundle.panels.len(), 3);
+    assert_eq!(bundle.panels[0].rows[0][1].action, PanelAction::Prediction);
     for (index, target) in [2, 2, 0].into_iter().enumerate() {
         let panel = &bundle.panels[index];
         assert_eq!(panel.version, 1);

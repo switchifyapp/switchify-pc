@@ -4346,6 +4346,143 @@ fn a_keyboard_that_fails_to_open_from_the_mouse_panel_returns_to_it() {
         Some("Mouse action failed · Select to resume")
     );
 }
+#[test]
+fn custom_predictions_follow_only_prediction_cells_and_skip_missing_words() {
+    let mut workflow = workflow_on(&Config::default(), SCREEN);
+    workflow.point.config.menu_scan.pattern = crate::scan_preferences::Pattern::Linear;
+    workflow.set_panels(vec![board(
+        "words",
+        "Words",
+        vec![
+            vec![
+                ("First", PanelAction::Prediction),
+                ("Back", PanelAction::Back),
+            ],
+            vec![
+                ("Second", PanelAction::Prediction),
+                ("Third", PanelAction::Prediction),
+            ],
+        ],
+    )]);
+    assert!(workflow.open_custom("words"));
+    assert_eq!(workflow.menu.chosen(), Some((0, 1)));
+    assert!(workflow
+        .menu_frame()
+        .tiles
+        .iter()
+        .any(|tile| tile.selected && tile.text == "Back"));
+    workflow.prediction_keyboard().unwrap().predictions(
+        Some(crate::prediction::worker::Batch {
+            token: 42,
+            words: crate::prediction::slots(["water", "walk", "want"]),
+        }),
+        false,
+    );
+    workflow.sync_panel_predictions();
+    assert_eq!(
+        workflow.menu.frame_labels(),
+        [vec!["water", "Back"], vec!["walk", "want"]]
+    );
+    workflow.handle(Action::Next);
+    assert_eq!(workflow.menu.chosen(), Some((1, 0)));
+    suggest_water(workflow.prediction_keyboard().unwrap());
+    workflow.sync_panel_predictions();
+    assert_eq!(workflow.menu.chosen(), Some((1, 0)));
+    assert_eq!(workflow.handle(Action::Select), None);
+    assert_eq!(workflow.menu.chosen(), Some((0, 0)));
+    assert_eq!(workflow.menu.frame_labels()[1], ["", ""]);
+    assert_eq!(
+        workflow.handle(Action::Select),
+        Some(Request::Prediction { token: 7, index: 0 })
+    );
+    assert!(workflow.menu_open());
+    workflow.keyboard.predictions(None, false);
+    assert!(workflow.keyboard.succeeded());
+    workflow.sync_panel_predictions();
+    workflow.keyboard.predictions(
+        Some(crate::prediction::worker::Batch {
+            token: 8,
+            words: crate::prediction::slots(["please"]),
+        }),
+        false,
+    );
+    workflow.sync_panel_predictions();
+    assert_eq!(workflow.menu.frame_labels()[0][0], "please");
+    assert_eq!(
+        workflow.handle(Action::Select),
+        Some(Request::Prediction { token: 8, index: 0 })
+    );
+}
+
+#[test]
+fn a_single_prediction_row_cannot_swap_the_word_under_the_highlight() {
+    let mut workflow = workflow_on(&Config::default(), SCREEN);
+    workflow.set_panels(vec![board(
+        "words",
+        "Words",
+        vec![
+            vec![("Word", PanelAction::Prediction)],
+            vec![("Back", PanelAction::Back)],
+        ],
+    )]);
+    assert!(workflow.open_custom("words"));
+    suggest_water(workflow.prediction_keyboard().unwrap());
+    workflow.sync_panel_predictions();
+    workflow.handle(Action::Next);
+    assert!(workflow
+        .menu_frame()
+        .tiles
+        .iter()
+        .any(|tile| tile.selected && tile.text == "water"));
+    workflow.prediction_keyboard().unwrap().predictions(
+        Some(crate::prediction::worker::Batch {
+            token: 8,
+            words: crate::prediction::slots(["walk"]),
+        }),
+        false,
+    );
+    workflow.sync_panel_predictions();
+    assert_eq!(workflow.menu.handle(Action::Select), None);
+    assert_eq!(workflow.menu.handle(Action::Select), Some(Item::Custom(1)));
+}
+
+#[test]
+fn panel_word_choice_uses_the_batch_and_slot_shown() {
+    let mut workflow = workflow_on(&Config::default(), SCREEN);
+    workflow.set_panels(vec![board(
+        "words",
+        "Words",
+        vec![vec![
+            ("First", PanelAction::Prediction),
+            ("Back", PanelAction::Back),
+            ("Second", PanelAction::Prediction),
+        ]],
+    )]);
+    assert!(workflow.open_custom("words"));
+    workflow.prediction_keyboard().unwrap().predictions(
+        Some(crate::prediction::worker::Batch {
+            token: 21,
+            words: crate::prediction::slots(["walk", "water"]),
+        }),
+        false,
+    );
+    workflow.sync_panel_predictions();
+    assert_eq!(
+        workflow.selected(Item::Custom(2)),
+        Some(Request::Prediction {
+            token: 21,
+            index: 1
+        })
+    );
+    workflow.execution_failed("Prediction is unavailable.".into());
+    assert!(workflow.prediction_panel_open());
+    assert!(workflow.menu.suspended());
+    assert_eq!(workflow.menu.frame_labels()[0], ["", "Back", ""]);
+    assert_eq!(workflow.handle(Action::Select), None);
+    assert!(!workflow.menu.suspended());
+    assert!(workflow.prediction_panel_open());
+}
+
 fn suggest_water(keyboard: &mut crate::scan_keyboard::Keyboard) {
     keyboard.predictions(
         Some(crate::prediction::worker::Batch {

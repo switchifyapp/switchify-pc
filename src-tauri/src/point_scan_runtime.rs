@@ -287,6 +287,12 @@ impl Adapter for PointScan {
     }
     fn activate(app: &AppHandle, request: Request) -> Result<Option<Environment>, String> {
         crate::point_scan_ready(app)?;
+        if let Some(edit) = crate::prediction::panel_edit(&request) {
+            let scope = crate::prediction::InputScope::capture();
+            let result = crate::scan_executor::activate(request);
+            crate::prediction::record_panel(edit, result.is_ok(), scope);
+            return result.map(|()| None);
+        }
         // The activity observer ignores our own input. Panel actions can
         // move the caret even in the same window while the keyboard is away.
         if matches!(
@@ -664,11 +670,15 @@ impl Adapter for PointScan {
         matches!(request, Request::Prediction { .. })
     }
     fn poll(app: &AppHandle, technique: &mut Workflow, captured_keys: &[String]) {
-        if technique.keyboard_open() {
+        if technique.keyboard_open()
+            || (technique.prediction_panel_open() && technique.prediction_enabled())
+        {
             crate::prediction::start_keyboard_activity(captured_keys);
         }
         let enabled = technique.prediction_enabled();
-        crate::prediction::poll(app, technique.prediction_keyboard(), enabled);
+        let panel = technique.prediction_panel_open();
+        crate::prediction::poll(app, technique.prediction_keyboard(), enabled, panel);
+        technique.sync_panel_predictions();
     }
     fn holding_key(technique: &Workflow) -> bool {
         technique.holding_key()

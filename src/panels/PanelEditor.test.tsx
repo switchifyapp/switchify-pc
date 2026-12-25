@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { maxLabelChars, maxTextChars } from "./actions";
-import { PanelEditor, type ExtrasEditing } from "./PanelEditor";
+import { PanelEditor, type BuiltinEditing, type ExtrasEditing } from "./PanelEditor";
 import { api } from "../api";
 import { panelCatalogue } from "../test-utils";
 import type { CustomPanel, PanelCell } from "../types";
@@ -15,36 +15,45 @@ const starter = (): CustomPanel => ({
 });
 const other: CustomPanel = { id: "board", version: 1, name: "Board", description: "", rows: [[{ label: "Back", action: { type: "back" }, span: 1 }]] };
 
-function mount(panel = starter(), extras?: ExtrasEditing) {
+function mount(panel = starter(), extras?: ExtrasEditing, builtin?: BuiltinEditing) {
   const onSaveExtras = vi.fn(async () => undefined);
   vi.spyOn(api, "panelActions").mockResolvedValue(panelCatalogue);
   const onSave = vi.fn(async (_panel: CustomPanel) => undefined);
   const onClose = vi.fn();
   const onDelete = vi.fn(async () => undefined);
   const onDirtyChange = vi.fn();
-  render(<PanelEditor extras={extras} onSaveExtras={onSaveExtras} panel={panel} panels={[panel, other]} theme="dark" busy={false} error={null} onClose={onClose} onSave={onSave} onDelete={onDelete} onDirtyChange={onDirtyChange} onTry={vi.fn()} onExport={vi.fn()} />);
+  render(<PanelEditor builtin={builtin} extras={extras} onSaveExtras={onSaveExtras} panel={panel} panels={[panel, other]} theme="dark" busy={false} error={null} onClose={onClose} onSave={onSave} onDelete={onDelete} onDirtyChange={onDirtyChange} onTry={vi.fn()} onExport={vi.fn()} />);
   return { onSave, onSaveExtras, onClose, onDelete, onDirtyChange };
 }
 
 describe("PanelEditor", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it.each(["keyboard", "mouse", "custom"])("offers Predictions only for keyboard tiles when editing %s", async (target) => {
-    const extras = target === "custom" ? undefined : { target, title: target, fixed: [], columns: [], hasTiles: false };
-    const { onSaveExtras } = mount({ ...starter(), rows: [] }, extras);
+  it.each(["keyboard", "mouse", "custom", "menu"])("offers the supported prediction actions when editing %s", async (target) => {
+    const builtin = target === "menu" ? { kind: "editing", version: 1 } : undefined;
+    const extras = target === "custom" || builtin ? undefined : { target, title: target, fixed: [], columns: [], hasTiles: false };
+    const { onSaveExtras, onSave } = mount({ ...starter(), rows: [] }, extras, builtin);
     fireEvent.click(screen.getByRole("button", { name: "Add row" }));
     await screen.findByRole("button", { name: "Copy" });
     const predictions = { name: "Predictions" };
-    if (target !== "keyboard") {
-      expect(screen.queryByRole("button", predictions)).not.toBeInTheDocument();
+    const prediction = { name: "Prediction" };
+    if (target !== "keyboard") expect(screen.queryByRole("button", predictions)).not.toBeInTheDocument();
+    if (target === "mouse" || builtin) {
+      expect(screen.queryByRole("button", prediction)).not.toBeInTheDocument();
       return;
     }
-    fireEvent.click(screen.getByRole("button", predictions));
+    fireEvent.click(screen.getByRole("button", prediction));
+    const row = [[expect.objectContaining({ label: "Prediction", action: { type: "prediction" } })]];
+    if (target === "custom") {
+      fireEvent.click(screen.getByRole("button", { name: "Save panel" }));
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ rows: row }), 1);
+      return;
+    }
     fireEvent.click(screen.getByRole("button", { name: "Add column" }));
     fireEvent.click(screen.getByRole("button", predictions));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     const tiles = [[expect.objectContaining({ label: "Predictions", action: { type: "predictions" } })]];
-    expect(onSaveExtras).toHaveBeenCalledWith(tiles, tiles);
+    expect(onSaveExtras).toHaveBeenCalledWith(row, tiles);
   });
 
   it.each<[string, PanelCell, boolean]>([

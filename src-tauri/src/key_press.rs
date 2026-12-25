@@ -129,6 +129,9 @@ impl KeyPress {
             .collect();
         Self { keys }
     }
+    pub(crate) fn keys(&self) -> &[Key] {
+        &self.keys
+    }
     /// The keys by the names the injector presses them by, in order.
     pub fn names(&self) -> Vec<String> {
         self.keys.iter().map(|key| key.name()).collect()

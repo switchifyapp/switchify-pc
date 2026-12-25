@@ -1,9 +1,9 @@
 ---
 title: Word prediction
-description: Choose suggestions above the keys, on the left or from a Predictions tile. Save shortcuts for words and phrases you use often.
+description: Show suggestions on your own panels or on the keyboard. Save shortcuts for words and phrases you use often.
 ---
 
-The Letters page of the scanning [keyboard](/using/keyboard/) can suggest up to 20 words. Select one to insert it and a space.
+You can see up to 20 suggested words on your own panels or on the Letters page of the scanning [keyboard](/using/keyboard/). Select one to insert it and a space.
 
 Suggestions come from the [TextSlinger](https://github.com/kdv123/textslinger) word model, which is included with Switchify PC and runs on your computer. It starts loading when scanning starts, so it is usually ready by the time you open the keyboard. If it is still loading, the slots stay empty for a moment. You can still type.
 
@@ -35,6 +35,16 @@ Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction 
 
 To choose a suggestion on the left, select its row. If you use **Rows, groups, then items** and the row splits into groups, select the leftmost group next. In forward scanning, the suggestion comes first. If the slot is empty, the scan starts on the first key.
 
+## Put one word on each tile
+
+Turn on **Word prediction** under **Keyboard** > **Suggestions**. Open **Panels** and edit one of your own panels or choose **Keyboard** to add a row or column. Choose **Prediction** under **Typing** for each tile where you want a word, then save your changes.
+
+Switchify PC fills only the **Prediction** tiles, from left to right across each row, starting at the top. For example, if you put a Back tile between two Prediction tiles, you still get the first and second suggestions. The scan skips empty tiles, including any beyond the first 20. Select a word to insert it and a space.
+
+On a custom panel, suggestions follow single letter or number keys, Shift with a letter, Space, Backspace and **Type text** tiles. Shortcuts and arrow keys start suggestions afresh. The panel does not automatically capitalise the first word of a sentence.
+
+On the keyboard, these tiles show words only on the **Letters** page. To open the full list from one keyboard tile, choose **Predictions**.
+
 ## See more words
 
 If there are more suggestions, choose **More** at the end of the suggestion row or directly below the fifth suggestion on the left. On a five-row keyboard, **More** has its own row. Select it once to open the grid. If it shares a row with other keys, scan to it the same way as a suggestion on the left.
@@ -65,7 +75,7 @@ When you return to Letters from another keyboard page or finish moving the keybo
 
 A slot with no suggestion shows a faint dashed outline instead of a word. The outline keeps the slot's place, so the other suggestions stay where they were, and the scan skips it.
 
-When there are no suggestions at all, the scan skips the empty outlines. Nothing is written across the keyboard. If suggestions stop working, a **Retry predictions** key appears on the keyboard; typing still works.
+When there are no suggestions, the scan skips the empty outlines. If suggestions stop working, choose **Retry predictions** on the keyboard. On a custom panel, go back to Home and reopen the panel to try again. You can still type while suggestions are unavailable.
 
 A long word shrinks a little to fit its slot. A word that is still too wide is split over two lines with a hyphen. Selecting it types the whole word. The same fitting applies to every key label on the keyboard.
 
@@ -87,13 +97,13 @@ Suggestions come from the model alone. It does not learn from your typing. It ca
 
 Prediction runs on your computer. The model comes with Switchify PC. The text used to predict your next word stays on this computer. Saved abbreviations and their full text sync when you sign in.
 
-Switchify PC only looks at what you type with its own keyboard. It never reads text fields, documents or other apps.
+Prediction uses what you type on the scanning keyboard. On a custom panel with **Prediction** tiles, it also uses letters, numbers, spaces and backspaces you enter with key tiles and text you enter with **Type text** tiles. Switchify PC never reads text fields, documents or other apps.
 
 Earlier versions could learn words from your typing. Switchify PC now deletes any learned words it finds from those versions.
 
 ## Capitals
 
-Suggestions follow Shift, Caps and the start of a sentence: the first word after a full stop is capitalised, and a word you start in capitals continues in capitals.
+On the keyboard, suggestions follow Shift, Caps and the start of a sentence. The first word after a full stop is capitalised, and a word you start in capitals continues in capitals.
 
 Words that are written with a capital come with it, such as *I*, *London* and *Monday*, even if you typed the first letter in lowercase: typing *i* can offer *I*, and *mon* can offer *Monday*. Choosing one deletes the letters you typed and types the word with its capital and a space. Nothing changes until you choose it.
 

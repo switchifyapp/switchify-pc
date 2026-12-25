@@ -113,6 +113,7 @@ export type PanelAction =
   | { type: "openPanel"; panel: BuiltInPanel }
   | { type: "openCustomPanel"; id: string }
   | { type: "myPanels" }
+  | { type: "prediction" }
   | { type: "predictions" }
   | { type: "pause" }
   | { type: "reverse" }
