@@ -56,7 +56,7 @@ Choose how the highlight moves through menus, the keyboard and the mouse panel. 
 
 One outline joins neighbouring tiles in the highlighted row or group. Empty slots break the outline because scanning skips them. When you reach individual items, only one tile lights up.
 
-Choose **Preview patterns** to see how each pattern reaches the letter L. The preview leaves your settings alone. If your computer uses reduced motion, choose **Next preview step** to move through the example yourself.
+Choose **Show examples** to see how each pattern reaches the letter L. Playing the examples leaves your settings alone. If your computer uses reduced motion, choose **Next example step** to move through the example yourself.
 
 ## Movement
 

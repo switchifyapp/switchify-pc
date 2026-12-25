@@ -8,7 +8,7 @@ import { OptionGroup } from "./controls";
 const rows = ["ABCDEFG", "HIJKLMN"];
 const letters = rows.join("");
 const examples = [
-  { value: "linear", description: "Scan one item at a time.", steps: [..."ABCDEFGHIJKL"], still: "K" },
+  { value: "linear", description: "Scan one item at a time.", steps: [..."ABCDEFGHIJKL"], still: "L" },
   { value: "grouped", description: "Select a row, then an item.", steps: [...rows, ..."HIJKL"], still: rows[1] },
   { value: "rowGroups", description: "Select a row, then a group, then an item. Only rows of seven or more split into groups.", steps: [...rows, "HIJ", "KL", "K", "L"], still: "KL" },
 ] satisfies { value: ItemScanning; description: string; steps: string[]; still: string }[];
@@ -21,12 +21,13 @@ export function PatternOptions({ value, disabled, onChange }: {
 }) {
   const reduced = useReducedMotion();
   const [step, setStep] = useState<number | null>(null);
+  const nextStep = step === null ? 0 : step + 1 < stepCount ? step + 1 : null;
   const playing = step !== null && !reduced;
   useEffect(() => {
     if (!playing) return;
-    const timer = window.setTimeout(() => setStep(step + 1 < stepCount ? step + 1 : null), 750);
+    const timer = window.setTimeout(() => setStep(nextStep), 750);
     return () => window.clearTimeout(timer);
-  }, [playing, step]);
+  }, [playing, nextStep]);
 
   const options = examples.map(({ value, description, steps, still }) => {
     const highlight = step === null ? still : steps[Math.min(step, steps.length - 1)];
@@ -39,8 +40,8 @@ export function PatternOptions({ value, disabled, onChange }: {
   });
   return <div className="pattern-options">
     <OptionGroup legend="Choose how to scan items" options={options} disabled={disabled} value={value} onChange={onChange} />
-    <Button className="text-button" onClick={() => setStep(reduced ? ((step ?? -1) + 1) % stepCount : playing ? null : 0)}>
-      {reduced ? "Next preview step" : playing ? "Stop preview" : "Preview patterns"}
+    <Button className="text-button" onClick={() => setStep(playing ? null : nextStep)}>
+      {reduced ? "Next example step" : playing ? "Stop examples" : "Show examples"}
     </Button>
     <p className="setting-note">See how each pattern reaches L without changing your settings.</p>
   </div>;

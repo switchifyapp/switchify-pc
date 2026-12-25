@@ -848,8 +848,8 @@ it("saves row groups beside the pattern older versions read and lets an area cho
   render(<PointScan />);
   await screen.findByText(initial.message);
   const calls = mocks.invoke.mock.calls.length;
-  fireEvent.click(screen.getByRole("button", { name: "Preview patterns" }));
-  fireEvent.click(screen.getByRole("button", { name: "Stop preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show examples" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop examples" }));
   expect(mocks.invoke).toHaveBeenCalledTimes(calls);
   expect(screen.getByRole("button", { name: "Row scanning" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: "Row and group scanning" }));
