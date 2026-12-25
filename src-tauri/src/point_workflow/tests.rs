@@ -370,9 +370,9 @@ fn remote_home_uses_plain_disconnect_without_a_device_name() {
     ] {
         let mut session = home_session();
         let phone = name.map(|name| paired_phone("remote", name));
-        session.technique = session
+        session
             .technique
-            .with_remote_scanning("remote", phone.as_slice());
+            .set_remote_scanning("remote", phone.as_slice());
         session.action(Action::Select);
         assert_eq!(
             session.technique.menu.frame_labels().last().unwrap(),
@@ -388,7 +388,7 @@ fn remote_home_can_disconnect_even_after_rearranging_it() {
         paired_phone("other", "Other phone"),
         paired_phone("remote", "Pixel 9"),
     ];
-    session.technique = session.technique.with_remote_scanning("remote", &devices);
+    session.technique.set_remote_scanning("remote", &devices);
     let mut home = crate::builtin_panels::default_document(Kind::Home);
     home.rows.swap(0, 1);
     session
@@ -401,16 +401,42 @@ fn remote_home_can_disconnect_even_after_rearranging_it() {
         session.action(Action::Next);
     }
     assert_eq!(session.action(Action::Select), Some(Request::Disconnect));
-    assert!(!session.active());
-    let mut local = next_session(&session);
-    local.action(Action::Select);
-    assert!(!local
+    assert!(session.active());
+    assert!(session.technique.retain_panel());
+    assert!(session.technique.home_open());
+    assert!(!session
         .technique
         .menu
         .frame_labels()
         .iter()
         .flatten()
         .any(|label| label.starts_with("Disconnect")));
+}
+
+#[test]
+fn disconnect_keeps_the_open_panel_but_drops_drag_and_point_scans() {
+    let mut session = board_session(vec![crate::custom_panels::sample("greetings", "Greetings")]);
+    session.action(Action::OpenCustomPanel("greetings".into()));
+    let workflow = &mut session.technique;
+    assert!(workflow.retain_panel());
+    assert_eq!(workflow.menu.custom_id.as_deref(), Some("greetings"));
+    workflow.selected(Item::Keyboard);
+    workflow.execution_succeeded();
+    assert!(workflow.retain_panel());
+    assert!(workflow.keyboard_open());
+    workflow.open_mouse(true);
+    workflow.mouse.dragging = true;
+    workflow.pending = Some(Request::MouseDrag);
+    assert!(workflow.retain_panel());
+    assert!(workflow.mouse_open());
+    assert!(!workflow.mouse.dragging);
+    assert_eq!(workflow.take_selection(), None);
+    workflow.open_point();
+    assert!(!workflow.retain_panel());
+    workflow.open(Kind::Actions);
+    workflow.selected(Item::Group(Kind::Mouse));
+    assert!(workflow.chosen_point().is_some());
+    assert!(!workflow.retain_panel());
 }
 
 #[test]

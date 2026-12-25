@@ -564,7 +564,7 @@ fn finish_disconnect(
     overlay: &overlay::CursorOverlay,
     modifier_overlay: &modifier_overlay::ModifierOverlay,
 ) -> AppState {
-    scanning_runtime::cancel(app);
+    scanning_runtime::cancel(app, control_session::EndReason::PhoneDisconnected);
     app.state::<dwell::DwellController>().cancel(app);
     overlay.end_session();
     modifier_overlay.end_session();

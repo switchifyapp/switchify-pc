@@ -137,6 +137,9 @@ pub fn configure(app: &AppHandle, config: Config) -> Result<View, String> {
 pub fn pause(app: &AppHandle) {
     scanning_runtime::pause::<PointScan>(app);
 }
+pub fn phone_session_changed(app: &AppHandle, message: &str) {
+    scanning_runtime::phone_session_changed::<PointScan>(app, message);
+}
 pub fn interrupt(app: &AppHandle) {
     scanning_runtime::interrupt::<PointScan>(app);
 }
@@ -152,7 +155,8 @@ fn keeps_visuals(request: &Request, over_menu_bar: bool) -> bool {
         Request::Command { command, .. } if command.repeats() => true,
         request => matches!(
             request,
-            Request::Keyboard(_)
+            Request::Disconnect
+                | Request::Keyboard(_)
                 | Request::Press(_)
                 | Request::Hold(_)
                 | Request::Prediction { .. }
@@ -232,6 +236,15 @@ impl Adapter for PointScan {
     }
     fn immediate_refused(technique: &mut Workflow) {
         technique.switch_click_refused();
+    }
+    fn retain_panel(technique: &mut Workflow) -> bool {
+        technique.retain_panel()
+    }
+    fn set_remote_scanning(app: &AppHandle, technique: &mut Workflow) {
+        if let Some(device_id) = crate::remote_scan::active_device_id(app) {
+            let state = app.state::<crate::state::AppModel>().snapshot();
+            technique.set_remote_scanning(&device_id, &state.paired_devices);
+        }
     }
     fn carry_over(previous: &Workflow, next: &mut Workflow) {
         next.resume_from(previous);
@@ -705,10 +718,7 @@ fn new_engine(app: &AppHandle, config: Config) -> Result<(Workflow, Environment)
         crate::panel_position::path(app)
             .map_or_else(Default::default, |path| crate::panel_position::load(&path)),
     );
-    if let Some(device_id) = crate::remote_scan::active_device_id(app) {
-        let state = app.state::<crate::state::AppModel>().snapshot();
-        e = e.with_remote_scanning(&device_id, &state.paired_devices);
-    }
+    PointScan::set_remote_scanning(app, &mut e);
     e.set_panels(crate::custom_panels::list(app));
     e.set_menu_overrides(crate::builtin_panels::by_kind(
         &crate::custom_panels::overrides(app),

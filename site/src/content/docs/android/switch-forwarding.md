@@ -26,7 +26,7 @@ If you change a switch on the computer, stop the session, leave **PC Switches** 
 
 During a session the computer's own switch keys are inactive. Escape still resets scanning. The Android reset time shown under **More options** on the Switches page is the longest possible time. If you assign only some of the saved switches, scanning may reset sooner. Your phone may also stop the session sooner if you hold a switch.
 
-Stop the session on your phone when you finish. Disconnecting also ends the session. If the computer loses contact for five seconds, start a new session.
+Stop the session on your phone when you finish. Disconnecting also ends the session. Your panel stays on screen. See [Pairing](/android/pairing/) for how to continue scanning or clear the panel. If the computer loses contact for five seconds, start a new session.
 
 ## If you used Switch Forwarding
 

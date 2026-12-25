@@ -2602,6 +2602,7 @@ fn reset_transport(app: &AppHandle, shared: &SharedModel, bluetooth: BluetoothSt
     // Dropping the runtime releases input as it stops the transport.
     let _ = crate::control_session::end(
         app,
+        crate::control_session::EndReason::TransportReset,
         &mut crate::control_session::With(
             || stop_all_repeats(app),
             || {
@@ -2658,6 +2659,7 @@ fn release_input_session() -> Result<(), String> {
 fn end_control_session(app: &AppHandle) -> Result<(), String> {
     crate::control_session::end(
         app,
+        crate::control_session::EndReason::PhoneDisconnected,
         &mut crate::control_session::With(|| stop_all_repeats(app), release_input_session),
     )
 }
