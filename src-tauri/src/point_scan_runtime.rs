@@ -137,8 +137,8 @@ pub fn configure(app: &AppHandle, config: Config) -> Result<View, String> {
 pub fn pause(app: &AppHandle) {
     scanning_runtime::pause::<PointScan>(app);
 }
-pub fn phone_session_changed(app: &AppHandle) {
-    scanning_runtime::phone_session_changed::<PointScan>(app);
+pub fn phone_session_changed(app: &AppHandle, message: &str) {
+    scanning_runtime::phone_session_changed::<PointScan>(app, message);
 }
 pub fn interrupt(app: &AppHandle) {
     scanning_runtime::interrupt::<PointScan>(app);

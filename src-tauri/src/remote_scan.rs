@@ -15,6 +15,8 @@ use std::{
 use tauri::{AppHandle, Manager};
 pub const PROFILE_ID: &str = "builtin.switchify-scanning";
 pub const PC_SWITCH_VERSION: u32 = 1;
+pub const REMOTE_STARTING: &str = "Starting remote scanning...";
+pub const REMOTE_STOPPED: &str = "Remote scanning stopped. Restart PC Switches on Android.";
 const MAX_EVENTS: usize = 64;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -440,7 +442,11 @@ pub fn route(
     }
     let scanning_start = command == "switch.session.start" && payload["profileId"] == PROFILE_ID;
     if command == "switch.session.start" {
-        crate::point_scan_runtime::phone_session_changed(app);
+        if scanning_start {
+            crate::point_scan_runtime::phone_session_changed(app, REMOTE_STARTING);
+        } else {
+            crate::point_scan_runtime::pause(app);
+        }
         if let Err(error) = crate::scan_executor::cleanup() {
             return Some(Err(error));
         }
@@ -490,7 +496,7 @@ pub fn route(
             session().and_then(|()| data.accept(device, command, payload, now))
         };
         if command == "switch.session.stop" && result.is_ok() && !active(app) {
-            crate::point_scan_runtime::phone_session_changed(app);
+            crate::point_scan_runtime::phone_session_changed(app, REMOTE_STOPPED);
             let cleanup = crate::scan_executor::cleanup();
             record_cleanup(app, cleanup.is_ok());
             return Some(cleanup);

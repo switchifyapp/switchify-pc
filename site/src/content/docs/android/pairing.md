@@ -35,7 +35,7 @@ Home, **Settings** > **Mobile** and the tray or menu bar show that a phone is co
 
 If a command from the phone fails, for example a click the computer could not make, the error is listed under **Recent errors** in Help on both Windows and Mac. Switchify PC never records what you type from the phone.
 
-Connecting a phone pauses local scanning on the computer. When the phone disconnects, an open panel stays on screen. If you have local switches set up, you can continue scanning with them. Otherwise, reconnect and start PC Switches again.
+Connecting a phone pauses local scanning on the computer. If you stop PC Switches or the phone disconnects, the panel you were using stays on screen. Once the phone disconnects, you can continue with local switches. If the phone is your only switch source, reconnect it and start PC Switches again. To clear a panel while scanning is off, choose **Pause listening** in the tray or menu bar. Choose **Resume listening** when you want to use local switches again.
 
 The computer's Escape key is an emergency stop only while the phone's switches are running the computer's scanning (see [Remote scanning](/android/pc-control/#remote-scanning)). At other times, to stop the phone controlling the computer, choose **Disconnect** on Home or in **Settings** > **Mobile**, **Disconnect devices** in the tray or menu bar, or disconnect from the phone.
 

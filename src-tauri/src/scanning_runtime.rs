@@ -242,6 +242,9 @@ impl<A: Adapter> Controller<A> {
             .and_then(|b| serde_json::from_slice::<A::Config>(&b).ok())
             .filter(|c| A::validate(c).is_ok())
             .unwrap_or_default();
+        Self::with_config(config)
+    }
+    fn with_config(config: A::Config) -> Self {
         Self {
             enabled: AtomicBool::new(false),
             halted: AtomicBool::new(false),
@@ -400,8 +403,33 @@ enum Reset {
     Recover,
     Phone,
 }
-pub fn phone_session_changed<A: Adapter>(app: &AppHandle) {
-    reset_scanner_for_capture::<A>(app, "Phone scanning session changed.", Reset::Phone);
+impl<A: Adapter> Data<A> {
+    fn reset_capture(&mut self, reset: Reset) {
+        if reset != Reset::Phone
+            || !self
+                .engine
+                .as_mut()
+                .is_some_and(|engine| engine.active() && engine.begin_with(A::retain_panel))
+        {
+            self.engine = None;
+            self.display = None;
+        }
+        self.pressed.cancel();
+        self.repeat_stop.clear();
+        self.remote = false;
+        self.remote_hold_started = None;
+        self.remote_starting = None;
+    }
+    fn arm_local(&mut self, settings: Settings, generation: u64) {
+        self.switches = settings;
+        self.pressed = Gestures::default();
+        self.repeat_stop.clear();
+        self.input_generation = generation;
+        self.last_tick = Instant::now();
+    }
+}
+pub fn phone_session_changed<A: Adapter>(app: &AppHandle, message: &str) {
+    reset_scanner_for_capture::<A>(app, message, Reset::Phone);
 }
 fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, reset: Reset) {
     let c = app.state::<Controller<A>>();
@@ -409,20 +437,11 @@ fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, reset: 
     c.generation.fetch_add(1, Ordering::SeqCst);
     {
         let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-        if reset != Reset::Phone
-            || !d
-                .engine
-                .as_mut()
-                .is_some_and(|engine| engine.active() && A::retain_panel(&mut engine.technique))
-        {
-            d.engine = None;
-            d.display = None;
-        }
-        d.pressed.cancel();
-        d.repeat_stop.clear();
-        d.remote = false;
-        d.remote_hold_started = None;
-        d.remote_starting = None;
+        d.reset_capture(if c.halted.load(Ordering::SeqCst) {
+            Reset::Stop
+        } else {
+            reset
+        });
         d.message = message.into();
     }
     let cleanup = A::cleanup(app);
@@ -441,17 +460,8 @@ fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, reset: 
     // A phone can be the only switch source. Leave just the panel tiles
     // visible while capture is off, without reserving the cursor.
     let mut data = c.data.lock().unwrap_or_else(|p| p.into_inner());
-    let retained = data.engine.as_ref().map(|engine| {
-        render_tiles(
-            &engine.technique.frame().tiles,
-            A::panel_opacity(&data.config),
-        )
-    });
-    if let Some(Err(error)) = &retained {
-        data.message.clone_from(error);
-    }
-    if !matches!(retained, Some(Ok(()))) {
-        TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
+    if let Err(error) = render_retained_panel(&data) {
+        data.message = error;
     }
     let token = data.cursor_suppression.take();
     data.cursor_mouse = None;
@@ -564,11 +574,7 @@ fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<Armed, String>
     }
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-    d.switches = switches.settings().into_local();
-    d.pressed = Gestures::default();
-    d.repeat_stop.clear();
-    d.input_generation = generation;
-    d.last_tick = Instant::now();
+    d.arm_local(switches.settings().into_local(), generation);
     Ok(Armed::Ready)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,7 +628,11 @@ fn ensure<A: Adapter>(app: &AppHandle) {
         d.next_attempt = None;
     }
     let changed = ready || d.message != message;
-    d.message = message;
+    d.message = if ready && d.engine.is_some() {
+        "Local scanning resumed.".into()
+    } else {
+        message
+    };
     drop(d);
     if ready {
         c.enabled.store(true, Ordering::SeqCst);
@@ -1109,6 +1119,21 @@ fn hide_tiles(state: &mut (TileHosts, TileCache)) {
     });
 }
 
+fn render_retained_panel<A: Adapter>(data: &Data<A>) -> Result<(), String> {
+    if let Some(engine) = &data.engine {
+        let result = render_tiles(
+            &engine.technique.frame().tiles,
+            A::panel_opacity(&data.config),
+        );
+        if result.is_err() {
+            TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
+        }
+        result
+    } else {
+        TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
+        Ok(())
+    }
+}
 fn hide_scan_visuals() {
     hide_scan_feedback();
     TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
@@ -1221,7 +1246,7 @@ fn render<A: Adapter>(
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     let cursor = app.state::<crate::overlay::CursorOverlay>();
     if !c.enabled.load(Ordering::SeqCst) {
-        return Ok(());
+        return render_retained_panel(&d);
     }
     let scanning = d.engine.as_ref().is_some_and(Session::active);
     let active = scanning || prompt.is_some();
@@ -1366,7 +1391,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         d.remote
     };
     if remote.is_none() && was_remote {
-        phone_session_changed::<A>(app);
+        phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
         return;
     }
     if let Some((generation, settings, edges, _)) = remote {
@@ -1385,7 +1410,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 .remote_starting
                 == Some(generation);
             if !resuming {
-                phone_session_changed::<A>(app);
+                phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STARTING);
             }
             let start = (|| -> Result<bool, String> {
                 if !resuming {
@@ -1417,7 +1442,12 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 d.remote = true;
                 d.remote_starting = None;
                 d.last_tick = Instant::now();
-                d.message = "Remote scanning ready. Press Select on Android.".into();
+                d.message = if d.engine.is_some() {
+                    "Remote scanning resumed."
+                } else {
+                    "Remote scanning ready. Press Select on Android."
+                }
+                .into();
                 c.enabled.store(true, Ordering::SeqCst);
                 Ok(true)
             })();
@@ -1635,7 +1665,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         == crate::state::BluetoothState::Connected
         && !crate::remote_scan::active(app)
     {
-        phone_session_changed::<A>(app);
+        reset_scanner::<A>(app, "Mobile device connected. Local scanning stopped.");
         return;
     }
     let result = (|| -> Result<(), String> {
@@ -1990,19 +2020,24 @@ pub fn restart_point_on_display(app: &AppHandle, next: bool) -> Result<(), Strin
 }
 
 #[cfg(test)]
+fn test_workflow(config: &crate::point_scan::Config) -> crate::point_workflow::Workflow {
+    let screen = crate::scanning::Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1280.0,
+        height: 720.0,
+    };
+    crate::point_workflow::Workflow::new(config.point(), screen, 1.0).unwrap()
+}
+
+#[cfg(test)]
 mod config_file_tests {
     #[test]
     fn a_display_restart_resumes_point_scanning_instead_of_opening_home() {
         use crate::{
             point_scan::{Config, StartWith},
-            point_workflow::{Phase, Workflow},
-            scanning::{Rect, Technique},
-        };
-        let screen = Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 1280.0,
-            height: 720.0,
+            point_workflow::Phase,
+            scanning::Technique,
         };
         for start_with in [StartWith::Home, StartWith::LastMode] {
             let config = Config {
@@ -2010,8 +2045,7 @@ mod config_file_tests {
                 control_mode: crate::point_scan::ControlMode::Point,
                 ..Config::default()
             };
-            let session =
-                super::point_session(Workflow::new(config.point(), screen, 1.0).unwrap(), true);
+            let session = super::point_session(super::test_workflow(&config), true);
             assert!(session.active());
             assert!(!session.technique.home_open());
             assert!(matches!(session.technique.phase(), Phase::Point(_)));
@@ -2042,6 +2076,53 @@ mod config_file_tests {
 #[cfg(test)]
 mod arming_tests {
     use super::{settle_attempt, Armed, STARTING_MESSAGE};
+
+    #[test]
+    fn only_a_phone_reset_keeps_an_active_panel_and_resumes_it_locally() {
+        use super::{Controller, Reset, Session, Settings};
+        use crate::{point_scan::Config, point_scan_runtime::PointScan, scanning::Action};
+        let mut config = Config {
+            automatic: true,
+            block_interval_ms: 250,
+            ..Config::default()
+        };
+        config.scan_preferences.menu.interval_ms = Some(250);
+        let controller = Controller::<PointScan>::with_config(config);
+        let mut data = controller.data.lock().unwrap();
+        for (reset, action, keep) in [
+            (Reset::Stop, Some(Action::Select), false),
+            (Reset::Recover, Some(Action::Select), false),
+            (Reset::Phone, None, false),
+            (Reset::Phone, Some(Action::OpenPoint), false),
+            (Reset::Phone, Some(Action::Select), true),
+        ] {
+            let mut session = Session::new(super::test_workflow(&data.config), true);
+            if let Some(action) = action {
+                session.action(action);
+                session.action(Action::Pause);
+                assert!(session.paused());
+            }
+            data.remote = true;
+            data.engine = Some(session);
+            data.reset_capture(reset);
+            assert!(!data.remote);
+            assert_eq!(data.engine.is_some(), keep);
+            data.arm_local(Settings::default(), 2);
+            assert_eq!(data.engine.is_some(), keep);
+            if let Some(engine) = data.engine.as_mut() {
+                assert!(engine.technique.home_open());
+                assert!(!engine.paused());
+                let initial = engine.frame().tiles;
+                for _ in 0..4 {
+                    engine.tick(250, false);
+                    if engine.frame().tiles != initial {
+                        break;
+                    }
+                }
+                assert_ne!(engine.frame().tiles, initial);
+            }
+        }
+    }
 
     #[test]
     fn a_starting_worker_waits_without_backoff_or_enabling() {
