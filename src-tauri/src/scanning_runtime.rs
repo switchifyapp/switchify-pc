@@ -621,6 +621,21 @@ enum Armed {
     /// The capture worker is still starting. Not a failure: no backoff.
     Starting,
 }
+/// A Windows unsubscribe can invalidate the session while capture starts,
+/// before Bluetooth reports the phone gone. Ignore even a successful start
+/// in that case, along with any edges polled for the old session.
+enum RemoteStart {
+    Cancelled,
+    Failed(String),
+    Capture(Armed),
+}
+fn remote_start_outcome(start: Result<Armed, String>, current: bool) -> RemoteStart {
+    match start {
+        _ if !current => RemoteStart::Cancelled,
+        Err(error) => RemoteStart::Failed(error),
+        Ok(state) => RemoteStart::Capture(state),
+    }
+}
 const STARTING_MESSAGE: &str = "Starting switch capture...";
 /// What `ensure` does with an attempt's outcome: the message to show,
 /// whether to wait before the next attempt, and whether scanning is on.
@@ -1194,10 +1209,20 @@ fn hide_tiles(state: &mut (TileHosts, TileCache)) {
     });
 }
 
+fn idle_tiles(technique: &impl Technique) -> Vec<crate::scanning::FrameTile> {
+    let mut tiles = technique.frame().tiles;
+    for tile in &mut tiles {
+        tile.selected = false;
+        if let Some(style) = &mut tile.style {
+            style.row_scan = None;
+        }
+    }
+    tiles
+}
 fn render_retained_panel<A: Adapter>(data: &Data<A>) -> Result<(), String> {
     if let Some(engine) = &data.engine {
         let result = render_tiles(
-            &engine.technique.frame().tiles,
+            &idle_tiles(&engine.technique),
             A::panel_opacity(&data.config),
         );
         if result.is_err() {
@@ -1487,7 +1512,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
             if !resuming {
                 phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STARTING);
             }
-            let start = (|| -> Result<bool, String> {
+            let start = (|| -> Result<Armed, String> {
                 if !resuming {
                     A::prepare(app)?;
                 }
@@ -1497,7 +1522,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .remote_starting = Some(generation);
-                    return Ok(false);
+                    return Ok(Armed::Starting);
                 }
                 if resuming {
                     A::prepare(app)?;
@@ -1524,21 +1549,28 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 }
                 .into();
                 c.enabled.store(true, Ordering::SeqCst);
-                Ok(true)
+                Ok(Armed::Ready)
             })();
-            match start {
-                Err(error) => {
+            match remote_start_outcome(
+                start,
+                crate::remote_scan::active_generation(app, generation),
+            ) {
+                RemoteStart::Cancelled => {
+                    phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
+                    return;
+                }
+                RemoteStart::Failed(error) => {
                     disable::<A>(app, &error);
                     return;
                 }
                 // Edges are not scanned until the session is ready.
-                Ok(false) => {
+                RemoteStart::Capture(Armed::Starting) => {
                     if !resuming {
                         publish::<A>(app);
                     }
                     return;
                 }
-                Ok(true) => publish::<A>(app),
+                RemoteStart::Capture(Armed::Ready) => publish::<A>(app),
             }
         }
         for edge in edges {
@@ -2199,6 +2231,10 @@ mod arming_tests {
             if let Some(engine) = data.engine.as_mut() {
                 assert!(engine.technique.home_open());
                 assert!(!engine.paused());
+                let idle = super::idle_tiles(&engine.technique);
+                assert!(!idle.is_empty());
+                assert!(idle.iter().all(|tile| !tile.selected
+                    && tile.style.is_none_or(|style| style.row_scan.is_none())));
                 let initial = engine.frame().tiles;
                 for _ in 0..4 {
                     engine.tick(250, false);
@@ -2283,6 +2319,22 @@ mod arming_tests {
         let controller = Controller::<PointScan>::with_config(Default::default());
         let data = controller.data.lock().unwrap();
         assert!(data.failure_reset(true, |_| false) == Reset::Phone);
+    }
+
+    #[test]
+    fn unsubscribe_during_remote_start_overrides_a_preparation_error_or_ready_capture() {
+        use super::{remote_start_outcome, RemoteStart};
+        let failure = Err("Capture failed.".to_string());
+        assert!(matches!(
+            remote_start_outcome(failure.clone(), true),
+            RemoteStart::Failed(_)
+        ));
+        for result in [failure, Ok(Armed::Starting), Ok(Armed::Ready)] {
+            assert!(matches!(
+                remote_start_outcome(result, false),
+                RemoteStart::Cancelled
+            ));
+        }
     }
 
     #[test]
