@@ -433,6 +433,10 @@ fn disconnect_keeps_the_open_panel_but_drops_drag_and_point_scans() {
     assert_eq!(workflow.take_selection(), None);
     workflow.open_point();
     assert!(!workflow.retain_panel());
+    workflow.open(Kind::Actions);
+    workflow.selected(Item::Group(Kind::Mouse));
+    assert!(workflow.chosen_point().is_some());
+    assert!(!workflow.retain_panel());
 }
 
 #[test]

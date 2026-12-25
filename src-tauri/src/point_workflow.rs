@@ -1091,13 +1091,13 @@ impl Workflow {
     /// action across a change of switch source.
     pub fn retain_panel(&mut self) -> bool {
         let stage = self.stage;
-        let mut parents = std::mem::take(&mut self.parent_menu);
+        let parents = std::mem::take(&mut self.parent_menu);
         let returns_to = self.returns_to;
         self.disconnect_label = None;
         self.reset();
         self.returns_to = returns_to;
         match stage {
-            Stage::Keyboard => {
+            Stage::Keyboard | Stage::KeyboardOpening => {
                 self.stage = Stage::KeyboardOpening;
                 self.execution_succeeded();
             }
@@ -1109,11 +1109,9 @@ impl Workflow {
                 if matches!(
                     self.menu.kind,
                     Kind::Actions | Kind::ConfirmDrag | Kind::Scroll
-                ) {
+                ) || parents.first() == Some(&PageRef::Kind(Kind::Actions))
+                {
                     return false;
-                }
-                if let Some(root @ PageRef::Kind(Kind::Actions)) = parents.first_mut() {
-                    *root = PageRef::Kind(Kind::Home);
                 }
                 let Some(menu) = self.page_menu(&self.menu.page_ref()) else {
                     return false;

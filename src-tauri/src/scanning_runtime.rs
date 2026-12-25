@@ -433,10 +433,14 @@ impl<A: Adapter> Controller<A> {
     }
 }
 impl<A: Adapter> Data<A> {
-    // A disconnect can invalidate a selected action before dispatch, while
-    // the main-thread cleanup for that phone is still queued.
-    fn failure_reset(&self, current: impl FnOnce(u64) -> bool) -> Reset {
-        if self.remote && !current(self.input_generation) {
+    // Either source can lose control between selection and dispatch.
+    fn failure_reset(&self, phone_connected: bool, current: impl FnOnce(u64) -> bool) -> Reset {
+        let changed = if self.remote {
+            !current(self.input_generation)
+        } else {
+            phone_connected
+        };
+        if changed {
             Reset::Phone
         } else {
             Reset::Stop
@@ -707,15 +711,36 @@ fn input_active(app: &AppHandle, generation: u64, remote: bool) -> bool {
             .active_generation(generation),
     )
 }
+const LOCAL_PAUSED: &str = "Mobile device connected. Local scanning stopped.";
+fn phone_connected(app: &AppHandle) -> bool {
+    app.state::<crate::state::AppModel>().snapshot().bluetooth
+        == crate::state::BluetoothState::Connected
+}
+fn pending_local_events(events: &mut Vec<Event>, paused: bool) {
+    // Escape and capture failures still take priority over a connection.
+    if paused {
+        events.retain(|event| !matches!(event, Event::Switch { .. }));
+    }
+}
 fn reset_after_failure<A: Adapter>(app: &AppHandle, error: &str) {
+    let connected = phone_connected(app);
     let reset = app
         .state::<Controller<A>>()
         .data
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .failure_reset(|generation| crate::remote_scan::active_generation(app, generation));
+        .failure_reset(connected, |generation| {
+            crate::remote_scan::active_generation(app, generation)
+        });
     if reset == Reset::Phone && crate::licensing::allowed(app) {
-        phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
+        phone_session_changed::<A>(
+            app,
+            if connected {
+                LOCAL_PAUSED
+            } else {
+                crate::remote_scan::REMOTE_STOPPED
+            },
+        );
     } else {
         disable::<A>(app, error);
     }
@@ -1605,6 +1630,10 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
             return;
         }
     }
+    let local_paused = c.enabled.load(Ordering::SeqCst)
+        && phone_connected(app)
+        && !crate::remote_scan::active(app);
+    pending_local_events(&mut events, local_paused);
     for event in events {
         if !c.enabled.load(Ordering::SeqCst) {
             break;
@@ -1711,11 +1740,8 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         ensure::<A>(app);
         return;
     }
-    if app.state::<crate::state::AppModel>().snapshot().bluetooth
-        == crate::state::BluetoothState::Connected
-        && !crate::remote_scan::active(app)
-    {
-        phone_session_changed::<A>(app, "Mobile device connected. Local scanning stopped.");
+    if local_paused {
+        phone_session_changed::<A>(app, LOCAL_PAUSED);
         return;
     }
     let result = (|| -> Result<(), String> {
@@ -2208,17 +2234,55 @@ mod arming_tests {
         use crate::{point_scan_runtime::PointScan, point_workflow::Request, scanning::Action};
         let controller = Controller::<PointScan>::with_config(Default::default());
         let mut data = controller.data.lock().unwrap();
-        let mut engine = Session::new(super::test_workflow(&data.config), true);
-        assert_eq!(engine.action(Action::OpenMouse), Some(Request::OpenMouse));
-        data.engine = Some(engine);
-        data.remote = true;
-        data.input_generation = 1;
-        assert!(data.failure_reset(|generation| generation == 1) == Reset::Stop);
-        let reset = data.failure_reset(|generation| generation == 2);
-        data.reset_capture(reset);
-        assert!(data.engine.as_ref().unwrap().technique.mouse_open());
-        assert!(!data.remote);
-        assert!(data.failure_reset(|_| false) == Reset::Stop);
+        for (action, request) in [
+            (Action::OpenMouse, Request::OpenMouse),
+            (Action::OpenKeyboard, Request::OpenKeyboard),
+        ] {
+            let mut engine = Session::new(super::test_workflow(&data.config), true);
+            assert_eq!(engine.action(action), Some(request));
+            data.engine = Some(engine);
+            data.remote = true;
+            data.input_generation = 1;
+            assert!(data.failure_reset(true, |generation| generation == 1) == Reset::Stop);
+            let reset = data.failure_reset(false, |generation| generation == 2);
+            data.reset_capture(reset);
+            let panel = &data.engine.as_ref().unwrap().technique;
+            assert!(panel.mouse_open() || panel.keyboard_open());
+            assert!(!data.remote);
+            assert!(data.failure_reset(false, |_| false) == Reset::Stop);
+        }
+    }
+
+    #[test]
+    fn connecting_discards_a_queued_local_release_but_keeps_emergency_stops() {
+        use super::{Controller, Event, Reset};
+        use crate::{
+            point_scan_runtime::PointScan,
+            switch_input::{Action, StopReason},
+        };
+        let mut events = vec![
+            Event::Switch {
+                generation: 1,
+                switch_id: "select".into(),
+                action: Action::Released,
+                monotonic_ms: 10,
+            },
+            Event::Stopped {
+                generation: 1,
+                reason: StopReason::Escape,
+            },
+        ];
+        super::pending_local_events(&mut events, true);
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Stopped {
+                reason: StopReason::Escape,
+                ..
+            }]
+        ));
+        let controller = Controller::<PointScan>::with_config(Default::default());
+        let data = controller.data.lock().unwrap();
+        assert!(data.failure_reset(true, |_| false) == Reset::Phone);
     }
 
     #[test]
