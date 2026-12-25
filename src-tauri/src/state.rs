@@ -927,7 +927,17 @@ pub fn snapshot(shared: &SharedModel) -> AppState {
         .clone()
 }
 pub fn emit_state(app: &AppHandle, shared: &SharedModel) {
-    if let Some(model) = app.try_state::<AppModel>() {
+    let model = app.try_state::<AppModel>();
+    publish_state(app, shared, model.as_deref());
+}
+
+// Tray setters and webview events can wait for the main thread. A scan tick
+// there can itself need emission_lock when a timed pause expires.
+fn prepare_publication(
+    shared: &SharedModel,
+    model: Option<&AppModel>,
+) -> impl FnOnce() -> AppState + 'static {
+    if let Some(model) = model {
         let _emission = model
             .emission_lock
             .lock()
@@ -936,14 +946,24 @@ pub fn emit_state(app: &AppHandle, shared: &SharedModel) {
         let summary = model.diagnostics.observe(&current, now_ms());
         model.set_diagnostic_summary(summary);
         model.telemetry.observe(&current);
-        let state = snapshot(shared);
-        crate::sync_tray_state(app, &state);
-        let _ = app.emit(APP_STATE_EVENT, state);
-        return;
     }
-    let state = snapshot(shared);
-    crate::sync_tray_state(app, &state);
-    let _ = app.emit(APP_STATE_EVENT, state);
+    // A queued update must reflect changes made before the main thread runs it.
+    let shared = shared.clone();
+    move || snapshot(&shared)
+}
+
+pub(crate) fn publish_state(app: &AppHandle, shared: &SharedModel, observe: Option<&AppModel>) {
+    let latest = prepare_publication(shared, observe);
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        let state = latest();
+        crate::sync_tray_state(&handle, &state);
+        if let Err(error) = handle.emit(APP_STATE_EVENT, state) {
+            eprintln!("Could not publish the app state: {error}");
+        }
+    }) {
+        eprintln!("Could not schedule the app state update: {error}");
+    }
 }
 pub fn set_activity(shared: &SharedModel, kind: ActivityKind, message: impl Into<String>) {
     shared
@@ -967,6 +987,40 @@ mod tests {
     use std::fs;
     use std::sync::mpsc;
     use std::thread;
+
+    #[test]
+    fn queued_bluetooth_update_leaves_expiry_free_to_publish_and_reads_the_resumed_state() {
+        let root = std::env::temp_dir().join(format!("switchify-expiry-{}", uuid::Uuid::new_v4()));
+        let model = AppModel::with_storage_for_test(AppStorage::at(root.join("state.json")));
+        {
+            let mut data = model.shared.lock().unwrap();
+            data.state.switch_keys_released = true;
+            data.state.listening_resumes_at_ms = Some(now_ms());
+        }
+        thread::scope(|scope| {
+            let (send, receive) = mpsc::channel();
+            let (finish, wait) = mpsc::channel();
+            let model = &model;
+            scope.spawn(move || {
+                model.shared.lock().unwrap().state.bluetooth = BluetoothState::Connected;
+                send.send(prepare_publication(&model.shared, Some(model)))
+                    .unwrap();
+                wait.recv().unwrap();
+            });
+            let queued = receive.recv().unwrap();
+            assert!(model.emission_lock.try_lock().is_ok());
+            {
+                let mut data = model.shared.lock().unwrap();
+                data.state.switch_keys_released = false;
+                data.state.listening_resumes_at_ms = None;
+            }
+            let resumed = prepare_publication(&model.shared, Some(model))();
+            assert_eq!(queued(), resumed);
+            assert!(!resumed.switch_keys_released);
+            finish.send(()).unwrap();
+        });
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn state_updates_use_the_promoted_event_name() {

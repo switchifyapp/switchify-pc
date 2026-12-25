@@ -981,8 +981,7 @@ fn publish(app: &AppHandle) {
         changed
     };
     if changed {
-        crate::sync_tray_state(app, &model.snapshot());
-        let _ = app.emit(crate::state::APP_STATE_EVENT, model.snapshot());
+        crate::state::publish_state(app, &model.shared, None);
     }
 }
 /// Cheap check for scanning ticks and input dispatch. The cached deadline is
