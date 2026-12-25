@@ -9,7 +9,7 @@ Switchify PC lives in the system tray on Windows or the menu bar on a Mac, with 
 
 Look for the Switchify mark there: two dots joined by a curve, in one colour. It is light on a dark taskbar or menu bar and dark on a light one. With a Windows contrast theme it takes the theme's text colour.
 
-**Pause listening** hands your switch keys back to other apps until you choose **Resume listening**. See [Use the switch key as a normal key](/get-started/add-a-switch/#use-the-switch-key-as-a-normal-key).
+**Pause listening** hands your switch keys back to other apps until the timer ends, you choose **Resume listening** or you restart Switchify PC. See [Use the switch key as a normal key](/get-started/add-a-switch/#use-the-switch-key-as-a-normal-key).
 
 ## Text size
 

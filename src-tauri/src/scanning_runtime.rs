@@ -325,22 +325,66 @@ struct ScanService {
 /// Whether the person handed the switch keys back to other applications from
 /// the tray or Home. Local scanning stays off until they resume. The flag lives
 /// for this run only, so a restart never leaves a switch user without keys.
-struct SwitchKeysRelease(AtomicBool);
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Listening {
+    #[default]
+    Active,
+    Paused,
+    Until {
+        deadline: Instant,
+        display_ms: i64,
+    },
+}
+
+impl Listening {
+    pub(crate) fn from_request(
+        released: bool,
+        seconds: Option<u32>,
+        now: Instant,
+    ) -> Result<Self, String> {
+        match (released, seconds) {
+            (false, None) => Ok(Self::Active),
+            (true, None) => Ok(Self::Paused),
+            // Use elapsed time for expiry. The wall clock is only for display.
+            (true, Some(delay @ 1..=3600)) => Ok(Self::Until {
+                deadline: now + std::time::Duration::from_secs(delay.into()),
+                display_ms: crate::state::now_ms() + i64::from(delay) * 1000,
+            }),
+            _ => Err("Choose a pause of up to one hour.".into()),
+        }
+    }
+
+    pub(crate) fn released(self) -> bool {
+        !matches!(self, Self::Active)
+    }
+
+    fn expired(self, now: Instant) -> bool {
+        matches!(self, Self::Until { deadline, .. } if now >= deadline)
+    }
+}
+
+#[derive(Default)]
+struct SwitchKeysRelease(Mutex<Listening>);
+
+fn listening(app: &AppHandle) -> Listening {
+    app.try_state::<SwitchKeysRelease>()
+        .map(|state| *state.0.lock().unwrap_or_else(|p| p.into_inner()))
+        .unwrap_or_default()
+}
 /// Shown on Home while the keys are released; it names where to resume.
 pub const SWITCH_KEYS_RELEASED_MESSAGE: &str =
     "Listening paused. Resume listening from the tray or menu bar, or on Home.";
 pub fn switch_keys_released(app: &AppHandle) -> bool {
-    app.try_state::<SwitchKeysRelease>()
-        .is_some_and(|flag| flag.0.load(Ordering::SeqCst))
+    listening(app).released()
 }
 /// Releases the switch keys, stopping local scanning now, or lets the tick
 /// loop re-arm it. A live remote session is left alone: its key broker holds
 /// no switch keys, and the release takes effect once the session ends.
-pub fn set_switch_keys_released(app: &AppHandle, released: bool) {
+pub(crate) fn set_listening(app: &AppHandle, next: Listening) {
     if let Some(flag) = app.try_state::<SwitchKeysRelease>() {
-        flag.0.store(released, Ordering::SeqCst);
+        *flag.0.lock().unwrap_or_else(|p| p.into_inner()) = next;
     }
-    if released {
+    if next.released() {
         if let Some(service) = app.try_state::<ScanService>() {
             (service.release)(app);
         }
@@ -1437,6 +1481,17 @@ fn render<A: Adapter>(
     Ok(())
 }
 fn tick<A: Adapter>(app: &AppHandle) {
+    // The main thread serializes this check with Home and tray changes.
+    // Check before scan_tick, which can return early while paused or connected.
+    if listening(app).expired(Instant::now())
+        && !app.state::<Controller<A>>().halted.load(Ordering::SeqCst)
+    {
+        crate::set_switch_keys_released_inner(
+            app,
+            &app.state::<crate::state::AppModel>(),
+            Listening::Active,
+        );
+    }
     scan_tick::<A>(app);
     // Reconcile after every exit, including a stopped repeat, panel replacement or pause.
     // Only release scan keys here so an unrelated mouse drag survives.
@@ -1846,7 +1901,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
 }
 pub fn install<A: Adapter>(app: &AppHandle) {
     app.manage(Controller::<A>::new(app));
-    app.manage(SwitchKeysRelease(AtomicBool::new(false)));
+    app.manage(SwitchKeysRelease::default());
     app.manage(ScanService {
         cancel: cancel_for::<A>,
         release: release_for::<A>,
@@ -2178,6 +2233,35 @@ mod config_file_tests {
         assert_eq!(saved, serde_json::json!({ "speed": 2 }));
         assert!(!path.with_extension("json.tmp").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod listening_tests {
+    use super::{Instant, Listening};
+    use std::time::Duration;
+
+    #[test]
+    fn only_a_timed_pause_expires_at_its_deadline() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(30);
+        let timed = Listening::from_request(true, Some(30), now).unwrap();
+        assert!(timed.released());
+        assert!(!timed.expired(later - Duration::from_millis(1)));
+        assert!(timed.expired(later));
+
+        for released in [false, true] {
+            let replacement = Listening::from_request(released, None, now).unwrap();
+            assert_eq!(replacement.released(), released);
+            assert!(!replacement.expired(later));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_durations_and_timers_on_resume() {
+        for (released, seconds) in [(true, 0), (true, 3601), (false, 30)] {
+            assert!(Listening::from_request(released, Some(seconds), Instant::now()).is_err());
+        }
     }
 }
 

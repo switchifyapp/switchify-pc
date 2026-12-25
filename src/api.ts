@@ -44,6 +44,7 @@ export const browserState: AppState = {
   setup: { shown: false, completed: false, autoOpenEligible: true },
   updater: { status: "unconfigured", version: null, downloadedBytes: 0, totalBytes: null, error: null, retryAction: null },
   switchKeysReleased: false,
+  listeningResumesAtMs: null,
 };
 
 // Plain browser builds have no backend, so the account is shown as unavailable.
@@ -170,9 +171,10 @@ export const api = {
   rejectPairing: (requestId: string) => call<AppState>("reject_pairing", { requestId }),
   checkAccessibility: (prompt: boolean) => call<AppState>("check_accessibility", { prompt }),
   disconnectAll: () => call<AppState>("disconnect_all"),
-  setSwitchKeysReleased: (released: boolean) => {
-    if (hasBackend()) return call<AppState>("set_switch_keys_released", { released });
+  setSwitchKeysReleased: (released: boolean, resumeAfterSeconds?: number) => {
+    if (hasBackend()) return call<AppState>("set_switch_keys_released", { released, resumeAfterSeconds });
     browserState.switchKeysReleased = released;
+    browserState.listeningResumesAtMs = resumeAfterSeconds ? Date.now() + resumeAfterSeconds * 1000 : null;
     return Promise.resolve(structuredClone(browserState));
   },
   forgetDevice: (deviceId: string) => call<AppState>("forget_device", { deviceId }),

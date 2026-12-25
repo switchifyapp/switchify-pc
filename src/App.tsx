@@ -1,7 +1,7 @@
 import { Dialog, ConfirmDialog } from "./ui/Dialog";
-import { FeedbackMessage, SectionHeader, WebLink } from "./ui/patterns";
+import { FeedbackMessage, FormField, SectionHeader, WebLink } from "./ui/patterns";
 import { externalUrls } from "./externalUrls";
-import { Button, StatusIcon } from "./ui/controls";
+import { Button, Select, StatusIcon } from "./ui/controls";
 import { PageIcon } from "./ui/PageIcon";
 import { needsInputAccess } from "./inputAccess";
 import { bluetoothLabels } from "./mobile";
@@ -75,7 +75,32 @@ function NavTile(props: NavTileProps) {
 const pages: Exclude<Page, "support">[] = ["home", "switches", "scanning", "mouse", "keyboard", "panels", "settings"];
 
 const brandIconUrl = new URL("../src-tauri/icons/icon.png", import.meta.url).href;
-function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDisconnect, onAccessibility, onReleaseSwitchKeys }: { state: AppState; switches: SwitchController; scanning: ScanningController; navigate: (view: View) => void; ctx: FindContext; jump: Jump; recent: string[]; onDisconnect: () => void; onAccessibility: () => void; onReleaseSwitchKeys: (released: boolean) => void }) {
+const pauseDurations = [
+  [0, "Until I resume"],
+  [30, "30 seconds"],
+  [60, "1 minute"],
+  [300, "5 minutes"],
+  [600, "10 minutes"],
+  [900, "15 minutes"],
+  [1800, "30 minutes"],
+  [3600, "1 hour"],
+] as const;
+
+const resumeListeningLabel = "Resume listening";
+
+function PauseListening({ onPause }: { onPause: (seconds?: number) => void }) {
+  const [seconds, setSeconds] = useState(0);
+  return <>
+    <FormField label="Pause for">{(props) =>
+      <Select {...props} value={seconds} onChange={(event) => setSeconds(Number(event.target.value))}>
+        {pauseDurations.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </Select>}
+    </FormField>
+    <Button className="text-button" onClick={() => onPause(seconds || undefined)}>Pause listening</Button>
+  </>;
+}
+
+function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDisconnect, onAccessibility, onReleaseSwitchKeys }: { state: AppState; switches: SwitchController; scanning: ScanningController; navigate: (view: View) => void; ctx: FindContext; jump: Jump; recent: string[]; onDisconnect: () => void; onAccessibility: () => void; onReleaseSwitchKeys: (released: boolean, seconds?: number) => void }) {
   const saved = switches.state?.settings.bindings.filter(hasLocalInput) ?? [];
   const hasSelect = saved.some((binding) => binding.pressAction === "select" || binding.holdActions.includes("select"));
   // The hero names the state in words, so its colour is never the only cue.
@@ -94,7 +119,7 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
       {action === "resumeSwitches"
         ? <Button className="primary" onClick={() => { void switches.setKeyboardEntry(false); }}>{resumeSwitchesLabel}</Button>
         : released
-        ? <Button className="primary" onClick={() => onReleaseSwitchKeys(false)}>Resume listening</Button>
+        ? <Button className="primary" onClick={() => onReleaseSwitchKeys(false)}>{resumeListeningLabel}</Button>
         : <Button className={ready ? "secondary" : "primary"} onClick={() => navigate("switches")}>{hasSelect ? "Edit switches" : "Set up switches"}</Button>}
     </section>
     <CommonTasks ctx={ctx} jump={jump} />
@@ -102,7 +127,17 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
     <h2 id="home-health-heading">Your setup</h2>
     <section className="status-list" aria-label="Switch control status">
       {needsInputAccess(state) && <article><StatusIcon ok={false}><Accessibility size={19} /></StatusIcon><div><h3>Input access</h3><AccessibilityCopy state={state} /></div><Button className="text-button" onClick={onAccessibility}>Open Accessibility Settings</Button></article>}
-      <article><StatusIcon ok={released ? undefined : hasSelect}><PageIcon page="switches" size={19} /></StatusIcon><div><h3>Switches on this computer</h3><p>{saved.length} saved. {released ? "Listening paused" : hasSelect ? "Select assigned" : "Select action needed"}</p></div>{saved.length > 0 && <Button className="text-button" onClick={() => onReleaseSwitchKeys(!released)}>{released ? "Resume listening" : "Pause listening"}</Button>}</article>
+      <article>
+        <StatusIcon ok={released ? undefined : hasSelect}><PageIcon page="switches" size={19} /></StatusIcon>
+        <div>
+          <h3>Switches on this computer</h3>
+          <p>{saved.length} saved. {released ? "Listening paused" : hasSelect ? "Select assigned" : "Select action needed"}</p>
+          {released && state.listeningResumesAtMs != null && <p role="status">Listening resumes at {new Date(state.listeningResumesAtMs).toLocaleTimeString()}.</p>}
+        </div>
+        {released
+          ? <Button className="text-button" onClick={() => onReleaseSwitchKeys(false)}>{resumeListeningLabel}</Button>
+          : saved.length > 0 && <PauseListening onPause={(seconds) => onReleaseSwitchKeys(true, seconds)} />}
+      </article>
       <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{selectOpensHome(scanning.config) ? "Select opens Home" : `Select ${lastModeStart(scanning.config, { panels: ctx.panels, builtins: ctx.builtins })}`}. {areaOptions(scanning.config, startArea(scanning.config)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
       {/* Remote control can pause local switches, so the way to end it stays on Home while a device is connected. */}
       {mobileConnected && <article><StatusIcon ok><PageIcon page="mobile" size={19} /></StatusIcon><div><h3>Mobile device</h3><p>{state.connectedDeviceName ?? bluetoothLabels.connected}</p></div><Button className="secondary" onClick={onDisconnect}>Disconnect</Button></article>}
@@ -558,7 +593,7 @@ export function App() {
       <UpdateBanner update={liveUpdater ?? state.updater} openUpdates={openUpdates} />
       <p id="settings-updates-notice" className="sr-only" aria-live={updateFailure ? updateLiveness(updateFailure.status) : "polite"} aria-atomic="true">{updateNotice}</p>
       {query ? <FindResults query={query} ctx={current} jump={jump} /> : <>
-      {view === "home" && <HomeView state={state} switches={switches} scanning={scanning} navigate={selectView} ctx={current} jump={jump} recent={recent} onDisconnect={disconnect} onAccessibility={() => void perform(() => api.checkAccessibility(true))} onReleaseSwitchKeys={(released) => void perform(() => api.setSwitchKeysReleased(released))} />}
+      {view === "home" && <HomeView state={state} switches={switches} scanning={scanning} navigate={selectView} ctx={current} jump={jump} recent={recent} onDisconnect={disconnect} onAccessibility={() => void perform(() => api.checkAccessibility(true))} onReleaseSwitchKeys={(...args) => void perform(() => api.setSwitchKeysReleased(...args))} />}
       {view === "switches" && <div className="view"><PageHead title="Switches" blurb="The switches you use to control this computer." /><SectionStrip page="switches" ctx={current} jump={jump} /><SwitchesSection mobileConnected={state.bluetooth === "connected"} platform={state.capabilities.platform} controller={switches} suspended={pairingOpen || setupOpen} /><AlsoSee page="switches" ctx={current} jump={jump} /></div>}
       {(view === "scanning" || view === "mouse" || view === "keyboard") && <div className="view" key={view}>
         <PageHead title={pageLabels[view]} blurb={view === "keyboard" ? "Choose the layout, word suggestions and how the keyboard scans." : view === "mouse" ? "Choose how the pointer moves and how the mouse panel scans." : "Choose how the highlight moves and looks."} />
