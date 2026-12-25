@@ -204,6 +204,12 @@ pub struct Controller<A: Adapter> {
     generation: AtomicU64,
     data: Mutex<Data<A>>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptureSource {
+    Inactive,
+    Local,
+    Remote,
+}
 struct Data<A: Adapter> {
     cursor_suppression: Option<(u64, Instant)>,
     cursor_mouse: Option<(crate::input::PointerFeedback, crate::state::AppSettings)>,
@@ -214,7 +220,7 @@ struct Data<A: Adapter> {
     repeat_stop: RepeatStop,
     switches: Settings,
     input_generation: u64,
-    remote: bool,
+    source: CaptureSource,
     remote_hold_started: Option<u64>,
     /// The remote session whose Escape capture is still starting.
     remote_starting: Option<u64>,
@@ -259,7 +265,7 @@ impl<A: Adapter> Controller<A> {
                 repeat_stop: RepeatStop::default(),
                 switches: Settings::default(),
                 input_generation: 0,
-                remote: false,
+                source: CaptureSource::Inactive,
                 remote_hold_started: None,
                 remote_starting: None,
                 last_tick: Instant::now(),
@@ -280,7 +286,7 @@ impl<A: Adapter> Controller<A> {
                 .map_or_else(Default::default, |e| e.technique.phase()),
             paused: d.engine.as_ref().is_some_and(|e| e.paused()),
             message: d.message.clone(),
-            remote: d.remote,
+            remote: d.remote(),
             supported: cfg!(any(target_os = "windows", target_os = "macos")),
         }
     }
@@ -402,6 +408,9 @@ enum Reset {
     Stop,
     Recover,
     Phone,
+    /// The transport also ends sessions on sleep and radio recovery,
+    /// even when no phone was involved in the local scan.
+    SessionEnd,
 }
 impl Reset {
     fn unless_halted(self, halted: bool) -> Self {
@@ -413,17 +422,25 @@ impl Reset {
     }
 }
 impl<A: Adapter> Data<A> {
+    fn remote(&self) -> bool {
+        self.source == CaptureSource::Remote
+    }
     // A disconnect can invalidate a selected action before dispatch, while
     // the main-thread cleanup for that phone is still queued.
     fn failure_reset(&self, current: impl FnOnce(u64) -> bool) -> Reset {
-        if self.remote && !current(self.input_generation) {
+        if self.remote() && !current(self.input_generation) {
             Reset::Phone
         } else {
             Reset::Stop
         }
     }
     fn reset_capture(&mut self, reset: Reset) {
-        if reset != Reset::Phone
+        let keep_panel = match reset {
+            Reset::Phone => true,
+            Reset::SessionEnd => self.source != CaptureSource::Local,
+            Reset::Stop | Reset::Recover => false,
+        };
+        if !keep_panel
             || !self
                 .engine
                 .as_mut()
@@ -434,11 +451,12 @@ impl<A: Adapter> Data<A> {
         }
         self.pressed.cancel();
         self.repeat_stop.clear();
-        self.remote = false;
+        self.source = CaptureSource::Inactive;
         self.remote_hold_started = None;
         self.remote_starting = None;
     }
     fn arm_local(&mut self, settings: Settings, generation: u64) {
+        self.source = CaptureSource::Local;
         self.switches = settings;
         self.pressed = Gestures::default();
         self.repeat_stop.clear();
@@ -1418,7 +1436,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
             // below replaces that start.
             d.remote_starting = None;
         }
-        d.remote
+        d.remote()
     };
     if remote.is_none() && was_remote {
         phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
@@ -1427,7 +1445,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
     if let Some((generation, settings, edges, _)) = remote {
         let needs_start = {
             let d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-            !d.remote || d.input_generation != generation
+            !d.remote() || d.input_generation != generation
         };
         if needs_start {
             events.clear();
@@ -1469,7 +1487,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 if let Some(engine) = d.engine.as_mut() {
                     A::set_remote_scanning(app, &mut engine.technique);
                 }
-                d.remote = true;
+                d.source = CaptureSource::Remote;
                 d.remote_starting = None;
                 d.last_tick = Instant::now();
                 d.message = if d.engine.is_some() {
@@ -1592,7 +1610,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         match event {
             Event::Stopped { reason, .. } => {
                 // Read before reset_scanner_for_capture clears the flag.
-                let remote = c.data.lock().unwrap_or_else(|p| p.into_inner()).remote;
+                let remote = c.data.lock().unwrap_or_else(|p| p.into_inner()).remote();
                 if !remote || local_stop_ends_remote(reason) {
                     crate::remote_scan::cancel(app);
                 }
@@ -1617,7 +1635,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
             } => {
                 let (selected, stopped) = {
                     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-                    if d.remote
+                    if d.remote()
                         || generation != d.input_generation
                         || !app
                             .state::<switch_runtime::Controller>()
@@ -1727,7 +1745,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         let held = d.pressed.held() || d.repeat_stop.held();
         let prompt = d.pressed.prompt(now_ms);
         let mut request = None;
-        let captured_keys = prediction_captured_keys(d.remote, &d.switches);
+        let captured_keys = prediction_captured_keys(d.remote(), &d.switches);
         // Time spent in `poll`, such as typing an accepted suggestion, is not
         // scan time: the next highlight still gets its full interval.
         let mut polling = std::time::Duration::ZERO;
@@ -1741,7 +1759,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         d.last_tick = now + polling;
         let environment = d.display.clone();
         let input_generation = d.input_generation;
-        let remote = d.remote;
+        let remote = d.remote();
         drop(d);
         if let Some(request) = request {
             dispatch::<A>(app, request, environment.as_ref(), input_generation, remote)?;
@@ -1770,7 +1788,7 @@ pub fn install<A: Adapter>(app: &AppHandle) {
     app.manage(Controller::<A>::new(app));
     app.manage(SwitchKeysRelease(AtomicBool::new(false)));
     app.manage(ScanService {
-        cancel: |app| cancel_for::<A>(app, Reset::Phone),
+        cancel: |app| cancel_for::<A>(app, Reset::SessionEnd),
         release: release_for::<A>,
         halt: halt_for::<A>,
     });
@@ -2130,6 +2148,7 @@ mod arming_tests {
             (Reset::Phone, None, false),
             (Reset::Phone, Some(Action::OpenPoint), false),
             (Reset::Phone, Some(Action::Select), true),
+            (Reset::SessionEnd, Some(Action::Select), true),
         ] {
             let mut session = Session::new(super::test_workflow(&data.config), true);
             if let Some(action) = action {
@@ -2137,10 +2156,10 @@ mod arming_tests {
                 session.action(Action::Pause);
                 assert!(session.paused());
             }
-            data.remote = true;
+            data.source = super::CaptureSource::Remote;
             data.engine = Some(session);
             data.reset_capture(reset);
-            assert!(!data.remote);
+            assert!(!data.remote());
             assert_eq!(data.engine.is_some(), keep);
             data.arm_local(Settings::default(), 2);
             assert_eq!(data.engine.is_some(), keep);
@@ -2155,9 +2174,13 @@ mod arming_tests {
                     }
                 }
                 assert_ne!(engine.frame().tiles, initial);
-                // Reconnecting after local capture started keeps the same panel.
-                data.reset_capture(Reset::Phone);
-                assert!(data.engine.as_ref().unwrap().technique.home_open());
+                // A reconnect retains the panel, but a transport reset
+                // during local scanning must not resume it after sleep.
+                data.reset_capture(reset);
+                assert_eq!(data.engine.is_some(), reset == Reset::Phone);
+                // Repeated session cleanup must not discard a parked panel.
+                data.reset_capture(Reset::SessionEnd);
+                assert_eq!(data.engine.is_some(), reset == Reset::Phone);
             }
         }
     }
@@ -2171,13 +2194,13 @@ mod arming_tests {
         let mut engine = Session::new(super::test_workflow(&data.config), true);
         assert_eq!(engine.action(Action::OpenMouse), Some(Request::OpenMouse));
         data.engine = Some(engine);
-        data.remote = true;
+        data.source = super::CaptureSource::Remote;
         data.input_generation = 1;
         assert!(data.failure_reset(|generation| generation == 1) == Reset::Stop);
         let reset = data.failure_reset(|generation| generation == 2);
         data.reset_capture(reset);
         assert!(data.engine.as_ref().unwrap().technique.mouse_open());
-        assert!(!data.remote);
+        assert!(!data.remote());
         assert!(data.failure_reset(|_| false) == Reset::Stop);
     }
 
