@@ -368,7 +368,8 @@ pub fn reject_pairing(
 
 pub fn disconnect_all(app: &AppHandle, shared: &SharedModel) -> Result<(), String> {
     with_runtime(|runtime| {
-        let release = runtime.end_control_session();
+        let release =
+            runtime.end_control_session(crate::control_session::EndReason::PhoneDisconnected);
         runtime.subscribers.clear();
         runtime.pairing_centrals.clear();
         runtime.outbound.invalidate();
@@ -943,7 +944,8 @@ impl MacRuntime {
                 cancelled
             };
             if self.subscribers.is_empty() {
-                let _ = self.end_control_session();
+                let _ =
+                    self.end_control_session(crate::control_session::EndReason::PhoneDisconnected);
             }
             crate::phone_messages::subscribers_changed(
                 &self.shared,
@@ -1429,7 +1431,7 @@ impl MacRuntime {
     }
 
     fn reset_gatt(&mut self) {
-        let _ = self.end_control_session();
+        let _ = self.end_control_session(crate::control_session::EndReason::TransportReset);
         self.manager.stop_advertising();
         self.manager.remove_all_services();
         self.service = None;
@@ -1450,11 +1452,13 @@ impl MacRuntime {
         }
     }
 
-    /// Ends the phone's control session in the shared order, keeping the
-    /// transport. Returns whether held input was released.
-    fn end_control_session(&mut self) -> Result<(), String> {
+    /// Runs the shared cleanup before any Bluetooth state is discarded.
+    fn end_control_session(
+        &mut self,
+        reason: crate::control_session::EndReason,
+    ) -> Result<(), String> {
         let app = self.app.clone();
-        crate::control_session::end(&app, &mut MacSession { runtime: self })
+        crate::control_session::end(&app, reason, &mut MacSession { runtime: self })
     }
 }
 
@@ -1713,7 +1717,8 @@ impl DesktopHost for MacRuntime {
         // As before, input is looked for first, and the phone still hears
         // that it is unavailable, after the cleanup has run.
         let available = self.input.is_some() || self.refresh_accessibility(false).unwrap_or(false);
-        let release = self.end_control_session();
+        let release =
+            self.end_control_session(crate::control_session::EndReason::PhoneDisconnected);
         if available {
             release
         } else {
@@ -1770,7 +1775,7 @@ impl Drop for MacRuntime {
                 unsafe { center.removeObserver(observer) };
             }
         }
-        let _ = self.end_control_session();
+        let _ = self.end_control_session(crate::control_session::EndReason::TransportReset);
         self.manager.stop_advertising();
         self.manager.remove_all_services();
     }

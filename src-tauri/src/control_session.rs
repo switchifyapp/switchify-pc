@@ -189,11 +189,25 @@ impl<R: FnMut(), I: FnMut() -> Result<(), String>> Session for With<R, I> {
     }
 }
 
-/// Ends the control session: nothing can send input once it returns, and
-/// nothing is left held or drawn. Every step runs even when held input
+#[derive(Clone, Copy)]
+pub(crate) enum EndReason {
+    PhoneDisconnected,
+    TransportReset,
+}
+
+/// Ends control and releases input. Only the phone's panel can remain
+/// visible after a disconnect. Every step runs even when held input
 /// could not be released; the release result is returned afterwards.
-pub(crate) fn end(app: &AppHandle, session: &mut impl Session) -> Result<(), String> {
-    run(&mut Steps { app, session })
+pub(crate) fn end(
+    app: &AppHandle,
+    reason: EndReason,
+    session: &mut impl Session,
+) -> Result<(), String> {
+    run(&mut Steps {
+        app,
+        reason,
+        session,
+    })
 }
 
 trait Step {
@@ -222,6 +236,7 @@ fn run(step: &mut impl Step) -> Result<(), String> {
 }
 
 struct Steps<'a, S> {
+    reason: EndReason,
     app: &'a AppHandle,
     session: &'a mut S,
 }
@@ -231,7 +246,7 @@ impl<S: Session> Step for Steps<'_, S> {
         SESSION.advance();
     }
     fn cancel_scanning(&mut self) {
-        crate::scanning_runtime::cancel(self.app);
+        crate::scanning_runtime::cancel(self.app, self.reason);
     }
     fn cancel_dwell(&mut self) {
         if let Some(dwell) = self.app.try_state::<crate::dwell::DwellController>() {
