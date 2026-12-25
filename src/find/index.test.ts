@@ -17,6 +17,10 @@ function context(overrides: Partial<FindContext> = {}): FindContext {
 }
 
 describe("the settings index", () => {
+  it.each(["row-column scanning", "linear scanning", "row and group scanning", "item scanning"])("finds %s above Movement", query => {
+    expect(search(query, context())[0]).toMatchObject({ id: "item-scanning", section: "pattern" });
+  });
+
   it("finds a card's settings by the card they are on", () => {
     const ids = (query: string) => search(query, context()).map(entry => entry.id);
     expect(ids("mobile switches")).toContain("switch-list");

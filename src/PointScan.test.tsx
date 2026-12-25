@@ -496,7 +496,7 @@ it("restores overview scroll and leaves point-specific values intact on override
   document.documentElement.scrollTop = 380;
   more();
   fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
-  expect(screen.queryByRole("button", { name: "One item at a time" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Linear scanning" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: "Word prediction" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Grid then line" }));
   fireEvent.click(screen.getByRole("button", { name: "Click options" }));
@@ -797,7 +797,7 @@ it("defaults old settings to Medium and saves one shared panel size", async () =
 });
 
 it("defaults old settings to Match system and saves one shared panel theme", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-color-scheme: dark)" }));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-color-scheme: dark)", addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const oldPreferences = { ...defaultScanPreferences, panelTheme: undefined };
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan"
     ? { ...initial, config: { ...initial.config, scanPreferences: oldPreferences } }
@@ -847,25 +847,27 @@ it("saves row groups beside the pattern older versions read and lets an area cho
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? saved : { ...initial, config: args.config });
   render(<PointScan />);
   await screen.findByText(initial.message);
-  more();
-  expect(screen.getByRole("button", { name: "Groups, then items" })).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(screen.getByRole("button", { name: "Rows, groups, then items" }));
+  const calls = mocks.invoke.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Preview patterns" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop preview" }));
+  expect(mocks.invoke).toHaveBeenCalledTimes(calls);
+  expect(screen.getByRole("button", { name: "Row scanning" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Row and group scanning" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences).toMatchObject({ pattern: "grouped", rowGroups: true }));
-  expect(screen.getByRole("button", { name: "Rows, groups, then items" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Row and group scanning" })).toHaveAttribute("aria-pressed", "true");
   const card = (name: string) => screen.getByRole("button", { name: `Customise ${name}` });
   // Menus follow the shared choice; the keyboard keeps the pattern it saved.
   expect(card("menus")).toHaveTextContent("Follows shared scan settings");
   expect(card("keyboard")).toHaveTextContent("1 scan setting changed");
   fireEvent.click(card("menus"));
-  more();
-  expect(screen.getByRole("button", { name: "Rows, groups, then items" })).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(screen.getByRole("button", { name: "One item at a time" }));
+  expect(screen.getByRole("button", { name: "Row and group scanning" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Linear scanning" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.menu).toEqual({ pattern: "linear", rowGroups: false }));
-  fireEvent.click(screen.getByRole("button", { name: "Rows, groups, then items" }));
+  fireEvent.click(screen.getByRole("button", { name: "Row and group scanning" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.menu).toEqual({ pattern: "grouped", rowGroups: true }));
-  fireEvent.click(screen.getByRole("button", { name: "Use default for item scanning" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use default for scanning pattern" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.menu).toStrictEqual({ pattern: undefined, rowGroups: undefined }));
-  expect(screen.getByRole("button", { name: "Rows, groups, then items" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Row and group scanning" })).toHaveAttribute("aria-pressed", "true");
 });
 
 it("saves first-item and in-group timing, which start off", async () => {
@@ -874,7 +876,7 @@ it("saves first-item and in-group timing, which start off", async () => {
   const first = screen.getByRole("group", { name: "Extra time on the first item" });
   expect(within(first).getByRole("status", { name: "Extra time on the first item" })).toHaveTextContent("Off");
   expect(within(first).getByRole("button", { name: "Decrease extra time on the first item by 0.1 seconds" })).toBeDisabled();
-  const group = screen.getByRole("group", { name: "Inside a row or group" });
+  const group = screen.getByRole("group", { name: "Time inside a row or group" });
   expect(within(group).getByRole("button", { name: "Same rate" })).toHaveAttribute("aria-pressed", "true");
   // A tenth of a second at a time.
   for (let i = 0; i < 3; i++) {

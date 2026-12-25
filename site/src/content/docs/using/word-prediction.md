@@ -33,7 +33,7 @@ Open **Keyboard** in the sidebar and choose **Suggestions**. Under **Prediction 
 - **Left of the keys** puts a suggestion beside each of the first five rows. It scans with that row.
 - **Predictions tile only** hides the row or column. Choose **Predictions** in the bottom row to see the full list. If you add your own Predictions tile, the keyboard uses it instead.
 
-To choose a suggestion on the left, select its row. If you use **Rows, groups, then items** and the row splits into groups, select the leftmost group next. In forward scanning, the suggestion comes first. If the slot is empty, the scan starts on the first key.
+To choose a suggestion on the left, select its row. If you use **Row and group scanning** and the row splits into groups, select the leftmost group next. In forward scanning, the suggestion comes first. If the slot is empty, the scan starts on the first key.
 
 ## Put one word on each tile
 
