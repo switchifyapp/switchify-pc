@@ -428,6 +428,7 @@ pub struct AppState {
     pub updater: UpdateView,
     /// The switch keys were handed back to other applications for this run.
     pub switch_keys_released: bool,
+    pub listening_resumes_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -545,6 +546,7 @@ impl AppModel {
                 },
                 updater: UpdateView::default(),
                 switch_keys_released: false,
+                listening_resumes_at_ms: None,
             },
         }));
         let model = Self {

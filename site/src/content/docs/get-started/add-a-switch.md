@@ -44,7 +44,7 @@ If one of your switches is a gamepad button, your switches are not paused unless
 
 Your switches are not paused if none of them uses a key that types, for example when they all send F13 or higher, or gamepad buttons. They also stay on during switch practice, during a PC Switches session, or if Switchify PC is not the active window. The editor says why, and **Pause switches to type** tries again.
 
-If switches are ever left paused this way, Home shows **Paused for typing** with a **Resume switches** button, ahead of anything else it would show, and so does the Switches page. Learning a key or adding a switch ends such a pause first. This is separate from **Pause listening** below: if you paused listening, it stays paused after you close the editor.
+If switches are ever left paused this way, Home shows **Paused for typing** with a **Resume switches** button, ahead of anything else it would show, and so does the Switches page. Learning a key or adding a switch ends such a pause first. This is separate from **Pause listening** below: closing the editor does not end a manual pause.
 
 ## Typing in other fields
 
@@ -117,9 +117,15 @@ Press **Escape**, or hold any switch for at least 4 seconds (longer if that swit
 
 ## Use the switch key as a normal key
 
-While a Select switch is saved, Switchify PC takes its key everywhere, so a switch set to Space cannot type a space in other apps. To hand the keys back for a while, choose **Pause listening** in the system tray on Windows or the menu bar on a Mac, or on the Home page under Saved switches. Your switches then do nothing in Switchify PC and the keys work as they normally would.
+While a Select switch is saved, Switchify PC takes its key everywhere. For example, a switch set to Space cannot type a space in other apps.
 
-Choose **Resume listening** in the same places to take them back. Home shows **Listening paused** under Saved switches while listening is paused, and testing local switches waits until you resume. The pause lasts until you resume or restart Switchify PC, so the switches are always ready after a restart. Switchify on Android is not affected: a remote scanning session carries on, and the pause takes effect on the computer's own keys once it ends.
+To use the keys normally for a while, go to **Home** and find **Switches on this computer** under **Your setup**. Choose a time under **Pause for**, then choose **Pause listening**. Your switches stop controlling Switchify PC. Home shows when listening will resume. You can hide the window while you wait.
+
+Choose **Until I resume** to pause without a timer. This is the default for each new pause. **Pause listening** in the Windows system tray or Mac menu bar also pauses without a timer.
+
+To end either kind of pause early, choose **Resume listening** on Home, in the tray or in the menu bar. Restarting Switchify PC also ends the pause. You can test local switches again once listening resumes.
+
+A remote scanning session on Android carries on during a pause. If the timer ends during that session, local scanning still waits for the session to end.
 
 ## On Windows
 

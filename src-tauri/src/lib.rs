@@ -298,24 +298,34 @@ impl TrayController {
 }
 
 /// Hands the switch keys back to other applications, or takes them again.
-/// Local scanning stops at once and stays off until resumed; the flag lives
-/// for this run only. The tray item and Home both call this.
-fn set_switch_keys_released_inner(app: &AppHandle, model: &AppModel, released: bool) -> AppState {
-    scanning_runtime::set_switch_keys_released(app, released);
+/// Home, the tray and timer expiry all run on the main thread.
+fn set_switch_keys_released_inner(
+    app: &AppHandle,
+    model: &AppModel,
+    next: scanning_runtime::Listening,
+) -> AppState {
+    use scanning_runtime::Listening;
+    scanning_runtime::set_listening(app, next);
     {
         let mut data = model
             .shared
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        data.state.switch_keys_released = released;
+        data.state.switch_keys_released = next.released();
+        data.state.listening_resumes_at_ms = match next {
+            Listening::Until { display_ms, .. } => Some(display_ms),
+            _ => None,
+        };
     }
     state::set_activity(
         &model.shared,
         ActivityKind::Info,
-        if released {
-            "Listening paused. Your switch keys work as normal keys until you resume."
-        } else {
-            "Listening resumed."
+        match next {
+            Listening::Until { .. } => "Listening paused. Listening will resume automatically.",
+            Listening::Paused => {
+                "Listening paused. Your switch keys work as normal keys until you resume."
+            }
+            Listening::Active => "Listening resumed.",
         },
     );
     state::emit_state(app, &model.shared);
@@ -327,8 +337,14 @@ fn set_switch_keys_released(
     app: AppHandle,
     model: State<'_, AppModel>,
     released: bool,
+    resume_after_seconds: Option<u32>,
 ) -> Result<AppState, String> {
-    Ok(set_switch_keys_released_inner(&app, &model, released))
+    let next = scanning_runtime::Listening::from_request(
+        released,
+        resume_after_seconds,
+        std::time::Instant::now(),
+    )?;
+    Ok(set_switch_keys_released_inner(&app, &model, next))
 }
 
 pub(crate) fn sync_tray_state(app: &AppHandle, state: &AppState) {
@@ -2023,8 +2039,13 @@ fn install_tray(app: &mut tauri::App) -> tauri::Result<()> {
         }
         "release" => {
             let model = app.state::<AppModel>();
-            let released = !model.snapshot().switch_keys_released;
-            set_switch_keys_released_inner(app, &model, released);
+            use scanning_runtime::Listening;
+            let next = if model.snapshot().switch_keys_released {
+                Listening::Active
+            } else {
+                Listening::Paused
+            };
+            set_switch_keys_released_inner(app, &model, next);
         }
         "quit" => finish_app_exit(app),
         _ => {}

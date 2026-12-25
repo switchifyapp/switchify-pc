@@ -26,7 +26,7 @@ Holding any switch for about 4 seconds is the emergency stop; so is Escape. Pres
 
 When the computer goes to sleep, Switchify PC releases the switch keys and shows **Switches paused while the computer sleeps**. On Windows, it replaces the switch listener after wake and when the screen comes back on after being off. This also covers Modern Standby computers that use different wake notifications. Scanning starts again on its own within a few seconds; release your switches, then press and release Select to begin. If Bluetooth recovery failed while the computer woke unattended, Switchify PC tries again when you return. Sleep also ends a session forwarded from your phone; start forwarding again once the computer is awake. If switches still do not respond, restart Switchify PC and report the problem, including whether the computer was asleep or hibernating and whether the screen had turned back on.
 
-If Home shows **Listening paused** under Saved switches, someone chose **Pause listening** in the tray or menu bar. Choose **Resume listening** there or on Home, or restart Switchify PC.
+If Home shows **Listening paused** under **Switches on this computer**, choose **Resume listening** on Home, in the tray or in the menu bar. If you set a timer, Home also shows when listening will resume on its own.
 
 ## My switch key no longer types in other apps
 

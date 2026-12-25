@@ -358,9 +358,10 @@ for (const platform of ["windows", "macos"]) {
 
 // Home and pairing
 {
-  const page = await open("windows", { height: 1025 });
+  const page = await open("windows", { height: 1540 });
   await fake(page, (s) => { window.__fake.switches.settings.bindings = [s]; window.__fake.app.setup.completed = true; window.__fake.pushSwitches(); window.__fake.pushApp(); }, headSwitch);
   await shot(page, "home");
+  await page.setViewport({ ...defaultViewport, height: 1025 });
   await click(page, "Mouse");
   await shot(page, "mouse-settings");
   await click(page, "Home");

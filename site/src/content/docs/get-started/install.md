@@ -93,7 +93,7 @@ Home shows **Ready** when Switchify PC is waiting for your switches. Press and r
 
 The sidebar on the left opens Home, Switches, Scanning, Mouse, Keyboard, Panels, Settings, Account and Help. Connecting a phone or tablet is optional, so it is in **Settings**, under **Mobile**. The current page stands out as a raised tile with an edge, a short red marker beside it and a red icon. The sidebar and search bar stay available while you scroll. In a very narrow window, the page buttons move above the workspace. Scanning choices keep your chosen scanner colour and thickness.
 
-![The Switchify PC Home page with its sidebar, Find a setting at the top, a Ready status panel and shortcuts for common tasks.](../../../assets/screenshots/home.png)
+![The Switchify PC Home page with its sidebar, Find a setting at the top, a Ready status panel and shortcuts for common tasks. Under Your setup, Pause for and Pause listening appear below Switches on this computer.](../../../assets/screenshots/home.png)
 
 ## Finding a setting
 

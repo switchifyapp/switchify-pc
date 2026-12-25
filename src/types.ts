@@ -87,6 +87,7 @@ export type AppState = {
   updater: UpdateState;
   /** The switch keys were handed back to other applications for this run. */
   switchKeysReleased: boolean;
+  listeningResumesAtMs: number | null;
 };
 
 /** A built-in menu a custom panel tile can open. Matches `scan_menu::Kind`. */

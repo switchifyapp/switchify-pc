@@ -101,7 +101,11 @@ describe("Switchify PC shell", () => {
     expect(screen.getByRole("button", { name: "Set up switches" })).toBeVisible();
   });
 
-  it("releases the switch keys from Home and offers to resume them", async () => {
+  it.each([
+    [0, "Until I resume"],
+    [30, "30 seconds"],
+    [3600, "1 hour"],
+  ] as const)("pauses listening from Home for %s seconds and offers early resume", async (seconds, label) => {
     browserState.accessibility = "granted";
     browserState.bluetooth = "unsupported";
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
@@ -110,15 +114,22 @@ describe("Switchify PC shell", () => {
     const release = vi.spyOn(api, "setSwitchKeysReleased");
     render(<App />);
     await screen.findByRole("heading", { name: "Ready" });
+    const duration = screen.getByRole("combobox", { name: "Pause for" });
+    expect(duration).toHaveDisplayValue("Until I resume");
+    fireEvent.change(duration, { target: { value: String(seconds) } });
+    expect(duration).toHaveDisplayValue(label);
     fireEvent.click(screen.getByRole("button", { name: "Pause listening" }));
-    expect(release).toHaveBeenCalledWith(true);
+    expect(release).toHaveBeenCalledWith(true, seconds || undefined);
     await screen.findByRole("heading", { name: "Listening paused" });
+    expect(!!screen.queryByText(/Listening resumes at/)).toBe(seconds > 0);
     expect(screen.getByText("1 saved. Listening paused")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit switches" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Resume listening" })).toHaveLength(2);
     fireEvent.click(screen.getAllByRole("button", { name: "Resume listening" })[0]);
     expect(release).toHaveBeenLastCalledWith(false);
     await screen.findByRole("heading", { name: "Ready" });
+    expect(screen.queryByText(/Listening resumes at/)).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Pause for" })).toHaveDisplayValue("Until I resume");
     expect(screen.getByRole("button", { name: "Edit switches" })).toBeInTheDocument();
   });
 
