@@ -403,7 +403,25 @@ enum Reset {
     Recover,
     Phone,
 }
+impl Reset {
+    fn unless_halted(self, halted: bool) -> Self {
+        if halted {
+            Self::Stop
+        } else {
+            self
+        }
+    }
+}
 impl<A: Adapter> Data<A> {
+    // A disconnect can invalidate a selected action before dispatch, while
+    // the main-thread cleanup for that phone is still queued.
+    fn failure_reset(&self, current: impl FnOnce(u64) -> bool) -> Reset {
+        if self.remote && !current(self.input_generation) {
+            Reset::Phone
+        } else {
+            Reset::Stop
+        }
+    }
     fn reset_capture(&mut self, reset: Reset) {
         if reset != Reset::Phone
             || !self
@@ -437,11 +455,7 @@ fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, reset: 
     c.generation.fetch_add(1, Ordering::SeqCst);
     {
         let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-        d.reset_capture(if c.halted.load(Ordering::SeqCst) {
-            Reset::Stop
-        } else {
-            reset
-        });
+        d.reset_capture(reset.unless_halted(c.halted.load(Ordering::SeqCst)));
         d.message = message.into();
     }
     let cleanup = A::cleanup(app);
@@ -673,6 +687,19 @@ fn input_active(app: &AppHandle, generation: u64, remote: bool) -> bool {
             .active_generation(generation),
     )
 }
+fn reset_after_failure<A: Adapter>(app: &AppHandle, error: &str) {
+    let reset = app
+        .state::<Controller<A>>()
+        .data
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .failure_reset(|generation| crate::remote_scan::active_generation(app, generation));
+    if reset == Reset::Phone && crate::licensing::allowed(app) {
+        phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
+    } else {
+        disable::<A>(app, error);
+    }
+}
 fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, remote: bool) {
     if !crate::licensing::allowed(app) {
         return;
@@ -682,8 +709,11 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
         return;
     }
     if !input_active(app, input_generation, remote) {
-        crate::remote_scan::cancel(app);
-        reset_scanner_for_capture::<A>(app, "Switch capture stopped.", Reset::Recover);
+        if remote {
+            phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
+        } else {
+            reset_scanner_for_capture::<A>(app, "Switch capture stopped.", Reset::Recover);
+        }
         return;
     }
     // The gestures keep a press action whose switch also has a panel on
@@ -819,7 +849,7 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
         render::<A>(app, None)
     })();
     if let Err(error) = result {
-        disable::<A>(app, &error);
+        reset_after_failure::<A>(app, &error);
     } else {
         publish::<A>(app);
     }
@@ -1665,7 +1695,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         == crate::state::BluetoothState::Connected
         && !crate::remote_scan::active(app)
     {
-        reset_scanner::<A>(app, "Mobile device connected. Local scanning stopped.");
+        phone_session_changed::<A>(app, "Mobile device connected. Local scanning stopped.");
         return;
     }
     let result = (|| -> Result<(), String> {
@@ -1732,7 +1762,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         if crate::remote_scan::active(app) && A::ready(app).is_ok() {
             reset_scanner::<A>(app, &error);
         } else {
-            disable::<A>(app, &error);
+            reset_after_failure::<A>(app, &error);
         }
     }
 }
@@ -2092,6 +2122,11 @@ mod arming_tests {
         for (reset, action, keep) in [
             (Reset::Stop, Some(Action::Select), false),
             (Reset::Recover, Some(Action::Select), false),
+            (
+                Reset::Phone.unless_halted(true),
+                Some(Action::Select),
+                false,
+            ),
             (Reset::Phone, None, false),
             (Reset::Phone, Some(Action::OpenPoint), false),
             (Reset::Phone, Some(Action::Select), true),
@@ -2120,8 +2155,30 @@ mod arming_tests {
                     }
                 }
                 assert_ne!(engine.frame().tiles, initial);
+                // Reconnecting after local capture started keeps the same panel.
+                data.reset_capture(Reset::Phone);
+                assert!(data.engine.as_ref().unwrap().technique.home_open());
             }
         }
+    }
+
+    #[test]
+    fn disconnect_between_selection_and_dispatch_keeps_the_panel() {
+        use super::{Controller, Reset, Session};
+        use crate::{point_scan_runtime::PointScan, point_workflow::Request, scanning::Action};
+        let controller = Controller::<PointScan>::with_config(Default::default());
+        let mut data = controller.data.lock().unwrap();
+        let mut engine = Session::new(super::test_workflow(&data.config), true);
+        assert_eq!(engine.action(Action::OpenMouse), Some(Request::OpenMouse));
+        data.engine = Some(engine);
+        data.remote = true;
+        data.input_generation = 1;
+        assert!(data.failure_reset(|generation| generation == 1) == Reset::Stop);
+        let reset = data.failure_reset(|generation| generation == 2);
+        data.reset_capture(reset);
+        assert!(data.engine.as_ref().unwrap().technique.mouse_open());
+        assert!(!data.remote);
+        assert!(data.failure_reset(|_| false) == Reset::Stop);
     }
 
     #[test]
