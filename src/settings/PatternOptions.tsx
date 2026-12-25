@@ -11,7 +11,7 @@ const examples = [
   { value: "linear", description: "Scan one item at a time.", steps: [..."ABCDEFGHIJKL"], still: "L" },
   { value: "grouped", description: "Select a row, then an item.", steps: [...rows, ..."HIJKL"], still: rows[1] },
   { value: "rowGroups", description: "Select a row, then a group, then an item. Only rows of seven or more split into groups.", steps: [...rows, "HIJ", "KL", "K", "L"], still: "KL" },
-] satisfies { value: ItemScanning; description: string; steps: string[]; still: string }[];
+] as const satisfies readonly { value: ItemScanning; description: string; steps: readonly string[]; still: string }[];
 const stepCount = Math.max(...examples.map(example => example.steps.length));
 
 export function PatternOptions({ value, disabled, onChange }: {

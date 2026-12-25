@@ -11,7 +11,7 @@ Opening the mouse panel puts you in **Panel scanning**: the panel stays open whi
 
 Choose **Mouse** in the Switchify PC sidebar, or choose **Scanning**, then **Mouse panel**. Under **Mouse pointer**, set the pointer speed, movement in blocks and repeat timing. Choose **Radar** to change how the beam starts and moves.
 
-To change how the highlight moves across the mouse panel, choose **Movement**. You can give the panel its own scan rate and colour without changing the other scanners.
+Choose [Scanning pattern](/using/scanning-settings/#scanning-pattern) to scan individual items, rows or rows with groups. Choose **Movement** to switch between automatic and manual scanning or change the scan rate. You can give the panel its own pattern, scan rate and colour without changing the other scanners.
 
 ![The Mouse page shows the pointer speed slider, Move in blocks and shortcuts to Radar and panel settings.](../../../assets/screenshots/mouse-settings.png)
 
