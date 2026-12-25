@@ -11,7 +11,7 @@ Opening the mouse panel puts you in **Panel scanning**: the panel stays open whi
 
 Choose **Mouse** in the Switchify PC sidebar, or choose **Scanning**, then **Mouse panel**. Under **Mouse pointer**, set the pointer speed, movement in blocks and repeat timing. Choose **Radar** to change how the beam starts and moves.
 
-To change how the highlight moves across the mouse panel, choose **Movement**. You can give the panel its own scan rate and colour without changing the other scanners.
+Choose [Scanning pattern](/using/scanning-settings/#scanning-pattern) to scan individual items, rows or rows with groups. Choose **Movement** to switch between automatic and manual scanning or change the scan rate. You can give the panel its own pattern, scan rate and colour without changing the other scanners.
 
 ![The Mouse page shows the pointer speed slider, Move in blocks and shortcuts to Radar and panel settings.](../../../assets/screenshots/mouse-settings.png)
 
@@ -82,7 +82,7 @@ Choose **Mouse** in the sidebar, then **Radar**. Under **Start Radar**, choose w
 
 Select **Radar** between the arrows on the mouse panel.
 
-1. Dashed lines divide the display into quarters, and you choose one, or the whole display, the way you choose a key on the panel. With **Groups, then items** or **Rows, groups, then items**, the top two quarters, the bottom two, then the whole display highlight in turn with a rounded outline. Press Select on a row, then on a quarter in it; the row's own highlight after its last quarter takes you back to the rows. With **One item at a time**, each quarter and then the whole display highlight in turn. Extra time on the first item, the time inside a row and the direction work as they do on the panel. If the pass limit is reached while you are choosing an area, Radar closes and the panel comes back. Once you choose an area, the pointer moves to its centre.
+1. Dashed lines divide the display into quarters, and you choose one, or the whole display, the way you choose a key on the panel. With **Row scanning** or **Row and group scanning**, the top two quarters, the bottom two, then the whole display highlight in turn with a rounded outline. Press Select on a row, then on a quarter in it; the row's own highlight after its last quarter takes you back to the rows. With **Linear scanning**, each quarter and then the whole display highlight in turn. Extra time on the first item, the time inside a row and the direction work as they do on the panel. If the pass limit is reached while you are choosing an area, Radar closes and the panel comes back. Once you choose an area, the pointer moves to its centre.
 2. A coloured line sweeps around the pointer. The whole line moves together, from the ring around the pointer to the dot at the far end. Its dark edge helps it show on light and dark windows. Change **Highlight thickness** on the mouse panel to make the line thicker or thinner. Press Select to fix the direction.
 3. The line grows out along that direction towards the edge of the area, and the pointer travels with its tip so you can see what it is over. A faint dotted line shows how much further it can go. Press Select to leave the pointer there.
 

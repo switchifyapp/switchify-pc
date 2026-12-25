@@ -1,6 +1,6 @@
 ---
 title: Scanning settings
-description: Automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, item scanning pattern, what happens after a selection, and how the highlight looks.
+description: Automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, and how the highlight looks.
 ---
 
 These settings are on the **Scanning** page. They save as you change them and apply straight away. The row of tiles at the top of the page shows what each section is set to; choose one to go to it, or type what you are looking for in **Find a setting**.
@@ -46,6 +46,18 @@ The **Mouse panel** and **Keyboard** cards open the [Mouse](/using/mouse-panel/)
 
 Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus** and **Keyboard**. Each follows the shared scan settings on the rest of the page, such as the scan rate and colour. The mouse panel is the exception: until you choose automatic or manual scanning for it, it does what the keyboard does, and its card says so when that differs from the shared setting. Choose a card to change those for just that one, such as a slower scan rate for the keyboard. A card also holds settings of its own, like the point scanning method or the keyboard layout. The card shows how many shared scan settings you have changed for it; its own settings are not counted. Inside a card, **Reset scanning overrides** puts the changed scan settings back.
 
+## Scanning pattern
+
+Choose how the highlight moves through menus, the keyboard and the mouse panel. You can also choose a different pattern for each of them. [Radar](/using/mouse-panel/#radar) uses the mouse panel's pattern when you choose an area.
+
+- **Linear scanning** highlights one item at a time.
+- **Row scanning** is the default. Press Select to choose a row, then press Select again on the item you want. This is also called row-column scanning.
+- **Row and group scanning** adds a step for rows of seven or more items. Choose the row, then a smaller group, then the item. Shorter rows work like Row scanning.
+
+One outline joins neighbouring tiles in the highlighted row or group. Empty slots break the outline because scanning skips them. When you reach individual items, only one tile lights up.
+
+Choose **Show examples** to see how each pattern reaches the letter L. Playing the examples leaves your settings alone. If your computer uses reduced motion, choose **Next example step** to move through the example yourself.
+
 ## Movement
 
 - **Automatic** scanning moves by itself. Set how long each step takes with **Auto scan rate**: use **−** and **+** to change it a tenth of a second at a time, from 0.1 to 10 seconds. It needs one switch set to Select.
@@ -53,7 +65,7 @@ Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus*
 - **Initial direction** can be forward or reverse.
 - **Pass limit**: stop after 1, 2, 3, 5 passes, or never. The default is 3. After the last pass, scanning waits for Select.
 - **Extra time on the first item**: off, or up to 3 seconds. Use **−** and **+** to change it a tenth of a second at a time. The first item stays highlighted for longer when scanning starts, starts again after a selection, or moves into or back out of a row or group, giving you time to react.
-- **Inside a row or group**: the same rate, 1.5 times as long, or twice as long. Items inside a row or group stay highlighted for this long compared with the scan rate. Rows and groups themselves move at the scan rate.
+- **Time inside a row or group**: the same rate, 1.5 times as long, or twice as long. Items inside a row or group stay highlighted for this long compared with the scan rate. Rows and groups themselves move at the scan rate.
 
 The last two are shared by menus, the keyboard and the mouse panel, and only change automatic scanning. Point scanning keeps its own line speed.
 
@@ -68,16 +80,6 @@ This setting is off by default. It applies to automatic scanning in menus, panel
 ## Sound
 
 **Sound while scanning** is off unless you turn it on. When it is on, a short tick plays each time the highlight moves to another item, row, group or grid block. It ticks when the highlight moves by itself and when you press Next or Previous, so you can follow the scan by ear as well as by sight. A tick also plays when another menu or panel opens. The [radar](/using/mouse-panel/#radar) ticks as it chooses an area. Point scanning's sweeping lines and the radar's turning beam move smoothly, so they make no sound. The tick plays at your computer's volume. It is shared by every scanner and follows you to other computers when you sign in.
-
-## Item scanning
-
-How menus, the keyboard and the mouse panel are grouped. [Radar](/using/mouse-panel/#radar) chooses its area the same way.
-
-- **Groups, then items**: choose a group, then an item in it.
-- **Rows, groups, then items**: long rows of seven or more items are split into two to four groups first.
-- **One item at a time**.
-
-On menus, the keyboard and the mouse panel, one outline joins the neighbouring tiles in the highlighted row or group. Press Select to scan inside it. Empty slots break the outline because scanning skips them. When you reach individual items, only one tile lights up.
 
 ## After a selection
 

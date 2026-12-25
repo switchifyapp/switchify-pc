@@ -6,7 +6,7 @@ import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
 import { afterSelectionLabels, lastModeName, scannerAreas, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
-import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, scanProgressLabel, sharedOptions } from "../scanning/preferences";
+import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, patternLabel, groupTimeLabel, scanProgressLabel, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
 import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from "../settings/updateChannel";
@@ -95,6 +95,7 @@ export const shownCategory = (category: SettingsCategory, ctx?: Pick<FindContext
   !accountsAvailable(ctx?.account) && category.withoutAccounts ? category.withoutAccounts : category;
 
 const scanSections: Section[] = [
+  { id: "pattern", label: patternLabel },
   { id: "movement", label: "Movement" }, { id: "after", label: afterSelectionLabels.legend }, { id: "appearance", label: "Appearance" },
 ];
 
@@ -175,7 +176,7 @@ const catalogue = [
     value: (c) => c.config ? `Every ${seconds(c.config.blockIntervalMs)}` : null, related: ["movement", "pass-limit", "advanced", "hold-interval"] },
   { id: "first-item", label: "Extra time on the first item", words: ["first item delay", "reaction time", "start delay", "more time", "first row", "first key"], page: "scanning", section: "movement",
     value: (c) => { if (!c.config) return null; const ms = resolveScanPreferences(c.config).firstItemMs; return ms ? seconds(ms) : "Off"; }, related: ["scan-rate", "group-rate"] },
-  { id: "group-rate", label: "Inside a row or group", words: ["slower in groups", "item speed", "row speed", "second level", "in group rate", "slower inside"], page: "scanning", section: "movement",
+  { id: "group-rate", label: groupTimeLabel, words: ["slower in groups", "item speed", "row speed", "second level", "in group rate", "slower inside"], page: "scanning", section: "movement",
     value: (c) => { if (!c.config) return null; const p = resolveScanPreferences(c.config).groupRatePercent; return p === 100 ? "Same rate" : p === 150 ? "1.5 times as long" : "Twice as long"; }, related: ["scan-rate", "first-item", "item-scanning"] },
   { id: "scan-progress", label: scanProgressLabel, words: ["progress bar", "countdown", "time left", "timer", "indicator"], page: "scanning", section: "movement",
     value: (c) => c.config ? (resolveScanPreferences(c.config).scanProgress ? "On" : "Off") : null, related: ["scan-rate", "first-item", "group-rate"] },
@@ -187,7 +188,7 @@ const catalogue = [
     value: (c) => c.config ? cap(sharedOptions(c.config).direction) : null, related: ["item-scanning"] },
   { id: "pass-limit", label: "Pass limit", words: ["loops", "how many times", "stop scanning", "passes", "unlimited"], page: "scanning", section: "after",
     value: (c) => { if (!c.config) return null; const n = sharedOptions(c.config).passLimit; return n ? `${n} ${n === 1 ? "pass" : "passes"}` : "Unlimited"; }, related: ["scan-rate"] },
-  { id: "item-scanning", label: "Item scanning", words: ["pattern", "groups", "rows", "linear", "one item at a time", "row groups", "group scanning"], page: "scanning", section: "after",
+  { id: "item-scanning", label: patternLabel, words: [...Object.values(itemScanningLabels), "item scanning", "groups", "rows", "row-column scanning", "row column scanning", "one item at a time", "row groups", "group scanning", "rows then items"], page: "scanning", section: "pattern",
     value: (c) => c.config ? itemScanningLabels[itemScanning(sharedOptions(c.config))] : null, related: ["advanced", "direction"] },
   { id: "colour", label: "Scanner colour", words: ["color", "highlight colour", "red", "green", "blue", "yellow", "outline", "see the highlight", "contrast", "visible"], page: "scanning", section: "appearance",
     value: (c) => c.config ? cap(c.config.scannerColor) : null, related: ["thickness", "overlay-colour", "panel-theme"] },

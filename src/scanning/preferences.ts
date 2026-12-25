@@ -4,11 +4,13 @@ export function lightPanels(theme: PanelTheme | undefined) {
   if (theme === 'light' || theme === 'dark') return theme === 'light';
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches;
 }
-/** The Item scanning choice, made of `pattern` and `rowGroups`. */
+/** The scanning pattern, made of `pattern` and `rowGroups`. */
 export type ItemScanning = 'grouped' | 'rowGroups' | 'linear';
 export const scanProgressLabel = 'Show time remaining';
+export const patternLabel = 'Scanning pattern';
+export const groupTimeLabel = 'Time inside a row or group';
 export const itemScanningLabels: Record<ItemScanning, string> = {
-  grouped: 'Groups, then items', rowGroups: 'Rows, groups, then items', linear: 'One item at a time',
+  grouped: 'Row scanning', rowGroups: 'Row and group scanning', linear: 'Linear scanning',
 };
 export function itemScanning(options: Pick<ScanOptions, 'pattern' | 'rowGroups'>): ItemScanning {
   return options.pattern === 'grouped' && options.rowGroups ? 'rowGroups' : options.pattern;

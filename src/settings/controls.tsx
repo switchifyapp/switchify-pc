@@ -38,7 +38,7 @@ export function SettingGroup({ title, description, children, id, sectionRef, foc
 // and read with it.
 export function OptionGroup<T extends string | number>({ legend, options, value, onChange, disabled, columns, note, status, setting }: {
   legend: string;
-  options: ReadonlyArray<{ value: T; label: ReactNode }>;
+  options: ReadonlyArray<{ value: T; label: ReactNode; description?: string }>;
   value: T;
   onChange: (next: T) => void;
   disabled: boolean;
@@ -51,7 +51,7 @@ export function OptionGroup<T extends string | number>({ legend, options, value,
   const statusId = useId();
   const describedBy = [note && noteId, status && statusId].filter(Boolean).join(" ") || undefined;
   const group = <fieldset disabled={disabled} aria-describedby={describedBy} data-setting={setting}><legend>{legend}</legend><div className={columns ? `segmented compact ${columns}` : "segmented compact"}>
-    {options.map((option) => <Button type="button" key={option.value} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</Button>)}
+    {options.map((option) => <Button type="button" key={option.value} aria-describedby={option.description ? noteId + option.value : undefined} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}{option.description && <span id={noteId + option.value} aria-hidden="true" className="option-description">{option.description}</span>}</Button>)}
   </div></fieldset>;
   return note || status ? <div className="option-with-note">{group}{note && <SettingNote id={noteId} {...note} />}{status && <p id={statusId} className="setting-note">{status}</p>}</div> : group;
 }
