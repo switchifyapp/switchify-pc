@@ -1065,11 +1065,11 @@ impl Workflow {
             crate::scan_panel::menu_bar(&frame),
         )
     }
-    pub fn with_remote_scanning(
-        mut self,
+    pub fn set_remote_scanning(
+        &mut self,
         device_id: &str,
         devices: &[crate::state::PairedDeviceView],
-    ) -> Self {
+    ) {
         let device_name = devices
             .iter()
             .find(|device| device.device_id == device_id)
@@ -1082,7 +1082,48 @@ impl Workflow {
                 crate::custom_panels::MAX_LABEL_CHARS as f64,
             ),
         });
-        self
+        if self.menu_open() && self.menu.kind == Kind::Home {
+            self.open_home();
+        }
+    }
+
+    /// Keep navigation, but never carry held input, predictions or a pending
+    /// action across a change of switch source.
+    pub fn retain_panel(&mut self) -> bool {
+        let stage = self.stage;
+        let mut parents = std::mem::take(&mut self.parent_menu);
+        let returns_to = self.returns_to;
+        self.disconnect_label = None;
+        self.reset();
+        self.returns_to = returns_to;
+        match stage {
+            Stage::Keyboard => {
+                self.stage = Stage::KeyboardOpening;
+                self.execution_succeeded();
+            }
+            Stage::Mouse | Stage::MouseMoving | Stage::MouseScrolling | Stage::MouseRadar => {
+                self.open_mouse(false);
+            }
+            Stage::Menu => {
+                // A chosen point belongs to the old session.
+                if matches!(
+                    self.menu.kind,
+                    Kind::Actions | Kind::ConfirmDrag | Kind::Scroll
+                ) {
+                    return false;
+                }
+                if let Some(root @ PageRef::Kind(Kind::Actions)) = parents.first_mut() {
+                    *root = PageRef::Kind(Kind::Home);
+                }
+                let Some(menu) = self.page_menu(&self.menu.page_ref()) else {
+                    return false;
+                };
+                self.parent_menu = parents;
+                self.show_menu(menu);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// A page as it should open now: the editable menus from their document
@@ -1961,14 +2002,11 @@ impl Workflow {
                 self.leaving_home = true;
                 return request;
             }
-            Item::Switchify | Item::Disconnect => {
+            Item::Disconnect => return Some(Request::Disconnect),
+            Item::Switchify => {
                 self.reset();
                 self.leaving_home = true;
-                return Some(if item == Item::Disconnect {
-                    Request::Disconnect
-                } else {
-                    Request::OpenSwitchify
-                });
+                return Some(Request::OpenSwitchify);
             }
             Item::Keyboard => {
                 self.returns_to = if self.mouse_open() {

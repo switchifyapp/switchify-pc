@@ -27,6 +27,8 @@ pub trait Adapter: Send + Sync + 'static {
     fn sync_mode(_config: &mut Self::Config, _technique: &Self::Technique) -> bool {
         false
     }
+    fn retain_panel(technique: &mut Self::Technique) -> bool;
+    fn set_remote_scanning(app: &AppHandle, technique: &mut Self::Technique);
     /// Carries what a finished scan leaves behind into the scan Select starts next.
     fn carry_over(_previous: &Self::Technique, _next: &mut Self::Technique) {}
     /// Carries state the runtime owns, such as the saved mode, into settings saved by the UI.
@@ -355,7 +357,7 @@ fn halt_for<A: Adapter>(app: &AppHandle) {
     if let Some(c) = app.try_state::<Controller<A>>() {
         c.halted.store(true, Ordering::SeqCst);
     }
-    cancel_for::<A>(app);
+    cancel_for::<A>(app, Reset::Stop);
 }
 // The session itself is the gate, not the scanner's `remote` flag: that flag
 // is clear between a session starting and its first tick, after an in-place
@@ -363,10 +365,10 @@ fn halt_for<A: Adapter>(app: &AppHandle) {
 // session in each of those windows.
 fn release_for<A: Adapter>(app: &AppHandle) {
     if !crate::remote_scan::active(app) {
-        cancel_for::<A>(app);
+        cancel_for::<A>(app, Reset::Stop);
     }
 }
-fn cancel_for<A: Adapter>(app: &AppHandle) {
+fn cancel_for<A: Adapter>(app: &AppHandle, reset: Reset) {
     crate::remote_scan::cancel(app);
     let Some(c) = app.try_state::<Controller<A>>() else {
         return;
@@ -381,7 +383,7 @@ fn cancel_for<A: Adapter>(app: &AppHandle) {
             .load(Ordering::SeqCst)
             == generation
         {
-            disable::<A>(&handle, "Scanning stopped.");
+            reset_scanner_for_capture::<A>(&handle, "Scanning stopped.", reset);
         }
     });
 }
@@ -390,16 +392,32 @@ fn disable<A: Adapter>(app: &AppHandle, message: &str) {
     reset_scanner::<A>(app, message);
 }
 fn reset_scanner<A: Adapter>(app: &AppHandle, message: &str) {
-    reset_scanner_for_capture::<A>(app, message, false);
+    reset_scanner_for_capture::<A>(app, message, Reset::Stop);
 }
-fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, recovering: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reset {
+    Stop,
+    Recover,
+    Phone,
+}
+pub fn phone_session_changed<A: Adapter>(app: &AppHandle) {
+    reset_scanner_for_capture::<A>(app, "Phone scanning session changed.", Reset::Phone);
+}
+fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, reset: Reset) {
     let c = app.state::<Controller<A>>();
     c.enabled.store(false, Ordering::SeqCst);
     c.generation.fetch_add(1, Ordering::SeqCst);
     {
         let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-        d.engine = None;
-        d.display = None;
+        if reset != Reset::Phone
+            || !d
+                .engine
+                .as_mut()
+                .is_some_and(|engine| engine.active() && A::retain_panel(&mut engine.technique))
+        {
+            d.engine = None;
+            d.display = None;
+        }
         d.pressed.cancel();
         d.repeat_stop.clear();
         d.remote = false;
@@ -413,28 +431,36 @@ fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, recover
         c.data.lock().unwrap_or_else(|p| p.into_inner()).message =
             "Input cleanup will be retried before scanning resumes.".into();
     }
-    if recovering {
+    if reset == Reset::Recover {
         app.state::<switch_runtime::Controller>()
             .stop_for_recovery();
     } else {
         app.state::<switch_runtime::Controller>().stop();
     }
-    hide_scan_visuals();
+    hide_scan_feedback();
+    // A phone can be the only switch source. Leave just the panel tiles
+    // visible while capture is off, without reserving the cursor.
+    let mut data = c.data.lock().unwrap_or_else(|p| p.into_inner());
+    let retained = data.engine.as_ref().map(|engine| {
+        render_tiles(
+            &engine.technique.frame().tiles,
+            A::panel_opacity(&data.config),
+        )
+    });
+    if let Some(Err(error)) = &retained {
+        data.message.clone_from(error);
+    }
+    if !matches!(retained, Some(Ok(()))) {
+        TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
+    }
+    let token = data.cursor_suppression.take();
+    data.cursor_mouse = None;
+    drop(data);
     let cursor = app.state::<crate::overlay::CursorOverlay>();
-    let token = c
-        .data
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .cursor_suppression
-        .take();
     if let Some((token, _)) = token {
         cursor.end_scan_mouse(token);
         cursor.release_scan(token);
     }
-    c.data
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .cursor_mouse = None;
     publish::<A>(app);
 }
 /// Pauses scanning so settings can be saved. Must run on the main thread, as
@@ -538,8 +564,6 @@ fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<Armed, String>
     }
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-    d.engine = None;
-    d.display = None;
     d.switches = switches.settings().into_local();
     d.pressed = Gestures::default();
     d.repeat_stop.clear();
@@ -649,7 +673,7 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
     }
     if !input_active(app, input_generation, remote) {
         crate::remote_scan::cancel(app);
-        reset_scanner_for_capture::<A>(app, "Switch capture stopped.", true);
+        reset_scanner_for_capture::<A>(app, "Switch capture stopped.", Reset::Recover);
         return;
     }
     // The gestures keep a press action whose switch also has a panel on
@@ -1086,6 +1110,10 @@ fn hide_tiles(state: &mut (TileHosts, TileCache)) {
 }
 
 fn hide_scan_visuals() {
+    hide_scan_feedback();
+    TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
+}
+fn hide_scan_feedback() {
     for slot in [&HOST, &PROMPT, &LABEL] {
         slot.with(|host| {
             if let Some(host) = host.borrow_mut().as_mut() {
@@ -1093,7 +1121,6 @@ fn hide_scan_visuals() {
             }
         });
     }
-    TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
     COUNTDOWN.with(hide_picture);
     FOREGROUND.with(hide_picture);
     SKETCH.with(|slot| clear_cached_visual(&mut slot.borrow_mut(), SketchHosts::hide_all));
@@ -1193,6 +1220,9 @@ fn render<A: Adapter>(
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     let cursor = app.state::<crate::overlay::CursorOverlay>();
+    if !c.enabled.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let scanning = d.engine.as_ref().is_some_and(Session::active);
     let active = scanning || prompt.is_some();
     if !active {
@@ -1301,8 +1331,15 @@ fn tick<A: Adapter>(app: &AppHandle) {
 }
 fn scan_tick<A: Adapter>(app: &AppHandle) {
     if !crate::licensing::allowed(app) {
-        let enabled = app.state::<Controller<A>>().enabled.load(Ordering::SeqCst);
-        if enabled {
+        let controller = app.state::<Controller<A>>();
+        if controller.enabled.load(Ordering::SeqCst)
+            || controller
+                .data
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .engine
+                .is_some()
+        {
             disable::<A>(app, crate::licensing::LOCKED);
         }
         crate::licensing::recovery_tick(app);
@@ -1329,10 +1366,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         d.remote
     };
     if remote.is_none() && was_remote {
-        disable::<A>(
-            app,
-            "Remote scanning stopped. Restart PC Switches on Android.",
-        );
+        phone_session_changed::<A>(app);
         return;
     }
     if let Some((generation, settings, edges, _)) = remote {
@@ -1351,7 +1385,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 .remote_starting
                 == Some(generation);
             if !resuming {
-                reset_scanner::<A>(app, "Starting remote scanning...");
+                phone_session_changed::<A>(app);
             }
             let start = (|| -> Result<bool, String> {
                 if !resuming {
@@ -1377,6 +1411,9 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
                 d.switches = settings.clone();
                 d.input_generation = generation;
+                if let Some(engine) = d.engine.as_mut() {
+                    A::set_remote_scanning(app, &mut engine.technique);
+                }
                 d.remote = true;
                 d.remote_starting = None;
                 d.last_tick = Instant::now();
@@ -1502,8 +1539,13 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 reset_scanner_for_capture::<A>(
                     app,
                     switch_runtime::stop_message(reason),
-                    cfg!(target_os = "windows")
-                        && reason == crate::switch_input::StopReason::CaptureLost,
+                    if cfg!(target_os = "windows")
+                        && reason == crate::switch_input::StopReason::CaptureLost
+                    {
+                        Reset::Recover
+                    } else {
+                        Reset::Stop
+                    },
                 );
                 return;
             }
@@ -1593,7 +1635,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         == crate::state::BluetoothState::Connected
         && !crate::remote_scan::active(app)
     {
-        disable::<A>(app, "Mobile device connected. Local scanning stopped.");
+        phone_session_changed::<A>(app);
         return;
     }
     let result = (|| -> Result<(), String> {
@@ -1668,7 +1710,7 @@ pub fn install<A: Adapter>(app: &AppHandle) {
     app.manage(Controller::<A>::new(app));
     app.manage(SwitchKeysRelease(AtomicBool::new(false)));
     app.manage(ScanService {
-        cancel: cancel_for::<A>,
+        cancel: |app| cancel_for::<A>(app, Reset::Phone),
         release: release_for::<A>,
         halt: halt_for::<A>,
     });

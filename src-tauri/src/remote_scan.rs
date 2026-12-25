@@ -440,7 +440,7 @@ pub fn route(
     }
     let scanning_start = command == "switch.session.start" && payload["profileId"] == PROFILE_ID;
     if command == "switch.session.start" {
-        crate::point_scan_runtime::pause(app);
+        crate::point_scan_runtime::phone_session_changed(app);
         if let Err(error) = crate::scan_executor::cleanup() {
             return Some(Err(error));
         }
@@ -490,7 +490,7 @@ pub fn route(
             session().and_then(|()| data.accept(device, command, payload, now))
         };
         if command == "switch.session.stop" && result.is_ok() && !active(app) {
-            crate::point_scan_runtime::pause(app);
+            crate::point_scan_runtime::phone_session_changed(app);
             let cleanup = crate::scan_executor::cleanup();
             record_cleanup(app, cleanup.is_ok());
             return Some(cleanup);
