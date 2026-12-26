@@ -1,6 +1,6 @@
 # Shared by the Windows package, verify and installer hook test scripts. A
-# build for the host target keeps Cargo's default target\release output; a cross build uses
-# target\<triple>\release.
+# build for the host target keeps Cargo's default target\release output; a
+# cross build uses target\<triple>\release.
 
 $script:WindowsTargets = @{
   'x86_64-pc-windows-msvc' = @{ Nsis = 'x64' }

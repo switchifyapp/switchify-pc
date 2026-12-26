@@ -105,8 +105,13 @@ function Assert-Running([System.Diagnostics.Process]$Copy) {
   Assert-That (-not $Copy.HasExited) 'the stand-in app stopped before the test'
 }
 
+# Where the hooks move the old program file.
+function Get-MovedAsideFile([string]$Install) {
+  return "$(Get-ProgramFile $Install).old"
+}
+
 function Assert-NothingMovedAside([string]$Install) {
-  Assert-That (-not (Test-Path -LiteralPath "$(Get-ProgramFile $Install).old")) 'the old program file was left moved aside'
+  Assert-That (-not (Test-Path -LiteralPath (Get-MovedAsideFile $Install))) 'the old program file was left moved aside'
 }
 
 function Assert-Installed([string]$Install, [int]$ExitCode) {
@@ -142,6 +147,17 @@ $scenarios = [ordered]@{
   }
   'replaces the program file when nothing is running' = {
     $install = New-Install 'idle' $app
+    Assert-Installed $install (Invoke-Program $installer $install)
+  }
+  'replaces the program file when an old one was left beside it' = {
+    $install = New-Install 'leftover' $app
+    Copy-Item -LiteralPath $app -Destination (Get-MovedAsideFile $install)
+    Assert-Installed $install (Invoke-Program $installer $install)
+  }
+  # What an earlier run leaves if it stops with the program file moved aside.
+  'puts back a program file an earlier run left moved aside, then installs' = {
+    $install = New-Install 'moved-aside' $app
+    Move-Item -LiteralPath (Get-ProgramFile $install) -Destination (Get-MovedAsideFile $install)
     Assert-Installed $install (Invoke-Program $installer $install)
   }
   'stops a running copy, then installs' = {
@@ -197,6 +213,11 @@ $scenarios = [ordered]@{
     $holder = Start-Holder $install 'ReadWrite,Delete'
     Assert-Uninstalled $install (Invoke-Program $uninstaller $install)
     Assert-That (-not $holder.HasExited) 'the other program was closed'
+  }
+  'uninstalls a program file an earlier run left moved aside' = {
+    $install = New-Install 'uninstall-moved-aside' $app
+    Move-Item -LiteralPath (Get-ProgramFile $install) -Destination (Get-MovedAsideFile $install)
+    Assert-Uninstalled $install (Invoke-Program $uninstaller $install)
   }
   'stops a running copy while another program has the program file open, then uninstalls' = {
     $install = New-Install 'uninstall-running-and-held' $app

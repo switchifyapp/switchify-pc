@@ -31,9 +31,9 @@
 !define SWITCHIFY_PS_START "$$ErrorActionPreference = 'Stop'; $$ProgressPreference = 'SilentlyContinue'; if (!$$env:SWITCHIFY_EXE) { exit 1 }"
 !define SWITCHIFY_PS_COPIES "@(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq $$env:SWITCHIFY_EXE })"
 
-!macro SWITCHIFY_CLOSE_RUNNING_COPIES
+!macro SWITCHIFY_CLOSE_RUNNING_COPIES PROGRAM
   InitPluginsDir
-  System::Call 'kernel32::SetEnvironmentVariable(t "SWITCHIFY_EXE", t "$INSTDIR\${MAINBINARYNAME}.exe")'
+  System::Call 'kernel32::SetEnvironmentVariable(t "SWITCHIFY_EXE", t "${PROGRAM}")'
   System::Call 'kernel32::SetEnvironmentVariable(t "SWITCHIFY_PIDS", t "$PLUGINSDIR\switchify-running-copies.txt")'
   ; Find the copies and save each one's process id and start time. Exit code
   ; 10 means none is running, 3 that one is open in another session, and 4
@@ -85,6 +85,22 @@
   Pop $1
 !macroend
 
+; Moves the program file back from where SWITCHIFY_FREE_PROGRAM_FILE put it.
+; If Windows will not allow that for five seconds, the install stops, so
+; nothing is written over a file still in use, and Windows is asked to move
+; the file back at the next restart, so the installed version starts again
+; then. The reason goes to the console too, as the template's own do, because
+; a silent run shows nothing.
+!macro SWITCHIFY_RESTORE_PROGRAM_FILE PROGRAM OLD
+  !insertmacro SWITCHIFY_RETRY 10 'Rename "${OLD}" "${PROGRAM}"'
+  ${If} ${Errors}
+    Rename /REBOOTOK "${OLD}" "${PROGRAM}"
+    StrCpy $0 "${PRODUCTNAME} is still in use. Restart the computer, then try again."
+    !insertmacro WriteErrorToConsole "$0$\n"
+    Abort "$0"
+  ${EndIf}
+!macroend
+
 ; Restart Manager finds the processes using a file by its path. Once no copy
 ; of Switchify PC is running ($0 is "10"), move the old program file aside and
 ; delete it: whatever else still has it open keeps that old file, the path the
@@ -99,19 +115,22 @@
 ; loaded the file for a moment. The delete is given five seconds, then the
 ; file is moved back, so the template's check finds what is using it. The
 ; install never carries on with the program file moved aside and still in
-; use.
+; use. That holds for a later run too: one that finds the file still moved
+; aside moves it back first.
 !macro SWITCHIFY_FREE_PROGRAM_FILE PROGRAM OLD
+  ${If} ${FileExists} "${OLD}"
+  ${AndIfNot} ${FileExists} "${PROGRAM}"
+    !insertmacro SWITCHIFY_RESTORE_PROGRAM_FILE "${PROGRAM}" "${OLD}"
+  ${EndIf}
   ${If} $0 == "10"
   ${AndIf} ${FileExists} "${PROGRAM}"
+    ; So a leftover cannot block the move.
     Delete "${OLD}"
     !insertmacro SWITCHIFY_RETRY 20 'Rename "${PROGRAM}" "${OLD}"'
     ${IfNot} ${Errors}
       !insertmacro SWITCHIFY_RETRY 10 'Delete "${OLD}"'
       ${If} ${Errors}
-        !insertmacro SWITCHIFY_RETRY 10 'Rename "${OLD}" "${PROGRAM}"'
-        ${If} ${Errors}
-          Abort "${PRODUCTNAME} is still in use. Restart the computer, then try again."
-        ${EndIf}
+        !insertmacro SWITCHIFY_RESTORE_PROGRAM_FILE "${PROGRAM}" "${OLD}"
       ${EndIf}
     ${EndIf}
   ${EndIf}
@@ -119,9 +138,9 @@
 !macroend
 
 ; Both steps, for the install and uninstall hooks.
-!macro SWITCHIFY_CLOSE_AND_FREE
-  !insertmacro SWITCHIFY_CLOSE_RUNNING_COPIES
-  !insertmacro SWITCHIFY_FREE_PROGRAM_FILE "$INSTDIR\${MAINBINARYNAME}.exe" "$INSTDIR\${MAINBINARYNAME}.exe.old"
+!macro SWITCHIFY_CLOSE_AND_FREE PROGRAM
+  !insertmacro SWITCHIFY_CLOSE_RUNNING_COPIES "${PROGRAM}"
+  !insertmacro SWITCHIFY_FREE_PROGRAM_FILE "${PROGRAM}" "${PROGRAM}.old"
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
@@ -130,14 +149,14 @@
   ; would stay beside the new runtime. Remove the installed runtime first. This
   ; hook runs before Tauri checks for a running app, so check first: the
   ; runtime is removed only once the install will go ahead.
-  !insertmacro SWITCHIFY_CLOSE_AND_FREE
+  !insertmacro SWITCHIFY_CLOSE_AND_FREE "$INSTDIR\${MAINBINARYNAME}.exe"
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   StrCmp $INSTDIR "" +2
   RMDir /r "$INSTDIR\resources\textslinger\runtime"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro SWITCHIFY_CLOSE_AND_FREE
+  !insertmacro SWITCHIFY_CLOSE_AND_FREE "$INSTDIR\${MAINBINARYNAME}.exe"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "app.switchify.pc"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "app.switchify.pc"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Switchify PC"

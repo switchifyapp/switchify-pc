@@ -23,12 +23,10 @@ SectionEnd
 
 !addplugindir "${TEMPLATE}\Plugins\x86-unicode"
 !include LogicLib.nsh
-!include FileFunc.nsh
 !include "Win\RestartManager.nsh"
 !define MAINBINARYNAME "switchify-pc"
 !define PRODUCTNAME "Switchify PC"
 Var PassiveMode
-Var UpdateMode
 !include "${HOOKS}"
 !include "${TEMPLATE}\console.nsh"
 !include "${TEMPLATE}\process.nsh"
@@ -40,7 +38,7 @@ Section
   !ifdef UNINSTALL
     ; Not the whole uninstall hook: it also removes the startup entries of the
     ; Switchify PC installed on this computer.
-    !insertmacro SWITCHIFY_CLOSE_AND_FREE
+    !insertmacro SWITCHIFY_CLOSE_AND_FREE "$INSTDIR\${MAINBINARYNAME}.exe"
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
     Delete "$INSTDIR\${MAINBINARYNAME}.exe"
   !else
