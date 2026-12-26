@@ -130,9 +130,9 @@ impl Workers {
         self.starting.is_some() || self.started.is_some()
     }
 
-    /// The generation a pending start will run, if one is pending.
-    pub fn pending_generation(&self) -> Option<u64> {
-        self.starting.as_ref().map(|s| s.generation)
+    /// The mode and generation a pending start will run, if one is pending.
+    pub fn pending(&self) -> Option<(Mode, u64)> {
+        self.starting.as_ref().map(|s| (s.mode, s.generation))
     }
 
     /// Whether a failed start is waiting to be reported.
@@ -924,7 +924,7 @@ pub(crate) mod tests {
         let Begun::Starting(generation) = workers.begin(&driver, Mode::Learning).unwrap() else {
             panic!("expected a pending start");
         };
-        assert_eq!(workers.pending_generation(), Some(generation));
+        assert_eq!(workers.pending().map(|(_, g)| g), Some(generation));
         assert_eq!(workers.take_failure(&driver, generation + 1), None);
         let mut failure = None;
         wait_until("failure", || {

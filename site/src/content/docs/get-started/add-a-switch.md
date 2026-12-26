@@ -30,6 +30,8 @@ Learn a key or gamepad button on the computer first. Your paired Android device 
 
 While the learning dialog is open it holds keyboard focus, so a press cannot scroll Settings or activate a button. Press Escape to cancel. **Show me how** at the top of the editor shows how to learn a switch and how to select with one.
 
+If the computer goes to sleep, or its screen comes back on, while the learning dialog is open, Switchify PC stops listening and closes the dialog. The switch may show why. Learn the key again.
+
 ## Typing a name while switches are paused
 
 While you are in a switch's **Name** field, Switchify PC pauses your switches, so a switch on Space or a letter key types into the name instead of running its action. After a new switch's key is learned, the name field is selected for you, so the pause starts straight away. The editor shows **Switches paused while you name this switch**, and scanning stops until your switches come back. Opening a switch to change what it does leaves your switches on.

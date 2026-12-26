@@ -461,6 +461,12 @@ impl Capture {
         capture.workers = workers::Workers::new(workers::tests::launcher(log));
         capture
     }
+    /// Feeds a key to the session as its worker would, for tests. Nothing
+    /// is typed.
+    #[cfg(all(test, target_os = "windows"))]
+    pub(crate) fn key_for_test(&self, code: &str, pressed: bool) {
+        self.driver.key(code, pressed);
+    }
     pub fn status(&self) -> Status {
         self.driver
             .core
@@ -471,7 +477,7 @@ impl Capture {
     /// The generation of the session that is running or starting.
     pub fn session_generation(&self) -> u64 {
         #[cfg(target_os = "windows")]
-        if let Some(generation) = self.workers.pending_generation() {
+        if let Some((_, generation)) = self.workers.pending() {
             return generation;
         }
         self.status().generation
@@ -518,10 +524,21 @@ impl Capture {
         let mut core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
         core.last_heartbeat = self.driver.now();
     }
-    pub fn drain(&self) -> Vec<Event> {
+    /// Drains the queued events, and says whether learning session
+    /// `learning` is starting or still running. Both are read in one step,
+    /// so a session that has finished is always seen together with the event
+    /// that says so. The mode is part of the answer because a start that is
+    /// ended early leaves its generation for the next start to use.
+    pub fn drain(&self, learning: Option<u64>) -> (Vec<Event>, bool) {
+        #[cfg(target_os = "windows")]
+        let pending = self.workers.pending();
+        #[cfg(not(target_os = "windows"))]
+        let pending: Option<(Mode, u64)> = None;
         let mut core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
         core.tick(self.driver.now());
-        core.events.drain(..).collect()
+        let session = pending.unwrap_or((core.status.mode, core.status.generation));
+        let listening = learning.is_some_and(|generation| session == (Mode::Learning, generation));
+        (core.events.drain(..).collect(), listening)
     }
     /// Sets the keys to capture. While a start is under way, the same keys
     /// keep it, and different keys end it so the next start uses them.

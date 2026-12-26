@@ -560,7 +560,7 @@ impl Controller {
         // Collect a finished start so its worker is health-checked from now.
         broker.settle();
         let failure = learning.and_then(|generation| broker.take_start_failure(generation));
-        let events = broker.drain();
+        let (events, listening) = broker.drain(learning);
         let now = broker.monotonic_ms();
         let generation = broker.status().generation;
         drop(broker);
@@ -601,6 +601,17 @@ impl Controller {
                 _ => {}
             }
         }
+        // Learning that no event has ended, and that has no listener running
+        // or starting, has lost it: a pause, a wake or another start ended
+        // its start early, which fails nothing and sends no stop (#1994).
+        if !listening && d.capture.active && Some(d.capture_generation) == learning {
+            d.capture = CaptureState {
+                active: false,
+                key: None,
+                error: Some(self.paused().unwrap_or(LEARNING_INTERRUPTED_MESSAGE).into()),
+            };
+            changed = true;
+        }
         drop(d);
         (events, now, generation, changed)
     }
@@ -608,6 +619,10 @@ impl Controller {
         to.publish(&self.view());
     }
 }
+/// Why learning ended when its listener's start was ended early and no pause
+/// is left to explain it.
+const LEARNING_INTERRUPTED_MESSAGE: &str =
+    "Switchify PC stopped listening before you pressed a switch. Learn the key again.";
 const UNFOCUSED_ENTRY_MESSAGE: &str = "Focus Switchify PC before typing with the keyboard.";
 /// How long a switch is held, while keyboard entry is on, to end it. The
 /// switch editor watches for the hold, since the switch keys reach it as
@@ -1294,6 +1309,151 @@ mod tests {
                 view.capture.error.as_deref(),
                 Some("Could not start the keyboard capture worker.")
             );
+        }
+
+        /// A controller that is learning a switch whose listener is still
+        /// starting. Dropping the sender lets the start go on.
+        fn learning_start_pending() -> (Controller, Arc<Log>, std::sync::mpsc::Sender<()>) {
+            let (controller, log) = controller();
+            let hold = gated(&log);
+            controller.begin_learning().unwrap();
+            wait_until("launch", || log.launched.load(SeqCst) == 1);
+            (controller, log, hold)
+        }
+
+        /// #1994: a start that is ended early sends no stop, so learning
+        /// has to notice that its listener is gone.
+        #[test]
+        fn learning_ends_when_sleep_ends_its_start() {
+            let (controller, log, _hold) = learning_start_pending();
+            controller.suspend();
+            assert_eq!(log.killed.load(SeqCst), 1);
+            // The change is published, so the editor leaves its dialog.
+            assert!(controller.poll_events().3);
+            assert_eq!(
+                learning_error(&controller).as_deref(),
+                Some(stop_message(StopReason::Suspended))
+            );
+            // Told once.
+            assert!(!controller.poll_events().3);
+            controller.resume();
+            controller.begin_learning().unwrap();
+            assert!(controller.view().capture.active);
+        }
+
+        #[test]
+        fn learning_ends_when_a_wake_or_the_screen_returning_ends_its_start() {
+            for display in [false, true] {
+                let (controller, log, _hold) = learning_start_pending();
+                if display {
+                    controller.display_returned();
+                } else {
+                    controller.suspend();
+                    controller.resume();
+                }
+                assert_eq!(log.killed.load(SeqCst), 1, "{display}");
+                assert_eq!(
+                    learning_error(&controller).as_deref(),
+                    Some(LEARNING_INTERRUPTED_MESSAGE),
+                    "{display}"
+                );
+            }
+        }
+
+        /// Remote scanning's Escape capture takes over a start that learning
+        /// was waiting for. The new start runs under the same generation,
+        /// because the one it replaced never used it.
+        #[test]
+        fn learning_ends_when_another_start_replaces_its_own() {
+            let (controller, log, _hold) = learning_start_pending();
+            let _hold_escape = gated(&log);
+            assert_eq!(controller.enable_escape().unwrap(), Begun::Starting(1));
+            assert_eq!(
+                learning_error(&controller).as_deref(),
+                Some(LEARNING_INTERRUPTED_MESSAGE)
+            );
+            // The start that replaced it is not touched.
+            assert!(controller.starting());
+        }
+
+        #[test]
+        fn learning_that_is_still_starting_is_left_alone() {
+            let (controller, _log, hold) = learning_start_pending();
+            for _ in 0..20 {
+                assert!(!controller.poll_events().3);
+            }
+            let view = controller.view();
+            assert!(view.capture.active);
+            assert_eq!(view.capture.error, None);
+            drop(hold);
+            wait_until("learning", || {
+                controller.poll_events();
+                controller.broker.lock().unwrap().status().mode == Mode::Learning
+            });
+            assert!(controller.view().capture.active);
+        }
+
+        /// A controller that is learning a switch, with its listener running.
+        fn learning_started() -> Controller {
+            let (controller, _log) = controller();
+            controller.begin_learning().unwrap();
+            wait_until("learning", || {
+                controller.poll_events();
+                controller.broker.lock().unwrap().status().mode == Mode::Learning
+            });
+            controller
+        }
+
+        fn press_and_release(controller: &Controller, code: &str) {
+            let broker = controller.broker.lock().unwrap();
+            broker.key_for_test(code, true);
+            broker.key_for_test(code, false);
+        }
+
+        /// The session is over as soon as the key is learned, before the
+        /// poll that reads it. That is a finished session, not a lost one.
+        #[test]
+        fn a_key_learned_before_the_next_poll_is_kept() {
+            let controller = learning_started();
+            press_and_release(&controller, "Space");
+            assert_eq!(controller.broker.lock().unwrap().status().mode, Mode::Off);
+            assert!(controller.poll_events().3);
+            let view = controller.view();
+            assert!(!view.capture.active);
+            assert_eq!(view.capture.key.as_deref(), Some("Space"));
+            assert_eq!(view.capture.error, None);
+        }
+
+        /// A new session discards what the last one queued. Learning whose
+        /// result went that way ends with an error instead of waiting.
+        #[test]
+        fn learning_ends_when_a_new_session_discards_its_result() {
+            let controller = learning_started();
+            press_and_release(&controller, "Space");
+            until_active(|| controller.enable_escape());
+            assert!(learning_error(&controller).is_some());
+        }
+
+        /// Polling at every moment of a start, from the request to the
+        /// running session, never mistakes it for a lost listener.
+        #[test]
+        fn polling_through_a_start_never_ends_learning() {
+            for round in 0..200 {
+                let (controller, _log) = controller();
+                controller.begin_learning().unwrap();
+                loop {
+                    let changed = controller.poll_events().3;
+                    let view = controller.view();
+                    assert!(!changed && view.capture.active, "round {round}");
+                    assert_eq!(view.capture.error, None, "round {round}");
+                    if controller.broker.lock().unwrap().status().mode == Mode::Learning {
+                        break;
+                    }
+                }
+                // And once more with the session running.
+                assert!(!controller.poll_events().3, "round {round}");
+                assert!(controller.view().capture.active, "round {round}");
+            }
         }
 
         #[test]
