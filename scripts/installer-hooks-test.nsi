@@ -40,8 +40,7 @@ Section
   !ifdef UNINSTALL
     ; Not the whole uninstall hook: it also removes the startup entries of the
     ; Switchify PC installed on this computer.
-    !insertmacro SWITCHIFY_CLOSE_RUNNING_COPIES
-    !insertmacro SWITCHIFY_FREE_PROGRAM_FILE
+    !insertmacro SWITCHIFY_CLOSE_AND_FREE
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
     Delete "$INSTDIR\${MAINBINARYNAME}.exe"
   !else

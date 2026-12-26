@@ -20,25 +20,27 @@
 ; close, so that copy's input cleanup does not run; the app does its cleanup
 ; before it starts an update. An interactive install or uninstall asks first.
 ; Passive and silent runs (in-app updates, deployments) stop them without
-; asking. It leaves $0 as "0" only when it has confirmed that no copy is
-; running. The path is passed in the environment, not in the script, and
-; results come from exit codes because nsExec mixes stderr into the output.
+; asking. It leaves $0 as "10" only when it has looked and found no copy
+; running: not "0", which a program standing in for a blocked PowerShell
+; could also return. The path is passed in the environment, not in the script,
+; and results come from exit codes because nsExec mixes stderr into the
+; output.
 !macro SWITCHIFY_CLOSE_RUNNING_COPIES
   InitPluginsDir
   System::Call 'kernel32::SetEnvironmentVariable(t "SWITCHIFY_EXE", t "$INSTDIR\${MAINBINARYNAME}.exe")'
   System::Call 'kernel32::SetEnvironmentVariable(t "SWITCHIFY_PIDS", t "$PLUGINSDIR\switchify-running-copies.txt")'
   ; Find the copies and save each one's process id and start time. Exit code
-  ; 0 means none is running, 3 that one is open in another session, and 4
+  ; 10 means none is running, 3 that one is open in another session, and 4
   ; that copies are open in this session only. Any error ends the script with
   ; another code, so a failed search is never read as "none running".
-  nsExec::Exec /TIMEOUT=30000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -Command "$$ErrorActionPreference = 'Stop'; $$ProgressPreference = 'SilentlyContinue'; $$own = (Get-Process -Id $$PID).SessionId; if ($$null -eq $$own) { exit 1 }; $$c = @(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq $$env:SWITCHIFY_EXE }); $$r = @($$c | ForEach-Object { try { '{0},{1}' -f $$_.ProcessId, (Get-Process -Id $$_.ProcessId).StartTime.ToFileTimeUtc() } catch {} }); Set-Content -LiteralPath $$env:SWITCHIFY_PIDS -Value $$r; if ($$c.Count -eq 0) { exit 0 }; if (@($$c | Where-Object { $$_.SessionId -ne $$own }).Count -gt 0) { exit 3 }; exit 4"`
+  nsExec::Exec /TIMEOUT=30000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -Command "$$ErrorActionPreference = 'Stop'; $$ProgressPreference = 'SilentlyContinue'; if (!$$env:SWITCHIFY_EXE) { exit 1 }; $$own = (Get-Process -Id $$PID).SessionId; if ($$null -eq $$own) { exit 1 }; $$c = @(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq $$env:SWITCHIFY_EXE }); $$r = @($$c | ForEach-Object { try { '{0},{1}' -f $$_.ProcessId, (Get-Process -Id $$_.ProcessId).StartTime.ToFileTimeUtc() } catch {} }); Set-Content -LiteralPath $$env:SWITCHIFY_PIDS -Value $$r; if ($$c.Count -eq 0) { exit 10 }; if (@($$c | Where-Object { $$_.SessionId -ne $$own }).Count -gt 0) { exit 3 }; exit 4"`
   Pop $0
   ${If} $0 == "3"
   ${OrIf} $0 == "4"
     ${IfNot} ${Silent}
     ${AndIf} $PassiveMode <> 1
       ${If} $0 == "3"
-        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} is open for another account on this computer. Continuing closes it for them, and they will need to start it again." /SD IDOK IDOK +2
+        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} is open for another account on this computer. Continuing closes every open copy, and they will need to start it again." /SD IDOK IDOK +2
         Abort "${PRODUCTNAME} is open for another account."
       ${Else}
         MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "${PRODUCTNAME} is running. Continuing closes it." /SD IDOK IDOK +2
@@ -51,21 +53,28 @@
     ; that handle. A process that took over a saved id is stopped only if it
     ; is itself a copy of the installed executable, which has to close
     ; anyway; nothing else is. All are stopped before any wait. Then look
-    ; again: exit code 0 means no copy is running now, 5 that one still is.
-    nsExec::Exec /TIMEOUT=30000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -Command "$$ErrorActionPreference = 'Stop'; $$ProgressPreference = 'SilentlyContinue'; $$h = @(foreach ($$l in @(Get-Content -LiteralPath $$env:SWITCHIFY_PIDS)) { $$id, $$t = $$l -split ','; try { $$q = Get-Process -Id ([int]$$id); if (!$$q.Handle) { continue }; if ([string]$$q.StartTime.ToFileTimeUtc() -eq $$t -and (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $$q.Id)).ExecutablePath -eq $$env:SWITCHIFY_EXE) { $$q } } catch {} }); $$h | ForEach-Object { try { $$_.Kill() } catch {} }; $$h | ForEach-Object { try { $$null = $$_.WaitForExit(10000) } catch {} }; $$h | ForEach-Object { $$_.Close() }; if (@(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq $$env:SWITCHIFY_EXE }).Count -gt 0) { exit 5 }; exit 0"`
+    ; again: exit code 10 means no copy is running now, 5 that one still is.
+    nsExec::Exec /TIMEOUT=30000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -Command "$$ErrorActionPreference = 'Stop'; $$ProgressPreference = 'SilentlyContinue'; if (!$$env:SWITCHIFY_EXE) { exit 1 }; $$h = @(foreach ($$l in @(Get-Content -LiteralPath $$env:SWITCHIFY_PIDS)) { $$id, $$t = $$l -split ','; try { $$q = Get-Process -Id ([int]$$id); if (!$$q.Handle) { continue }; if ([string]$$q.StartTime.ToFileTimeUtc() -eq $$t -and (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $$q.Id)).ExecutablePath -eq $$env:SWITCHIFY_EXE) { $$q } } catch {} }); $$h | ForEach-Object { try { $$_.Kill() } catch {} }; $$h | ForEach-Object { try { $$null = $$_.WaitForExit(10000) } catch {} }; $$h | ForEach-Object { $$_.Close() }; if (@(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq $$env:SWITCHIFY_EXE }).Count -gt 0) { exit 5 }; exit 10"`
     Pop $0
   ${EndIf}
 !macroend
 
 ; Restart Manager finds the processes using a file by its path. Once no copy
-; of Switchify PC is running ($0 is "0"), move the old program file aside and
+; of Switchify PC is running ($0 is "10"), move the old program file aside and
 ; delete it: whatever else still has it open keeps that old file, the path the
 ; template checks has nothing open on it, and the new file is written to a
 ; free path. A holder that does not allow the move is given ten seconds to
-; let go. If no copy could be confirmed closed, or the file cannot be moved,
-; nothing changes and the template's check decides, as it did before.
+; let go.
+;
+; Windows lets a running program's file be moved but not deleted. So a moved
+; file that cannot be deleted is a copy the search missed, one started
+; through another name for the folder such as a short path or a junction. It
+; is moved back, so the template's check finds that copy and closes it.
+;
+; If no copy could be confirmed closed, or the file cannot be moved, nothing
+; changes and the template's check decides, as it did before.
 !macro SWITCHIFY_FREE_PROGRAM_FILE
-  ${If} $0 == "0"
+  ${If} $0 == "10"
     Push $1
     StrCpy $1 0
     ${DoWhile} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
@@ -80,9 +89,19 @@
       ${EndIf}
     ${Loop}
     Delete "$INSTDIR\${MAINBINARYNAME}.exe.old"
+    ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe.old"
+    ${AndIfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      Rename "$INSTDIR\${MAINBINARYNAME}.exe.old" "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${EndIf}
     ClearErrors
     Pop $1
   ${EndIf}
+!macroend
+
+; Both steps, for the install and uninstall hooks.
+!macro SWITCHIFY_CLOSE_AND_FREE
+  !insertmacro SWITCHIFY_CLOSE_RUNNING_COPIES
+  !insertmacro SWITCHIFY_FREE_PROGRAM_FILE
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
@@ -91,16 +110,14 @@
   ; would stay beside the new runtime. Remove the installed runtime first. This
   ; hook runs before Tauri checks for a running app, so check first: the
   ; runtime is removed only once the install will go ahead.
-  !insertmacro SWITCHIFY_CLOSE_RUNNING_COPIES
-  !insertmacro SWITCHIFY_FREE_PROGRAM_FILE
+  !insertmacro SWITCHIFY_CLOSE_AND_FREE
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   StrCmp $INSTDIR "" +2
   RMDir /r "$INSTDIR\resources\textslinger\runtime"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro SWITCHIFY_CLOSE_RUNNING_COPIES
-  !insertmacro SWITCHIFY_FREE_PROGRAM_FILE
+  !insertmacro SWITCHIFY_CLOSE_AND_FREE
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "app.switchify.pc"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "app.switchify.pc"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Switchify PC"

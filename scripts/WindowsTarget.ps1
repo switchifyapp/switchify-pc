@@ -60,3 +60,23 @@ function Initialize-WindowsCrossTools($WindowsTarget) {
   }
   $env:PATH = "$clang;$env:PATH"
 }
+
+# Removes a folder a script made in the temporary directory, and refuses any
+# other path. A file can stay in use for a moment after the process that had
+# it exits (the antivirus scanner, or the x64 emulation cache on ARM64).
+function Remove-TemporaryDirectory([string]$Path) {
+  $resolved = [IO.Path]::GetFullPath($Path)
+  $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+  if (-not $resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Not a folder in the temporary directory: $Path"
+  }
+  for ($attempt = 1; ; $attempt++) {
+    try {
+      Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+      break
+    } catch {
+      if ($attempt -ge 10) { throw }
+      Start-Sleep -Seconds (2 * $attempt)
+    }
+  }
+}
