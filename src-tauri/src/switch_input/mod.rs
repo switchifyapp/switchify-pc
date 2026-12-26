@@ -958,6 +958,31 @@ mod tests {
             .iter()
             .all(|event| matches!(event, Event::Stopped { .. })));
     }
+    /// What `drain` says about a learning session, on every platform. The
+    /// session is driven through its state alone: no worker starts.
+    #[test]
+    fn drain_says_whether_a_learning_session_is_still_running() {
+        let capture = Capture::new();
+        let now = capture.driver.now();
+        let core = || capture.driver.core.lock().unwrap();
+        assert!(!capture.drain(Some(1)).1);
+        core().begin(Mode::Learning, now);
+        assert!(capture.drain(Some(1)).1);
+        assert!(!capture.drain(Some(2)).1);
+        assert!(!capture.drain(None).1);
+        // Finished: that answer and the event that says so come together.
+        core().key("Space", true, now);
+        core().key("Space", false, now);
+        let (events, listening) = capture.drain(Some(1));
+        assert!(!listening);
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Learned { generation: 1, .. }]
+        ));
+        // A switch session is not a learning one, whatever its number.
+        core().begin(Mode::Active, now);
+        assert!(!capture.drain(Some(2)).1);
+    }
     #[test]
     fn learns_only_complete_press_and_escape_cancels() {
         let mut c = Core::default();

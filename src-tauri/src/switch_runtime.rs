@@ -1384,6 +1384,19 @@ mod tests {
             assert!(controller.starting());
         }
 
+        /// Scanning starts under the number the lost learning start never
+        /// used. The editor tidying up after learning's error leaves it on.
+        #[test]
+        fn ending_learning_after_its_listener_was_lost_leaves_scanning_on() {
+            let (controller, _log, _hold) = learning_start_pending();
+            controller.display_returned();
+            assert!(learning_error(&controller).is_some());
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            controller.focus_lost(&Quiet);
+            assert!(controller.active_generation(1));
+            assert!(controller.poll_events().0.is_empty());
+        }
+
         /// The replacing start fails before learning is next polled. That
         /// failure is the replacement's to report, not learning's.
         #[test]
