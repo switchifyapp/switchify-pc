@@ -913,13 +913,15 @@ fn report(app: &AppHandle, shared: &SharedModel, message: String) {
     emit_state(app, shared);
 }
 
-/// Tells the user the overlay could not be set up, so it never runs.
-pub(super) fn report_unavailable(app: &AppHandle, shared: &SharedModel, error: &str) {
+/// Records, for the diagnostics log and error telemetry, that the overlay
+/// could not be set up and so never runs.
+fn report_unavailable(app: &AppHandle, shared: &SharedModel, error: &str) {
     report(app, shared, format!("Cursor overlay was disabled: {error}"));
 }
 
-/// Tells the user a frame could not be drawn. The overlay keeps running.
-pub(super) fn report_failed_frame(app: &AppHandle, shared: &SharedModel, error: &str) {
+/// Records, for the diagnostics log and error telemetry, that a frame could
+/// not be drawn. The overlay keeps running.
+fn report_failed_frame(app: &AppHandle, shared: &SharedModel, error: &str) {
     report(
         app,
         shared,
@@ -933,12 +935,12 @@ pub(super) fn report_failed_frame(app: &AppHandle, shared: &SharedModel, error: 
 /// A frame that cannot be drawn does not end the loop. Scanning reserves the
 /// overlay through this loop, so ending it would stop scanning until a restart
 /// (#1991). The overlay is hidden instead and the next frame tries again.
-/// `report_failed_frame` hears about the first failure only, not every retry,
-/// until a frame draws again.
+/// `report` hears about the first failure only, not every retry, until a
+/// frame draws again.
 pub(crate) fn run_loop(
     mut render: impl FnMut(&Frame, u64) -> Result<(), String>,
     mut hide: impl FnMut(Option<u64>),
-    mut report_failed_frame: impl FnMut(&str),
+    mut report: impl FnMut(&str),
     mut service_platform_events: impl FnMut() -> bool,
     receiver: Receiver<Command>,
     gate: VisibilityGate,
@@ -1015,7 +1017,7 @@ pub(crate) fn run_loop(
                 Err(error) => {
                     hide(None);
                     if !std::mem::replace(&mut last_frame_failed, true) {
-                        report_failed_frame(&error);
+                        report(&error);
                     }
                 }
             },

@@ -71,8 +71,8 @@ impl WindowsOverlayHost {
 
     fn render(&mut self, frame: &Frame) -> Result<(), String> {
         // A UAC prompt or the lock screen has the screen, so there is no
-        // pointer to mark. That is not a failure to tell the user about. The
-        // next frame draws again once the desktop is back.
+        // pointer to mark. That is not a failure to report. The next frame
+        // draws again once the desktop is back.
         let Some(cursor) = pointer_position() else {
             self.hide();
             return Ok(());
