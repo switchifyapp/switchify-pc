@@ -648,8 +648,7 @@ pub fn install(app: &AppHandle) {
                 crate::switch_input::HEARTBEAT_INTERVAL_MS,
             ))
             .await;
-            let controller = app.state::<Controller>();
-            controller
+            app.state::<Controller>()
                 .broker
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -658,14 +657,18 @@ pub fn install(app: &AppHandle) {
             {
                 // Replacing the listener waits for its worker to end, so the
                 // check runs off the async threads. It is awaited, so one
-                // check never overlaps another. A panic in it is no reason
-                // to stop the heartbeat.
+                // check never overlaps another.
                 let app = app.clone();
-                let _ = tauri::async_runtime::spawn_blocking(move || {
+                let checked = tauri::async_runtime::spawn_blocking(move || {
                     app.state::<Controller>()
                         .desktop_input(crate::layered_window::desktop_has_input());
                 })
                 .await;
+                // A check that panicked is no reason to stop the heartbeat;
+                // the next one runs in half a second.
+                if checked.is_err() {
+                    eprintln!("[switch_runtime] the desktop input check did not finish");
+                }
             }
         }
     });
@@ -951,13 +954,18 @@ mod tests {
             assert!(!controller.starting());
         }
 
-        /// A controller whose listener is running and reports `held` as down.
-        fn listening(held: &[&str]) -> (Controller, Arc<Log>) {
-            let (controller, log) = controller();
+        /// The next listener to start reports `held` as down.
+        fn next_listener_holds(log: &Log, held: &[&str]) {
             log.scripts.lock().unwrap().push(Script {
                 held: held.iter().map(|key| (*key).to_owned()).collect(),
                 ..Default::default()
             });
+        }
+
+        /// A controller whose listener is running and reports `held` as down.
+        fn listening(held: &[&str]) -> (Controller, Arc<Log>) {
+            let (controller, log) = controller();
+            next_listener_holds(&log, held);
             assert_eq!(until_active(|| controller.enable(true)), 1);
             (controller, log)
         }
@@ -1010,10 +1018,7 @@ mod tests {
             let (controller, log) = controller();
             controller.desktop_input(false);
             assert!(controller.paused().is_none());
-            log.scripts.lock().unwrap().push(Script {
-                held: vec!["Space".into()],
-                ..Default::default()
-            });
+            next_listener_holds(&log, &["Space"]);
             assert_eq!(until_active(|| controller.enable(true)), 1);
             controller.desktop_input(false);
             assert!(controller.paused().is_some());
@@ -1080,10 +1085,7 @@ mod tests {
         /// reports a key as down.
         fn learning() -> Controller {
             let (controller, log) = controller();
-            log.scripts.lock().unwrap().push(Script {
-                held: vec!["Space".into()],
-                ..Default::default()
-            });
+            next_listener_holds(&log, &["Space"]);
             controller.begin_learning().unwrap();
             // The session turns to learning a moment before its listener is
             // handed over, so wait for the listener's held key as well.
@@ -1145,10 +1147,22 @@ mod tests {
             );
         }
 
+        /// Scanning names a stop by passing the event it drained to
+        /// `why_stopped`, as done here.
         #[test]
-        fn scanning_is_told_which_pause_stopped_its_session() {
+        fn the_stop_a_desktop_pause_sends_is_named_for_that_pause() {
             let (controller, _log) = listening(&["Space"]);
             controller.desktop_input(false);
+            let stops = controller
+                .poll_events()
+                .0
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Stopped { generation, reason } => Some((generation, reason)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(stops, [(1, StopReason::Suspended)]);
             assert_eq!(
                 controller.why_stopped(1, StopReason::Suspended),
                 DESKTOP_PAUSE_MESSAGE
@@ -1197,10 +1211,7 @@ mod tests {
         fn each_time_input_leaves_with_a_switch_held_is_handled() {
             let (controller, log) = listening(&["Space"]);
             for round in 1..=3 {
-                log.scripts.lock().unwrap().push(Script {
-                    held: vec!["Space".into()],
-                    ..Default::default()
-                });
+                next_listener_holds(&log, &["Space"]);
                 controller.desktop_input(false);
                 assert!(controller.paused().is_some());
                 controller.desktop_input(true);
