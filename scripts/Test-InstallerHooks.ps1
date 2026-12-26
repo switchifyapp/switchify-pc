@@ -21,10 +21,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $TemplateDirectory 'process.nsh'))) 
   throw "No generated NSIS template in $TemplateDirectory. Build the Windows package first."
 }
 # Tauri downloads NSIS here the first time it builds a Windows package, into
-# a folder named for the NSIS version. Use the newest.
+# a folder named for the NSIS version. Use the one it downloaded last.
 $tools = Join-Path $env:LOCALAPPDATA 'tauri'
 $makensis = Get-ChildItem -LiteralPath $tools -Directory -Filter 'NSIS*' -ErrorAction SilentlyContinue |
-  Sort-Object Name -Descending |
+  Sort-Object CreationTimeUtc -Descending |
   ForEach-Object { Join-Path $_.FullName 'makensis.exe' } |
   Where-Object { Test-Path -LiteralPath $_ } |
   Select-Object -First 1
@@ -46,10 +46,14 @@ function Build-Program([string]$Name, [string[]]$Defines) {
 # An install folder with $Program as its program file and a file of the old
 # runtime. The space in its name is deliberate: the real one is in
 # "Program Files".
+function Get-ProgramFile([string]$Folder) {
+  return Join-Path $Folder 'switchify-pc.exe'
+}
+
 function New-Install([string]$Name, [string]$Program) {
   $install = Join-Path $work "$Name\Switchify PC"
   New-Item -ItemType Directory -Path (Join-Path $install 'resources\textslinger\runtime') | Out-Null
-  Copy-Item -LiteralPath $Program -Destination (Join-Path $install 'switchify-pc.exe')
+  Copy-Item -LiteralPath $Program -Destination (Get-ProgramFile $install)
   Set-Content -LiteralPath (Join-Path $install 'resources\textslinger\runtime\old.txt') -Value 'old'
   return $install
 }
@@ -57,7 +61,7 @@ function New-Install([string]$Name, [string]$Program) {
 # Starts the program file in $Folder, which is the install folder or another
 # name for it.
 function Start-Copy([string]$Folder, [string]$Arguments) {
-  $options = @{ FilePath = Join-Path $Folder 'switchify-pc.exe'; WindowStyle = 'Hidden'; PassThru = $true }
+  $options = @{ FilePath = Get-ProgramFile $Folder; WindowStyle = 'Hidden'; PassThru = $true }
   if ($Arguments) { $options.ArgumentList = $Arguments }
   $copy = Start-Process @options
   $started.Add($copy)
@@ -68,7 +72,7 @@ function Start-Copy([string]$Folder, [string]$Arguments) {
 # does. $Share is what it lets others do with the file meanwhile.
 function Start-Holder([string]$Install, [string]$Share) {
   $ready = Join-Path $Install 'holder-ready.txt'
-  $env:SWITCHIFY_TEST_FILE = Join-Path $Install 'switchify-pc.exe'
+  $env:SWITCHIFY_TEST_FILE = Get-ProgramFile $Install
   $env:SWITCHIFY_TEST_READY = $ready
   $command = "`$f = [IO.File]::Open(`$env:SWITCHIFY_TEST_FILE, 'Open', 'Read', '$Share'); Set-Content -LiteralPath `$env:SWITCHIFY_TEST_READY -Value 1; Start-Sleep 600"
   $holder = Start-Process -FilePath powershell.exe -WindowStyle Hidden -PassThru `
@@ -95,13 +99,19 @@ function Test-SameFile([string]$Left, [string]$Right) {
   return (Get-FileHash -LiteralPath $Left).Hash -eq (Get-FileHash -LiteralPath $Right).Hash
 }
 
+# A test of what happens to a running copy shows nothing if the copy has
+# already gone.
+function Assert-Running([System.Diagnostics.Process]$Copy) {
+  Assert-That (-not $Copy.HasExited) 'the stand-in app stopped before the test'
+}
+
 function Assert-NothingMovedAside([string]$Install) {
-  Assert-That (-not (Test-Path -LiteralPath (Join-Path $Install 'switchify-pc.exe.old'))) 'the old program file was left moved aside'
+  Assert-That (-not (Test-Path -LiteralPath "$(Get-ProgramFile $Install).old")) 'the old program file was left moved aside'
 }
 
 function Assert-Installed([string]$Install, [int]$ExitCode) {
   Assert-That ($ExitCode -eq 0) "the installer stopped with exit code $ExitCode"
-  Assert-That (Test-SameFile (Join-Path $Install 'switchify-pc.exe') $payload) 'the new program file was not written'
+  Assert-That (Test-SameFile (Get-ProgramFile $Install) $payload) 'the new program file was not written'
   Assert-NothingMovedAside $Install
   Assert-That (-not (Test-Path -LiteralPath (Join-Path $Install 'resources\textslinger\runtime'))) 'the old runtime was not removed'
 }
@@ -114,23 +124,21 @@ function Assert-InstalledOrUnchanged([string]$Install, [int]$ExitCode, [string]$
     Assert-Installed $Install $ExitCode
     return
   }
-  Assert-That (Test-SameFile (Join-Path $Install 'switchify-pc.exe') $OldProgram) 'the old program file was changed'
+  Assert-That (Test-SameFile (Get-ProgramFile $Install) $OldProgram) 'the old program file was changed'
   Assert-NothingMovedAside $Install
   Assert-That (Test-Path -LiteralPath (Join-Path $Install 'resources\textslinger\runtime\old.txt')) 'the old runtime was removed'
 }
 
 function Assert-Uninstalled([string]$Install, [int]$ExitCode) {
   Assert-That ($ExitCode -eq 0) "the uninstaller stopped with exit code $ExitCode"
-  Assert-That (-not (Test-Path -LiteralPath (Join-Path $Install 'switchify-pc.exe'))) 'the program file was not removed'
+  Assert-That (-not (Test-Path -LiteralPath (Get-ProgramFile $Install))) 'the program file was not removed'
   Assert-NothingMovedAside $Install
 }
 
 $scenarios = [ordered]@{
   'installs into an empty folder' = {
     $install = Join-Path $work 'empty\Switchify PC'
-    $code = Invoke-Program $installer $install
-    Assert-That ($code -eq 0) "the installer stopped with exit code $code"
-    Assert-That (Test-SameFile (Join-Path $install 'switchify-pc.exe') $payload) 'the new program file was not written'
+    Assert-Installed $install (Invoke-Program $installer $install)
   }
   'replaces the program file when nothing is running' = {
     $install = New-Install 'idle' $app
@@ -139,6 +147,7 @@ $scenarios = [ordered]@{
   'stops a running copy, then installs' = {
     $install = New-Install 'running' $app
     $copy = Start-Copy $install
+    Assert-Running $copy
     Assert-Installed $install (Invoke-Program $installer $install)
     Assert-That $copy.HasExited 'the running copy was not stopped'
   }
@@ -152,6 +161,7 @@ $scenarios = [ordered]@{
     $install = New-Install 'running-and-held' $app
     $copy = Start-Copy $install
     $holder = Start-Holder $install 'ReadWrite,Delete'
+    Assert-Running $copy
     Assert-Installed $install (Invoke-Program $installer $install)
     Assert-That $copy.HasExited 'the running copy was not stopped'
     Assert-That (-not $holder.HasExited) 'the other program was closed'
@@ -171,6 +181,9 @@ $scenarios = [ordered]@{
     New-Item -ItemType Junction -Path $alias -Target $install | Out-Null
     try {
       $copy = Start-Copy $alias '-n 600 127.0.0.1'
+      $reported = (Get-CimInstance Win32_Process -Filter "ProcessId=$($copy.Id)").ExecutablePath
+      Assert-That ($reported -ne (Get-ProgramFile $install)) 'Windows reported the copy under the install folder, so the search finds it'
+      Assert-Running $copy
       $code = Invoke-Program $installer $install
     } finally {
       # Not the folder it points to.
@@ -189,6 +202,7 @@ $scenarios = [ordered]@{
     $install = New-Install 'uninstall-running-and-held' $app
     $copy = Start-Copy $install
     $holder = Start-Holder $install 'ReadWrite,Delete'
+    Assert-Running $copy
     Assert-Uninstalled $install (Invoke-Program $uninstaller $install)
     Assert-That $copy.HasExited 'the running copy was not stopped'
     Assert-That (-not $holder.HasExited) 'the other program was closed'
