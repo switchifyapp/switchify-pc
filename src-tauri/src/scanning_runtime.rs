@@ -1724,7 +1724,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
             break;
         }
         match event {
-            Event::Stopped { reason, .. } => {
+            Event::Stopped { generation, reason } => {
                 // Read before reset_scanner_for_capture clears the flag.
                 let remote = c.data.lock().unwrap_or_else(|p| p.into_inner()).remote;
                 if !remote || local_stop_ends_remote(reason) {
@@ -1732,7 +1732,8 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                 }
                 reset_scanner_for_capture::<A>(
                     app,
-                    switch_runtime::stop_message(reason),
+                    app.state::<switch_runtime::Controller>()
+                        .why_stopped(generation, reason),
                     if cfg!(target_os = "windows")
                         && reason == crate::switch_input::StopReason::CaptureLost
                     {
