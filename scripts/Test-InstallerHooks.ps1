@@ -140,6 +140,30 @@ function Assert-Uninstalled([string]$Install, [int]$ExitCode) {
   Assert-NothingMovedAside $Install
 }
 
+# Starts a copy through another name for the install folder, a junction.
+# Windows reports that copy under the junction's name, so the hooks' search by
+# path misses it, and its file can be moved but not deleted while it runs.
+# ping.exe stands in for the app because it does not keep its own file open.
+# $Prepare, if given, changes the install folder before the installer runs.
+function Assert-NotInstalledOverMissedCopy([string]$Name, [scriptblock]$Prepare) {
+  $install = New-Install $Name $ping
+  $alias = Join-Path $work "$Name\Linked"
+  New-Item -ItemType Junction -Path $alias -Target $install | Out-Null
+  try {
+    $copy = Start-Copy $alias '-n 600 127.0.0.1'
+    $reported = (Get-CimInstance Win32_Process -Filter "ProcessId=$($copy.Id)").ExecutablePath
+    Assert-That ($reported -ne (Get-ProgramFile $install)) 'Windows reported the copy under the install folder, so the search finds it'
+    if ($Prepare) { & $Prepare $install }
+    Assert-Running $copy
+    $code = Invoke-Program $installer $install
+  } finally {
+    # Not the folder it points to.
+    [IO.Directory]::Delete($alias)
+  }
+  Assert-InstalledOrUnchanged $install $code $ping
+  Assert-That ($code -ne 0 -or $copy.HasExited) 'the program file was replaced under a running copy'
+}
+
 $scenarios = [ordered]@{
   'installs into an empty folder' = {
     $install = Join-Path $work 'empty\Switchify PC'
@@ -159,17 +183,6 @@ $scenarios = [ordered]@{
     $install = New-Install 'moved-aside' $app
     Move-Item -LiteralPath (Get-ProgramFile $install) -Destination (Get-MovedAsideFile $install)
     Assert-Installed $install (Invoke-Program $installer $install)
-  }
-  # The earlier run stopped because this copy kept the file in use. ping.exe
-  # stands in for the app because it does not keep its own file open.
-  'does not install over a copy still running from a program file left moved aside' = {
-    $install = New-Install 'moved-aside-running' $ping
-    $copy = Start-Copy $install '-n 600 127.0.0.1'
-    Move-Item -LiteralPath (Get-ProgramFile $install) -Destination (Get-MovedAsideFile $install)
-    Assert-Running $copy
-    $code = Invoke-Program $installer $install
-    Assert-InstalledOrUnchanged $install $code $ping
-    Assert-That ($code -ne 0 -or $copy.HasExited) 'the program file was replaced under a running copy'
   }
   'stops a running copy, then installs' = {
     $install = New-Install 'running' $app
@@ -199,24 +212,15 @@ $scenarios = [ordered]@{
     Start-Holder $install 'Read' | Out-Null
     Assert-InstalledOrUnchanged $install (Invoke-Program $installer $install) $app
   }
-  # Windows reports this copy under the other name, so the search by path
-  # misses it. Its file can be moved but not deleted while it runs.
   'puts the program file back for a copy started through another name for the folder' = {
-    $install = New-Install 'alias' $ping
-    $alias = Join-Path $work 'alias\Linked'
-    New-Item -ItemType Junction -Path $alias -Target $install | Out-Null
-    try {
-      $copy = Start-Copy $alias '-n 600 127.0.0.1'
-      $reported = (Get-CimInstance Win32_Process -Filter "ProcessId=$($copy.Id)").ExecutablePath
-      Assert-That ($reported -ne (Get-ProgramFile $install)) 'Windows reported the copy under the install folder, so the search finds it'
-      Assert-Running $copy
-      $code = Invoke-Program $installer $install
-    } finally {
-      # Not the folder it points to.
-      [IO.Directory]::Delete($alias)
+    Assert-NotInstalledOverMissedCopy 'alias' $null
+  }
+  # What an earlier run leaves if it could not put the file back.
+  'does not install over a missed copy still running from a program file left moved aside' = {
+    Assert-NotInstalledOverMissedCopy 'alias-moved-aside' {
+      param($install)
+      Move-Item -LiteralPath (Get-ProgramFile $install) -Destination (Get-MovedAsideFile $install)
     }
-    Assert-InstalledOrUnchanged $install $code $ping
-    Assert-That ($code -ne 0 -or $copy.HasExited) 'the program file was replaced under a running copy'
   }
   'uninstalls while another program has the program file open, and leaves that program running' = {
     $install = New-Install 'uninstall-held' $app
