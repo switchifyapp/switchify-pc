@@ -38,12 +38,30 @@ struct Data {
     keyboard_entry: bool,
     error: Option<String>,
 }
+/// Where input is, as the last heartbeat saw it. A UAC prompt, the lock
+/// screen and Ctrl+Alt+Del move input to another desktop, and the switch
+/// listener hears nothing there.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DesktopInput {
+    /// This desktop receives input.
+    #[default]
+    Here,
+    /// Input is elsewhere and no switch was held when it left.
+    Away,
+    /// Input left while a switch was held, so capture is paused until it
+    /// comes back.
+    AwayWithSwitchHeld,
+}
 pub struct Controller {
     data: Mutex<Data>,
     broker: Mutex<Capture>,
-    /// Set between the computer's suspend and resume signals. Scanning stays
-    /// off while it is set, so the switch keys stay released through sleep.
+    /// Set between the computer's suspend and resume signals, and while
+    /// input is on another desktop with a switch held. Scanning stays off
+    /// while it is set, so the switch keys stay released throughout.
     suspended: AtomicBool,
+    #[cfg(target_os = "windows")]
+    desktop_input: Mutex<DesktopInput>,
     /// Counts the views made; see `View::revision`.
     revisions: AtomicU64,
 }
@@ -146,6 +164,8 @@ impl Controller {
             }),
             broker: Mutex::new(Capture::new()),
             suspended: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
+            desktop_input: Mutex::default(),
             revisions: AtomicU64::new(0),
         }
     }
@@ -312,7 +332,43 @@ impl Controller {
             .display_returned();
         self.suspended.store(false, Ordering::SeqCst);
     }
-    /// Whether the computer is between its suspend and resume signals.
+    /// Told on every heartbeat whether this desktop still receives input.
+    ///
+    /// A switch held as input leaves can be released where the listener
+    /// cannot hear it. Left alone, capture would go on waiting for that
+    /// release: the emergency hold would fire behind the prompt, and the
+    /// switch's next press would be swallowed as a repeat (#1990). So
+    /// capture pauses as it does for sleep, and the listener is replaced when
+    /// input returns, as it is when the screen comes back on. With no switch
+    /// held there is no release to miss, and capture is left alone.
+    #[cfg(target_os = "windows")]
+    pub fn desktop_input(&self, has_input: bool) {
+        let mut desktop = self.desktop_input.lock().unwrap_or_else(|p| p.into_inner());
+        match (*desktop, has_input) {
+            (DesktopInput::Here, false) => {
+                let held = self
+                    .broker
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .switch_held();
+                if held {
+                    *desktop = DesktopInput::AwayWithSwitchHeld;
+                    self.suspend();
+                } else {
+                    *desktop = DesktopInput::Away;
+                }
+            }
+            (DesktopInput::Away, true) => *desktop = DesktopInput::Here,
+            (DesktopInput::AwayWithSwitchHeld, true) => {
+                *desktop = DesktopInput::Here;
+                self.display_returned();
+            }
+            (DesktopInput::Here, true)
+            | (DesktopInput::Away | DesktopInput::AwayWithSwitchHeld, false) => {}
+        }
+    }
+    /// Whether scanning must stay off: the computer is between its suspend
+    /// and resume signals, or input is on another desktop with a switch held.
     pub fn suspended(&self) -> bool {
         self.suspended.load(Ordering::SeqCst)
     }
@@ -568,11 +624,14 @@ pub fn install(app: &AppHandle) {
                 crate::switch_input::HEARTBEAT_INTERVAL_MS,
             ))
             .await;
-            app.state::<Controller>()
+            let controller = app.state::<Controller>();
+            controller
                 .broker
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .heartbeat();
+            #[cfg(target_os = "windows")]
+            controller.desktop_input(crate::layered_window::desktop_has_input());
         }
     });
 }
@@ -617,6 +676,8 @@ mod tests {
             }),
             broker: Mutex::new(broker),
             suspended: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
+            desktop_input: Mutex::default(),
             revisions: AtomicU64::new(0),
         }
     }
@@ -851,6 +912,113 @@ mod tests {
             controller.display_returned();
             assert_eq!(log.killed.load(SeqCst), 1);
             assert!(!controller.starting());
+        }
+
+        /// A controller whose listener is running and reports `held` as down.
+        fn listening(held: &[&str]) -> (Controller, Arc<Log>) {
+            let (controller, log) = controller();
+            log.scripts.lock().unwrap().push(Script {
+                held: held.iter().map(|key| (*key).to_owned()).collect(),
+                ..Default::default()
+            });
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            (controller, log)
+        }
+
+        /// #1990: the release happens behind a UAC prompt, where the
+        /// listener cannot hear it.
+        #[test]
+        fn a_switch_held_as_input_leaves_pauses_capture_until_input_returns() {
+            let (controller, log) = listening(&["Space"]);
+            controller.desktop_input(true);
+            assert!(!controller.suspended());
+
+            controller.desktop_input(false);
+            assert!(controller.suspended());
+            assert!(!controller.active_generation(1));
+            assert_eq!(
+                controller.enable(true).unwrap_err(),
+                stop_message(StopReason::Suspended)
+            );
+            // Still behind the prompt: nothing more happens.
+            let cancelled = log.cancelled.load(SeqCst);
+            controller.desktop_input(false);
+            assert_eq!(log.cancelled.load(SeqCst), cancelled);
+            assert_eq!(log.ended.load(SeqCst), 0);
+
+            controller.desktop_input(true);
+            assert!(!controller.suspended());
+            // The listener that may have missed the release is gone, and the
+            // switch it still reported as down does not block the next one.
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(until_active(|| controller.enable(true)), 2);
+            assert_eq!(log.launched.load(SeqCst), 2);
+        }
+
+        #[test]
+        fn input_leaving_with_no_switch_held_leaves_capture_alone() {
+            let (controller, log) = listening(&[]);
+            controller.desktop_input(false);
+            controller.desktop_input(false);
+            controller.desktop_input(true);
+            assert!(!controller.suspended());
+            assert!(controller.active_generation(1));
+            assert_eq!(log.cancelled.load(SeqCst), 0);
+            assert_eq!(log.ended.load(SeqCst), 0);
+            assert_eq!(log.launched.load(SeqCst), 1);
+        }
+
+        /// A switch cannot be pressed on this desktop while input is
+        /// elsewhere, so only the moment input leaves is checked.
+        #[test]
+        fn capture_that_starts_while_input_is_away_is_not_paused() {
+            let (controller, log) = controller();
+            controller.desktop_input(false);
+            log.scripts.lock().unwrap().push(Script {
+                held: vec!["Space".into()],
+                ..Default::default()
+            });
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            controller.desktop_input(false);
+            controller.desktop_input(true);
+            assert!(!controller.suspended());
+            assert!(controller.active_generation(1));
+            assert_eq!(log.ended.load(SeqCst), 0);
+        }
+
+        /// The lock screen followed by sleep: the wake signal arrives while
+        /// input is still away.
+        #[test]
+        fn waking_while_input_is_away_still_replaces_the_listener_on_return() {
+            let (controller, log) = listening(&["Space"]);
+            controller.desktop_input(false);
+            controller.suspend();
+            controller.resume();
+            assert!(!controller.suspended());
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(until_active(|| controller.enable(true)), 2);
+
+            controller.desktop_input(true);
+            assert!(!controller.suspended());
+            assert_eq!(log.ended.load(SeqCst), 2);
+            assert_eq!(until_active(|| controller.enable(true)), 3);
+        }
+
+        #[test]
+        fn each_time_input_leaves_with_a_switch_held_is_handled() {
+            let (controller, log) = listening(&["Space"]);
+            for round in 1..=3 {
+                log.scripts.lock().unwrap().push(Script {
+                    held: vec!["Space".into()],
+                    ..Default::default()
+                });
+                controller.desktop_input(false);
+                assert!(controller.suspended());
+                controller.desktop_input(true);
+                assert!(!controller.suspended());
+                assert_eq!(log.ended.load(SeqCst), round);
+                assert_eq!(until_active(|| controller.enable(true)), round as u64 + 1);
+            }
         }
 
         #[test]
