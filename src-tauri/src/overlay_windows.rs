@@ -1,21 +1,17 @@
 use std::cell::RefCell;
-use std::mem::size_of;
 use std::sync::mpsc::Receiver;
 use std::thread;
 
 use tauri::AppHandle;
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-};
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, SW_HIDE, WNDCLASS_STYLES,
+    ShowWindow, CS_HREDRAW, CS_VREDRAW, SW_HIDE, WNDCLASS_STYLES,
 };
 
 use crate::layered_window::{
-    default_window_proc, present_rgba, present_solid, pump_messages, LayeredClass,
+    default_window_proc, display_at, pointer_position, present_rgba, present_solid, pump_messages,
+    LayeredClass,
 };
 use crate::overlay::{render_marker, run_loop, Command, Frame, VisibilityGate};
 use crate::state::{emit_state, set_activity, ActivityKind, SharedModel};
@@ -87,62 +83,55 @@ impl WindowsOverlayHost {
     }
 
     fn render(&mut self, frame: &Frame) -> Result<(), String> {
-        // SAFETY: `cursor` and `info` are live locals, `info.cbSize` is set, and the
-        // DPI outputs are live locals. MonitorFromPoint with MONITOR_DEFAULTTONEAREST always
-        // returns a monitor, and the windows are this host's own overlay windows. ShowWindow
-        // only takes a handle and a show flag.
-        unsafe {
-            let mut cursor = POINT::default();
-            GetCursorPos(&mut cursor).map_err(|error| error.to_string())?;
-            let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-            let mut info = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-                return Err("the active display could not be resolved".into());
-            }
-            let mut dpi_x = 96;
-            let mut dpi_y = 96;
-            let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-            let scale = f64::from(dpi_x) / 96.0;
-            let pixmap = render_marker(frame, scale);
-            let width = pixmap.width() as i32;
-            let height = pixmap.height() as i32;
-            present_rgba(
-                self.marker,
-                cursor.x - width / 2,
-                cursor.y - height / 2,
-                width,
-                height,
-                pixmap.data(),
+        // A UAC prompt or the lock screen has the screen, so there is no
+        // pointer to mark. Failing here would end the overlay thread, and
+        // scanning cannot start without it. The next frame draws again once
+        // the desktop is back.
+        let Some(cursor) = pointer_position() else {
+            self.hide();
+            return Ok(());
+        };
+        let display = display_at(cursor)?;
+        let pixmap = render_marker(frame, display.scale);
+        let width = pixmap.width() as i32;
+        let height = pixmap.height() as i32;
+        present_rgba(
+            self.marker,
+            cursor.x - width / 2,
+            cursor.y - height / 2,
+            width,
+            height,
+            pixmap.data(),
+        )?;
+        if frame.crosshairs {
+            let thickness = ((2.0 * display.scale).round() as i32).max(1);
+            present_solid(
+                self.horizontal,
+                display.bounds.left,
+                cursor.y - thickness / 2,
+                display.bounds.right - display.bounds.left,
+                thickness,
+                frame.color,
+                184,
             )?;
-            if frame.crosshairs {
-                let thickness = ((2.0 * scale).round() as i32).max(1);
-                present_solid(
-                    self.horizontal,
-                    info.rcMonitor.left,
-                    cursor.y - thickness / 2,
-                    info.rcMonitor.right - info.rcMonitor.left,
-                    thickness,
-                    frame.color,
-                    184,
-                )?;
-                present_solid(
-                    self.vertical,
-                    cursor.x - thickness / 2,
-                    info.rcMonitor.top,
-                    thickness,
-                    info.rcMonitor.bottom - info.rcMonitor.top,
-                    frame.color,
-                    184,
-                )?;
-            } else {
+            present_solid(
+                self.vertical,
+                cursor.x - thickness / 2,
+                display.bounds.top,
+                thickness,
+                display.bounds.bottom - display.bounds.top,
+                frame.color,
+                184,
+            )?;
+        } else {
+            // SAFETY: the two windows were created by this host, and ShowWindow only
+            // takes a handle and a show flag.
+            unsafe {
                 let _ = ShowWindow(self.horizontal, SW_HIDE);
                 let _ = ShowWindow(self.vertical, SW_HIDE);
             }
-            Ok(())
         }
+        Ok(())
     }
 
     fn hide(&mut self) {
@@ -158,6 +147,10 @@ impl WindowsOverlayHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::PointerFeedback;
+    use crate::layered_window::on_inactive_desktop;
+    use crate::overlay::CursorOverlay;
+    use crate::state::AppSettings;
     use std::ffi::c_void;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -212,6 +205,86 @@ mod tests {
 
         drop(command_sender);
         overlay_thread.join().unwrap();
+    }
+
+    #[test]
+    fn a_frame_behind_a_uac_prompt_draws_nothing_and_is_not_a_failure() {
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+        let frame = Frame {
+            feedback: PointerFeedback::Move,
+            logical_size: 128,
+            color: [255, 255, 255],
+            crosshairs: true,
+            click_elapsed: Duration::ZERO,
+        };
+        let (result, visible) = on_inactive_desktop(|| {
+            let mut host = WindowsOverlayHost::new().unwrap();
+            let result = host.render(&frame);
+            // SAFETY: the three windows belong to `host`, which is alive here, and
+            // IsWindowVisible only takes a handle.
+            let visible = [host.marker, host.horizontal, host.vertical]
+                .map(|window| unsafe { IsWindowVisible(window) }.as_bool());
+            (result, visible)
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(visible, [false; 3]);
+    }
+
+    /// The whole failure in #1988: a click was still animating when a UAC
+    /// prompt took the screen, the frame failed, the overlay thread ended and
+    /// scanning could not reserve the overlay again until a restart.
+    #[test]
+    fn scanning_can_reserve_the_overlay_after_a_frame_was_due_behind_a_uac_prompt() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (sender, receiver) = mpsc::channel();
+        let gate = VisibilityGate::default();
+        let overlay = CursorOverlay {
+            sender,
+            gate: gate.clone(),
+        };
+        let frames = AtomicUsize::new(0);
+        let until = |done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !done() && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            done()
+        };
+        thread::scope(|scope| {
+            let driver = scope.spawn(|| {
+                overlay.show(
+                    PointerFeedback::Click {
+                        button: crate::protocol::MouseButton::Left,
+                        count: 1,
+                    },
+                    AppSettings::default(),
+                );
+                let drawn = until(&|| frames.load(Ordering::SeqCst) > 0);
+                let token = overlay.suppress_for_scan();
+                let ready = token
+                    .as_ref()
+                    .is_ok_and(|token| until(&|| overlay.scan_ready(*token)));
+                // Dropping the overlay ends the loop below.
+                drop(overlay);
+                (drawn, token.map(|_| ()), ready)
+            });
+            on_inactive_desktop(|| {
+                let host = RefCell::new(WindowsOverlayHost::new().unwrap());
+                run_loop(
+                    |frame, epoch| {
+                        gate.present(epoch, || {
+                            frames.fetch_add(1, Ordering::SeqCst);
+                            host.borrow_mut().render(frame)
+                        })
+                    },
+                    |epoch| gate.hide(epoch, || host.borrow_mut().hide()),
+                    pump_messages,
+                    receiver,
+                    gate.clone(),
+                );
+            });
+            assert_eq!(driver.join().unwrap(), (true, Ok(()), true));
+        });
     }
 
     #[test]

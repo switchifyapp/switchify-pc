@@ -1,4 +1,3 @@
-use std::mem::size_of;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
@@ -6,21 +5,19 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Rect, Transform};
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontW, DrawTextW, GetMonitorInfoW, MonitorFromPoint, SetBkMode, SetTextColor,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_QUALITY, DT_CALCRECT, DT_CENTER, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE, FW_BOLD, HGDIOBJ, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, TRANSPARENT,
+    CreateFontW, DrawTextW, SetBkMode, SetTextColor, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    DEFAULT_QUALITY, DT_CALCRECT, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK,
+    FF_DONTCARE, FW_BOLD, HGDIOBJ, OUT_DEFAULT_PRECIS, TRANSPARENT,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetCursorPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, SW_HIDE, WNDCLASS_STYLES,
+    DestroyWindow, ShowWindow, CS_HREDRAW, CS_VREDRAW, SW_HIDE, WNDCLASS_STYLES,
 };
 
 use crate::layered_window::{
-    copy_premultiplied_rgba_to_bgra, default_window_proc, pump_messages, validate_pixel_buffer,
-    GdiObject, LayeredClass, SelectedObject, Surface,
+    copy_premultiplied_rgba_to_bgra, default_window_proc, display_at, pointer_position,
+    pump_messages, validate_pixel_buffer, GdiObject, LayeredClass, SelectedObject, Surface,
 };
 use crate::state::{emit_state, set_activity, ActivityKind, SharedModel};
 
@@ -212,28 +209,12 @@ impl NativeHost {
 
 impl OverlayHost for NativeHost {
     fn render(&mut self, labels: &[String]) -> Result<(), String> {
-        // SAFETY: `cursor` and `info` are live locals, `info.cbSize` is set, and the
-        // DPI outputs are live locals. MonitorFromPoint with MONITOR_DEFAULTTONEAREST always
-        // returns a monitor. `self.window` is the overlay window this host created on this thread.
-        unsafe {
-            let mut cursor = POINT::default();
-            GetCursorPos(&mut cursor).map_err(|error| error.to_string())?;
-            let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-            let mut info = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-                return Err("the active display could not be resolved".into());
-            }
-            let mut dpi_x = 96;
-            let mut dpi_y = 96;
-            let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-            let scale = valid_scale(f64::from(dpi_x) / 96.0);
-            let layout = layout(labels, scale, info.rcWork)?;
-            present(self.window, labels, &layout)?;
-            Ok(())
-        }
+        // The held keys go on the pointer's display. While a UAC prompt or
+        // the lock screen has the screen the pointer cannot be read, so they
+        // go on the main display and are there when the desktop returns.
+        let display = display_at(pointer_position().unwrap_or_default())?;
+        let layout = layout(labels, valid_scale(display.scale), display.work_area)?;
+        present(self.window, labels, &layout)
     }
 
     fn hide(&mut self) {
@@ -735,6 +716,19 @@ mod tests {
         fn pump_messages(&mut self) -> bool {
             self.pumping
         }
+    }
+
+    #[test]
+    fn held_keys_are_drawn_behind_a_uac_prompt_ready_for_when_it_closes() {
+        let (result, visible) = crate::layered_window::on_inactive_desktop(|| {
+            let mut host = NativeHost::new().unwrap();
+            let result = host.render(&["Shift".to_string()]);
+            // SAFETY: `host.window` is the live window `host` owns, and
+            // IsWindowVisible only takes a handle.
+            (result, unsafe { IsWindowVisible(host.window) }.as_bool())
+        });
+        assert_eq!(result, Ok(()));
+        assert!(visible);
     }
 
     #[test]

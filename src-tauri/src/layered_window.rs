@@ -11,22 +11,73 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     GetLastError, COLORREF, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
-    SIZE, WPARAM,
+    RECT, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC,
-    SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-    DIB_RGB_COLORS, HDC, HGDIOBJ,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, GetDC, GetMonitorInfoW,
+    MonitorFromPoint, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HDC, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, PeekMessageW, RegisterClassW, ShowWindow,
-    TranslateMessage, UpdateLayeredWindow, MSG, PM_REMOVE, SW_SHOWNOACTIVATE, ULW_ALPHA,
-    WINDOW_EX_STYLE, WM_QUIT, WNDCLASSW, WNDCLASS_STYLES, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, PeekMessageW, RegisterClassW,
+    ShowWindow, TranslateMessage, UpdateLayeredWindow, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
+    ULW_ALPHA, WINDOW_EX_STYLE, WM_QUIT, WNDCLASSW, WNDCLASS_STYLES, WNDPROC, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const INVALID_PIXEL_BUFFER: &str = "the overlay pixel buffer has an invalid length";
+
+/// Where the pointer is, or `None` while Windows will not say.
+///
+/// `GetCursorPos` fails with access denied whenever this thread's desktop is
+/// not the one receiving input. A UAC prompt, the lock screen and
+/// Ctrl+Alt+Del all move input to the secure desktop, so this is a pause and
+/// not a fault: an overlay waits for the desktop to come back (#1988).
+pub(crate) fn pointer_position() -> Option<POINT> {
+    let mut pointer = POINT::default();
+    // SAFETY: `pointer` is a live local that GetCursorPos writes one POINT into.
+    unsafe { GetCursorPos(&mut pointer) }.ok().map(|()| pointer)
+}
+
+/// The display an overlay is drawn on.
+pub(crate) struct OverlayDisplay {
+    /// The whole display.
+    pub(crate) bounds: RECT,
+    /// The display without the taskbar.
+    pub(crate) work_area: RECT,
+    /// Device pixels per logical pixel.
+    pub(crate) scale: f64,
+}
+
+/// The display nearest `point`. The main display's top left corner is
+/// `(0, 0)`, so a default `POINT` names the main display.
+pub(crate) fn display_at(point: POINT) -> Result<OverlayDisplay, String> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut dpi_x = 96;
+    let mut dpi_y = 96;
+    // SAFETY: MonitorFromPoint with MONITOR_DEFAULTTONEAREST always returns a
+    // monitor. `info` is a live local with `cbSize` set, and the DPI outputs
+    // are live locals.
+    unsafe {
+        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return Err("the active display could not be resolved".into());
+        }
+        // A failed read leaves the 96 DPI defaults in place.
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+    }
+    Ok(OverlayDisplay {
+        bounds: info.rcMonitor,
+        work_area: info.rcWork,
+        scale: f64::from(dpi_x) / 96.0,
+    })
+}
 
 /// Layered for per-pixel alpha, transparent so clicks pass through, topmost,
 /// kept off the taskbar and Alt+Tab, and never activated.
@@ -440,9 +491,76 @@ pub(crate) fn copy_premultiplied_rgba_to_bgra(
     Ok(())
 }
 
+/// Runs `work` on a thread attached to a new desktop that never receives
+/// input, which is the state the app's threads are in while a UAC prompt or
+/// the lock screen has the screen. The desktop is never switched to, so
+/// nothing on screen changes and no input is sent.
+#[cfg(test)]
+pub(crate) fn on_inactive_desktop<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    use windows::core::HSTRING;
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, CreateDesktopW, SetThreadDesktop, DESKTOP_CONTROL_FLAGS, HDESK,
+    };
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    struct Desktop(HDESK);
+    impl Drop for Desktop {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is the desktop CreateDesktopW returned, closed once
+            // here after the only thread attached to it has been joined.
+            unsafe {
+                let _ = CloseDesktop(self.0);
+            }
+        }
+    }
+    let name = HSTRING::from(format!("switchify-test-{}", uuid::Uuid::new_v4()));
+    // SAFETY: `name` is a live NUL-terminated string, and the device, device
+    // mode and security attributes are optional and passed as None.
+    let desktop = Desktop(
+        unsafe {
+            CreateDesktopW(
+                &name,
+                None,
+                None,
+                DESKTOP_CONTROL_FLAGS(0),
+                GENERIC_ALL,
+                None,
+            )
+        }
+        .expect("a test desktop should be created"),
+    );
+    // A raw pointer is not Send; the address is.
+    let address = desktop.0 .0 as isize;
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                // SAFETY: `address` is the open desktop handle above, which outlives
+                // this scoped thread. The thread is new, so it has no windows or
+                // hooks, as SetThreadDesktop requires.
+                unsafe { SetThreadDesktop(HDESK(address as *mut c_void)) }
+                    .expect("the test thread should attach to the test desktop");
+                work()
+            })
+            .join()
+            .expect("the test desktop thread should not panic")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pointer_cannot_be_read_away_from_the_input_desktop() {
+        assert!(on_inactive_desktop(pointer_position).is_none());
+    }
+
+    #[test]
+    fn a_default_point_names_a_display_even_away_from_the_input_desktop() {
+        let display = on_inactive_desktop(|| display_at(POINT::default())).unwrap();
+        assert!(display.bounds.right > display.bounds.left);
+        assert!(display.work_area.bottom > display.work_area.top);
+        assert!(display.scale > 0.0);
+    }
 
     #[test]
     fn conversion_preserves_premultiplied_channels_and_alpha() {
