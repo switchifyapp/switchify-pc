@@ -46,7 +46,7 @@ If none of those apply, security software may be the cause. Note the time it sto
 
 Some programs run as administrator, such as installers, Task Manager and some school management and exam software. Switchify PC installed with its installer can still click and type in those. A copy run from somewhere else cannot.
 
-Switch control does not work on the Windows secure desktop, such as the screen that asks "Do you want to allow this app to make changes?". Exam or lockdown software that takes over the whole computer may also block Switchify PC; ask the exam provider whether assistive software is allowed.
+Switch control does not work on the Windows secure desktop, such as the screen that asks "Do you want to allow this app to make changes?". When that screen closes, you may need to start a new scan. Exam or lockdown software that takes over the whole computer may also block Switchify PC; ask the exam provider whether assistive software is allowed.
 
 ### Remote desktop, Citrix or a virtual desktop
 

@@ -425,14 +425,9 @@ struct SystemWindowsCursor;
 #[cfg(target_os = "windows")]
 impl WindowsCursorPosition for SystemWindowsCursor {
     fn position(&mut self) -> Result<(i32, i32), String> {
-        use windows::Win32::Foundation::POINT;
-        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-
-        let mut point = POINT::default();
-        // SAFETY: `point` is a valid, writable POINT that outlives the call.
-        unsafe { GetCursorPos(&mut point) }
-            .map(|()| (point.x, point.y))
-            .map_err(|_| WINDOWS_POINTER_MOVE_ERROR.into())
+        crate::layered_window::pointer_position()
+            .map(|pointer| (pointer.x, pointer.y))
+            .ok_or_else(|| WINDOWS_POINTER_MOVE_ERROR.into())
     }
 
     fn set_position(&mut self, x: i32, y: i32) -> Result<(), String> {

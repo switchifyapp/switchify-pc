@@ -1001,7 +1001,7 @@ pub(crate) fn run_loop(
 mod tests {
     use super::*;
 
-    fn test_overlay() -> (CursorOverlay, Receiver<Command>) {
+    pub(super) fn test_overlay() -> (CursorOverlay, Receiver<Command>) {
         let (sender, receiver) = mpsc::channel();
         (
             CursorOverlay {
