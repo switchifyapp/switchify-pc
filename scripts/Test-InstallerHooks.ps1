@@ -1,0 +1,191 @@
+param(
+  # Rust target triple the package was built for. Defaults to the host.
+  [string]$Target,
+  # The folder a Tauri NSIS build generated. Defaults to that target's.
+  [string]$TemplateDirectory
+)
+
+# Tests src-tauri/windows/installer-hooks.nsh with the Tauri template's own
+# running-app check, on folders made here. Nothing is installed, and the
+# Switchify PC installed on this computer is not touched: the stand-in app is
+# matched by its path inside the test folder.
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'WindowsTarget.ps1')
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $TemplateDirectory) {
+  $windowsTarget = Resolve-WindowsTarget $Target (Find-Rustc)
+  $TemplateDirectory = Join-Path $root "src-tauri\target\$($windowsTarget.ReleaseRelative)\nsis\$($windowsTarget.Nsis)"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $TemplateDirectory 'process.nsh'))) {
+  throw "No generated NSIS template in $TemplateDirectory. Build the Windows package first."
+}
+# Tauri downloads NSIS here the first time it builds a Windows package.
+$makensis = Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'
+if (-not (Test-Path -LiteralPath $makensis)) { throw "makensis.exe was not found at $makensis." }
+
+$work = Join-Path ([IO.Path]::GetTempPath()) "switchify-hooks-test-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $work | Out-Null
+$started = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+
+function Build-Program([string]$Name, [string[]]$Defines) {
+  $out = Join-Path $work $Name
+  $arguments = @('/V2', "/DOUT=$out") + ($Defines | ForEach-Object { "/D$_" }) +
+    (Join-Path $PSScriptRoot 'installer-hooks-test.nsi')
+  $output = & $makensis @arguments
+  if ($LASTEXITCODE -ne 0) { throw "makensis failed for $Name`n$($output -join "`n")" }
+  return $out
+}
+
+$payload = Join-Path $work 'new-program.bin'
+Set-Content -LiteralPath $payload -Value 'the new program file' -NoNewline
+$app = Build-Program 'app.exe' @('APP')
+$harness = @(
+  "TEMPLATE=$TemplateDirectory",
+  "HOOKS=$(Join-Path $root 'src-tauri\windows\installer-hooks.nsh')",
+  "PAYLOAD=$payload"
+)
+$installer = Build-Program 'install.exe' $harness
+$uninstaller = Build-Program 'uninstall.exe' ($harness + 'UNINSTALL')
+
+# An install folder with the program file and a file of the old runtime. The
+# space in its name is deliberate: the real one is in "Program Files".
+function New-Install([string]$Name) {
+  $install = Join-Path $work "$Name\Switchify PC"
+  New-Item -ItemType Directory -Path (Join-Path $install 'resources\textslinger\runtime') | Out-Null
+  Copy-Item -LiteralPath $app -Destination (Join-Path $install 'switchify-pc.exe')
+  Set-Content -LiteralPath (Join-Path $install 'resources\textslinger\runtime\old.txt') -Value 'old'
+  return $install
+}
+
+function Start-Copy([string]$Install) {
+  $copy = Start-Process -FilePath (Join-Path $Install 'switchify-pc.exe') -PassThru
+  $started.Add($copy)
+  return $copy
+}
+
+# Another program that keeps the program file open, as security software
+# does. $Share is what it lets others do with the file meanwhile.
+function Start-Holder([string]$Install, [string]$Share) {
+  $ready = Join-Path $Install 'holder-ready.txt'
+  $env:SWITCHIFY_TEST_FILE = Join-Path $Install 'switchify-pc.exe'
+  $env:SWITCHIFY_TEST_READY = $ready
+  $command = "`$f = [IO.File]::Open(`$env:SWITCHIFY_TEST_FILE, 'Open', 'Read', '$Share'); Set-Content -LiteralPath `$env:SWITCHIFY_TEST_READY -Value 1; Start-Sleep 600"
+  $holder = Start-Process -FilePath powershell.exe -WindowStyle Hidden -PassThru `
+    -ArgumentList '-NoProfile', '-NonInteractive', '-Command', "`"$command`""
+  $started.Add($holder)
+  for ($waited = 0; -not (Test-Path -LiteralPath $ready); $waited++) {
+    if ($waited -ge 150) { throw 'The program holding the file open did not start.' }
+    Start-Sleep -Milliseconds 200
+  }
+  Remove-Item -LiteralPath $ready
+  return $holder
+}
+
+# NSIS takes the folder from /D=, which must come last and unquoted.
+function Invoke-Program([string]$Program, [string]$Install) {
+  return (Start-Process -FilePath $Program -ArgumentList "/S /D=$Install" -Wait -PassThru).ExitCode
+}
+
+function Assert-That([bool]$Condition, [string]$Message) {
+  if (-not $Condition) { throw $Message }
+}
+
+function Assert-Installed([string]$Install, [int]$ExitCode) {
+  Assert-That ($ExitCode -eq 0) "the installer stopped with exit code $ExitCode"
+  $program = Join-Path $Install 'switchify-pc.exe'
+  Assert-That ((Get-FileHash -LiteralPath $program).Hash -eq (Get-FileHash -LiteralPath $payload).Hash) 'the new program file was not written'
+  Assert-That (-not (Test-Path -LiteralPath "$program.old")) 'the old program file was left behind'
+  Assert-That (-not (Test-Path -LiteralPath (Join-Path $Install 'resources\textslinger\runtime'))) 'the old runtime was not removed'
+}
+
+function Assert-Uninstalled([string]$Install, [int]$ExitCode) {
+  Assert-That ($ExitCode -eq 0) "the uninstaller stopped with exit code $ExitCode"
+  $program = Join-Path $Install 'switchify-pc.exe'
+  Assert-That (-not (Test-Path -LiteralPath $program)) 'the program file was not removed'
+  Assert-That (-not (Test-Path -LiteralPath "$program.old")) 'the old program file was left behind'
+}
+
+$scenarios = [ordered]@{
+  'installs into an empty folder' = {
+    $install = Join-Path $work 'empty\Switchify PC'
+    $code = Invoke-Program $installer $install
+    Assert-That ($code -eq 0) "the installer stopped with exit code $code"
+    Assert-That (Test-Path -LiteralPath (Join-Path $install 'switchify-pc.exe')) 'the program file was not written'
+  }
+  'replaces the program file when nothing is running' = {
+    $install = New-Install 'idle'
+    Assert-Installed $install (Invoke-Program $installer $install)
+  }
+  'stops a running copy, then installs' = {
+    $install = New-Install 'running'
+    $copy = Start-Copy $install
+    Assert-Installed $install (Invoke-Program $installer $install)
+    Assert-That $copy.HasExited 'the running copy was not stopped'
+  }
+  'installs while another program has the program file open, and leaves that program running' = {
+    $install = New-Install 'held'
+    $holder = Start-Holder $install 'ReadWrite,Delete'
+    Assert-Installed $install (Invoke-Program $installer $install)
+    Assert-That (-not $holder.HasExited) 'the other program was closed'
+  }
+  'stops a running copy while another program has the program file open' = {
+    $install = New-Install 'running-and-held'
+    $copy = Start-Copy $install
+    $holder = Start-Holder $install 'ReadWrite,Delete'
+    Assert-Installed $install (Invoke-Program $installer $install)
+    Assert-That $copy.HasExited 'the running copy was not stopped'
+    Assert-That (-not $holder.HasExited) 'the other program was closed'
+  }
+  # The holder does not let the file be moved, so the template's check is
+  # left to deal with it. Where Restart Manager can close the holder the
+  # install goes ahead; where it cannot, the install stops with the old
+  # version whole.
+  'leaves the template to decide when the program file cannot be moved' = {
+    $install = New-Install 'locked'
+    Start-Holder $install 'Read' | Out-Null
+    $code = Invoke-Program $installer $install
+    if ($code -eq 0) {
+      Assert-Installed $install $code
+    } else {
+      $program = Join-Path $install 'switchify-pc.exe'
+      Assert-That ((Get-FileHash -LiteralPath $program).Hash -eq (Get-FileHash -LiteralPath $app).Hash) 'the old program file was changed'
+      Assert-That (Test-Path -LiteralPath (Join-Path $install 'resources\textslinger\runtime\old.txt')) 'the old runtime was removed'
+    }
+  }
+  'uninstalls while another program has the program file open, and leaves that program running' = {
+    $install = New-Install 'uninstall-held'
+    $holder = Start-Holder $install 'ReadWrite,Delete'
+    Assert-Uninstalled $install (Invoke-Program $uninstaller $install)
+    Assert-That (-not $holder.HasExited) 'the other program was closed'
+  }
+  'stops a running copy, then uninstalls' = {
+    $install = New-Install 'uninstall-running'
+    $copy = Start-Copy $install
+    Assert-Uninstalled $install (Invoke-Program $uninstaller $install)
+    Assert-That $copy.HasExited 'the running copy was not stopped'
+  }
+}
+
+$failed = 0
+try {
+  foreach ($name in $scenarios.Keys) {
+    try {
+      & $scenarios[$name]
+      Write-Output "ok   $name"
+    } catch {
+      $failed++
+      Write-Output "FAIL $name`: $($_.Exception.Message)"
+    }
+  }
+} finally {
+  foreach ($process in $started) {
+    if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+  }
+  $resolved = [IO.Path]::GetFullPath($work)
+  $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+  if (-not $resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid test directory' }
+  Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
+}
+if ($failed -gt 0) { throw "$failed installer hook test(s) failed." }
+Write-Output "Installer hooks: $($scenarios.Count) tests passed."
