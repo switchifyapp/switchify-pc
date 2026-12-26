@@ -140,6 +140,27 @@ impl Workers {
         self.failed.is_some()
     }
 
+    /// The keys that are down as far as the session or a worker knows,
+    /// whatever the session's state. A worker that is being retired still
+    /// counts.
+    fn held_keys(&self, driver: &Driver) -> Vec<String> {
+        let mut held = lock(&driver.core)
+            .physical
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        for worker in self.native.iter().chain(lock(&self.retiring).iter()) {
+            held.extend(worker.held_keys());
+        }
+        held.sort();
+        held.dedup();
+        held
+    }
+
+    pub fn switch_held(&self, driver: &Driver) -> bool {
+        !self.held_keys(driver).is_empty()
+    }
+
     /// A failed start belongs to the keys it was for; new keys forget it.
     pub fn forget_failure(&mut self) {
         self.failed = None;
@@ -222,23 +243,16 @@ impl Workers {
                 escape_ms: core.escape_ms,
             }
         };
-        let mut held = lock(&driver.core)
-            .physical
+        if self
+            .native
             .iter()
-            .cloned()
-            .collect::<Vec<_>>();
+            .chain(lock(&self.retiring).iter())
+            .any(|old| old.recovering())
         {
-            let retiring = lock(&self.retiring);
-            for old in self.native.iter().chain(retiring.iter()) {
-                if old.recovering() {
-                    bail!("{}", super::windows_hook::RECOVERY_MESSAGE);
-                }
-                held.extend(old.held_keys());
-            }
+            bail!("{}", super::windows_hook::RECOVERY_MESSAGE);
         }
+        let held = self.held_keys(driver);
         if !held.is_empty() {
-            held.sort();
-            held.dedup();
             bail!(
                 "Release held keys before starting capture: {}.",
                 held.iter()
@@ -631,6 +645,32 @@ pub(crate) mod tests {
         assert!(!workers.in_progress());
         // Claimed once: asking again is a second start, refused while active.
         assert!(workers.begin(&driver, Mode::Active).is_err());
+    }
+
+    #[test]
+    fn a_switch_counts_as_held_from_the_session_or_from_its_worker() {
+        let (log, mut workers, driver) = setup();
+        assert!(!workers.switch_held(&driver));
+        // The running session's own record, which outlives a stop.
+        driver.core.lock().unwrap().physical.insert("Space".into());
+        assert!(workers.switch_held(&driver));
+        driver.core.lock().unwrap().physical.clear();
+        assert!(!workers.switch_held(&driver));
+        // A worker that still reports the key.
+        script(
+            &log,
+            Script {
+                held: vec!["Space".into()],
+                ..Default::default()
+            },
+        );
+        until_resolved(&mut workers, &driver, Mode::Active).unwrap();
+        assert!(workers.switch_held(&driver));
+        // The same worker while a new start retires it.
+        *lock(&workers.retiring) = workers.native.take();
+        assert!(workers.switch_held(&driver));
+        workers.resume(&driver, StopReason::CaptureLost);
+        assert!(!workers.switch_held(&driver));
     }
 
     #[test]

@@ -46,6 +46,12 @@ pub(crate) fn pointer_position() -> Option<POINT> {
     unsafe { GetCursorPos(&mut pointer) }.ok().map(|()| pointer)
 }
 
+/// Whether this thread's desktop is the one receiving input. It is not while
+/// a UAC prompt, the lock screen or Ctrl+Alt+Del has the screen.
+pub(crate) fn desktop_has_input() -> bool {
+    pointer_position().is_some()
+}
+
 /// The display an overlay is drawn on.
 pub(crate) struct OverlayDisplay {
     /// The whole display.
@@ -556,6 +562,11 @@ mod tests {
     #[test]
     fn the_pointer_cannot_be_read_away_from_the_input_desktop() {
         assert!(on_inactive_desktop(pointer_position).is_none());
+    }
+
+    #[test]
+    fn a_desktop_that_is_not_on_screen_does_not_have_input() {
+        assert!(!on_inactive_desktop(desktop_has_input));
     }
 
     #[test]

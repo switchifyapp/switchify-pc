@@ -690,6 +690,11 @@ impl Capture {
     pub fn display_returned(&mut self) {
         self.workers.resume(&self.driver, StopReason::CaptureLost);
     }
+    /// Whether a switch is down as far as its listener knows.
+    #[cfg(target_os = "windows")]
+    pub fn switch_held(&self) -> bool {
+        self.workers.switch_held(&self.driver)
+    }
 }
 
 /// Retire the pre-sleep worker even when it has not reported a failure yet.

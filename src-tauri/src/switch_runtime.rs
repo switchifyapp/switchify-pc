@@ -44,6 +44,18 @@ pub struct Controller {
     /// Set between the computer's suspend and resume signals. Scanning stays
     /// off while it is set, so the switch keys stay released through sleep.
     suspended: AtomicBool,
+    /// Set while input is on another desktop and a switch was held there: a
+    /// UAC prompt, the lock screen or Ctrl+Alt+Del has the screen. Scanning
+    /// stays off while it is set. Kept apart from `suspended` so that waking
+    /// does not start capture behind the lock screen, and input coming back
+    /// does not start it during sleep.
+    #[cfg(target_os = "windows")]
+    paused_for_desktop: AtomicBool,
+    /// The generation of the session that pause last stopped, or 0 for none:
+    /// sessions count from 1. Tells its stop from one for sleep, which
+    /// carries the same reason.
+    #[cfg(target_os = "windows")]
+    stopped_for_desktop: AtomicU64,
     /// Counts the views made; see `View::revision`.
     revisions: AtomicU64,
 }
@@ -146,6 +158,10 @@ impl Controller {
             }),
             broker: Mutex::new(Capture::new()),
             suspended: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
+            paused_for_desktop: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
+            stopped_for_desktop: AtomicU64::new(0),
             revisions: AtomicU64::new(0),
         }
     }
@@ -312,17 +328,64 @@ impl Controller {
             .display_returned();
         self.suspended.store(false, Ordering::SeqCst);
     }
-    /// Whether the computer is between its suspend and resume signals.
-    pub fn suspended(&self) -> bool {
-        self.suspended.load(Ordering::SeqCst)
+    /// Told on every heartbeat whether this desktop still receives input.
+    /// Only the heartbeat calls it, so one call never overlaps another.
+    ///
+    /// A switch held while input is elsewhere can be released where the
+    /// listener cannot hear it. Left alone, capture would go on waiting for
+    /// that release: the emergency hold would fire behind the prompt, and the
+    /// switch's next press would be swallowed as a repeat (#1990). So capture
+    /// pauses as it does for sleep, and the listener is replaced when input
+    /// returns, as it is when the screen comes back on. With no switch held
+    /// there is no release to miss, and capture is left alone.
+    ///
+    /// The held switch is looked for on every heartbeat while input is away,
+    /// not only the first, because the listener can report a press a moment
+    /// after input has left.
+    #[cfg(target_os = "windows")]
+    pub fn desktop_input(&self, has_input: bool) {
+        let paused = self.paused_for_desktop.load(Ordering::SeqCst);
+        match (has_input, paused) {
+            (false, false) => {
+                let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
+                if broker.switch_held() {
+                    let session = broker.status();
+                    if session.mode != Mode::Off {
+                        self.stopped_for_desktop
+                            .store(session.generation, Ordering::SeqCst);
+                    }
+                    self.paused_for_desktop.store(true, Ordering::SeqCst);
+                    broker.suspend();
+                }
+            }
+            (true, true) => {
+                // Cleared only once the listener is gone, as it is for the
+                // display returning, so nothing starts while it is replaced.
+                self.broker
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .display_returned();
+                self.paused_for_desktop.store(false, Ordering::SeqCst);
+            }
+            (true, false) | (false, true) => {}
+        }
+    }
+    /// Why scanning must stay off, if it must: input is on another desktop
+    /// with a switch held, or the computer is between its suspend and resume
+    /// signals. Takes no lock, so it is safe under the broker's.
+    pub fn paused(&self) -> Option<&'static str> {
+        #[cfg(target_os = "windows")]
+        if self.paused_for_desktop.load(Ordering::SeqCst) {
+            return Some(DESKTOP_PAUSE_MESSAGE);
+        }
+        self.suspended
+            .load(Ordering::SeqCst)
+            .then(|| stop_message(StopReason::Suspended))
     }
     /// Checked under the broker lock, after scanning's own check, so a
-    /// suspend that lands between the two cannot start a worker.
-    fn require_awake(&self) -> Result<(), String> {
-        if self.suspended() {
-            return Err(stop_message(StopReason::Suspended).into());
-        }
-        Ok(())
+    /// pause that lands between the two cannot start a worker.
+    fn require_not_paused(&self) -> Result<(), String> {
+        self.paused().map_or(Ok(()), |message| Err(message.into()))
     }
     /// Captures only Escape, for remote scanning. Returns `Starting` while
     /// the capture worker starts; call again on a later tick. A call that
@@ -330,7 +393,7 @@ impl Controller {
     pub fn enable_escape(&self) -> Result<Begun, String> {
         self.require_switch_control()?;
         let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
-        self.require_awake()?;
+        self.require_not_paused()?;
         broker.settle();
         // Restart only capture that is running. A start under way is kept,
         // and a failed one is reported below rather than retried at once.
@@ -359,11 +422,23 @@ impl Controller {
             })
             .collect::<Vec<_>>();
         let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
-        self.require_awake()?;
+        self.require_not_paused()?;
         broker
             .configure(&mappings, view.escape_hold_ms)
             .map_err(|e| e.to_string())?;
         broker.enable().map_err(|e| e.to_string())
+    }
+    /// Why session `generation` stopped, in words for the user.
+    pub fn why_stopped(&self, generation: u64, reason: StopReason) -> &'static str {
+        #[cfg(target_os = "windows")]
+        if reason == StopReason::Suspended
+            && generation == self.stopped_for_desktop.load(Ordering::SeqCst)
+        {
+            return DESKTOP_PAUSE_MESSAGE;
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = generation;
+        stop_message(reason)
     }
     pub fn begin_capture(&self, to: &dyn Publish) -> Result<View, String> {
         self.begin_learning()?;
@@ -378,14 +453,14 @@ impl Controller {
         if let Some(e) = self.view().error {
             return Err(e);
         }
-        let generation = match self
-            .broker
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .learn()
-            .map_err(|e| e.to_string())?
-        {
-            Begun::Active(generation) | Begun::Starting(generation) => generation,
+        let generation = {
+            let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
+            // A listener started during a pause is ended when the pause
+            // lifts, and a start that is ended early sends learning no stop.
+            self.require_not_paused()?;
+            match broker.learn().map_err(|e| e.to_string())? {
+                Begun::Active(generation) | Begun::Starting(generation) => generation,
+            }
         };
         let mut d = self.data.lock().unwrap_or_else(|p| p.into_inner());
         d.capture = CaptureState {
@@ -519,7 +594,7 @@ impl Controller {
                     d.capture = CaptureState {
                         active: false,
                         key: None,
-                        error: Some(stop_message(*reason).into()),
+                        error: Some(self.why_stopped(*generation, *reason).into()),
                     };
                     changed = true;
                 }
@@ -541,7 +616,12 @@ const RESUME_HOLD_MS: u64 = 3000;
 /// Why scanning is off while keyboard entry is on, and how to end it.
 pub(crate) const KEYBOARD_ENTRY_MESSAGE: &str =
     "Switches are paused for typing. Choose Resume switches in Switchify PC to use them again.";
-pub fn stop_message(reason: StopReason) -> &'static str {
+/// Why switches are off while a UAC prompt, the lock screen or Ctrl+Alt+Del
+/// has the screen and a switch was held as it appeared.
+#[cfg(target_os = "windows")]
+const DESKTOP_PAUSE_MESSAGE: &str =
+    "Switches paused because a Windows prompt or the lock screen took over the screen while a switch was held. They resume when it closes.";
+fn stop_message(reason: StopReason) -> &'static str {
     match reason {
         StopReason::Disabled => "Switch capture stopped.",
         StopReason::Escape => "Escape pressed. Switch capture stopped.",
@@ -573,6 +653,23 @@ pub fn install(app: &AppHandle) {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .heartbeat();
+            #[cfg(target_os = "windows")]
+            {
+                // Replacing the listener waits for its worker to end, so the
+                // check runs off the async threads. It is awaited, so one
+                // check never overlaps another.
+                let app = app.clone();
+                let checked = tauri::async_runtime::spawn_blocking(move || {
+                    app.state::<Controller>()
+                        .desktop_input(crate::layered_window::desktop_has_input());
+                })
+                .await;
+                // A check that panicked is no reason to stop the heartbeat;
+                // the next one runs in half a second.
+                if checked.is_err() {
+                    eprintln!("[switch_runtime] the desktop input check did not finish");
+                }
+            }
         }
     });
 }
@@ -617,6 +714,10 @@ mod tests {
             }),
             broker: Mutex::new(broker),
             suspended: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
+            paused_for_desktop: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
+            stopped_for_desktop: AtomicU64::new(0),
             revisions: AtomicU64::new(0),
         }
     }
@@ -628,18 +729,18 @@ mod tests {
     #[test]
     fn sleep_holds_scanning_off_until_the_resume_signal() {
         let controller = idle();
-        assert!(!controller.suspended());
+        assert!(controller.paused().is_none());
         controller.suspend();
-        assert!(controller.suspended());
+        assert!(controller.paused().is_some());
         controller.suspend();
-        assert!(controller.suspended());
+        assert!(controller.paused().is_some());
         controller.suspend();
         assert_eq!(
             controller.enable_escape().unwrap_err(),
             stop_message(StopReason::Suspended)
         );
         controller.resume();
-        assert!(!controller.suspended());
+        assert!(controller.paused().is_none());
     }
     /// The controller on Windows with faked capture workers, so these tests
     /// never start a real worker or touch this computer's keyboard.
@@ -851,6 +952,273 @@ mod tests {
             controller.display_returned();
             assert_eq!(log.killed.load(SeqCst), 1);
             assert!(!controller.starting());
+        }
+
+        /// The next listener to start reports `held` as down.
+        fn next_listener_holds(log: &Log, held: &[&str]) {
+            log.scripts.lock().unwrap().push(Script {
+                held: held.iter().map(|key| (*key).to_owned()).collect(),
+                ..Default::default()
+            });
+        }
+
+        /// A controller whose listener is running and reports `held` as down.
+        fn listening(held: &[&str]) -> (Controller, Arc<Log>) {
+            let (controller, log) = controller();
+            next_listener_holds(&log, held);
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            (controller, log)
+        }
+
+        /// #1990: the release happens behind a UAC prompt, where the
+        /// listener cannot hear it.
+        #[test]
+        fn a_switch_held_as_input_leaves_pauses_capture_until_input_returns() {
+            let (controller, log) = listening(&["Space"]);
+            controller.desktop_input(true);
+            assert!(controller.paused().is_none());
+
+            controller.desktop_input(false);
+            assert_eq!(controller.paused(), Some(DESKTOP_PAUSE_MESSAGE));
+            assert!(!controller.active_generation(1));
+            assert_eq!(controller.enable(true).unwrap_err(), DESKTOP_PAUSE_MESSAGE);
+            // Still behind the prompt: nothing more happens.
+            let cancelled = log.cancelled.load(SeqCst);
+            controller.desktop_input(false);
+            assert_eq!(log.cancelled.load(SeqCst), cancelled);
+            assert_eq!(log.ended.load(SeqCst), 0);
+
+            controller.desktop_input(true);
+            assert!(controller.paused().is_none());
+            // The listener that may have missed the release is gone, and the
+            // switch it still reported as down does not block the next one.
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(until_active(|| controller.enable(true)), 2);
+            assert_eq!(log.launched.load(SeqCst), 2);
+        }
+
+        #[test]
+        fn input_leaving_with_no_switch_held_leaves_capture_alone() {
+            let (controller, log) = listening(&[]);
+            controller.desktop_input(false);
+            controller.desktop_input(false);
+            controller.desktop_input(true);
+            assert!(controller.paused().is_none());
+            assert!(controller.active_generation(1));
+            assert_eq!(log.cancelled.load(SeqCst), 0);
+            assert_eq!(log.ended.load(SeqCst), 0);
+            assert_eq!(log.launched.load(SeqCst), 1);
+        }
+
+        /// The listener can report a press a moment after the heartbeat has
+        /// seen input leave. Here a listener that starts later stands in for
+        /// that late report.
+        #[test]
+        fn a_press_reported_after_input_has_left_still_pauses_capture() {
+            let (controller, log) = controller();
+            controller.desktop_input(false);
+            assert!(controller.paused().is_none());
+            next_listener_holds(&log, &["Space"]);
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            controller.desktop_input(false);
+            assert!(controller.paused().is_some());
+            controller.desktop_input(true);
+            assert!(controller.paused().is_none());
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(until_active(|| controller.enable(true)), 2);
+        }
+
+        /// The lock screen, then sleep: the wake signal arrives while the
+        /// lock screen still has input.
+        #[test]
+        fn waking_behind_the_lock_screen_keeps_capture_off_until_input_returns() {
+            let (controller, log) = listening(&["Space"]);
+            controller.desktop_input(false);
+            controller.suspend();
+            controller.resume();
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(controller.enable(true).unwrap_err(), DESKTOP_PAUSE_MESSAGE);
+
+            controller.desktop_input(true);
+            assert!(controller.paused().is_none());
+            // The wake already retired the listener: it is not replaced twice.
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(until_active(|| controller.enable(true)), 2);
+            assert_eq!(log.launched.load(SeqCst), 2);
+        }
+
+        /// Sleep first, and input comes back before the wake signal does.
+        #[test]
+        fn input_returning_during_sleep_keeps_capture_off_until_wake() {
+            let (controller, log) = listening(&["Space"]);
+            controller.suspend();
+            controller.desktop_input(false);
+            controller.desktop_input(true);
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(
+                controller.enable(true).unwrap_err(),
+                stop_message(StopReason::Suspended)
+            );
+
+            controller.resume();
+            assert!(controller.paused().is_none());
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(until_active(|| controller.enable(true)), 2);
+            assert_eq!(log.launched.load(SeqCst), 2);
+        }
+
+        #[test]
+        fn the_screen_coming_back_on_behind_a_prompt_keeps_capture_off() {
+            let (controller, log) = listening(&["Space"]);
+            controller.desktop_input(false);
+            controller.display_returned();
+            assert!(controller.paused().is_some());
+            assert_eq!(log.ended.load(SeqCst), 1);
+
+            controller.desktop_input(true);
+            assert!(controller.paused().is_none());
+            assert_eq!(log.ended.load(SeqCst), 1);
+            assert_eq!(until_active(|| controller.enable(true)), 2);
+        }
+
+        /// A controller that is learning a switch, with a listener that
+        /// reports a key as down.
+        fn learning() -> Controller {
+            let (controller, log) = controller();
+            next_listener_holds(&log, &["Space"]);
+            controller.begin_learning().unwrap();
+            // The session turns to learning a moment before its listener is
+            // handed over, so wait for the listener's held key as well.
+            wait_until("learning", || {
+                controller.poll_events();
+                let broker = controller.broker.lock().unwrap();
+                broker.status().mode == Mode::Learning && broker.switch_held()
+            });
+            controller
+        }
+
+        fn learning_error(controller: &Controller) -> Option<String> {
+            controller.poll_events();
+            let view = controller.view();
+            assert!(!view.capture.active);
+            view.capture.error
+        }
+
+        /// Learning a switch ends with the reason it ended, not the sleep
+        /// message that shares its stop reason.
+        #[test]
+        fn learning_ended_by_a_pause_says_which_pause_it_was() {
+            let controller = learning();
+            controller.desktop_input(false);
+            assert_eq!(
+                learning_error(&controller).as_deref(),
+                Some(DESKTOP_PAUSE_MESSAGE)
+            );
+
+            let controller = learning();
+            controller.suspend();
+            assert_eq!(
+                learning_error(&controller).as_deref(),
+                Some(stop_message(StopReason::Suspended))
+            );
+        }
+
+        /// The reason belongs to the stop, not to whichever pause holds when
+        /// the stop is read.
+        #[test]
+        fn the_reason_learning_ended_does_not_depend_on_when_it_is_read() {
+            // The prompt has closed again before the stop is read.
+            let controller = learning();
+            controller.desktop_input(false);
+            controller.desktop_input(true);
+            assert_eq!(
+                learning_error(&controller).as_deref(),
+                Some(DESKTOP_PAUSE_MESSAGE)
+            );
+
+            // Sleep ended it; the lock screen then pauses before it is read.
+            let controller = learning();
+            controller.suspend();
+            controller.desktop_input(false);
+            assert_eq!(controller.paused(), Some(DESKTOP_PAUSE_MESSAGE));
+            assert_eq!(
+                learning_error(&controller).as_deref(),
+                Some(stop_message(StopReason::Suspended))
+            );
+        }
+
+        /// Scanning names a stop by passing the event it drained to
+        /// `why_stopped`, as done here.
+        #[test]
+        fn the_stop_a_desktop_pause_sends_is_named_for_that_pause() {
+            let (controller, _log) = listening(&["Space"]);
+            controller.desktop_input(false);
+            let stops = controller
+                .poll_events()
+                .0
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Stopped { generation, reason } => Some((generation, reason)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(stops, [(1, StopReason::Suspended)]);
+            assert_eq!(
+                controller.why_stopped(1, StopReason::Suspended),
+                DESKTOP_PAUSE_MESSAGE
+            );
+            // Another reason, or another session, keeps its own words.
+            assert_eq!(
+                controller.why_stopped(1, StopReason::CaptureLost),
+                stop_message(StopReason::CaptureLost)
+            );
+            assert_eq!(
+                controller.why_stopped(2, StopReason::Suspended),
+                stop_message(StopReason::Suspended)
+            );
+        }
+
+        /// A listener started during a pause would be ended when the pause
+        /// lifts, with no stop to end learning.
+        #[test]
+        fn learning_cannot_start_during_a_pause() {
+            let (controller, log) = listening(&["Space"]);
+            controller.suspend();
+            assert_eq!(
+                controller.begin_learning().unwrap_err(),
+                stop_message(StopReason::Suspended)
+            );
+            assert_eq!(log.launched.load(SeqCst), 1);
+
+            // The lock screen, then sleep, then the wake signal while the
+            // lock screen still has input.
+            let (controller, log) = listening(&["Space"]);
+            controller.desktop_input(false);
+            controller.suspend();
+            controller.resume();
+            assert_eq!(
+                controller.begin_learning().unwrap_err(),
+                DESKTOP_PAUSE_MESSAGE
+            );
+            assert!(!controller.view().capture.active);
+            assert_eq!(log.launched.load(SeqCst), 1);
+            controller.desktop_input(true);
+            controller.begin_learning().unwrap();
+            assert!(controller.view().capture.active);
+        }
+
+        #[test]
+        fn each_time_input_leaves_with_a_switch_held_is_handled() {
+            let (controller, log) = listening(&["Space"]);
+            for round in 1..=3 {
+                next_listener_holds(&log, &["Space"]);
+                controller.desktop_input(false);
+                assert!(controller.paused().is_some());
+                controller.desktop_input(true);
+                assert!(controller.paused().is_none());
+                assert_eq!(log.ended.load(SeqCst), round);
+                assert_eq!(until_active(|| controller.enable(true)), round as u64 + 1);
+            }
         }
 
         #[test]
