@@ -13,8 +13,11 @@ use crate::layered_window::{
     default_window_proc, display_at, pointer_position, present_rgba, present_solid, pump_messages,
     LayeredClass,
 };
-use crate::overlay::{render_marker, run_loop, Command, Frame, VisibilityGate};
-use crate::state::{emit_state, set_activity, ActivityKind, SharedModel};
+use crate::overlay::{
+    render_marker, report_failed_frame, report_unavailable, run_loop, Command, Frame,
+    VisibilityGate,
+};
+use crate::state::SharedModel;
 
 static CLASS: LayeredClass = LayeredClass::new(
     w!("SwitchifyCursorOverlayNative"),
@@ -34,37 +37,21 @@ pub(super) fn spawn(
             let host = match WindowsOverlayHost::new() {
                 Ok(host) => host,
                 Err(error) => {
-                    report_failure(&app, &shared, &error);
+                    report_unavailable(&app, &shared, &error);
                     return;
                 }
             };
-            let failure_app = app.clone();
-            let failure_shared = shared.clone();
             let host = RefCell::new(host);
             run_loop(
-                |frame, epoch| {
-                    let result = gate.present(epoch, || host.borrow_mut().render(frame));
-                    if let Err(error) = &result {
-                        report_failure(&failure_app, &failure_shared, error);
-                    }
-                    result
-                },
+                |frame, epoch| gate.present(epoch, || host.borrow_mut().render(frame)),
                 |epoch| gate.hide(epoch, || host.borrow_mut().hide()),
+                |error| report_failed_frame(&app, &shared, error),
                 pump_messages,
                 receiver,
                 gate.clone(),
             );
         })
         .expect("cursor overlay thread should start");
-}
-
-fn report_failure(app: &AppHandle, shared: &SharedModel, error: &str) {
-    set_activity(
-        shared,
-        ActivityKind::Error,
-        format!("Cursor overlay was disabled: {error}"),
-    );
-    emit_state(app, shared);
 }
 
 struct WindowsOverlayHost {
@@ -84,9 +71,8 @@ impl WindowsOverlayHost {
 
     fn render(&mut self, frame: &Frame) -> Result<(), String> {
         // A UAC prompt or the lock screen has the screen, so there is no
-        // pointer to mark. Failing here would end the overlay thread, and
-        // scanning cannot start without it. The next frame draws again once
-        // the desktop is back.
+        // pointer to mark. That is not a failure to report. The next frame
+        // draws again once the desktop is back.
         let Some(cursor) = pointer_position() else {
             self.hide();
             return Ok(());
@@ -178,6 +164,7 @@ mod tests {
             run_loop(
                 |frame, _| host.borrow_mut().render(frame),
                 |_| host.borrow_mut().hide(),
+                |_| {},
                 pump_messages,
                 command_receiver,
                 VisibilityGate::default(),
@@ -276,6 +263,7 @@ mod tests {
                         })
                     },
                     |epoch| gate.hide(epoch, || host.borrow_mut().hide()),
+                    |_| {},
                     pump_messages,
                     receiver,
                     gate.clone(),

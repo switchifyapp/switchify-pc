@@ -13,8 +13,11 @@ use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
 use tauri::AppHandle;
 
 use crate::macos_overlay_window;
-use crate::overlay::{render_marker, run_loop, Command, Frame, VisibilityGate};
-use crate::state::{emit_state, set_activity, ActivityKind, SharedModel};
+use crate::overlay::{
+    render_marker, report_failed_frame, report_unavailable, run_loop, Command, Frame,
+    VisibilityGate,
+};
+use crate::state::SharedModel;
 
 // With AlphaNonpremultiplied and AlphaFirst both absent, AppKit expects the
 // Tiny-Skia byte order: premultiplied RGBA.
@@ -31,13 +34,13 @@ pub(super) fn spawn(
     gate: VisibilityGate,
 ) {
     let Some(mtm) = MainThreadMarker::new() else {
-        report_failure(&app, &shared, "the AppKit main thread is unavailable");
+        report_unavailable(&app, &shared, "the AppKit main thread is unavailable");
         return;
     };
     match MacOverlayHost::new(mtm) {
         Ok(host) => HOST.with(|slot| *slot.borrow_mut() = Some(host)),
         Err(error) => {
-            report_failure(&app, &shared, &error);
+            report_unavailable(&app, &shared, &error);
             return;
         }
     }
@@ -45,8 +48,6 @@ pub(super) fn spawn(
         .name("Switchify cursor overlay".into())
         .spawn(move || {
             let render_app = app.clone();
-            let failure_app = app.clone();
-            let failure_shared = shared.clone();
             let hide_app = app.clone();
             let render_gate = gate.clone();
             let hide_gate = gate.clone();
@@ -70,13 +71,9 @@ pub(super) fn spawn(
                             let _ = sender.send(value);
                         })
                         .map_err(|error| error.to_string())?;
-                    let value = result
+                    result
                         .recv()
-                        .map_err(|_| "the AppKit overlay render was cancelled".to_string())?;
-                    if let Err(error) = &value {
-                        report_failure(&failure_app, &failure_shared, error);
-                    }
-                    value
+                        .map_err(|_| "the AppKit overlay render was cancelled".to_string())?
                 },
                 move |epoch| {
                     let gate = hide_gate.clone();
@@ -90,21 +87,13 @@ pub(super) fn spawn(
                         });
                     });
                 },
+                move |error| report_failed_frame(&app, &shared, error),
                 || true,
                 receiver,
                 gate,
             );
         })
         .expect("cursor overlay thread should start");
-}
-
-fn report_failure(app: &AppHandle, shared: &SharedModel, error: &str) {
-    set_activity(
-        shared,
-        ActivityKind::Error,
-        format!("Cursor overlay was disabled: {error}"),
-    );
-    emit_state(app, shared);
 }
 
 struct MacOverlayHost {
