@@ -35,7 +35,8 @@ struct Data {
     settings: Settings,
     capture: CaptureState,
     /// The session learning waits on, and may have to stop when it ends.
-    /// `None` once learning has no session of its own left.
+    /// `None` before the first learning, after the tidy-up, and once its
+    /// listener is lost.
     capture_generation: Option<u64>,
     keyboard_entry: bool,
     error: Option<String>,
@@ -799,6 +800,14 @@ mod tests {
             });
             release
         }
+        const START_FAILURE: &str = "Could not start the keyboard capture worker.";
+        /// The next listener fails to start.
+        fn failing(log: &Log) {
+            log.scripts.lock().unwrap().push(Script {
+                fail: Some(START_FAILURE),
+                ..Default::default()
+            });
+        }
         fn until_active(mut ask: impl FnMut() -> Result<Begun, String>) -> u64 {
             let mut generation = None;
             wait_until("capture active", || match ask().unwrap() {
@@ -854,8 +863,7 @@ mod tests {
         fn a_failed_escape_start_is_reported_not_relaunched() {
             let (controller, log) = controller();
             let release = gated(&log);
-            log.scripts.lock().unwrap()[0].fail =
-                Some("Could not start the keyboard capture worker.");
+            log.scripts.lock().unwrap()[0].fail = Some(START_FAILURE);
             assert_eq!(controller.enable_escape().unwrap(), Begun::Starting(1));
             release.send(()).unwrap();
             let mut error = None;
@@ -871,10 +879,7 @@ mod tests {
                     }
                 }
             });
-            assert_eq!(
-                error.as_deref(),
-                Some("Could not start the keyboard capture worker.")
-            );
+            assert_eq!(error.as_deref(), Some(START_FAILURE));
             assert_eq!(log.launched.load(SeqCst), 1);
         }
 
@@ -884,10 +889,7 @@ mod tests {
         fn a_failed_local_start_is_reported_to_the_next_request() {
             for poll_first in [false, true] {
                 let (controller, log) = controller();
-                log.scripts.lock().unwrap().push(Script {
-                    fail: Some("Could not start the keyboard capture worker."),
-                    ..Default::default()
-                });
+                failing(&log);
                 controller.enable(true).unwrap();
                 let mut error = None;
                 wait_until("failure reported", || {
@@ -903,10 +905,7 @@ mod tests {
                         }
                     }
                 });
-                assert_eq!(
-                    error.as_deref(),
-                    Some("Could not start the keyboard capture worker.")
-                );
+                assert_eq!(error.as_deref(), Some(START_FAILURE));
                 assert_eq!(log.launched.load(SeqCst), 1);
             }
         }
@@ -916,10 +915,7 @@ mod tests {
         #[test]
         fn a_local_failure_is_not_reported_to_remote_scanning() {
             let (controller, log) = controller();
-            log.scripts.lock().unwrap().push(Script {
-                fail: Some("Could not start the keyboard capture worker."),
-                ..Default::default()
-            });
+            failing(&log);
             controller.enable(true).unwrap();
             wait_until("failed", || {
                 controller.poll_events();
@@ -1298,26 +1294,25 @@ mod tests {
         #[test]
         fn learning_shows_at_once_and_a_failed_worker_is_its_error() {
             let (controller, log) = controller();
-            log.scripts.lock().unwrap().push(Script {
-                fail: Some("Could not start the keyboard capture worker."),
-                ..Default::default()
-            });
+            failing(&log);
             let asked = Instant::now();
             controller.begin_learning().unwrap();
             assert!(asked.elapsed() < Duration::from_secs(2));
             let view = controller.view();
             assert!(view.capture.active);
             assert_eq!(controller.data.lock().unwrap().capture_generation, Some(1));
+            until_learning_error(&controller);
+            let view = controller.view();
+            assert!(!view.capture.active);
+            assert_eq!(view.capture.error.as_deref(), Some(START_FAILURE));
+        }
+
+        /// Polls until learning has ended with an error.
+        fn until_learning_error(controller: &Controller) {
             wait_until("learning error", || {
                 controller.poll_events();
                 controller.view().capture.error.is_some()
             });
-            let view = controller.view();
-            assert!(!view.capture.active);
-            assert_eq!(
-                view.capture.error.as_deref(),
-                Some("Could not start the keyboard capture worker.")
-            );
         }
 
         /// Polls until the learning session is running. Its listener may not
@@ -1418,15 +1413,9 @@ mod tests {
         #[test]
         fn ending_learning_after_a_failed_start_leaves_scanning_on() {
             let (controller, log) = controller();
-            log.scripts.lock().unwrap().push(Script {
-                fail: Some("Could not start the keyboard capture worker."),
-                ..Default::default()
-            });
+            failing(&log);
             controller.begin_learning().unwrap();
-            wait_until("learning error", || {
-                controller.poll_events();
-                controller.view().capture.error.is_some()
-            });
+            until_learning_error(&controller);
             assert_eq!(until_active(|| controller.enable(true)), 1);
             controller.focus_lost(&Quiet);
             assert_eq!(controller.view().capture.error, None);
@@ -1464,10 +1453,7 @@ mod tests {
         #[test]
         fn a_start_that_replaced_learning_keeps_its_own_failure() {
             let (controller, log, _hold) = learning_start_pending();
-            log.scripts.lock().unwrap().push(Script {
-                fail: Some("Could not start the keyboard capture worker."),
-                ..Default::default()
-            });
+            failing(&log);
             assert_eq!(controller.enable_escape().unwrap(), Begun::Starting(1));
             wait_until("failed", || {
                 let mut broker = controller.broker.lock().unwrap();
@@ -1478,10 +1464,7 @@ mod tests {
                 learning_error(&controller).as_deref(),
                 Some(LEARNING_INTERRUPTED_MESSAGE)
             );
-            assert_eq!(
-                controller.enable_escape().unwrap_err(),
-                "Could not start the keyboard capture worker."
-            );
+            assert_eq!(controller.enable_escape().unwrap_err(), START_FAILURE);
         }
 
         /// The worker has made the session active but its start has not
