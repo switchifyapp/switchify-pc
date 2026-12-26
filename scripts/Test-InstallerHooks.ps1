@@ -160,6 +160,17 @@ $scenarios = [ordered]@{
     Move-Item -LiteralPath (Get-ProgramFile $install) -Destination (Get-MovedAsideFile $install)
     Assert-Installed $install (Invoke-Program $installer $install)
   }
+  # The earlier run stopped because this copy kept the file in use. ping.exe
+  # stands in for the app because it does not keep its own file open.
+  'does not install over a copy still running from a program file left moved aside' = {
+    $install = New-Install 'moved-aside-running' $ping
+    $copy = Start-Copy $install '-n 600 127.0.0.1'
+    Move-Item -LiteralPath (Get-ProgramFile $install) -Destination (Get-MovedAsideFile $install)
+    Assert-Running $copy
+    $code = Invoke-Program $installer $install
+    Assert-InstalledOrUnchanged $install $code $ping
+    Assert-That ($code -ne 0 -or $copy.HasExited) 'the program file was replaced under a running copy'
+  }
   'stops a running copy, then installs' = {
     $install = New-Install 'running' $app
     $copy = Start-Copy $install
@@ -189,8 +200,7 @@ $scenarios = [ordered]@{
     Assert-InstalledOrUnchanged $install (Invoke-Program $installer $install) $app
   }
   # Windows reports this copy under the other name, so the search by path
-  # misses it. Its file can be moved but not deleted while it runs. ping.exe
-  # stands in for the app because it does not keep its own file open.
+  # misses it. Its file can be moved but not deleted while it runs.
   'puts the program file back for a copy started through another name for the folder' = {
     $install = New-Install 'alias' $ping
     $alias = Join-Path $work 'alias\Linked'

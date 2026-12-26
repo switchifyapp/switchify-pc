@@ -89,12 +89,15 @@
 ; If Windows will not allow that for five seconds, the install stops, so
 ; nothing is written over a file still in use, and Windows is asked to move
 ; the file back at the next restart, so the installed version starts again
-; then. The reason goes to the console too, as the template's own do, because
-; a silent run shows nothing.
+; then. MoveFileEx with only MOVEFILE_DELAY_UNTIL_REBOOT (4) does that
+; without replacing a file put at the program's path in the meantime, which
+; Rename /REBOOTOK would. If it cannot be scheduled, the next run of the
+; installer moves the file back. The reason goes to the console too, as the
+; template's own do, because a silent run shows nothing.
 !macro SWITCHIFY_RESTORE_PROGRAM_FILE PROGRAM OLD
   !insertmacro SWITCHIFY_RETRY 10 'Rename "${OLD}" "${PROGRAM}"'
   ${If} ${Errors}
-    Rename /REBOOTOK "${OLD}" "${PROGRAM}"
+    System::Call 'kernel32::MoveFileEx(t "${OLD}", t "${PROGRAM}", i 4)'
     StrCpy $0 "${PRODUCTNAME} is still in use. Restart the computer, then try again."
     !insertmacro WriteErrorToConsole "$0$\n"
     Abort "$0"
