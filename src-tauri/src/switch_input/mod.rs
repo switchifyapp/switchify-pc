@@ -474,29 +474,39 @@ impl Capture {
             .unwrap_or_else(|p| p.into_inner())
             .status
     }
-    /// The generation of the session that is running or starting.
-    pub fn session_generation(&self) -> u64 {
+    /// The mode and generation a pending start will run, if one is pending.
+    fn pending(&self) -> Option<(Mode, u64)> {
         #[cfg(target_os = "windows")]
-        if let Some((_, generation)) = self.workers.pending() {
-            return generation;
+        {
+            self.workers.pending()
         }
-        self.status().generation
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+    /// The mode and generation of the session that is starting or running.
+    /// With neither, the mode is `Off` and the generation is that of the
+    /// last session to run.
+    pub fn session(&self) -> (Mode, u64) {
+        let status = self.status();
+        self.pending().unwrap_or((status.mode, status.generation))
     }
     /// Collects a worker start that has finished. Never waits.
     pub fn settle(&mut self) {
         #[cfg(target_os = "windows")]
         self.workers.settle(&self.driver);
     }
-    /// Why the start of session `generation` failed, if it did. Taken once.
-    /// Also collects a start that has finished. Never waits.
-    pub fn take_start_failure(&mut self, generation: u64) -> Option<String> {
+    /// Why the start of session `generation` in `mode` failed, if it did.
+    /// Taken once. Also collects a start that has finished. Never waits.
+    pub fn take_start_failure(&mut self, mode: Mode, generation: u64) -> Option<String> {
         #[cfg(target_os = "windows")]
         {
-            self.workers.take_failure(&self.driver, generation)
+            self.workers.take_failure(&self.driver, mode, generation)
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = generation;
+            let _ = (mode, generation);
             None
         }
     }
@@ -530,10 +540,7 @@ impl Capture {
     /// that says so. The mode is part of the answer because a start that is
     /// ended early leaves its generation for the next start to use.
     pub fn drain(&self, learning: Option<u64>) -> (Vec<Event>, bool) {
-        #[cfg(target_os = "windows")]
-        let pending = self.workers.pending();
-        #[cfg(not(target_os = "windows"))]
-        let pending: Option<(Mode, u64)> = None;
+        let pending = self.pending();
         let mut core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
         core.tick(self.driver.now());
         let session = pending.unwrap_or((core.status.mode, core.status.generation));

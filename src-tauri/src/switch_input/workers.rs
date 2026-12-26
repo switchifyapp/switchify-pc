@@ -193,11 +193,13 @@ impl Workers {
         }
     }
 
-    /// Why the start of session `generation` failed, if it has. Taken once.
-    pub fn take_failure(&mut self, driver: &Driver, generation: u64) -> Option<String> {
+    /// Why the start of session `generation` in `mode` failed, if it has.
+    /// Taken once. The mode is asked for because a start that is ended early
+    /// leaves its generation for the next start, which may be another's.
+    pub fn take_failure(&mut self, driver: &Driver, mode: Mode, generation: u64) -> Option<String> {
         self.settle(driver);
         match self.failed.take() {
-            Some((_, g, error)) if g == generation => Some(error),
+            Some((m, g, error)) if m == mode && g == generation => Some(error),
             other => {
                 self.failed = other;
                 None
@@ -925,17 +927,28 @@ pub(crate) mod tests {
             panic!("expected a pending start");
         };
         assert_eq!(workers.pending().map(|(_, g)| g), Some(generation));
-        assert_eq!(workers.take_failure(&driver, generation + 1), None);
-        let mut failure = None;
-        wait_until("failure", || {
-            failure = workers.take_failure(&driver, generation);
-            failure.is_some()
+        assert_eq!(
+            workers.take_failure(&driver, Mode::Learning, generation + 1),
+            None
+        );
+        wait_until("failed", || {
+            workers.settle(&driver);
+            workers.failure_pending()
         });
+        // Scanning asking under the same generation does not take it.
+        assert_eq!(
+            workers.take_failure(&driver, Mode::Active, generation),
+            None
+        );
+        let failure = workers.take_failure(&driver, Mode::Learning, generation);
         assert_eq!(
             failure.unwrap(),
             "Could not start the keyboard capture worker."
         );
-        assert_eq!(workers.take_failure(&driver, generation), None);
+        assert_eq!(
+            workers.take_failure(&driver, Mode::Learning, generation),
+            None
+        );
     }
 
     #[test]
