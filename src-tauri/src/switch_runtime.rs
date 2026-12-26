@@ -34,7 +34,9 @@ pub struct View {
 struct Data {
     settings: Settings,
     capture: CaptureState,
-    capture_generation: u64,
+    /// The session learning waits on, and may have to stop when it ends.
+    /// `None` once learning has no session of its own left.
+    capture_generation: Option<u64>,
     keyboard_entry: bool,
     error: Option<String>,
 }
@@ -152,7 +154,7 @@ impl Controller {
             data: Mutex::new(Data {
                 settings,
                 capture: CaptureState::default(),
-                capture_generation: 0,
+                capture_generation: None,
                 keyboard_entry: false,
                 error,
             }),
@@ -467,7 +469,7 @@ impl Controller {
             active: true,
             ..CaptureState::default()
         };
-        d.capture_generation = generation;
+        d.capture_generation = Some(generation);
         Ok(())
     }
     pub fn cancel_capture(&self, to: &dyn Publish) {
@@ -480,7 +482,7 @@ impl Controller {
         if !d.capture.active && !(cfg!(target_os = "windows") && d.capture.error.is_some()) {
             return false;
         }
-        let generation = d.capture_generation;
+        let generation = d.capture_generation.take();
         d.capture = CaptureState::default();
         drop(d);
         let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
@@ -488,7 +490,7 @@ impl Controller {
         // session is left alone: one that took over a start learning was
         // waiting for runs under the same generation.
         let (mode, session) = broker.session();
-        if session == generation && mode != Mode::Active {
+        if generation == Some(session) && mode != Mode::Active {
             broker.stop();
         }
         true
@@ -557,7 +559,7 @@ impl Controller {
     fn poll_events(&self) -> (Vec<Event>, u64, u64, bool) {
         let learning = {
             let d = self.data.lock().unwrap_or_else(|p| p.into_inner());
-            d.capture.active.then_some(d.capture_generation)
+            d.capture_generation.filter(|_| d.capture.active)
         };
         let mut broker = self.broker.lock().unwrap_or_else(|p| p.into_inner());
         // Collect a finished start so its worker is health-checked from now.
@@ -571,7 +573,7 @@ impl Controller {
         let mut d = self.data.lock().unwrap_or_else(|p| p.into_inner());
         let mut changed = false;
         if let Some(error) = failure {
-            if d.capture.active && Some(d.capture_generation) == learning {
+            if d.capture.active && d.capture_generation == learning {
                 d.capture = CaptureState {
                     active: false,
                     key: None,
@@ -583,7 +585,7 @@ impl Controller {
         for event in &events {
             match event {
                 Event::Learned { generation, code }
-                    if d.capture.active && *generation == d.capture_generation =>
+                    if d.capture.active && Some(*generation) == d.capture_generation =>
                 {
                     d.capture = CaptureState {
                         active: false,
@@ -593,7 +595,7 @@ impl Controller {
                     changed = true;
                 }
                 Event::Stopped { generation, reason }
-                    if d.capture.active && *generation == d.capture_generation =>
+                    if d.capture.active && Some(*generation) == d.capture_generation =>
                 {
                     d.capture = CaptureState {
                         active: false,
@@ -608,12 +610,16 @@ impl Controller {
         // Learning that no event has ended, and that has no listener running
         // or starting, has lost it: a pause, a wake or another start ended
         // its start early, which fails nothing and sends no stop (#1994).
-        if !listening && d.capture.active && Some(d.capture_generation) == learning {
+        if !listening && learning.is_some() && d.capture.active && d.capture_generation == learning
+        {
             d.capture = CaptureState {
                 active: false,
                 key: None,
                 error: Some(self.paused().unwrap_or(LEARNING_INTERRUPTED_MESSAGE).into()),
             };
+            // Nothing of learning's is left to stop, and the next session
+            // takes the number its start never used.
+            d.capture_generation = None;
             changed = true;
         }
         drop(d);
@@ -726,7 +732,7 @@ mod tests {
             data: Mutex::new(Data {
                 settings,
                 capture: CaptureState::default(),
-                capture_generation: 0,
+                capture_generation: None,
                 keyboard_entry: false,
                 error: None,
             }),
@@ -1301,7 +1307,7 @@ mod tests {
             assert!(asked.elapsed() < Duration::from_secs(2));
             let view = controller.view();
             assert!(view.capture.active);
-            assert_eq!(controller.data.lock().unwrap().capture_generation, 1);
+            assert_eq!(controller.data.lock().unwrap().capture_generation, Some(1));
             wait_until("learning error", || {
                 controller.poll_events();
                 controller.view().capture.error.is_some()
@@ -1312,6 +1318,15 @@ mod tests {
                 view.capture.error.as_deref(),
                 Some("Could not start the keyboard capture worker.")
             );
+        }
+
+        /// Polls until the learning session is running. Its listener may not
+        /// have been handed over yet.
+        fn until_learning(controller: &Controller) {
+            wait_until("learning", || {
+                controller.poll_events();
+                controller.broker.lock().unwrap().status().mode == Mode::Learning
+            });
         }
 
         /// A controller that is learning a switch whose listener is still
@@ -1397,6 +1412,53 @@ mod tests {
             assert!(controller.poll_events().0.is_empty());
         }
 
+        /// A learning start that failed also left its number unused, and
+        /// keeps it until the editor tidies up. Scanning under that number
+        /// is not learning's to stop.
+        #[test]
+        fn ending_learning_after_a_failed_start_leaves_scanning_on() {
+            let (controller, log) = controller();
+            log.scripts.lock().unwrap().push(Script {
+                fail: Some("Could not start the keyboard capture worker."),
+                ..Default::default()
+            });
+            controller.begin_learning().unwrap();
+            wait_until("learning error", || {
+                controller.poll_events();
+                controller.view().capture.error.is_some()
+            });
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            controller.focus_lost(&Quiet);
+            assert_eq!(controller.view().capture.error, None);
+            assert!(controller.active_generation(1));
+            assert!(controller.poll_events().0.is_empty());
+        }
+
+        /// The same, once that scanning session has ended and its stop is
+        /// still to be read: the tidy-up neither replaces the stop nor
+        /// cancels scanning's worker again.
+        #[test]
+        fn ending_learning_after_its_listener_was_lost_leaves_scannings_stop_alone() {
+            let (controller, log, _hold) = learning_start_pending();
+            controller.display_returned();
+            assert!(learning_error(&controller).is_some());
+            assert_eq!(until_active(|| controller.enable(true)), 1);
+            controller.suspend();
+            let cancelled = log.cancelled.load(SeqCst);
+            controller.focus_lost(&Quiet);
+            assert_eq!(log.cancelled.load(SeqCst), cancelled);
+            let stops = controller
+                .poll_events()
+                .0
+                .into_iter()
+                .filter_map(|event| match event {
+                    Event::Stopped { generation, reason } => Some((generation, reason)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(stops, [(1, StopReason::Suspended)]);
+        }
+
         /// The replacing start fails before learning is next polled. That
         /// failure is the replacement's to report, not learning's.
         #[test]
@@ -1464,10 +1526,7 @@ mod tests {
             assert!(view.capture.active);
             assert_eq!(view.capture.error, None);
             drop(hold);
-            wait_until("learning", || {
-                controller.poll_events();
-                controller.broker.lock().unwrap().status().mode == Mode::Learning
-            });
+            until_learning(&controller);
             assert!(controller.view().capture.active);
         }
 
@@ -1475,10 +1534,7 @@ mod tests {
         fn learning_started() -> Controller {
             let (controller, _log) = controller();
             controller.begin_learning().unwrap();
-            wait_until("learning", || {
-                controller.poll_events();
-                controller.broker.lock().unwrap().status().mode == Mode::Learning
-            });
+            until_learning(&controller);
             controller
         }
 
@@ -1558,10 +1614,7 @@ mod tests {
                 .any(|e| matches!(e, Event::Stopped { generation: 0, .. })));
             assert!(controller.view().capture.active);
             release.send(()).unwrap();
-            wait_until("learning active", || {
-                controller.poll_events();
-                controller.broker.lock().unwrap().status().mode == Mode::Learning
-            });
+            until_learning(&controller);
             assert!(controller.view().capture.active);
             assert!(controller.view().capture.error.is_none());
         }
@@ -1574,10 +1627,7 @@ mod tests {
             controller.begin_learning().unwrap();
             assert!(controller.capture_busy());
             release.send(()).unwrap();
-            wait_until("learning active", || {
-                controller.poll_events();
-                controller.broker.lock().unwrap().status().mode == Mode::Learning
-            });
+            until_learning(&controller);
             assert!(controller.capture_busy());
             controller.end_learning();
             assert!(!controller.capture_busy());

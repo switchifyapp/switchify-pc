@@ -927,15 +927,16 @@ pub(crate) mod tests {
             panic!("expected a pending start");
         };
         assert_eq!(workers.pending().map(|(_, g)| g), Some(generation));
-        assert_eq!(
-            workers.take_failure(&driver, Mode::Learning, generation + 1),
-            None
-        );
         wait_until("failed", || {
             workers.settle(&driver);
             workers.failure_pending()
         });
-        // Scanning asking under the same generation does not take it.
+        // Another generation does not take it, and nor does scanning asking
+        // under the same one.
+        assert_eq!(
+            workers.take_failure(&driver, Mode::Learning, generation + 1),
+            None
+        );
         assert_eq!(
             workers.take_failure(&driver, Mode::Active, generation),
             None
