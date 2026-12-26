@@ -149,7 +149,7 @@ mod tests {
     use super::*;
     use crate::input::PointerFeedback;
     use crate::layered_window::on_inactive_desktop;
-    use crate::overlay::CursorOverlay;
+    use crate::overlay::tests::test_overlay;
     use crate::state::AppSettings;
     use crate::switch_input::fake_workers::wait_until;
     use std::ffi::c_void;
@@ -218,17 +218,25 @@ mod tests {
             crosshairs: true,
             click_elapsed: Duration::ZERO,
         };
-        let (result, visible) = on_inactive_desktop(|| {
+        let (shown, result, left) = on_inactive_desktop(|| {
             let mut host = WindowsOverlayHost::new().unwrap();
+            let windows = [host.marker, host.horizontal, host.vertical];
+            let visible = || {
+                // SAFETY: the three windows belong to `host`, which is alive
+                // here, and IsWindowVisible only takes a handle.
+                windows.map(|window| unsafe { IsWindowVisible(window) }.as_bool())
+            };
+            // As if the marker and crosshairs were showing when the prompt arrived.
+            for window in windows {
+                present_solid(window, 0, 0, 1, 1, [255; 3], 255).unwrap();
+            }
+            let shown = visible();
             let result = host.render(&frame);
-            // SAFETY: the three windows belong to `host`, which is alive here, and
-            // IsWindowVisible only takes a handle.
-            let visible = [host.marker, host.horizontal, host.vertical]
-                .map(|window| unsafe { IsWindowVisible(window) }.as_bool());
-            (result, visible)
+            (shown, result, visible())
         });
+        assert_eq!(shown, [true; 3]);
         assert_eq!(result, Ok(()));
-        assert_eq!(visible, [false; 3]);
+        assert_eq!(left, [false; 3]);
     }
 
     /// The whole failure in #1988: a click was still animating when a UAC
@@ -237,12 +245,8 @@ mod tests {
     #[test]
     fn scanning_can_reserve_the_overlay_after_a_frame_was_due_behind_a_uac_prompt() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let (sender, receiver) = mpsc::channel();
-        let gate = VisibilityGate::default();
-        let overlay = CursorOverlay {
-            sender,
-            gate: gate.clone(),
-        };
+        let (overlay, receiver) = test_overlay();
+        let gate = overlay.gate.clone();
         let frames = AtomicUsize::new(0);
         thread::scope(|scope| {
             // Owns the overlay, so the loop below ends when this thread does,

@@ -2,6 +2,9 @@
 //! the click-through, non-activating styles, a validated per-pixel-alpha
 //! present, and the message pump. The cursor overlay, the modifier overlay
 //! and the scan host all draw through this module.
+//!
+//! It also owns the app's one `GetCursorPos` call, [`pointer_position`],
+//! which pointer moves and display navigation read through as well.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -35,7 +38,8 @@ const INVALID_PIXEL_BUFFER: &str = "the overlay pixel buffer has an invalid leng
 /// `GetCursorPos` fails with access denied whenever this thread's desktop is
 /// not the one receiving input. A UAC prompt, the lock screen and
 /// Ctrl+Alt+Del all move input to the secure desktop, so this is a pause and
-/// not a fault: an overlay waits for the desktop to come back (#1988).
+/// not a fault. An overlay waits for the desktop to come back (#1988); a
+/// pointer move or display change asked for meanwhile reports that it failed.
 pub(crate) fn pointer_position() -> Option<POINT> {
     let mut pointer = POINT::default();
     // SAFETY: `pointer` is a live local that GetCursorPos writes one POINT into.
@@ -518,9 +522,11 @@ pub(crate) fn on_inactive_desktop<T: Send>(work: impl FnOnce() -> T + Send) -> T
     .expect("a test desktop should be created");
     // A raw pointer is not Send; the address is.
     let address = desktop.0 as isize;
+    // A thread that could not start is kept as an error, so the desktop is
+    // still closed below.
     let outcome = std::thread::scope(|scope| {
-        scope
-            .spawn(move || {
+        std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
                 // SAFETY: `address` is the open desktop handle above, which is
                 // closed only after this scoped thread is joined. The thread is
                 // new, so it has no windows or hooks, as SetThreadDesktop requires.
@@ -528,15 +534,19 @@ pub(crate) fn on_inactive_desktop<T: Send>(work: impl FnOnce() -> T + Send) -> T
                     .expect("the test thread should attach to the test desktop");
                 work()
             })
-            .join()
+            .map(|thread| thread.join())
     });
     // Windows refuses to close a desktop a thread is still attached to, so
-    // this also checks that neither thread was left on it.
+    // this also checks that nothing was left on it: not the scoped thread,
+    // and not this one, which the CreateDesktopW documentation says the new
+    // desktop is assigned to.
     // SAFETY: `desktop` is the handle CreateDesktopW returned, closed once
-    // here, after the only thread attached to it has ended.
+    // here, after the scoped thread that used it has ended.
     unsafe { CloseDesktop(desktop) }
         .expect("the test desktop should close once its thread has ended");
-    outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    outcome
+        .expect("the test desktop thread should start")
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 #[cfg(test)]
