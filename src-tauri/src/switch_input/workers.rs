@@ -140,15 +140,25 @@ impl Workers {
         self.failed.is_some()
     }
 
-    /// Whether a switch is down as far as its worker knows, whatever the
-    /// session's state. A worker that is being retired still counts.
+    /// The keys that are down as far as the session or a worker knows,
+    /// whatever the session's state. A worker that is being retired still
+    /// counts.
+    fn held_keys(&self, driver: &Driver) -> Vec<String> {
+        let mut held = lock(&driver.core)
+            .physical
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        for worker in self.native.iter().chain(lock(&self.retiring).iter()) {
+            held.extend(worker.held_keys());
+        }
+        held.sort();
+        held.dedup();
+        held
+    }
+
     pub fn switch_held(&self, driver: &Driver) -> bool {
-        !lock(&driver.core).physical.is_empty()
-            || self
-                .native
-                .iter()
-                .chain(lock(&self.retiring).iter())
-                .any(|worker| !worker.held_keys().is_empty())
+        !self.held_keys(driver).is_empty()
     }
 
     /// A failed start belongs to the keys it was for; new keys forget it.
@@ -233,23 +243,16 @@ impl Workers {
                 escape_ms: core.escape_ms,
             }
         };
-        let mut held = lock(&driver.core)
-            .physical
+        if self
+            .native
             .iter()
-            .cloned()
-            .collect::<Vec<_>>();
+            .chain(lock(&self.retiring).iter())
+            .any(|old| old.recovering())
         {
-            let retiring = lock(&self.retiring);
-            for old in self.native.iter().chain(retiring.iter()) {
-                if old.recovering() {
-                    bail!("{}", super::windows_hook::RECOVERY_MESSAGE);
-                }
-                held.extend(old.held_keys());
-            }
+            bail!("{}", super::windows_hook::RECOVERY_MESSAGE);
         }
+        let held = self.held_keys(driver);
         if !held.is_empty() {
-            held.sort();
-            held.dedup();
             bail!(
                 "Release held keys before starting capture: {}.",
                 held.iter()
@@ -662,6 +665,9 @@ pub(crate) mod tests {
             },
         );
         until_resolved(&mut workers, &driver, Mode::Active).unwrap();
+        assert!(workers.switch_held(&driver));
+        // The same worker while a new start retires it.
+        *lock(&workers.retiring) = workers.native.take();
         assert!(workers.switch_held(&driver));
         workers.resume(&driver, StopReason::CaptureLost);
         assert!(!workers.switch_held(&driver));

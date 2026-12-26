@@ -605,10 +605,8 @@ fn wanted<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<(), String>
         return Err(SWITCH_KEYS_RELEASED_MESSAGE.into());
     }
     let controller = app.state::<switch_runtime::Controller>();
-    if controller.suspended() {
-        return Err(
-            switch_runtime::stop_message(crate::switch_input::StopReason::Suspended).into(),
-        );
+    if let Some(message) = controller.paused() {
+        return Err(message.into());
     }
     let switches = controller.view();
     if let Some(error) = switches.error {
