@@ -7,7 +7,7 @@ use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, 
 
 use crate::input::PointerFeedback;
 use crate::mouse_repeat::RepeatCommand;
-use crate::state::{AppSettings, SharedModel};
+use crate::state::{emit_state, set_activity, ActivityKind, AppSettings, SharedModel};
 
 #[cfg(target_os = "macos")]
 #[path = "overlay_macos.rs"]
@@ -908,14 +908,43 @@ fn draw_scroll(pixmap: &mut Pixmap, center: f32, unit: f32, color: [u8; 3], dx: 
     );
 }
 
+fn report(app: &AppHandle, shared: &SharedModel, message: String) {
+    set_activity(shared, ActivityKind::Error, message);
+    emit_state(app, shared);
+}
+
+/// Tells the user the overlay could not be set up, so it never runs.
+pub(super) fn report_unavailable(app: &AppHandle, shared: &SharedModel, error: &str) {
+    report(app, shared, format!("Cursor overlay was disabled: {error}"));
+}
+
+/// Tells the user a frame could not be drawn. The overlay keeps running.
+pub(super) fn report_failed_frame(app: &AppHandle, shared: &SharedModel, error: &str) {
+    report(
+        app,
+        shared,
+        format!("Cursor overlay could not be drawn: {error}"),
+    );
+}
+
+/// Runs the overlay until its last sender is dropped or the platform asks it
+/// to stop.
+///
+/// A frame that cannot be drawn does not end the loop. Scanning reserves the
+/// overlay through this loop, so ending it would stop scanning until a restart
+/// (#1991). The overlay is hidden instead and the next frame tries again.
+/// `report_failed_frame` hears about the first failure only, not every retry,
+/// until a frame draws again.
 pub(crate) fn run_loop(
     mut render: impl FnMut(&Frame, u64) -> Result<(), String>,
     mut hide: impl FnMut(Option<u64>),
+    mut report_failed_frame: impl FnMut(&str),
     mut service_platform_events: impl FnMut() -> bool,
     receiver: Receiver<Command>,
     gate: VisibilityGate,
 ) {
     let mut engine = OverlayEngine::new(Instant::now());
+    let mut last_frame_failed = false;
     loop {
         if !service_platform_events() {
             hide(None);
@@ -981,12 +1010,15 @@ pub(crate) fn run_loop(
             update
         };
         match update {
-            Update::Render(frame) => {
-                if render(&frame, epoch).is_err() {
+            Update::Render(frame) => match render(&frame, epoch) {
+                Ok(()) => last_frame_failed = false,
+                Err(error) => {
                     hide(None);
-                    break;
+                    if !std::mem::replace(&mut last_frame_failed, true) {
+                        report_failed_frame(&error);
+                    }
                 }
-            }
+            },
             Update::Hide => hide(None),
             Update::None => {}
             Update::Shutdown => {
@@ -1155,6 +1187,7 @@ mod tests {
         run_loop(
             |_, _| panic!("mouse ring was restored after closing"),
             |epoch| hide_gate.hide(epoch, || {}),
+            |_| {},
             || true,
             receiver,
             gate,
@@ -1199,6 +1232,7 @@ mod tests {
                     })
                 },
                 |epoch| gate.hide(epoch, || {}),
+                |_| {},
                 || true,
                 receiver,
                 gate.clone(),
@@ -1232,6 +1266,7 @@ mod tests {
             run_loop(
                 |_, _| panic!("ineligible cursor was restored"),
                 |epoch| gate.hide(epoch, || {}),
+                |_| {},
                 || true,
                 receiver,
                 gate.clone(),
@@ -1259,6 +1294,7 @@ mod tests {
                 })
             },
             |epoch| gate.hide(epoch, || cursor_visible.set(false)),
+            |_| {},
             || {
                 let current = step.get();
                 step.set(current + 1);
@@ -1300,6 +1336,145 @@ mod tests {
                 PointerFeedback::Scroll { dx: 0, dy: 1 }
             ]
         );
+    }
+
+    /// The failure in #1991: one frame that could not be drawn ended the loop,
+    /// and scanning could not reserve the overlay again until a restart.
+    #[test]
+    fn scanning_can_reserve_the_overlay_after_a_failed_frame() {
+        use std::cell::Cell;
+        let (overlay, receiver) = test_overlay();
+        let gate = overlay.gate.clone();
+        let visible = Cell::new(true);
+        let token = Cell::new(0);
+        let step = Cell::new(0);
+        let reserved = Cell::new(false);
+        run_loop(
+            |_, epoch| gate.present(epoch, || Err("the frame could not be drawn".into())),
+            |epoch| gate.hide(epoch, || visible.set(false)),
+            |_| {},
+            || {
+                let current = step.get();
+                step.set(current + 1);
+                match current {
+                    0 => overlay.show(PointerFeedback::Move, AppSettings::default()),
+                    1 => {
+                        assert!(!visible.get(), "the failed frame was left on screen");
+                        token.set(overlay.suppress_for_scan().unwrap());
+                    }
+                    _ => {
+                        reserved.set(overlay.scan_ready(token.get()));
+                        return false;
+                    }
+                }
+                true
+            },
+            receiver,
+            gate.clone(),
+        );
+        assert!(reserved.get());
+    }
+
+    #[test]
+    fn the_overlay_draws_again_by_itself_after_a_failed_frame() {
+        use std::cell::Cell;
+        let (overlay, receiver) = test_overlay();
+        let gate = overlay.gate.clone();
+        let attempts = Cell::new(0);
+        let drawn = Cell::new(0);
+        let step = Cell::new(0);
+        run_loop(
+            |_, epoch| {
+                gate.present(epoch, || {
+                    attempts.set(attempts.get() + 1);
+                    if attempts.get() == 1 {
+                        return Err("the first frame could not be drawn".into());
+                    }
+                    drawn.set(drawn.get() + 1);
+                    Ok(())
+                })
+            },
+            |epoch| gate.hide(epoch, || {}),
+            |_| {},
+            || {
+                let current = step.get();
+                step.set(current + 1);
+                if current == 0 {
+                    // The marker stays up for as long as control lasts, so a
+                    // frame is due again without any new input.
+                    overlay.mark_control_active(AppSettings {
+                        cursor_overlay_visibility: "whileControlling".into(),
+                        ..Default::default()
+                    });
+                }
+                // A pass waits up to 25 ms for a command, so this gives the
+                // second frame 10 seconds to arrive.
+                drawn.get() == 0 && current < 400
+            },
+            receiver,
+            gate.clone(),
+        );
+        assert_eq!((attempts.get(), drawn.get()), (2, 1));
+    }
+
+    #[test]
+    fn failed_frames_in_a_row_are_reported_once_until_a_frame_draws() {
+        use std::cell::Cell;
+        let (overlay, receiver) = test_overlay();
+        let gate = overlay.gate.clone();
+        // One frame for each pass of the loop.
+        let draws = [false, false, false, true, false, false];
+        let frame = Cell::new(0);
+        let hides = Cell::new(0);
+        let step = Cell::new(0);
+        let mut reports = Vec::new();
+        run_loop(
+            |_, epoch| {
+                gate.present(epoch, || {
+                    let index = frame.get();
+                    frame.set(index + 1);
+                    if draws[index] {
+                        Ok(())
+                    } else {
+                        Err(format!("frame {index} failed"))
+                    }
+                })
+            },
+            |epoch| gate.hide(epoch, || hides.set(hides.get() + 1)),
+            |error| reports.push(error.to_string()),
+            || {
+                let current = step.get();
+                step.set(current + 1);
+                if current == draws.len() {
+                    return false;
+                }
+                overlay.show(PointerFeedback::Move, AppSettings::default());
+                true
+            },
+            receiver,
+            gate.clone(),
+        );
+        assert_eq!(reports, ["frame 0 failed", "frame 4 failed"]);
+        // Each of the five failed frames hid the overlay, and so did the loop ending.
+        assert_eq!(hides.get(), 6);
+    }
+
+    #[test]
+    fn a_failed_frame_does_not_keep_the_loop_running_once_the_overlay_is_dropped() {
+        let (overlay, receiver) = test_overlay();
+        overlay.show(PointerFeedback::Move, AppSettings::default());
+        let gate = overlay.gate.clone();
+        drop(overlay);
+        let mut reports = 0;
+        run_loop(
+            |_, _| Err("the frame could not be drawn".into()),
+            |_| {},
+            |_| reports += 1,
+            || true,
+            receiver,
+            gate,
+        );
+        assert_eq!(reports, 1);
     }
 
     fn ring_frame(feedback: PointerFeedback) -> Frame {
@@ -2042,6 +2217,7 @@ mod tests {
         run_loop(
             |_, _| Ok(()),
             |_| {},
+            |_| {},
             || {
                 service_count += 1;
                 true
@@ -2061,6 +2237,7 @@ mod tests {
         run_loop(
             |_, _| Ok(()),
             |_| hidden.set(true),
+            |_| {},
             || false,
             receiver,
             VisibilityGate::default(),
