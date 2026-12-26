@@ -43,13 +43,13 @@ function Build-Program([string]$Name, [string[]]$Defines) {
   return $out
 }
 
-# An install folder with $Program as its program file and a file of the old
-# runtime. The space in its name is deliberate: the real one is in
-# "Program Files".
 function Get-ProgramFile([string]$Folder) {
   return Join-Path $Folder 'switchify-pc.exe'
 }
 
+# An install folder with $Program as its program file and a file of the old
+# runtime. The space in its name is deliberate: the real one is in
+# "Program Files".
 function New-Install([string]$Name, [string]$Program) {
   $install = Join-Path $work "$Name\Switchify PC"
   New-Item -ItemType Directory -Path (Join-Path $install 'resources\textslinger\runtime') | Out-Null
