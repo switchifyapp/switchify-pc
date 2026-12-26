@@ -151,6 +151,7 @@ mod tests {
     use crate::layered_window::on_inactive_desktop;
     use crate::overlay::CursorOverlay;
     use crate::state::AppSettings;
+    use crate::switch_input::fake_workers::wait_until;
     use std::ffi::c_void;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -243,15 +244,11 @@ mod tests {
             gate: gate.clone(),
         };
         let frames = AtomicUsize::new(0);
-        let until = |done: &dyn Fn() -> bool| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while !done() && std::time::Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            done()
-        };
         thread::scope(|scope| {
+            // Owns the overlay, so the loop below ends when this thread does,
+            // whether it finishes or a wait times out.
             let driver = scope.spawn(|| {
+                let overlay = overlay;
                 overlay.show(
                     PointerFeedback::Click {
                         button: crate::protocol::MouseButton::Left,
@@ -259,14 +256,11 @@ mod tests {
                     },
                     AppSettings::default(),
                 );
-                let drawn = until(&|| frames.load(Ordering::SeqCst) > 0);
-                let token = overlay.suppress_for_scan();
-                let ready = token
-                    .as_ref()
-                    .is_ok_and(|token| until(&|| overlay.scan_ready(*token)));
-                // Dropping the overlay ends the loop below.
-                drop(overlay);
-                (drawn, token.map(|_| ()), ready)
+                wait_until("a frame behind the prompt", || {
+                    frames.load(Ordering::SeqCst) > 0
+                });
+                let token = overlay.suppress_for_scan().unwrap();
+                wait_until("the hide scanning waits for", || overlay.scan_ready(token));
             });
             on_inactive_desktop(|| {
                 let host = RefCell::new(WindowsOverlayHost::new().unwrap());
@@ -283,7 +277,7 @@ mod tests {
                     gate.clone(),
                 );
             });
-            assert_eq!(driver.join().unwrap(), (true, Ok(()), true));
+            driver.join().unwrap();
         });
     }
 

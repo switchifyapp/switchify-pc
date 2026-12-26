@@ -70,14 +70,9 @@ pub fn cursor_position() -> Result<(f64, f64), NavigationError> {
 /// call while the runtime lock is held.
 #[cfg(target_os = "windows")]
 pub fn cursor_position() -> Result<(f64, f64), NavigationError> {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-
-    let mut point = POINT::default();
-    // SAFETY: GetCursorPos only writes the cursor position into `point`.
-    unsafe { GetCursorPos(&mut point) }
-        .map_err(|_| NavigationError::adapter("The pointer position could not be read."))?;
-    Ok((f64::from(point.x), f64::from(point.y)))
+    let pointer = crate::layered_window::pointer_position()
+        .ok_or_else(|| NavigationError::adapter("The pointer position could not be read."))?;
+    Ok((f64::from(pointer.x), f64::from(pointer.y)))
 }
 
 /// The monitors' bounds in the same physical coordinates as `cursor_position`.

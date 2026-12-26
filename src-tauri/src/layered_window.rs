@@ -498,51 +498,45 @@ pub(crate) fn copy_premultiplied_rgba_to_bgra(
 #[cfg(test)]
 pub(crate) fn on_inactive_desktop<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     use windows::core::HSTRING;
+    use windows::Win32::Foundation::GENERIC_ALL;
     use windows::Win32::System::StationsAndDesktops::{
         CloseDesktop, CreateDesktopW, SetThreadDesktop, DESKTOP_CONTROL_FLAGS, HDESK,
     };
-    const GENERIC_ALL: u32 = 0x1000_0000;
-    struct Desktop(HDESK);
-    impl Drop for Desktop {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` is the desktop CreateDesktopW returned, closed once
-            // here after the only thread attached to it has been joined.
-            unsafe {
-                let _ = CloseDesktop(self.0);
-            }
-        }
-    }
     let name = HSTRING::from(format!("switchify-test-{}", uuid::Uuid::new_v4()));
     // SAFETY: `name` is a live NUL-terminated string, and the device, device
     // mode and security attributes are optional and passed as None.
-    let desktop = Desktop(
-        unsafe {
-            CreateDesktopW(
-                &name,
-                None,
-                None,
-                DESKTOP_CONTROL_FLAGS(0),
-                GENERIC_ALL,
-                None,
-            )
-        }
-        .expect("a test desktop should be created"),
-    );
+    let desktop = unsafe {
+        CreateDesktopW(
+            &name,
+            None,
+            None,
+            DESKTOP_CONTROL_FLAGS(0),
+            GENERIC_ALL.0,
+            None,
+        )
+    }
+    .expect("a test desktop should be created");
     // A raw pointer is not Send; the address is.
-    let address = desktop.0 .0 as isize;
-    std::thread::scope(|scope| {
+    let address = desktop.0 as isize;
+    let outcome = std::thread::scope(|scope| {
         scope
             .spawn(move || {
-                // SAFETY: `address` is the open desktop handle above, which outlives
-                // this scoped thread. The thread is new, so it has no windows or
-                // hooks, as SetThreadDesktop requires.
+                // SAFETY: `address` is the open desktop handle above, which is
+                // closed only after this scoped thread is joined. The thread is
+                // new, so it has no windows or hooks, as SetThreadDesktop requires.
                 unsafe { SetThreadDesktop(HDESK(address as *mut c_void)) }
                     .expect("the test thread should attach to the test desktop");
                 work()
             })
             .join()
-            .expect("the test desktop thread should not panic")
-    })
+    });
+    // Windows refuses to close a desktop a thread is still attached to, so
+    // this also checks that neither thread was left on it.
+    // SAFETY: `desktop` is the handle CreateDesktopW returned, closed once
+    // here, after the only thread attached to it has ended.
+    unsafe { CloseDesktop(desktop) }
+        .expect("the test desktop should close once its thread has ended");
+    outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 #[cfg(test)]
@@ -555,9 +549,10 @@ mod tests {
     }
 
     #[test]
-    fn a_default_point_names_a_display_even_away_from_the_input_desktop() {
+    fn a_default_point_names_the_main_display_even_away_from_the_input_desktop() {
         let display = on_inactive_desktop(|| display_at(POINT::default())).unwrap();
-        assert!(display.bounds.right > display.bounds.left);
+        assert_eq!((display.bounds.left, display.bounds.top), (0, 0));
+        assert!(display.bounds.right > 0 && display.bounds.bottom > 0);
         assert!(display.work_area.bottom > display.work_area.top);
         assert!(display.scale > 0.0);
     }
