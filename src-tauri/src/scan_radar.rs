@@ -1,8 +1,8 @@
 //! Radar pointer targeting for the mouse panel. A quarter of the display, or
 //! all of it, is chosen first, scanned as the panels scan their keys. A beam
 //! then turns around that area's centre, and the pointer follows a marker out
-//! along it to the area's edge. Pure geometry; no OS input: it only says where
-//! the pointer should go.
+//! along it to the area's edge, where it stops and waits. Pure geometry; no OS
+//! input: it only says where the pointer should go.
 use crate::{
     scan_items::{ItemScanner, Policy},
     scan_preferences::{Direction, Resolved},
@@ -92,11 +92,11 @@ pub struct Radar {
     /// Display units from the origin along the beam.
     distance: f64,
     direction: f64,
-    /// Full automatic passes of the beam's current phase since it began. The
-    /// area scanner counts its own.
+    /// Automatic passes of the beam's current phase: full turns while the
+    /// direction is chosen, then scan intervals the marker has waited at an
+    /// end of the beam. The area scanner counts its own.
     cycles: usize,
-    /// Time since the last counted pass, so a short beam is not used up at
-    /// once.
+    /// Time since the last counted pass, or since the marker last moved.
     pass_ms: u64,
     /// Where the pointer was last sent since an area was chosen.
     placed: Option<(i32, i32)>,
@@ -287,12 +287,13 @@ impl Radar {
         self.areas.remaining(self.options.interval_ms, &AREA_ROWS)
     }
 
-    /// Moves automatically. Only these passes count towards the pass limit,
-    /// and a pass lasts at least one scan interval, however short the beam.
+    /// Moves automatically. Only this counts towards the pass limit: a full
+    /// turn of the beam, or a scan interval the marker waits at an end of it.
+    /// A pass lasts at least one scan interval.
     pub fn advance(&mut self, ms: u64) {
         self.pass_ms = self.pass_ms.saturating_add(ms);
         let seconds = ms as f64 / 1000.0;
-        let wrapped = match self.phase {
+        let passed = match self.phase {
             Phase::Area => {
                 // The highlight moves as the panel's keys do, with the same
                 // extra time on the first item and inside a row.
@@ -303,10 +304,17 @@ impl Radar {
             Phase::Angle => self.turn(self.direction * self.speed / SWEEP_RADIUS * seconds),
             Phase::Distance => {
                 let amount = (self.speed * self.units * seconds).max(1.0);
-                self.extend(self.direction * amount)
+                let moved = self.extend(self.direction * amount);
+                if moved {
+                    // The wait at an end is timed from when the marker stops,
+                    // and starts afresh each time it has moved again.
+                    self.cycles = 0;
+                    self.pass_ms = 0;
+                }
+                !moved
             }
         };
-        if wrapped && self.pass_ms >= self.options.interval_ms {
+        if passed && self.pass_ms >= self.options.interval_ms {
             self.cycles += 1;
             self.pass_ms = 0;
         }
@@ -319,20 +327,14 @@ impl Radar {
         self.angle = next.rem_euclid(TAU);
         wrapped
     }
-    /// Moves the marker and reports whether it wrapped past either end.
+    /// Moves the marker, no further than either end of the beam, and reports
+    /// whether it moved. It never jumps from one end to the other, so the
+    /// edge of the area can be chosen and the pointer is easy to follow.
     fn extend(&mut self, delta: f64) -> bool {
-        let reach = self.reach();
-        let next = self.distance + delta;
-        if next > reach {
-            self.distance = 0.0;
-            true
-        } else if next < 0.0 {
-            self.distance = reach;
-            true
-        } else {
-            self.distance = next;
-            false
-        }
+        let next = (self.distance + delta).min(self.reach()).max(0.0);
+        let moved = next != self.distance;
+        self.distance = next;
+        moved
     }
     /// The dashed sides of `rect`, showing how far the marker can go.
     fn sides(rect: Rect) -> [Shape; 4] {
@@ -745,7 +747,7 @@ mod tests {
                     assert!(x >= r.area.x - 1e-6 && x <= r.area.x + r.area.width - 1.0 + 1e-6);
                     assert!(y >= r.area.y - 1e-6 && y <= r.area.y + r.area.height - 1.0 + 1e-6);
                 }
-                // Stepping and sweeping out wrap at the edge instead of crossing it.
+                // Stepping and sweeping out stop at the edge instead of crossing it.
                 r.angle = TAU / 8.0;
                 r.handle(Action::Select);
                 for _ in 0..200 {
@@ -754,6 +756,7 @@ mod tests {
                     r.advance(100);
                     assert!(inside(r.area, r.target()));
                 }
+                assert_eq!(r.distance, r.reach(), "{index} ends at the edge");
             }
         }
     }
@@ -864,14 +867,131 @@ mod tests {
         assert_eq!(r.cycles, 3);
         assert!(r.exhausted());
 
-        r.angle = 0.0;
         r.handle(Action::Select);
-        assert_eq!(r.cycles, 0);
-        for _ in 0..4 {
+        assert_eq!(r.cycles, 0, "Select starts a fresh count");
+        assert!(!r.exhausted());
+    }
+
+    /// A marker going straight up from the centre of the whole display: 400
+    /// pixels at 120 a second.
+    fn marker() -> Radar {
+        let mut r = chosen(SCREEN, 1.0, 4);
+        r.handle(Action::Select);
+        assert_eq!(r.phase, Phase::Distance);
+        r
+    }
+
+    #[test]
+    fn the_marker_stops_at_the_edge_and_waits_for_select() {
+        let mut r = marker();
+        for _ in 0..3 {
+            r.advance(1000);
+            assert!(r.follow().is_some(), "the pointer travels with it");
+        }
+        assert_eq!(r.distance, 360.0);
+        r.advance(1000);
+        assert_eq!(r.distance, 400.0, "no further than the edge");
+        assert_eq!(r.follow(), Some((-500, 100)));
+        assert_eq!(r.cycles, 0, "travelling there is not a pass");
+
+        // It stays there, and the pointer is not sent again.
+        for waited in 1..=2 {
+            r.advance(1000);
+            assert_eq!(r.target(), (-500, 100), "no jump back to the centre");
+            assert_eq!(r.follow(), None);
+            assert_eq!(r.cycles, waited, "one pass each interval waited");
+        }
+        r.advance(999);
+        assert!(!r.exhausted());
+        r.advance(1);
+        assert!(r.exhausted(), "three intervals after it stopped");
+        assert_eq!(r.handle(Action::Select), Some((-500, 100)));
+    }
+
+    #[test]
+    fn the_wait_at_the_edge_is_the_same_however_the_ticks_fall() {
+        for tick in [1, 7, 16, 100, 250] {
+            let mut r = marker();
+            let mut waited = 0;
+            let mut ticks = 0;
+            while !r.exhausted() {
+                let before = r.distance;
+                r.advance(tick);
+                if r.distance == before {
+                    waited += tick;
+                }
+                assert!(inside(r.area, r.target()));
+                ticks += 1;
+                assert!(ticks < 100_000, "the wait ends");
+            }
+            assert_eq!(r.distance, r.reach());
+            // Three whole intervals, each rounded up to the tick.
+            assert_eq!(waited, 3 * 1000u64.div_ceil(tick) * tick, "{tick} ms");
+        }
+    }
+
+    #[test]
+    fn the_marker_waits_for_ever_with_no_pass_limit() {
+        let mut r = Radar::new(
+            Resolved {
+                pass_limit: 0,
+                ..Default::default()
+            },
+            2,
+            SCREEN,
+            1.0,
+        );
+        pick(&mut r, WHOLE);
+        r.handle(Action::Select);
+        for _ in 0..1000 {
             r.advance(1000);
         }
-        assert_eq!(r.cycles, 1, "400 pixels up at 120 per second wraps once");
-        assert!(r.distance < 120.0);
+        assert_eq!(r.target(), (-500, 100));
+        assert!(!r.exhausted());
+    }
+
+    #[test]
+    fn manual_steps_stop_at_both_ends_of_the_beam() {
+        let mut r = marker();
+        r.handle(Action::Back);
+        assert_eq!(r.distance, 0.0, "nothing behind the centre");
+        for _ in 0..19 {
+            r.handle(Action::Next);
+        }
+        assert_eq!(r.distance, 380.0);
+        for _ in 0..5 {
+            r.handle(Action::Next);
+            assert_eq!(r.distance, 400.0, "no further than the edge");
+        }
+        r.handle(Action::Back);
+        assert_eq!(r.distance, 380.0, "back from the edge a step at a time");
+        assert_eq!(r.cycles, 0);
+        assert!(!r.exhausted());
+    }
+
+    #[test]
+    fn reverse_turns_the_marker_round_and_it_waits_at_the_centre() {
+        let mut r = marker();
+        for _ in 0..6 {
+            r.advance(1000);
+        }
+        assert_eq!((r.distance, r.cycles), (400.0, 2));
+        r.handle(Action::Reverse);
+        r.advance(1000);
+        assert_eq!(r.distance, 280.0);
+        assert_eq!(r.cycles, 0, "a fresh count once it moves again");
+        for _ in 0..3 {
+            r.advance(1000);
+        }
+        assert_eq!(r.distance, 0.0, "no further than the centre");
+        for _ in 0..2 {
+            r.advance(1000);
+            assert_eq!(r.distance, 0.0, "no jump out to the edge");
+        }
+        assert!(!r.exhausted());
+        r.advance(1000);
+        assert!(r.exhausted());
+        assert_eq!(r.handle(Action::Select), Some((-500, 500)));
     }
 
     #[test]
@@ -912,6 +1032,18 @@ mod tests {
         assert!((r.distance - r.reach()).abs() < 1e-9);
         r.advance(100);
         assert!(r.distance < r.reach());
+
+        // It shrinks to the centre and waits there for the pass limit.
+        while r.distance > 0.0 {
+            r.advance(100);
+        }
+        assert_eq!(r.target(), (-500, 500));
+        for _ in 0..30 {
+            assert!(!r.exhausted());
+            r.advance(100);
+            assert_eq!(r.distance, 0.0, "no jump out to the edge");
+        }
+        assert!(r.exhausted(), "three intervals after it stopped");
     }
 
     fn shapes(frame: &Frame) -> &[Shape] {
@@ -1156,6 +1288,8 @@ mod tests {
         assert_eq!(r.follow(), Some((-250, 300)));
         r.handle(Action::Select);
         r.handle(Action::Back);
+        assert_eq!(r.follow(), None, "nothing behind the centre");
+        r.handle(Action::Next);
         assert!(r.follow().is_some());
         assert!(r.back());
         assert_eq!(r.follow(), None);

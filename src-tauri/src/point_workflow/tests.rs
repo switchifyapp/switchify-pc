@@ -1290,7 +1290,7 @@ fn radar_divides_a_scaled_display_left_of_the_main_one() {
     workflow.handle(Action::Select);
     workflow.handle(Action::Select);
     // Due left, in steps of 20 logical pixels (30 units). The quarter's
-    // edge is 640 units away, so the 22nd step wraps back to the centre.
+    // edge is 640 units away, so the 22nd step stops there.
     for _ in 0..18 {
         workflow.handle(Action::Back);
     }
@@ -1301,7 +1301,7 @@ fn radar_divides_a_scaled_display_left_of_the_main_one() {
     let Some(Request::MouseMoveAbsolute { x, y }) = workflow.handle(Action::Select) else {
         panic!("the radar chooses a point");
     };
-    assert_eq!(x, -1921 - 8 * 30);
+    assert_eq!(x, -2561, "the left edge of the display");
     assert!((419..=1139).contains(&y));
 }
 
@@ -1365,6 +1365,43 @@ fn radar_returns_to_the_panel_after_unattended_passes() {
     }
     use crate::scan_radar::Phase::{Angle, Area};
     assert_eq!(phases, [Angle, Area]);
+    assert_eq!(s.technique.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    assert!(s.active());
+}
+
+#[test]
+fn radar_takes_the_pointer_to_the_edge_once_and_waits_there() {
+    use crate::scan_mouse::Key;
+    let config = Config {
+        radar_start: crate::point_scan::RadarStart::Pointer,
+        ..last_mode()
+    };
+    let mut s = Session::new(workflow_on(&config, SCREEN), false);
+    s.action(Action::Select);
+    s.technique.handle(Action::OpenMouse);
+    s.technique.set_pointer(Some((640.0, 360.0)));
+    s.technique.mouse_key(Key::Radar);
+    // Straight up from the pointer, 360 pixels to the top edge.
+    s.action(Action::Select);
+    let mut moves = vec![];
+    let mut waited = 0;
+    while s.technique.radar.is_some() {
+        assert!(waited < 100_000, "the radar ends");
+        s.tick(100, false);
+        match s.take_selection() {
+            Some(Request::MouseMoveAbsolute { x, y }) => moves.push((x, y)),
+            None if moves.last() == Some(&(640, 0)) => waited += 100,
+            other => panic!("the pointer moves each tick until the edge: {other:?}"),
+        }
+    }
+    assert!(
+        moves.is_sorted_by(|from, to| from.0 == 640 && to.0 == 640 && from.1 > to.1),
+        "the pointer only travels outwards: {moves:?}"
+    );
+    assert_eq!(moves.last(), Some(&(640, 0)), "as far as the top edge");
+    // Three intervals at the edge, then the panel, with the pointer left there.
+    let interval = s.technique.point.config.mouse_scan.interval_ms;
+    assert_eq!(waited, 3 * interval);
     assert_eq!(s.technique.phase(), Phase::Workflow(WorkflowPhase::Mouse));
     assert!(s.active());
 }
