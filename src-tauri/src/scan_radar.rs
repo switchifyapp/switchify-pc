@@ -92,9 +92,10 @@ pub struct Radar {
     /// Display units from the origin along the beam.
     distance: f64,
     direction: f64,
-    /// Automatic passes of the beam's current phase: full turns while the
-    /// direction is chosen, then scan intervals the marker has waited at an
-    /// end of the beam. The area scanner counts its own.
+    /// Automatic passes of the beam's current phase: times the turning beam
+    /// has passed straight up while the direction is chosen, then scan
+    /// intervals the marker has waited at an end of the beam. The area
+    /// scanner counts its own.
     cycles: usize,
     /// Time since the last counted pass, or since the marker last moved.
     pass_ms: u64,
@@ -292,9 +293,9 @@ impl Radar {
         self.areas.remaining(self.options.interval_ms, &AREA_ROWS)
     }
 
-    /// Moves automatically. Only this counts towards the pass limit: a full
-    /// turn of the beam, or a scan interval the marker waits at an end of it.
-    /// A pass lasts at least one scan interval.
+    /// Moves automatically. Only this counts towards the pass limit: the
+    /// turning beam passing straight up, or a scan interval the marker waits
+    /// at an end of it. A pass lasts at least one scan interval.
     pub fn advance(&mut self, ms: u64) {
         self.pass_ms = self.pass_ms.saturating_add(ms);
         let seconds = ms as f64 / 1000.0;
