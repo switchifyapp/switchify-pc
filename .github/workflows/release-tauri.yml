@@ -101,11 +101,7 @@ jobs:
         run: |
           node scripts/npm-audit.mjs
           cargo install cargo-audit --version 0.22.2 --locked
-          cargo audit --file src-tauri/Cargo.lock
-          cargo audit --file src-tauri/startup-launcher/Cargo.lock
-          cargo audit --file src-tauri/cli/Cargo.lock
-          cargo audit --file src-tauri/panel-ipc/Cargo.lock
-          cargo audit --file tools/updater-signature-verifier/Cargo.lock
+          node scripts/cargo-audit.mjs
 
       - name: Fetch find model
         run: node scripts/fetch-find-model.mjs

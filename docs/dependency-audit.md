@@ -1,7 +1,7 @@
 # Dependency audit exceptions
 
-CI and the release workflow run `node scripts/npm-audit.mjs` and `cargo audit`
-over every Rust lock file.
+CI and the release workflow run `node scripts/npm-audit.mjs` for the app
+and `node scripts/cargo-audit.mjs` for all five Rust lockfiles.
 
 The npm audit fails on every high or critical advisory, dev dependencies
 included, except the ones listed, by advisory ID and package, in
@@ -22,4 +22,22 @@ and removed in [#1524](https://github.com/switchifyapp/switchify-pc/issues/1524)
 
 ## Rust
 
-There are no Rust exceptions at the moment.
+### zbus 5.19.0 in the desktop lockfile
+
+[RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)
+describes a D-Bus denial of service. The Tauri opener and single-instance
+plugins and the keyring store pull in zbus for other Unix platforms.
+Cargo includes those dependencies in `src-tauri/Cargo.lock` even when
+building for Windows or macOS.
+
+Before ignoring this one advisory for that lockfile, the script checks
+locked Cargo metadata across all targets, including dev dependencies,
+and the desktop dependency trees with all features enabled. It stops if the
+zbus version changes, disappears or appears in the normal or build
+dependencies for Windows or macOS on x64 or arm64. The other four
+lockfiles get no exception.
+
+Review the target list before adding another platform. Remove the exception
+and its checks once the dependency paths use a patched release (6.9.0 or
+later) or drop zbus. Track removal in
+[#2002](https://github.com/switchifyapp/switchify-pc/issues/2002).
