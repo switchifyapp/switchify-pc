@@ -864,13 +864,15 @@ fn claim_keyboard_activity_start(state: &AtomicU8, healthy: bool) -> bool {
         .is_ok()
 }
 
-pub fn start_keyboard_activity(ignored: &[String]) {
+pub(crate) fn set_captured_keys(ignored: &[String]) {
     activity::set_ignored(
         ignored
             .iter()
             .filter_map(|name| crate::switch_input::prediction_key_code(name))
             .collect(),
     );
+}
+pub fn start_keyboard_activity() {
     if claim_keyboard_activity_start(&KEYBOARD_ACTIVITY, activity::snapshot().1) {
         std::thread::spawn(move || {
             let started = activity::start();
@@ -1732,7 +1734,7 @@ mod tests {
         close();
         assert!(panel_edit(&press(&["A"])).is_none());
     }
-    fn service(text: &str) -> Service {
+    pub(super) fn service(text: &str) -> Service {
         let mut service = Service::default();
         // The observer runs before anything is typed.
         service.observe((4, true), 1);

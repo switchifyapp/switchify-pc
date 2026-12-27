@@ -58,7 +58,7 @@ pub trait Adapter: Send + Sync + 'static {
     ) -> Option<crate::input::PointerFeedback> {
         None
     }
-    fn poll(_app: &AppHandle, _technique: &mut Self::Technique, _captured_keys: &[String]) {}
+    fn poll(_app: &AppHandle, _technique: &mut Self::Technique) {}
     /// Whether a tick plays each time the scan highlight moves.
     fn scan_sound(_config: &Self::Config) -> bool {
         false
@@ -521,6 +521,12 @@ impl<A: Adapter> Data<A> {
         self.remote_hold_started = None;
         self.remote_starting = None;
     }
+    fn update_prediction_capture(&self) {
+        crate::prediction::set_captured_keys(&prediction_captured_keys(
+            self.remote,
+            &self.switches,
+        ));
+    }
     fn arm_local(&mut self, settings: Settings, generation: u64) {
         self.switches = settings;
         self.pressed = Gestures::default();
@@ -536,6 +542,7 @@ fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, reset: 
     let c = app.state::<Controller<A>>();
     c.enabled.store(false, Ordering::SeqCst);
     c.generation.fetch_add(1, Ordering::SeqCst);
+    crate::prediction::set_captured_keys(&[]);
     c.reset_capture(reset, message);
     let cleanup = A::cleanup_input();
     crate::remote_scan::record_cleanup(app, cleanup.is_ok());
@@ -666,6 +673,7 @@ fn arm<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<Armed, String>
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     d.arm_local(switches.settings().into_local(), generation);
+    d.update_prediction_capture();
     Ok(Armed::Ready)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1605,6 +1613,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                     A::set_remote_scanning(app, &mut engine.technique);
                 }
                 d.remote = true;
+                d.update_prediction_capture();
                 d.remote_starting = None;
                 d.last_tick = Instant::now();
                 d.message = if d.engine.is_some() {
@@ -1872,13 +1881,12 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         let held = d.pressed.held() || d.repeat_stop.held();
         let prompt = d.pressed.prompt(now_ms);
         let mut request = None;
-        let captured_keys = prediction_captured_keys(d.remote, &d.switches);
         // Time spent in `poll`, such as typing an accepted suggestion, is not
         // scan time: the next highlight still gets its full interval.
         let mut polling = std::time::Duration::ZERO;
         if let Some(engine) = d.engine.as_mut() {
             let started = Instant::now();
-            A::poll(app, &mut engine.technique, &captured_keys);
+            A::poll(app, &mut engine.technique);
             polling = started.elapsed();
             engine.tick(elapsed, held);
             request = engine.take_selection();
