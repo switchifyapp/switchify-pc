@@ -1061,6 +1061,8 @@ fn radar_from_pointer_skips_areas_and_returns_directly_to_mouse() {
     workflow.set_pointer(Some((183.0, 291.0)));
     workflow.mouse.dragging = true;
     assert_eq!(workflow.mouse_key(crate::scan_mouse::Key::Radar), None);
+    assert_eq!(workflow.handle(Action::HidePanel), None);
+    assert!(workflow.mouse.frame(SCREEN, 1.0, false).label.is_none());
     assert!(workflow.steps_back(Action::OpenMouse));
     assert_eq!(
         workflow.frame().label.unwrap().text,

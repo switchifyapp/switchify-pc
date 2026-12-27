@@ -1378,10 +1378,12 @@ impl Workflow {
     }
 
     fn hide_panel(&mut self) {
-        if self.mouse.dragging {
-            self.mouse.block_actions("End drag before hiding the panel");
-        } else if matches!(self.stage, Stage::Menu | Stage::Keyboard | Stage::Mouse) {
-            self.panel_hidden = true;
+        match self.stage {
+            Stage::Mouse if self.mouse.dragging => {
+                self.mouse.block_actions("End drag before hiding the panel");
+            }
+            Stage::Menu | Stage::Keyboard | Stage::Mouse => self.panel_hidden = true,
+            _ => {}
         }
     }
 
