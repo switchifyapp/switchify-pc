@@ -586,14 +586,18 @@ impl<T: Technique> Session<T> {
     /// only shows the panel is the one named for that, so a hold message
     /// can say what releasing will do.
     pub fn waking(&self, action: Action) -> Action {
-        let wakes = self.wakes_panel()
-            && !action.opens_panel()
-            && !matches!(action, Action::Cancel | Action::Stop);
-        if wakes {
+        if self.only_wakes(&action) {
             Action::HidePanel
         } else {
             action
         }
+    }
+    /// Whether `action` now does no more than bring back the panel that hid
+    /// unused. True of the action `waking` returns for such a press too.
+    pub fn only_wakes(&self, action: &Action) -> bool {
+        self.wakes_panel()
+            && !action.opens_panel()
+            && !matches!(action, Action::Cancel | Action::Stop)
     }
     /// A switch was used. `action` counts as use by itself; this is for a
     /// switch whose action runs outside the scan, such as a click at the pointer.

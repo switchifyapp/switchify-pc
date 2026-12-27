@@ -546,14 +546,11 @@ impl<A: Adapter> Data<A> {
         }
         prompt
     }
-    /// Whether `action`, as `switch_arrived` returned it, does no more than
-    /// bring back the panel that hid unused.
+    /// Whether `action` does no more than bring back the panel that hid unused.
     fn wakes_panel(&self, action: &Action) -> bool {
-        !action.opens_panel()
-            && self
-                .engine
-                .as_ref()
-                .is_some_and(|engine| engine.wakes_panel())
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| engine.only_wakes(action))
     }
     /// Scanning is off and a retained panel waits for switches. A phone can
     /// be the only switch source, so the wait can last, and the panel's time
@@ -1570,6 +1567,20 @@ fn tick<A: Adapter>(app: &AppHandle) {
         }
     }
 }
+/// Scanning is off, or a phone's capture is still starting, and a retained
+/// panel waits on screen. Counts its time to hide and clears it at that time.
+fn wait_with_retained_panel<A: Adapter>(app: &AppHandle) {
+    let c = app.state::<Controller<A>>();
+    let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+    if !d.retained_panel_waited(Instant::now()) {
+        return;
+    }
+    if let Err(error) = render_retained_panel(&d) {
+        d.message = error;
+    }
+    drop(d);
+    publish::<A>(app);
+}
 fn scan_tick<A: Adapter>(app: &AppHandle) {
     if !crate::licensing::allowed(app) {
         let controller = app.state::<Controller<A>>();
@@ -1685,6 +1696,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                     if !resuming {
                         publish::<A>(app);
                     }
+                    wait_with_retained_panel::<A>(app);
                     return;
                 }
                 RemoteStart::Capture(Armed::Ready) => publish::<A>(app),
@@ -1888,17 +1900,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         // Retry input release while a retained panel waits for switches.
         let cleanup = A::cleanup_input();
         crate::remote_scan::record_cleanup(app, cleanup.is_ok());
-        let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-        let hid = d.retained_panel_waited(Instant::now());
-        if hid {
-            if let Err(error) = render_retained_panel(&d) {
-                d.message = error;
-            }
-        }
-        drop(d);
-        if hid {
-            publish::<A>(app);
-        }
+        wait_with_retained_panel::<A>(app);
         ensure::<A>(app);
         return;
     }
@@ -2472,7 +2474,9 @@ mod arming_tests {
         // That press acts on nothing, so the cursor handoff lets it through.
         // A switch that opens a panel waits for the handoff as it always has.
         assert!(data.wakes_panel(&wakes));
-        assert!(!data.wakes_panel(&Action::OpenKeyboard));
+        for acts in [Action::OpenKeyboard, Action::Stop, Action::Cancel] {
+            assert!(!data.wakes_panel(&acts), "{acts:?}");
+        }
         // A hold message names what releasing will do now.
         let held = |action, next| crate::switch_gestures::Prompt {
             switch_name: "Switch".into(),
@@ -2534,7 +2538,9 @@ mod arming_tests {
         assert!(!kept.is_empty());
         let off = data.last_tick;
         let waited = |ms| off + Duration::from_millis(ms);
-        for ms in (250..HIDE_AFTER_MS).step_by(250) {
+        // In steps shorter than a stalled tick counts for, so only time
+        // that really passed between two ticks is counted.
+        for ms in (100..HIDE_AFTER_MS).step_by(100) {
             assert!(!data.retained_panel_waited(waited(ms)), "{ms}");
         }
         // Nothing moved while it waited.
