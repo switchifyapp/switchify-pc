@@ -100,6 +100,8 @@ pub enum PanelAction {
     Predictions,
     /// Pause or resume scanning.
     Pause,
+    /// Hide this panel until Select restores it.
+    HidePanel,
     /// Reverse the scan direction.
     Reverse,
     /// Move scanning to the next or previous display.
@@ -175,6 +177,7 @@ impl PanelAction {
             Self::Predictions => PREDICTIONS_LABEL.into(),
             Self::MyPanels => "My panels".into(),
             Self::Pause => "Pause scanning".into(),
+            Self::HidePanel => "Hide panel".into(),
             Self::Reverse => "Reverse direction".into(),
             Self::Display { next: true } => "Next display".into(),
             Self::Display { next: false } => "Previous display".into(),
@@ -706,6 +709,13 @@ pub fn catalogue() -> Vec<CatalogueEntry> {
         Category::Panels,
         &["stop scanning", "exit", "cancel"],
         PanelAction::Close,
+    ));
+    entries.push(entry(
+        "hidePanel",
+        PanelAction::HidePanel.label(),
+        Category::Panels,
+        &["resume", "show", "minimise"],
+        PanelAction::HidePanel,
     ));
     entries.push(entry(
         "pause",

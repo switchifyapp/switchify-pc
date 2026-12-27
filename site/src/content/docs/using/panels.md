@@ -116,7 +116,7 @@ If the newer copy has exactly the same tiles, name and description as the one yo
 - **Browser**: back, forward, reload, tabs, address bar, zoom.
 - **Media**: play or pause, next and previous track, volume, mute. **Volume up** and **Volume down** keep changing the volume until a switch stops them, as a repeating key does: the tile shows **Repeating**, with the same timing and **Stop repeating** choice.
 - **Mouse**: left, double and right click, or scroll, where the pointer is. Shift-click and the other clicks in **More clicks** act there too, whether they are tiles on your panel or chosen from More clicks opened with **Open a panel**. A panel opened from the page after you choose a point acts at that point instead.
-- **Panels and menus**: **Open a panel**, the list of your panels, Back and Close. **Open a panel** opens a list of everything a tile can open: under **Built in**, the keyboard, the mouse panel, point scanning, the Switchify window and the built-in menus such as Editing; under **My panels**, your other panels. Choose one and the tile opens it. To change it later, choose the panel's name under **Panel to open**. Searching for the name of a built-in panel or menu, for example "editing", finds **Open a panel**.
+- **Panels and menus**: **Open a panel**, the list of your panels, **Hide panel**, Back and Close. **Open a panel** opens a list of everything a tile can open: under **Built in**, the keyboard, the mouse panel, point scanning, the Switchify window and the built-in menus such as Editing; under **My panels**, your other panels. Choose one and the tile opens it. To change it later, choose the panel's name under **Panel to open**. Searching for the name of a built-in panel or menu, for example "editing", finds **Open a panel**.
 - **Scanning**: pause, reverse direction, faster or slower scanning, point scanning mode, keyboard layout, next or previous display.
 - **Power**: shut down or restart the computer. A power tile acts as soon as it is chosen, so give it a row of its own or put it behind a link; open apps may still ask you to save.
 
@@ -173,6 +173,12 @@ Added tiles are saved on this computer and, if you sign in to your account, go t
 ## Panels from other apps
 
 An AI agent or another app on the computer can build and change panels for you if you turn on **Let other apps edit my panels** in **Settings**, then **Other apps**. Panels it changes say **Changed by another app** on this page. See [Other apps and AI agents](/using/other-apps/).
+
+## Hide a panel
+
+To see what's behind a panel, add a **Hide panel** tile under **Panels and menus**. You can add it to Home, an editable menu, a custom panel, the keyboard or the mouse panel. End a mouse drag first.
+
+Choose **Hide panel** to clear the screen and pause scanning. Press **Select** once to bring back the same page and highlight. That press won't choose a tile. You can also [assign Hide / show panel to a switch](/get-started/add-a-switch/) to use it without adding tiles.
 
 ## Open a panel
 

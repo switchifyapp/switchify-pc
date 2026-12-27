@@ -11,6 +11,7 @@ export const actions = {
   reverse: "Reverse direction",
   stop: "Stop scanning",
   pause: "Pause / resume",
+  hidePanel: "Hide / show panel",
   toggleMouseBlocks: "Move in blocks on / off",
   toggleAutoSelect: "Auto select on / off",
   clickAtPointer: "Left click at the pointer",
@@ -20,7 +21,7 @@ export const panelMenus = {
   browser: "Browser", tabs: "Tabs", zoom: "Zoom", media: "Media", displays: "Displays", scanning: "Scanning",
 } as const;
 /** The switch action picker's groups. Names under a heading drop the "Open" the heading already says. */
-export const scanningActions = ["select", "next", "back", "reverse", "pause", "stop", "toggleAutoSelect"] as const satisfies readonly NamedSwitchAction[];
+export const scanningActions = ["select", "next", "back", "reverse", "pause", "hidePanel", "stop", "toggleAutoSelect"] as const satisfies readonly NamedSwitchAction[];
 export const mouseActions = ["clickAtPointer", "toggleMouseBlocks"] as const satisfies readonly NamedSwitchAction[];
 export const panelActions = { openKeyboard: "Keyboard", openPoint: "Point", openMouse: "Mouse" } as const satisfies Partial<Record<NamedSwitchAction, string>>;
 /** The Scanning menu reads as settings in the picker so it is not mistaken for Stop scanning. */
