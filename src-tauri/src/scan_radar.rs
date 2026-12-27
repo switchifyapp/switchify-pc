@@ -1050,13 +1050,7 @@ mod tests {
         r.origin = (-500.0, 100.0);
         r.handle(Action::Select);
         assert_eq!(r.reach(), 0.0);
-        for _ in 0..29 {
-            r.advance(100);
-        }
-        assert_eq!(r.cycles, 2, "one pass per 1000 ms interval");
-        assert!(!r.exhausted());
-        r.advance(100);
-        assert!(r.exhausted());
+        assert_full_wait(&mut r);
         assert_eq!(r.handle(Action::Select), Some((-500, 100)));
     }
 
