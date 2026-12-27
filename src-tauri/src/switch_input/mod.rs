@@ -461,6 +461,12 @@ impl Capture {
         capture.workers = workers::Workers::new(workers::tests::launcher(log));
         capture
     }
+    /// Feeds a key to the session as its worker would, for tests. Nothing
+    /// is typed.
+    #[cfg(all(test, target_os = "windows"))]
+    pub(crate) fn key_for_test(&self, code: &str, pressed: bool) {
+        self.driver.key(code, pressed);
+    }
     pub fn status(&self) -> Status {
         self.driver
             .core
@@ -468,29 +474,39 @@ impl Capture {
             .unwrap_or_else(|p| p.into_inner())
             .status
     }
-    /// The generation of the session that is running or starting.
-    pub fn session_generation(&self) -> u64 {
+    /// The mode and generation a pending start will run, if one is pending.
+    fn pending(&self) -> Option<(Mode, u64)> {
         #[cfg(target_os = "windows")]
-        if let Some(generation) = self.workers.pending_generation() {
-            return generation;
+        {
+            self.workers.pending()
         }
-        self.status().generation
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    }
+    /// The mode and generation of the session that is starting or running.
+    /// With neither, the mode is `Off` and the generation is that of the
+    /// last session to run.
+    pub fn session(&self) -> (Mode, u64) {
+        let status = self.status();
+        self.pending().unwrap_or((status.mode, status.generation))
     }
     /// Collects a worker start that has finished. Never waits.
     pub fn settle(&mut self) {
         #[cfg(target_os = "windows")]
         self.workers.settle(&self.driver);
     }
-    /// Why the start of session `generation` failed, if it did. Taken once.
-    /// Also collects a start that has finished. Never waits.
-    pub fn take_start_failure(&mut self, generation: u64) -> Option<String> {
+    /// Why the start of session `generation` in `mode` failed, if it did.
+    /// Taken once. Also collects a start that has finished. Never waits.
+    pub fn take_start_failure(&mut self, mode: Mode, generation: u64) -> Option<String> {
         #[cfg(target_os = "windows")]
         {
-            self.workers.take_failure(&self.driver, generation)
+            self.workers.take_failure(&self.driver, mode, generation)
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = generation;
+            let _ = (mode, generation);
             None
         }
     }
@@ -518,10 +534,18 @@ impl Capture {
         let mut core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
         core.last_heartbeat = self.driver.now();
     }
-    pub fn drain(&self) -> Vec<Event> {
+    /// Drains the queued events, and says whether learning session
+    /// `learning` is starting or still running. Both are read in one step,
+    /// so a session that has finished is always seen together with the event
+    /// that says so. The mode is part of the answer because a start that is
+    /// ended early leaves its generation for the next start to use.
+    pub fn drain(&self, learning: Option<u64>) -> (Vec<Event>, bool) {
+        let pending = self.pending();
         let mut core = self.driver.core.lock().unwrap_or_else(|p| p.into_inner());
         core.tick(self.driver.now());
-        core.events.drain(..).collect()
+        let session = pending.unwrap_or((core.status.mode, core.status.generation));
+        let listening = learning.is_some_and(|generation| session == (Mode::Learning, generation));
+        (core.events.drain(..).collect(), listening)
     }
     /// Sets the keys to capture. While a start is under way, the same keys
     /// keep it, and different keys end it so the next start uses them.
@@ -933,6 +957,31 @@ mod tests {
             .events
             .iter()
             .all(|event| matches!(event, Event::Stopped { .. })));
+    }
+    /// What `drain` says about a learning session, on every platform. The
+    /// session is driven through its state alone: no worker starts.
+    #[test]
+    fn drain_says_whether_a_learning_session_is_still_running() {
+        let capture = Capture::new();
+        let now = capture.driver.now();
+        let core = || capture.driver.core.lock().unwrap();
+        assert!(!capture.drain(Some(1)).1);
+        core().begin(Mode::Learning, now);
+        assert!(capture.drain(Some(1)).1);
+        assert!(!capture.drain(Some(2)).1);
+        assert!(!capture.drain(None).1);
+        // Finished: that answer and the event that says so come together.
+        core().key("Space", true, now);
+        core().key("Space", false, now);
+        let (events, listening) = capture.drain(Some(1));
+        assert!(!listening);
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Learned { generation: 1, .. }]
+        ));
+        // A switch session is not a learning one, whatever its number.
+        core().begin(Mode::Active, now);
+        assert!(!capture.drain(Some(2)).1);
     }
     #[test]
     fn learns_only_complete_press_and_escape_cancels() {
