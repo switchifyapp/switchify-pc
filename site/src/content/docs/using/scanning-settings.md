@@ -1,6 +1,6 @@
 ---
 title: Scanning settings
-description: Automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, and how the highlight looks.
+description: Automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, hiding panels after inactivity, and how the highlight looks.
 ---
 
 These settings are on the **Scanning** page. They save as you change them and apply straight away. The row of tiles at the top of the page shows what each section is set to; choose one to go to it, or type what you are looking for in **Find a setting**.
@@ -93,6 +93,34 @@ When the keyboard, the mouse panel or a menu opens, it follows its own **After a
 Opening a row or group is not a selection, so scanning carries on inside it. Choosing to start a point scan or the radar starts it straight away.
 
 Choosing **Back** in a menu opens the menu above it afresh, scanning from the beginning like any menu you open. It does not carry on from the item you chose before.
+
+## Hide panels after inactivity
+
+**Hide panels after inactivity** is off unless you set a time. It is under **More options** on the Scanning page, below **Pass limit**. Use **−** and **+** to change it five seconds at a time, up to 300 seconds, which is 5 minutes.
+
+When you haven't used a switch for that long, the open panel leaves the screen so you can see what is behind it. Home and the other menus, [your own panels](/using/panels/), the keyboard and the mouse panel all hide this way. The panel keeps its page and highlight, and scanning stops until it comes back.
+
+Press any switch to bring the panel back. That press does nothing else, so it won't choose a tile, move the highlight or click. A switch set to open a panel, such as the keyboard, opens that panel as usual, and a switch set to **Stop scanning** stops it.
+
+This differs from a panel you hide yourself with [**Hide panel**](/using/panels/#hide-a-panel). That one stays hidden until you press **Select** or a switch set to **Hide / show panel**.
+
+Pressing or holding any switch counts as using the panel and starts the time again. That includes a switch that clicks at the pointer.
+
+In automatic scanning the time keeps counting while the highlight moves by itself, so choose a time long enough to reach the item you want. A panel that has reached its pass limit and is waiting for Select hides too. So does a paused panel, and it is still paused when it comes back.
+
+The time also counts while scanning is off and a panel is left on screen, such as after your phone disconnects. That panel comes back at the first switch press once scanning is on again. See [Hide a panel](/using/panels/#hide-a-panel) for what a phone connecting or disconnecting does to a hidden panel.
+
+The time never hides these:
+
+- point scanning's lines and grid, and the Auto select countdown
+- [Radar](/using/mouse-panel/#radar)
+- a key that is held down or repeating
+- mouse movement or a scroll that is repeating
+- the mouse panel while it holds a drag.
+
+When a hold, repeat or drag ends, the panel gets the whole time again.
+
+Every panel shares the one time, and it follows you to other computers when you sign in. To hide a panel straight away, see [Hide a panel](/using/panels/#hide-a-panel).
 
 ## Appearance
 

@@ -521,6 +521,47 @@ impl<A: Adapter> Data<A> {
         self.remote_hold_started = None;
         self.remote_starting = None;
     }
+    /// A switch action arrived. Whatever it goes on to do, it is use of the
+    /// open panel, including the actions `switch` runs without the scan.
+    /// Returns what the action does now, which for a panel that hid unused
+    /// is only to bring it back, and whether Auto select is counting down.
+    fn switch_arrived(&mut self, action: Action) -> (Action, bool) {
+        let Some(engine) = self.engine.as_mut() else {
+            return (action, false);
+        };
+        engine.switch_used();
+        (engine.waking(action), engine.technique.auto_selecting())
+    }
+    /// The hold message for what releasing will do now. Over a panel that
+    /// hid unused, an action that would only show it is named as that.
+    fn offered(
+        &self,
+        mut prompt: crate::switch_gestures::Prompt,
+    ) -> crate::switch_gestures::Prompt {
+        if let Some(engine) = &self.engine {
+            prompt.action = engine.waking(prompt.action);
+            if let Some(next) = &mut prompt.upcoming {
+                next.action = engine.waking(next.action.clone());
+            }
+        }
+        prompt
+    }
+    /// Whether `action` does no more than bring back the panel that hid unused.
+    fn wakes_panel(&self, action: &Action) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| engine.only_wakes(action))
+    }
+    /// Scanning is off and a retained panel waits for switches. A phone can
+    /// be the only switch source, so the wait can last, and the panel's time
+    /// to hide counts through it. Returns whether the panel hid.
+    fn retained_panel_waited(&mut self, now: Instant) -> bool {
+        let elapsed_ms = now.duration_since(self.last_tick).as_millis() as u64;
+        self.last_tick = now;
+        self.engine
+            .as_mut()
+            .is_some_and(|engine| engine.wait_unused(elapsed_ms))
+    }
     fn update_prediction_capture(&self) {
         crate::prediction::set_captured_keys(&prediction_captured_keys(
             self.remote,
@@ -839,13 +880,11 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
     }
     // The gestures keep a press action whose switch also has a panel on
     // hold, so a click arriving now still yields to the countdown.
-    let counting_down = c
+    let (action, counting_down) = c
         .data
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .engine
-        .as_ref()
-        .is_some_and(|engine| engine.technique.auto_selecting());
+        .switch_arrived(action);
     let runs_now = A::immediate_selection(&action).is_some();
     let action = during_countdown(action, runs_now, counting_down);
     if action == Action::ToggleMouseBlocks {
@@ -900,15 +939,16 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
         return;
     }
     // Do not act on a scan the user cannot see during the native handoff.
-    if c.data
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .cursor_suppression
-        .is_some_and(|(token, _)| {
+    // A press that only brings back the panel that hid unused acts on
+    // nothing, so it need not wait: dropping it would leave the panel hidden.
+    let d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+    let acts_unseen = !d.wakes_panel(&action)
+        && d.cursor_suppression.is_some_and(|(token, _)| {
             !app.state::<crate::overlay::CursorOverlay>()
                 .scan_ready(token)
-        })
-    {
+        });
+    drop(d);
+    if acts_unseen {
         return;
     }
     hide_prompt();
@@ -1527,6 +1567,20 @@ fn tick<A: Adapter>(app: &AppHandle) {
         }
     }
 }
+/// Scanning is off, or a phone's capture is still starting, and a retained
+/// panel waits on screen. Counts its time to hide and clears it at that time.
+fn wait_with_retained_panel<A: Adapter>(app: &AppHandle) {
+    let c = app.state::<Controller<A>>();
+    let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+    if !d.retained_panel_waited(Instant::now()) {
+        return;
+    }
+    if let Err(error) = render_retained_panel(&d) {
+        d.message = error;
+    }
+    drop(d);
+    publish::<A>(app);
+}
 fn scan_tick<A: Adapter>(app: &AppHandle) {
     if !crate::licensing::allowed(app) {
         let controller = app.state::<Controller<A>>();
@@ -1642,6 +1696,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                     if !resuming {
                         publish::<A>(app);
                     }
+                    wait_with_retained_panel::<A>(app);
                     return;
                 }
                 RemoteStart::Capture(Armed::Ready) => publish::<A>(app),
@@ -1845,6 +1900,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         // Retry input release while a retained panel waits for switches.
         let cleanup = A::cleanup_input();
         crate::remote_scan::record_cleanup(app, cleanup.is_ok());
+        wait_with_retained_panel::<A>(app);
         ensure::<A>(app);
         return;
     }
@@ -1879,7 +1935,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
             now.duration_since(d.last_tick).as_millis() as u64
         };
         let held = d.pressed.held() || d.repeat_stop.held();
-        let prompt = d.pressed.prompt(now_ms);
+        let prompt = d.pressed.prompt(now_ms).map(|prompt| d.offered(prompt));
         let mut request = None;
         // Time spent in `poll`, such as typing an accepted suggestion, is not
         // scan time: the next highlight still gets its full interval.
@@ -2289,6 +2345,9 @@ mod listening_tests {
 mod arming_tests {
     use super::{settle_attempt, Armed, STARTING_MESSAGE};
 
+    /// The time the panels in these scans go unused before they hide.
+    const HIDE_AFTER_MS: u64 = 5000;
+
     #[test]
     fn only_a_phone_reset_keeps_an_active_panel_and_resumes_it_locally() {
         use super::{Controller, Reset, Session, Settings};
@@ -2312,7 +2371,7 @@ mod arming_tests {
             ),
             (Reset::Phone, None, false),
             (Reset::Phone, Some(Action::OpenPoint), false),
-            (Reset::Phone, Some(Action::HidePanel), false),
+            (Reset::Phone, Some(Action::HidePanel), true),
             (Reset::Phone, Some(Action::Select), true),
             (
                 Reset::from(EndReason::PhoneDisconnected),
@@ -2321,12 +2380,18 @@ mod arming_tests {
             ),
         ] {
             let mut session = Session::new(super::test_workflow(&data.config), true);
+            let hidden = action == Some(Action::HidePanel);
             if let Some(action) = action {
-                if action == Action::HidePanel {
+                if hidden {
+                    // Paused first: a hidden panel swallows a Pause.
                     session.action(Action::Select);
+                    session.action(Action::Pause);
+                    assert!(session.paused());
                 }
                 session.action(action);
-                session.action(Action::Pause);
+                if !hidden {
+                    session.action(Action::Pause);
+                }
                 assert!(session.paused());
             }
             data.remote = true;
@@ -2338,6 +2403,11 @@ mod arming_tests {
             assert_eq!(data.engine.is_some(), keep);
             if let Some(engine) = data.engine.as_mut() {
                 assert!(engine.technique.home_open());
+                assert_eq!(super::idle_tiles(&engine.technique).is_empty(), hidden);
+                if hidden {
+                    // Kept off screen, as the user left it, until Select.
+                    assert_eq!(engine.action(Action::Select), None);
+                }
                 assert!(!engine.paused());
                 let idle = super::idle_tiles(&engine.technique);
                 assert!(!idle.is_empty());
@@ -2358,6 +2428,137 @@ mod arming_tests {
                 assert!(data.engine.is_none());
             }
         }
+    }
+
+    #[test]
+    fn a_switch_arriving_is_use_of_the_open_panel_whatever_its_action_does() {
+        use super::{Controller, Session};
+        use crate::{
+            point_scan::Config,
+            point_scan_runtime::PointScan,
+            point_workflow::{Phase, WorkflowPhase},
+            scanning::{Action, Technique},
+        };
+        let mut config = Config {
+            automatic: false,
+            ..Config::default()
+        };
+        config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
+        let controller = Controller::<PointScan>::with_config(config);
+        let mut data = controller.data.lock().unwrap();
+        let click = Action::ClickAtPointer;
+        // No scan yet, as when the first switch arrives.
+        assert_eq!(data.switch_arrived(click.clone()), (click.clone(), false));
+        let mut session = Session::new(super::test_workflow(&data.config), false);
+        session.action(Action::Select);
+        data.engine = Some(session);
+        let hidden = Phase::Workflow(WorkflowPhase::PanelHidden);
+        let unused_for = |data: &mut super::Data<PointScan>, ms: u64| {
+            let engine = data.engine.as_mut().unwrap();
+            for _ in 0..ms / 250 {
+                engine.tick(250, false);
+            }
+            engine.technique.phase() == hidden
+        };
+        // A click at the pointer or a saved setting never reaches the scan.
+        assert!(!unused_for(&mut data, HIDE_AFTER_MS - 250));
+        assert_eq!(data.switch_arrived(click.clone()), (click.clone(), false));
+        assert!(!unused_for(&mut data, HIDE_AFTER_MS - 250));
+        assert!(unused_for(&mut data, 250));
+        // Hidden for going unused, the same switch only brings the panel
+        // back, also after a phone joined or left meanwhile.
+        data.reset_capture(super::Reset::Phone);
+        assert!(unused_for(&mut data, 0));
+        let (wakes, _) = data.switch_arrived(click.clone());
+        assert_eq!(wakes, Action::HidePanel);
+        // That press acts on nothing, so the cursor handoff lets it through.
+        // A switch that opens a panel waits for the handoff as it always has.
+        assert!(data.wakes_panel(&wakes));
+        for acts in [Action::OpenKeyboard, Action::Stop, Action::Cancel] {
+            assert!(!data.wakes_panel(&acts), "{acts:?}");
+        }
+        // A hold message names what releasing will do now.
+        let held = |action, next| crate::switch_gestures::Prompt {
+            switch_name: "Switch".into(),
+            action,
+            position: 1,
+            total: 2,
+            upcoming: Some(crate::switch_gestures::Upcoming {
+                action: next,
+                progress: 0.5,
+            }),
+        };
+        assert_eq!(
+            data.offered(held(Action::Pause, Action::OpenKeyboard)),
+            held(Action::HidePanel, Action::OpenKeyboard)
+        );
+        assert_eq!(
+            data.offered(held(Action::OpenMouse, Action::Next)),
+            held(Action::OpenMouse, Action::HidePanel)
+        );
+        let engine = data.engine.as_mut().unwrap();
+        assert_eq!(engine.action(wakes.clone()), None);
+        assert!(!engine.frame().tiles.is_empty());
+        assert!(!data.wakes_panel(&wakes));
+        // A panel the user hid leaves that switch its click.
+        let engine = data.engine.as_mut().unwrap();
+        engine.action(Action::HidePanel);
+        assert!(engine.frame().tiles.is_empty());
+        assert_eq!(data.switch_arrived(click.clone()), (click, false));
+        assert!(!data.wakes_panel(&Action::Select));
+        let unchanged = held(Action::Pause, Action::Next);
+        assert_eq!(data.offered(unchanged.clone()), unchanged);
+    }
+
+    #[test]
+    fn a_panel_kept_on_screen_with_scanning_off_still_hides_and_a_switch_brings_it_back() {
+        use super::{Controller, Reset, Session, Settings};
+        use crate::{point_scan::Config, point_scan_runtime::PointScan, scanning::Action};
+        use std::time::Duration;
+        let mut config = Config {
+            automatic: true,
+            block_interval_ms: 250,
+            ..Config::default()
+        };
+        config.scan_preferences.menu.interval_ms = Some(250);
+        config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
+        let controller = Controller::<PointScan>::with_config(config);
+        let mut data = controller.data.lock().unwrap();
+        let mut session = Session::new(super::test_workflow(&data.config), true);
+        session.action(Action::Select);
+        // Most of the time has passed when the phone, the only switch
+        // source, disconnects. The panel stays, with its whole time again.
+        for _ in 0..HIDE_AFTER_MS / 250 - 1 {
+            session.tick(250, false);
+        }
+        data.remote = true;
+        data.engine = Some(session);
+        data.reset_capture(Reset::Phone);
+        let kept = super::idle_tiles(&data.engine.as_ref().unwrap().technique);
+        assert!(!kept.is_empty());
+        let off = data.last_tick;
+        let waited = |ms| off + Duration::from_millis(ms);
+        // In steps shorter than a stalled tick counts for, so only time
+        // that really passed between two ticks is counted.
+        for ms in (100..HIDE_AFTER_MS).step_by(100) {
+            assert!(!data.retained_panel_waited(waited(ms)), "{ms}");
+        }
+        // Nothing moved while it waited.
+        assert_eq!(
+            super::idle_tiles(&data.engine.as_ref().unwrap().technique),
+            kept
+        );
+        assert!(data.retained_panel_waited(waited(HIDE_AFTER_MS)));
+        assert!(super::idle_tiles(&data.engine.as_ref().unwrap().technique).is_empty());
+        assert!(!data.retained_panel_waited(waited(2 * HIDE_AFTER_MS)));
+        // The phone comes back, and its first switch brings the panel back.
+        data.reset_capture(Reset::Phone);
+        data.arm_local(Settings::default(), 2);
+        let (wakes, _) = data.switch_arrived(Action::Next);
+        assert_eq!(wakes, Action::HidePanel);
+        let engine = data.engine.as_mut().unwrap();
+        assert_eq!(engine.action(wakes), None);
+        assert!(!engine.frame().tiles.is_empty());
     }
 
     #[test]

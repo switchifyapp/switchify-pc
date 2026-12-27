@@ -180,6 +180,10 @@ To see what's behind a panel, add a **Hide panel** tile under **Panels and menus
 
 Choose **Hide panel** to clear the screen and pause scanning. Press **Select** once to bring back the same page and highlight. That press won't choose a tile. You can also [assign Hide / show panel to a switch](/get-started/add-a-switch/) to use it without adding tiles.
 
+If your phone connects or disconnects while a panel is hidden, the panel stays hidden. As with a panel that is showing, its highlight starts again and a pause ends. A menu or panel that uses a point you chose closes.
+
+To have panels hide by themselves when you stop using your switches, set [Hide panels after inactivity](/using/scanning-settings/#hide-panels-after-inactivity). A panel that hides that way comes back when you press any switch. A switch set to open a panel or to **Stop scanning** does that instead.
+
 ## Open a panel
 
 Press Select to open Home. Once you have made a panel, Home has a **My panels** item beside Scanning. Choose it to see your panels by name, then choose one to open it. The same item sits beside Close menu on the page that opens after you choose a point. From the mouse panel, choose **Home**, then **My panels**.

@@ -1095,11 +1095,17 @@ impl Workflow {
     }
 
     /// Keep navigation and typing context. Held input, suggestion tokens and
-    /// pending actions belong to the previous switch source.
+    /// pending actions belong to the previous switch source. A hidden panel
+    /// stays hidden: it can hide by itself, so a phone joining or leaving
+    /// must not cost the user their place or put the panel back on screen.
     pub fn retain_panel(&mut self) -> bool {
-        if self.panel_hidden {
-            return false;
-        }
+        let hidden = self.panel_hidden;
+        let retained = self.retain_open_panel();
+        self.panel_hidden = hidden && retained;
+        retained
+    }
+
+    fn retain_open_panel(&mut self) -> bool {
         let stage = self.stage;
         let parents = std::mem::take(&mut self.parent_menu);
         let returns_to = self.returns_to;
@@ -1381,13 +1387,21 @@ impl Workflow {
         }
     }
 
-    fn hide_panel(&mut self) {
+    /// A menu, the keyboard or the mouse panel is open and holds no drag, so
+    /// it can leave the screen and come back as it was.
+    fn panel_can_hide(&self) -> bool {
         match self.stage {
-            Stage::Mouse if self.mouse.dragging => {
-                self.mouse.block_actions("End drag before hiding the panel");
-            }
-            Stage::Menu | Stage::Keyboard | Stage::Mouse => self.panel_hidden = true,
-            _ => {}
+            Stage::Mouse => !self.mouse.dragging,
+            Stage::Menu | Stage::Keyboard => true,
+            _ => false,
+        }
+    }
+
+    fn hide_panel(&mut self) {
+        if self.panel_can_hide() {
+            self.panel_hidden = true;
+        } else if self.stage == Stage::Mouse {
+            self.mouse.block_actions("End drag before hiding the panel");
         }
     }
 
@@ -2382,6 +2396,17 @@ impl Technique for Workflow {
     }
     fn panel_hidden(&self) -> bool {
         self.panel_hidden
+    }
+    fn hides_unused_after_ms(&self) -> Option<u64> {
+        // A repeating key runs until a switch stops it, so its panel stays
+        // to show what is repeating.
+        self.point
+            .config
+            .hide_panel_after_ms
+            .filter(|_| self.panel_can_hide() && !self.key_repeating())
+    }
+    fn hide_unused_panel(&mut self) {
+        self.hide_panel();
     }
     fn pausable(&self) -> bool {
         self.stage != Stage::Executing
