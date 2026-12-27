@@ -1392,7 +1392,8 @@ fn radar_takes_the_pointer_to_the_edge_once_and_waits_there() {
         let mut moves = vec![];
         let mut waited = 0;
         while travelling(&s) {
-            assert!(waited < 100_000, "the wait ends");
+            // 360 pixels at no less than 45 a second, then the wait.
+            assert!(moves.len() < 100 && waited < 100_000, "the wait ends");
             s.tick(100, false);
             match s.take_selection() {
                 Some(Request::MouseMoveAbsolute { x, y }) => moves.push((x, y)),

@@ -885,6 +885,18 @@ mod tests {
         r
     }
 
+    /// A marker stopped at an end stays there for three whole intervals, in
+    /// 100 ms ticks, and only then is the radar exhausted.
+    fn assert_full_wait(r: &mut Radar) {
+        let stopped = r.distance;
+        for _ in 0..30 {
+            assert!(!r.exhausted(), "a full wait");
+            r.advance(100);
+            assert_eq!(r.distance, stopped, "no jump to the other end");
+        }
+        assert!(r.exhausted(), "three intervals after it stopped");
+    }
+
     #[test]
     fn the_marker_stops_at_the_edge_and_waits_for_select() {
         let mut r = marker();
@@ -985,12 +997,7 @@ mod tests {
         assert_eq!((r.distance, r.cycles, r.pass_ms), (400.0, 2, 900));
         r.handle(Action::Next);
         assert_eq!((r.distance, r.cycles, r.pass_ms), (400.0, 0, 0));
-        for _ in 0..29 {
-            r.advance(100);
-            assert!(!r.exhausted(), "a full wait after the step");
-        }
-        r.advance(100);
-        assert!(r.exhausted());
+        assert_full_wait(&mut r);
 
         // A step that takes the marker to the other end of a short beam:
         // straight up from a pointer 15 pixels below the top edge.
@@ -1007,12 +1014,7 @@ mod tests {
         r.handle(Action::Back);
         assert_eq!(r.distance, 0.0, "one step reaches the centre");
         // Back also turns the marker round, so it stays at the centre.
-        for _ in 0..29 {
-            r.advance(100);
-            assert!(!r.exhausted(), "a full wait at the centre");
-        }
-        r.advance(100);
-        assert!(r.exhausted());
+        assert_full_wait(&mut r);
         assert_eq!(r.handle(Action::Select), Some((-500, 115)));
     }
 
@@ -1090,12 +1092,7 @@ mod tests {
         }
         assert_eq!(r.distance, 0.0, "the marker reaches the centre");
         assert_eq!(r.target(), (-500, 500));
-        for _ in 0..30 {
-            assert!(!r.exhausted());
-            r.advance(100);
-            assert_eq!(r.distance, 0.0, "no jump out to the edge");
-        }
-        assert!(r.exhausted(), "three intervals after it stopped");
+        assert_full_wait(&mut r);
     }
 
     fn shapes(frame: &Frame) -> &[Shape] {
