@@ -7,15 +7,24 @@ static IGNORED: OnceLock<RwLock<Vec<u32>>> = OnceLock::new();
 fn ignored() -> &'static RwLock<Vec<u32>> {
     IGNORED.get_or_init(|| RwLock::new(Vec::new()))
 }
+// Switch capture ignores both injection sources. Prediction only knows
+// about edits made through scanning. Direct phone input can move the caret
+// even when it uses a key currently assigned to a switch.
+fn observe_input(marker: i64, key: Option<u32>) {
+    use crate::input::{PHONE_EVENT_MARKER, SCAN_EVENT_MARKER};
+    if marker != SCAN_EVENT_MARKER
+        && (marker == PHONE_EVENT_MARKER || !key.is_some_and(ignored_key))
+    {
+        changed();
+    }
+}
 pub fn set_ignored(mut keys: Vec<u32>) {
     keys.sort_unstable();
     keys.dedup();
     let mut current = ignored().write().unwrap_or_else(|error| error.into_inner());
-    if *current != keys {
-        *current = keys;
-        // An assignment change makes earlier ownership claims unsafe.
-        changed();
-    }
+    // Clear the list as soon as handover starts so former switch keys count
+    // as ordinary input until capture resumes. Settings edits end scanning.
+    *current = keys;
 }
 fn ignored_key(code: u32) -> bool {
     ignored()
@@ -71,9 +80,7 @@ pub fn start() -> bool {
             // SAFETY: for a WH_KEYBOARD_LL hook with code >= 0, `lp` points to a
             // KBDLLHOOKSTRUCT that stays valid until this callback returns.
             let key = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
-            if !crate::input::own_input(key.dwExtraInfo as i64) && !ignored_key(key.vkCode) {
-                changed();
-            }
+            observe_input(key.dwExtraInfo as i64, Some(key.vkCode));
         }
         // SAFETY: passes the hook arguments through unchanged; the hook handle
         // is ignored by CallNextHookEx, so null is allowed.
@@ -89,9 +96,7 @@ pub fn start() -> bool {
             // SAFETY: for a WH_MOUSE_LL hook with code >= 0, `lp` points to an
             // MSLLHOOKSTRUCT that stays valid until this callback returns.
             let event = unsafe { &*(lp as *const MSLLHOOKSTRUCT) };
-            if !crate::input::own_input(event.dwExtraInfo as i64) {
-                changed();
-            }
+            observe_input(event.dwExtraInfo as i64, None);
         }
         // SAFETY: passes the hook arguments through unchanged; the hook handle
         // is ignored by CallNextHookEx, so null is allowed.
@@ -180,12 +185,9 @@ pub fn start() -> bool {
                     core_foundation::runloop::CFRunLoop::get_current().stop();
                     return CallbackResult::Keep;
                 }
-                if !crate::input::own_input(event.get_integer_value_field(42))
-                    && (!matches!(kind, CGEventType::KeyDown)
-                        || !ignored_key(event.get_integer_value_field(9) as u32))
-                {
-                    changed();
-                }
+                let key = matches!(kind, CGEventType::KeyDown)
+                    .then(|| event.get_integer_value_field(9) as u32);
+                observe_input(event.get_integer_value_field(42), key);
                 CallbackResult::Keep
             },
             || {
@@ -213,15 +215,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reassignment_updates_ignored_keys_and_invalidates_old_context() {
-        set_ignored(vec![32]);
-        assert!(ignored_key(32));
+    fn capture_changes_do_not_count_as_input_but_direct_phone_edits_do() {
+        let mut service = super::super::tests::service("hel");
         let before = snapshot().0;
-        set_ignored(vec![120]);
-        assert!(snapshot().0 > before);
-        assert!(!ignored_key(32));
-        assert!(ignored_key(120));
+        service.epoch = Some(before);
+        for keys in [vec![27, 32], vec![], vec![27], vec![], vec![27, 32]] {
+            set_ignored(keys);
+            observe_input(crate::input::SCAN_EVENT_MARKER, Some(65));
+            assert!(!service.observe((snapshot().0, true), 1));
+            assert!(service.in_word());
+        }
+        observe_input(0, Some(32));
+        assert_eq!(snapshot().0, before);
+        let phone = crate::input::phone_injection_settings();
+        let marker = phone.event_source_user_data.unwrap();
+        assert_eq!(phone.windows_dw_extra_info, Some(marker as usize));
+        assert!(crate::input::own_input(marker));
+        observe_input(marker, Some(32));
+        assert!(service.observe((snapshot().0, true), 1));
+        assert!(!service.in_word());
+        observe_input(marker, None);
+        assert!(service.observe((snapshot().0, true), 1));
         set_ignored(Vec::new());
+        observe_input(0, Some(32));
+        assert!(service.observe((snapshot().0, true), 1));
     }
 
     #[test]

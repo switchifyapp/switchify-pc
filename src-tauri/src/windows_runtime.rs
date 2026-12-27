@@ -1354,7 +1354,7 @@ async fn start_gatt(
         }))
         .map_err(|error| error.to_string())?;
 
-    let input = Enigo::new(&crate::input::injection_settings())
+    let input = Enigo::new(&crate::input::phone_injection_settings())
         .map_err(|_| "Windows input injection could not initialize.".to_string())?;
     if !generation_is_current(&lifecycle, generation) {
         notifications.shutdown();

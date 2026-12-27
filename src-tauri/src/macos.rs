@@ -65,7 +65,7 @@ impl AccessibilityAdapter for SystemAccessibilityAdapter {
     fn create_input(&mut self) -> Result<Self::Input, String> {
         Enigo::new(&Settings {
             open_prompt_to_get_permissions: false,
-            ..crate::input::injection_settings()
+            ..crate::input::phone_injection_settings()
         })
         .map_err(|error| error.to_string())
     }
@@ -73,7 +73,7 @@ impl AccessibilityAdapter for SystemAccessibilityAdapter {
     fn request_prompt(&mut self) {
         let _ = Enigo::new(&Settings {
             open_prompt_to_get_permissions: true,
-            ..crate::input::injection_settings()
+            ..crate::input::phone_injection_settings()
         });
     }
 

@@ -12,15 +12,22 @@ use crate::protocol::MouseButton;
 use crate::state::{normalize_pointer_scale_percent, AppModel, SwitchBinding, SwitchProfile};
 
 pub const SCAN_EVENT_MARKER: i64 = 0x53575043;
+pub(crate) const PHONE_EVENT_MARKER: i64 = 0x53575044;
 pub fn injection_settings() -> enigo::Settings {
+    marked_settings(SCAN_EVENT_MARKER)
+}
+pub(crate) fn phone_injection_settings() -> enigo::Settings {
+    marked_settings(PHONE_EVENT_MARKER)
+}
+fn marked_settings(marker: i64) -> enigo::Settings {
     enigo::Settings {
-        event_source_user_data: Some(SCAN_EVENT_MARKER),
-        windows_dw_extra_info: Some(SCAN_EVENT_MARKER as usize),
+        event_source_user_data: Some(marker),
+        windows_dw_extra_info: Some(marker as usize),
         ..Default::default()
     }
 }
 pub fn own_input(marker: i64) -> bool {
-    marker == SCAN_EVENT_MARKER
+    matches!(marker, SCAN_EVENT_MARKER | PHONE_EVENT_MARKER)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

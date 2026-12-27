@@ -696,6 +696,9 @@ fn smart_punctuation_owns_spacing_and_capitalizes_one_letter() {
         }))
     );
     keyboard.succeeded_with_context(context(1));
+    let mut resumed = Keyboard::new(false);
+    resumed.resume_typing_from(&keyboard);
+    let mut keyboard = resumed;
     assert_eq!(keyboard.label(Key::Character('a', 'A')), "A");
     assert_eq!(keyboard.choose_with_context(space, context(1)), None);
     assert_eq!(
@@ -843,9 +846,11 @@ fn suggestions_sit_above_the_number_line_and_are_skipped_while_empty() {
 
 #[test]
 fn external_activity_and_failed_input_discard_owned_space() {
+    let mut previous = Keyboard::new(false);
+    previous.choose_with_context(Key::Character(' ', ' '), context(1));
+    previous.succeeded_with_context(context(1));
     let mut keyboard = Keyboard::new(false);
-    keyboard.choose_with_context(Key::Character(' ', ' '), context(1));
-    keyboard.succeeded_with_context(context(1));
+    keyboard.resume_typing_from(&previous);
     assert!(
         matches!(keyboard.choose_with_context(Key::Character(',', ','), context(2)), Some(Output::Punctuation(p)) if p.owned_space.is_none())
     );

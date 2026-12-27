@@ -1308,6 +1308,14 @@ impl Keyboard {
     pub fn repeat_stopped(&mut self) {
         self.continue_after_selection();
     }
+    pub(crate) fn resume_typing_from(&mut self, previous: &Self) {
+        self.pages = previous.pages;
+        self.owned_space = previous.owned_space;
+        self.capitalize_next = previous.capitalize_next;
+        self.capital_context = previous.capital_context;
+        self.reconcile_auto_shift();
+        self.rebuild_rows();
+    }
     pub fn prediction_inserted(
         &mut self,
         trailing_space: bool,

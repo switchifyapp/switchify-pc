@@ -1094,8 +1094,8 @@ impl Workflow {
         }
     }
 
-    /// Keep navigation, but never carry held input, predictions or a pending
-    /// action across a change of switch source.
+    /// Keep navigation and typing context. Held input, suggestion tokens and
+    /// pending actions belong to the previous switch source.
     pub fn retain_panel(&mut self) -> bool {
         if self.panel_hidden {
             return false;
@@ -1104,7 +1104,11 @@ impl Workflow {
         let parents = std::mem::take(&mut self.parent_menu);
         let returns_to = self.returns_to;
         self.disconnect_label = None;
-        self.reset();
+        let mut keyboard = self.new_keyboard();
+        if self.keyboard_open() {
+            keyboard.resume_typing_from(&self.keyboard);
+        }
+        self.reset_with_keyboard(keyboard);
         self.returns_to = returns_to;
         match stage {
             Stage::Keyboard | Stage::KeyboardOpening => {
@@ -2193,6 +2197,29 @@ impl Workflow {
         }
         None
     }
+    fn reset_with_keyboard(&mut self, keyboard: crate::scan_keyboard::Keyboard) {
+        self.panel_hidden = false;
+        self.keyboard = keyboard;
+        self.keyboard_layout_pending = false;
+        self.mouse = self.new_mouse();
+        self.returns_to = None;
+        self.leaving_home = false;
+        self.resume = false;
+        self.move_repeat = None;
+        self.block_hop = None;
+        self.scroll_repeat = None;
+        self.radar = None;
+        self.key_repeat = None;
+        self.stage = Stage::Idle;
+        self.parent_menu.clear();
+        self.pending = None;
+        self.error = None;
+        self.following = false;
+        self.elapsed = 0;
+        self.source = (0, 0);
+        self.destination = (0, 0);
+        self.point.reset();
+    }
 }
 impl Technique for Workflow {
     type Selection = Request;
@@ -2315,27 +2342,7 @@ impl Technique for Workflow {
         }
     }
     fn reset(&mut self) {
-        self.panel_hidden = false;
-        self.keyboard = self.new_keyboard();
-        self.keyboard_layout_pending = false;
-        self.mouse = self.new_mouse();
-        self.returns_to = None;
-        self.leaving_home = false;
-        self.resume = false;
-        self.move_repeat = None;
-        self.block_hop = None;
-        self.scroll_repeat = None;
-        self.radar = None;
-        self.key_repeat = None;
-        self.stage = Stage::Idle;
-        self.parent_menu.clear();
-        self.pending = None;
-        self.error = None;
-        self.following = false;
-        self.elapsed = 0;
-        self.source = (0, 0);
-        self.destination = (0, 0);
-        self.point.reset();
+        self.reset_with_keyboard(self.new_keyboard());
     }
     fn session_ended(&mut self) {
         crate::prediction::stop();

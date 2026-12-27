@@ -682,11 +682,11 @@ impl Adapter for PointScan {
     fn deferred(request: &Request) -> bool {
         matches!(request, Request::Prediction { .. })
     }
-    fn poll(app: &AppHandle, technique: &mut Workflow, captured_keys: &[String]) {
+    fn poll(app: &AppHandle, technique: &mut Workflow) {
         if technique.keyboard_open()
             || (technique.prediction_panel_open() && technique.prediction_enabled())
         {
-            crate::prediction::start_keyboard_activity(captured_keys);
+            crate::prediction::start_keyboard_activity();
         }
         let enabled = technique.prediction_enabled();
         let panel = technique.prediction_panel_open();
@@ -699,8 +699,7 @@ impl Adapter for PointScan {
     fn release_scan_keys() -> Result<(), String> {
         crate::scan_executor::release_scan_keys()
     }
-    fn cleanup(_app: &AppHandle) -> Result<(), String> {
-        crate::prediction::stop();
+    fn cleanup_input() -> Result<(), String> {
         crate::scan_executor::cleanup()
     }
 }
