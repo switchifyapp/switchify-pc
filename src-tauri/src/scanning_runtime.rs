@@ -521,6 +521,16 @@ impl<A: Adapter> Data<A> {
         self.remote_hold_started = None;
         self.remote_starting = None;
     }
+    /// A switch action arrived. Whatever it goes on to do, it is use of the
+    /// open panel, including the actions `switch` runs without the scan.
+    /// Returns whether Auto select is counting down.
+    fn switch_arrived(&mut self) -> bool {
+        let Some(engine) = self.engine.as_mut() else {
+            return false;
+        };
+        engine.switch_used();
+        engine.technique.auto_selecting()
+    }
     fn update_prediction_capture(&self) {
         crate::prediction::set_captured_keys(&prediction_captured_keys(
             self.remote,
@@ -843,14 +853,7 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
         .data
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .engine
-        .as_mut()
-        .is_some_and(|engine| {
-            // Every switch action is use of the open panel, including the
-            // ones below that never reach the scan.
-            engine.switch_used();
-            engine.technique.auto_selecting()
-        });
+        .switch_arrived();
     let runs_now = A::immediate_selection(&action).is_some();
     let action = during_countdown(action, runs_now, counting_down);
     if action == Action::ToggleMouseBlocks {
@@ -2317,7 +2320,7 @@ mod arming_tests {
             ),
             (Reset::Phone, None, false),
             (Reset::Phone, Some(Action::OpenPoint), false),
-            (Reset::Phone, Some(Action::HidePanel), false),
+            (Reset::Phone, Some(Action::HidePanel), true),
             (Reset::Phone, Some(Action::Select), true),
             (
                 Reset::from(EndReason::PhoneDisconnected),
@@ -2326,6 +2329,7 @@ mod arming_tests {
             ),
         ] {
             let mut session = Session::new(super::test_workflow(&data.config), true);
+            let hidden = action == Some(Action::HidePanel);
             if let Some(action) = action {
                 if action == Action::HidePanel {
                     session.action(Action::Select);
@@ -2343,6 +2347,11 @@ mod arming_tests {
             assert_eq!(data.engine.is_some(), keep);
             if let Some(engine) = data.engine.as_mut() {
                 assert!(engine.technique.home_open());
+                assert_eq!(super::idle_tiles(&engine.technique).is_empty(), hidden);
+                if hidden {
+                    // Kept off screen, as the user left it, until Select.
+                    assert_eq!(engine.action(Action::Select), None);
+                }
                 assert!(!engine.paused());
                 let idle = super::idle_tiles(&engine.technique);
                 assert!(!idle.is_empty());
@@ -2363,6 +2372,43 @@ mod arming_tests {
                 assert!(data.engine.is_none());
             }
         }
+    }
+
+    #[test]
+    fn a_switch_arriving_is_use_of_the_open_panel_whatever_its_action_does() {
+        use super::{Controller, Session};
+        use crate::{
+            point_scan::Config,
+            point_scan_runtime::PointScan,
+            point_workflow::{Phase, WorkflowPhase},
+            scanning::{Action, Technique},
+        };
+        const HIDE_AFTER: u64 = 5000;
+        let mut config = Config {
+            automatic: false,
+            ..Config::default()
+        };
+        config.scan_preferences.hide_panel_after_ms = HIDE_AFTER;
+        let controller = Controller::<PointScan>::with_config(config);
+        let mut data = controller.data.lock().unwrap();
+        // No scan yet, as when the first switch arrives.
+        assert!(!data.switch_arrived());
+        let mut session = Session::new(super::test_workflow(&data.config), false);
+        session.action(Action::Select);
+        data.engine = Some(session);
+        let hidden = Phase::Workflow(WorkflowPhase::PanelHidden);
+        let unused_for = |data: &mut super::Data<PointScan>, ms: u64| {
+            let engine = data.engine.as_mut().unwrap();
+            for _ in 0..ms / 250 {
+                engine.tick(250, false);
+            }
+            engine.technique.phase() == hidden
+        };
+        // A click at the pointer or a saved setting never reaches the scan.
+        assert!(!unused_for(&mut data, HIDE_AFTER - 250));
+        assert!(!data.switch_arrived());
+        assert!(!unused_for(&mut data, HIDE_AFTER - 250));
+        assert!(unused_for(&mut data, 250));
     }
 
     #[test]

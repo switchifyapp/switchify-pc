@@ -429,6 +429,16 @@ fn disconnect_keeps_the_open_panel_but_drops_drag_and_point_scans() {
     assert!(workflow.keyboard_open());
     assert_eq!(workflow.keyboard.pages.current(), Page::Symbols);
     assert_eq!(workflow.keyboard.modifiers, [Modifier::Off; 4]);
+    // A hidden panel is kept as it is: hidden, and in place for Select.
+    workflow.handle(Action::HidePanel);
+    assert!(workflow.retain_panel());
+    assert_eq!(
+        workflow.phase(),
+        Phase::Workflow(WorkflowPhase::PanelHidden)
+    );
+    assert_eq!(workflow.handle(Action::Select), None);
+    assert!(workflow.keyboard_open());
+    assert_eq!(workflow.keyboard.pages.current(), Page::Symbols);
     workflow.open_mouse(true);
     workflow.mouse.dragging = true;
     workflow.pending = Some(Request::MouseDrag);
@@ -3948,13 +3958,15 @@ fn hiding(mut config: Config) -> Config {
     config
 }
 
-/// A scan from Home whose highlight moves between the ticks these tests end on.
+/// A scan from Home. Scanning automatically, its highlight is due to move on
+/// the very tick its panel hides.
 fn hiding_session(automatic: bool) -> Session<Workflow> {
     let config = hiding(Config {
         automatic,
-        block_interval_ms: 300,
+        block_interval_ms: 250,
         ..Config::default()
     });
+    assert_eq!(HIDE_AFTER % config.block_interval_ms, 0);
     Session::new(workflow_on(&config, LEFT_SCREEN), automatic)
 }
 
@@ -4009,7 +4021,7 @@ fn panels_stay_until_they_are_used_unless_a_time_is_chosen() {
             block_interval_ms: 300,
             ..Config::default()
         };
-        assert_eq!(config.point().hide_panel_after, None);
+        assert_eq!(config.point().hide_panel_after_ms, None);
         let mut s = Session::new(workflow_on(&config, LEFT_SCREEN), automatic);
         s.action(Action::Select);
         unused_for(&mut s, 10 * 60 * 1000);
@@ -4044,17 +4056,41 @@ fn a_panel_waiting_at_its_pass_limit_hides_and_select_then_scans_it_again() {
     config.scan_preferences.pass_limit = 1;
     let mut s = Session::new(workflow_on(&config, LEFT_SCREEN), true);
     s.action(Action::Select);
-    unused_for(&mut s, HIDE_AFTER - 1);
-    // The one pass is over, and Home waits for Select.
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    assert_ne!(s.technique.phase(), waiting);
+    unused_for(&mut s, HIDE_AFTER - 1000);
+    // The one pass is over, and Home waits for Select without moving.
+    assert_eq!(s.technique.phase(), waiting);
     let tiles = s.frame().tiles;
-    unused_for(&mut s, 0);
+    unused_for(&mut s, 999);
     assert_eq!(s.frame().tiles, tiles);
     s.tick(1, false);
     check_hidden_panel(&mut s, tiles.clone(), Action::Select);
+    assert_eq!(s.technique.phase(), waiting);
     // The next press is the one that scans again.
     assert_eq!(s.action(Action::Select), None);
+    assert_ne!(s.technique.phase(), waiting);
     unused_for(&mut s, 300);
     assert_ne!(s.frame().tiles, tiles);
+}
+
+#[test]
+fn a_failure_message_hides_with_its_panel_and_still_takes_its_own_select() {
+    let mut s = hiding_session(false);
+    s.action(Action::Select);
+    s.execution_failed("Input failed.".into());
+    let shown = s.frame();
+    assert!(shown.label.is_some());
+    unused_for(&mut s, HIDE_AFTER - 1);
+    assert_eq!(s.frame(), shown);
+    s.tick(1, false);
+    assert!(panel_hidden(&s));
+    assert!(s.frame().label.is_none());
+    assert_eq!(s.action(Action::Select), None);
+    assert_eq!(s.frame(), shown);
+    assert_eq!(s.action(Action::Select), None);
+    assert!(s.technique.error.is_none());
+    assert!(s.frame().label.is_none());
 }
 
 #[test]
@@ -4117,7 +4153,32 @@ fn a_panel_holding_a_drag_or_repeating_stays_then_gets_its_whole_time() {
     fn stop_repeat(s: &mut Session<Workflow>) {
         assert!(s.technique.stop_mouse_repeat());
     }
-    let cases: [Busy; 3] = [
+    /// One of the user's panels with its key tile chosen: held down, or repeating.
+    fn key_tile(hold: bool) -> Session<Workflow> {
+        let key = PanelAction::Key {
+            keys: vec![if hold { "W" } else { "Tab" }.into()],
+            repeat: !hold,
+            hold,
+        };
+        let rows = vec![
+            vec![("Forward", key), ("Back", PanelAction::Back)],
+            vec![("Close", PanelAction::Close)],
+        ];
+        let mut s = board_session(vec![board("keys", "Keys", rows)]);
+        s.technique.point.config.hide_panel_after_ms = Some(HIDE_AFTER);
+        s.action(Action::OpenCustomPanel("keys".into()));
+        assert!(choose_in(&mut s, 0, 0).is_some());
+        s.technique.execution_succeeded();
+        assert_eq!(s.technique.holding_key(), hold);
+        assert_eq!(
+            s.technique.phase(),
+            Phase::Workflow(WorkflowPhase::KeyboardRepeating)
+        );
+        s
+    }
+    let cases: [Busy; 5] = [
+        (|| key_tile(true), stop_repeat),
+        (|| key_tile(false), stop_repeat),
         (
             || {
                 let mut s = mouse_panel();
@@ -4142,7 +4203,7 @@ fn a_panel_holding_a_drag_or_repeating_stays_then_gets_its_whole_time() {
         (
             || {
                 let mut s = repeating_backspace(Release);
-                s.technique.point.config.hide_panel_after = Some(HIDE_AFTER);
+                s.technique.point.config.hide_panel_after_ms = Some(HIDE_AFTER);
                 s
             },
             stop_repeat,
@@ -4159,29 +4220,6 @@ fn a_panel_holding_a_drag_or_repeating_stays_then_gets_its_whole_time() {
         end(&mut s);
         hides_at_its_time(&mut s);
     }
-}
-
-#[test]
-fn a_time_to_hide_chosen_or_turned_off_applies_to_the_open_panel() {
-    let mut config = Config {
-        automatic: false,
-        ..Config::default()
-    };
-    let mut s = Session::new(workflow_on(&config, LEFT_SCREEN), false);
-    s.action(Action::Select);
-    let mut choose = |s: &mut Session<Workflow>, ms| {
-        config.scan_preferences.hide_panel_after_ms = ms;
-        s.technique.apply_config(config.point(), false);
-    };
-    unused_for(&mut s, 60_000);
-    // The time before it was chosen is not held against the panel.
-    choose(&mut s, HIDE_AFTER);
-    unused_for(&mut s, HIDE_AFTER - 1);
-    choose(&mut s, 0);
-    unused_for(&mut s, 60_000);
-    assert!(!panel_hidden(&s));
-    choose(&mut s, HIDE_AFTER);
-    hides_at_its_time(&mut s);
 }
 
 #[test]

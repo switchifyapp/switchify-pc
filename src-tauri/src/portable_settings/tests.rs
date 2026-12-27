@@ -1816,7 +1816,7 @@ fn hiding_an_unused_panel_is_opt_in_for_version_42_settings() {
     receiving.point_scan.scan_preferences.hide_panel_after_ms = 5000;
     let mut expected = receiving.point_scan.clone();
     expected.scan_preferences.hide_panel_after_ms = 30_000;
-    assert_eq!(expected.point().hide_panel_after, Some(30_000));
+    assert_eq!(expected.point().hide_panel_after_ms, Some(30_000));
     assert_eq!(
         plan(&receiving, document).unwrap(),
         Plan {

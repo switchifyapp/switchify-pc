@@ -108,10 +108,11 @@ The time never hides these:
 
 - point scanning's lines and grid, and the Auto select countdown
 - [Radar](/using/mouse-panel/#radar)
-- a key, mouse movement or scroll that is repeating
+- a key that is held down or repeating
+- mouse movement or a scroll that is repeating
 - the mouse panel while it holds a drag.
 
-When a repeat or drag ends, the panel gets the whole time again.
+When a hold, repeat or drag ends, the panel gets the whole time again.
 
 Every panel shares the one time, and it follows you to other computers when you sign in. To hide a panel straight away, see [Hide a panel](/using/panels/#hide-a-panel).
 

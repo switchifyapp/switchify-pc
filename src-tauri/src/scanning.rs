@@ -526,7 +526,7 @@ pub trait Technique {
     /// How long, in milliseconds, the panel now showing may go without a
     /// switch before it hides. `None` when nothing hides, or nothing that
     /// can hide is showing.
-    fn hides_unused_after(&self) -> Option<u64> {
+    fn hides_unused_after_ms(&self) -> Option<u64> {
         None
     }
     /// Hides the panel that went unused for that long, so `panel_hidden` holds.
@@ -656,6 +656,14 @@ impl<T: Technique> Session<T> {
     pub fn tick(&mut self, elapsed_ms: u64, select_held: bool) {
         if self.active && !self.technique.panel_hidden() && elapsed_ms > 0 {
             let elapsed_ms = elapsed_ms.min(MAX_ELAPSED_MS);
+            // Before the scan moves: a highlight that would move on this tick
+            // is never seen, so the panel must come back as it was last drawn.
+            // The time also belongs to the panel that showed during the tick,
+            // not to one this update opens.
+            self.hide_if_unused(elapsed_ms, select_held);
+            if self.technique.panel_hidden() {
+                return;
+            }
             self.technique.update(
                 elapsed_ms,
                 UpdateContext {
@@ -668,8 +676,6 @@ impl<T: Technique> Session<T> {
             );
             if self.technique.exhausted() {
                 self.reset();
-            } else {
-                self.hide_if_unused(elapsed_ms, select_held);
             }
         }
     }
@@ -678,7 +684,11 @@ impl<T: Technique> Session<T> {
     /// switch is used or held, and whenever no such panel is showing, so a
     /// panel always gets the whole time from the moment it could hide.
     fn hide_if_unused(&mut self, elapsed_ms: u64, switch_held: bool) {
-        let Some(limit) = self.technique.hides_unused_after().filter(|_| !switch_held) else {
+        let Some(limit) = self
+            .technique
+            .hides_unused_after_ms()
+            .filter(|_| !switch_held)
+        else {
             self.unused_ms = 0;
             return;
         };
@@ -699,6 +709,8 @@ impl<T: Technique> Session<T> {
         if self.active {
             self.active = false;
             self.paused = false;
+            // Whatever shows next, such as a failure, gets its whole time.
+            self.switch_used();
             self.technique.session_ended();
         }
     }
@@ -801,7 +813,7 @@ mod tests {
         fn panel_hidden(&self) -> bool {
             self.hidden
         }
-        fn hides_unused_after(&self) -> Option<u64> {
+        fn hides_unused_after_ms(&self) -> Option<u64> {
             self.hides_after
         }
         fn hide_unused_panel(&mut self) {
@@ -914,6 +926,25 @@ mod tests {
             s.tick(50, false);
             assert!(s.technique.hidden);
         }
+    }
+    #[test]
+    fn a_highlight_due_to_move_as_its_panel_hides_stays_where_it_was_seen() {
+        let mut s = hiding_after(1000, true);
+        tick_for(&mut s, 950);
+        let seen = s.technique.phase();
+        // The tenth step and the time to hide both fall on this tick.
+        s.tick(50, false);
+        assert!(s.technique.hidden);
+        assert_eq!(s.technique.phase(), seen);
+        s.action(Action::Select);
+        assert_eq!(s.technique.phase(), seen);
+        // Without a time to hide, the same tick moves the highlight.
+        let mut scanning = Session::new(Items::default(), true);
+        scanning.action(Action::Select);
+        tick_for(&mut scanning, 950);
+        assert_eq!(scanning.technique.phase(), seen);
+        scanning.tick(50, false);
+        assert_ne!(scanning.technique.phase(), seen);
     }
     #[test]
     fn using_or_holding_a_switch_starts_the_time_to_hide_again() {
@@ -1031,6 +1062,15 @@ mod tests {
         assert!(!s.technique.hidden);
         s.tick(50, false);
         assert!(s.technique.hidden);
+        // A failure shown after the scan ended, with no switch in between.
+        let mut failed = hiding_after(1000, false);
+        tick_for(&mut failed, 950);
+        failed.reset();
+        failed.execution_failed("Input failed.".into());
+        tick_for(&mut failed, 950);
+        assert!(!failed.technique.hidden);
+        failed.tick(50, false);
+        assert!(failed.technique.hidden);
     }
     #[test]
     fn interval_reset_discards_previous_progress() {

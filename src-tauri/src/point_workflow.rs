@@ -1095,11 +1095,17 @@ impl Workflow {
     }
 
     /// Keep navigation and typing context. Held input, suggestion tokens and
-    /// pending actions belong to the previous switch source.
+    /// pending actions belong to the previous switch source. A hidden panel
+    /// stays hidden: it can hide by itself, so a phone joining or leaving
+    /// must not cost the user their place or put the panel back on screen.
     pub fn retain_panel(&mut self) -> bool {
-        if self.panel_hidden {
-            return false;
-        }
+        let hidden = self.panel_hidden;
+        let retained = self.retain_open_panel();
+        self.panel_hidden = hidden && retained;
+        retained
+    }
+
+    fn retain_open_panel(&mut self) -> bool {
         let stage = self.stage;
         let parents = std::mem::take(&mut self.parent_menu);
         let returns_to = self.returns_to;
@@ -2391,12 +2397,12 @@ impl Technique for Workflow {
     fn panel_hidden(&self) -> bool {
         self.panel_hidden
     }
-    fn hides_unused_after(&self) -> Option<u64> {
+    fn hides_unused_after_ms(&self) -> Option<u64> {
         // A repeating key runs until a switch stops it, so its panel stays
         // to show what is repeating.
         self.point
             .config
-            .hide_panel_after
+            .hide_panel_after_ms
             .filter(|_| self.panel_can_hide() && !self.key_repeating())
     }
     fn hide_unused_panel(&mut self) {

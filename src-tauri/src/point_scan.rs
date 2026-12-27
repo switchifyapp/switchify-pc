@@ -218,7 +218,7 @@ impl Config {
             keyboard_layout: self.keyboard_layout,
             keyboard_number_line: self.keyboard_number_line,
             panel_avoids_pointer: self.panel_avoids_pointer,
-            hide_panel_after: self.scan_preferences.hide_panel_after(),
+            hide_panel_after_ms: self.scan_preferences.unused_panel_hides_after_ms(),
             scanner_color: self.resolved(crate::scan_preferences::Area::Point).color,
             mode: self.mode,
             speed: self.speed,
@@ -255,7 +255,7 @@ pub struct PointSettings {
     pub keyboard_number_line: bool,
     pub panel_avoids_pointer: bool,
     /// How long an open panel goes without a switch before it hides, if it does.
-    pub hide_panel_after: Option<u64>,
+    pub hide_panel_after_ms: Option<u64>,
     pub scanner_color: crate::scanning::ScannerColor,
     pub mode: Mode,
     pub speed: usize,
