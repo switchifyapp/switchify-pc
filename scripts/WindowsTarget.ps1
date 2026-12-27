@@ -1,6 +1,6 @@
-# Shared by the Windows package and verify scripts. A build for the host
-# target keeps Cargo's default target\release output; a cross build uses
-# target\<triple>\release.
+# Shared by the Windows package, verify and installer hook test scripts. A
+# build for the host target keeps Cargo's default target\release output; a
+# cross build uses target\<triple>\release.
 
 $script:WindowsTargets = @{
   'x86_64-pc-windows-msvc' = @{ Nsis = 'x64' }
@@ -59,4 +59,24 @@ function Initialize-WindowsCrossTools($WindowsTarget) {
     throw 'clang.exe is missing. Add the Visual Studio component Microsoft.VisualStudio.Component.VC.Llvm.Clang.'
   }
   $env:PATH = "$clang;$env:PATH"
+}
+
+# Removes a folder a script made in the temporary directory, and refuses any
+# other path. A file can stay in use for a moment after the process that had
+# it exits (the antivirus scanner, or the x64 emulation cache on ARM64).
+function Remove-TemporaryDirectory([string]$Path) {
+  $resolved = [IO.Path]::GetFullPath($Path)
+  $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+  if (-not $resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Not a folder in the temporary directory: $Path"
+  }
+  for ($attempt = 1; ; $attempt++) {
+    try {
+      Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+      break
+    } catch {
+      if ($attempt -ge 10) { throw }
+      Start-Sleep -Seconds (2 * $attempt)
+    }
+  }
 }

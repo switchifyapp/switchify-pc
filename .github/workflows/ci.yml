@@ -268,6 +268,10 @@ jobs:
         run: |
           $env:SWITCHIFY_ALLOW_UNSIGNED_UIACCESS_PACKAGE = '1'
           pwsh ./scripts/Verify-WindowsUiAccessPackage.ps1
+      # Needs the NSIS template the package build generated.
+      - name: Test the installer hooks with the template's running-app check
+        if: needs.changes.outputs.app == 'true' && (runner.os == 'Windows')
+        run: pwsh ./scripts/Test-InstallerHooks.ps1
 
       # Windows checks its packaged runtime in Verify-WindowsUiAccessPackage.ps1.
       - name: Check the packaged TextSlinger runtime on macOS
