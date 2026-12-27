@@ -22,8 +22,8 @@ pub fn set_ignored(mut keys: Vec<u32>) {
     keys.sort_unstable();
     keys.dedup();
     let mut current = ignored().write().unwrap_or_else(|error| error.into_inner());
-    // Capture stops before switching sources. During the gap even former
-    // switch keys are ordinary input. A settings edit ends scanning entirely.
+    // Clear the list as soon as handover starts so former switch keys count
+    // as ordinary input until capture resumes. Settings edits end scanning.
     *current = keys;
 }
 fn ignored_key(code: u32) -> bool {
