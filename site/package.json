@@ -10,15 +10,16 @@
     "screenshots": "node scripts/capture-screenshots.mjs"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.3",
-    "astro": "^7.5.2"
+    "@astrojs/starlight": "^0.43.4",
+    "astro": "^7.5.3"
   },
   "devDependencies": {
     "puppeteer-core": "^26.3.0"
   },
   "overrides": {
     "svgo": {
-      "css-what": "8.1.0"
+      "css-what": "8.1.0",
+      "css-select": "7.0.0"
     }
   }
 }
