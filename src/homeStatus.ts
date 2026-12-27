@@ -40,6 +40,7 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (switchKeysReleased) return { title: "Listening paused", tone: "neutral", message: "Your switch keys work as normal keys in other apps. Choose Resume listening to scan again." };
   if (!switchesLoaded) return { title: "Switch control", tone: "neutral", message: "Loading switch control..." };
   if (!hasSelect) return { title: "Finish setting up", tone: "attention", message: "Add a switch with the Select action to begin scanning." };
+  if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: "Press Select to bring the panel back." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
   if (scanning.enabled) return { title: "Ready", tone: "ready", message: selectOpensHome(scanning.config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
   return { title: "Switch control", tone: "neutral", message: scanning.message };

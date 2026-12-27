@@ -475,6 +475,9 @@ impl Menu {
         self.scan.continue_after_selection();
         self.skip_empty_predictions(false);
     }
+    pub(crate) fn reset_scan_clock(&mut self) {
+        self.scan.reset_clock();
+    }
     pub fn remaining(&self) -> Option<crate::scanning::ScanProgress> {
         self.scan.remaining(self.period, &self.rows)
     }

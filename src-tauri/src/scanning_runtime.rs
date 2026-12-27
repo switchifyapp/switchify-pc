@@ -2312,6 +2312,7 @@ mod arming_tests {
             ),
             (Reset::Phone, None, false),
             (Reset::Phone, Some(Action::OpenPoint), false),
+            (Reset::Phone, Some(Action::HidePanel), false),
             (Reset::Phone, Some(Action::Select), true),
             (
                 Reset::from(EndReason::PhoneDisconnected),
@@ -2321,6 +2322,9 @@ mod arming_tests {
         ] {
             let mut session = Session::new(super::test_workflow(&data.config), true);
             if let Some(action) = action {
+                if action == Action::HidePanel {
+                    session.action(Action::Select);
+                }
                 session.action(action);
                 session.action(Action::Pause);
                 assert!(session.paused());

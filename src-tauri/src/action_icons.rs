@@ -44,6 +44,7 @@ impl PanelAction {
             Self::OpenCustomPanel { .. } => "PanelsTopLeft",
             Self::MyPanels => "LayoutGrid",
             Self::Pause => "Pause",
+            Self::HidePanel => "Minimize2",
             Self::Reverse => "ArrowLeftRight",
             Self::Display { next: true } => "ArrowRightFromLine",
             Self::Display { next: false } => "ArrowLeftFromLine",

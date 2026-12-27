@@ -1765,6 +1765,25 @@ fn the_larger_model_choice_is_dropped_from_older_documents() {
 }
 
 #[test]
+fn hide_panel_round_trips_and_version_41_settings_still_load() {
+    let mut saved = local();
+    let previous = saved.document();
+    let old = written_by(serde_json::to_value(&previous).unwrap(), 41);
+    assert_eq!(parse(old, 41).unwrap(), previous);
+    saved.switches.bindings[0]
+        .hold_actions
+        .push(Action::HidePanel);
+    saved.panels[0].rows[0][0].action = crate::panel_actions::PanelAction::HidePanel;
+    let document = saved.document();
+    let value = serde_json::to_value(&document).unwrap();
+    assert_eq!(
+        value["panels"][0]["rows"][0][0]["action"]["type"],
+        "hidePanel"
+    );
+    assert_eq!(parse(value, SCHEMA_VERSION).unwrap(), document);
+}
+
+#[test]
 fn individual_predictions_round_trip_and_version_40_panels_still_load() {
     let mut local = local();
     let previous = local.document();

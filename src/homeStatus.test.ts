@@ -7,6 +7,11 @@ const scanning: PointScanState = { config: defaultPointScanConfig, enabled: true
 const ready: HomeStatusInput = { accessibility: "granted", bluetooth: "advertising", switchesLoaded: true, hasSelect: true, error: null, scanning };
 
 describe("homeStatus", () => {
+  it("explains how to restore a hidden panel even when paused", () => {
+    expect(homeStatus({ ...ready, scanning: { ...scanning, paused: true, phase: "panelHidden" } }))
+      .toMatchObject({ title: "Panel hidden", message: "Press Select to bring the panel back." });
+  });
+
   it.each<[string, Partial<HomeStatusInput>, string, string]>([
     ["ready", {}, "Ready", "ready"],
     ["an error", { error: "Could not save switches." }, "Switch control needs attention", "attention"],

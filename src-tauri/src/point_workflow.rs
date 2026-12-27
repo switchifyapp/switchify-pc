@@ -134,6 +134,7 @@ impl Default for Phase {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowPhase {
+    PanelHidden,
     Keyboard,
     KeyboardSuspended,
     KeyboardOpening,
@@ -210,6 +211,8 @@ enum ReturnTo {
     StartPage,
 }
 pub struct Workflow {
+    /// Keep the stage and its navigation stack intact while drawing an empty frame.
+    panel_hidden: bool,
     keyboard: crate::scan_keyboard::Keyboard,
     /// A layout or number line chosen on the keyboard is being saved.
     keyboard_layout_pending: bool,
@@ -280,6 +283,7 @@ impl Workflow {
         let keyboard_options = config.keyboard_scan;
         let mouse_options = config.mouse_scan;
         Ok(Self {
+            panel_hidden: false,
             keyboard: crate::scan_keyboard::Keyboard::configured(
                 cfg!(target_os = "macos"),
                 keyboard_options,
@@ -859,6 +863,9 @@ impl Workflow {
     }
     pub fn mouse_feedback(&self) -> Option<crate::input::PointerFeedback> {
         use crate::input::PointerFeedback;
+        if self.panel_hidden {
+            return None;
+        }
         if self.mouse.error {
             // A refused switch click is the one failure that keeps a drag
             // held, so the pointer still shows it.
@@ -1090,6 +1097,9 @@ impl Workflow {
     /// Keep navigation and typing context. Held input, suggestion tokens and
     /// pending actions belong to the previous switch source.
     pub fn retain_panel(&mut self) -> bool {
+        if self.panel_hidden {
+            return false;
+        }
         let stage = self.stage;
         let parents = std::mem::take(&mut self.parent_menu);
         let returns_to = self.returns_to;
@@ -1371,6 +1381,16 @@ impl Workflow {
         }
     }
 
+    fn hide_panel(&mut self) {
+        match self.stage {
+            Stage::Mouse if self.mouse.dragging => {
+                self.mouse.block_actions("End drag before hiding the panel");
+            }
+            Stage::Menu | Stage::Keyboard | Stage::Mouse => self.panel_hidden = true,
+            _ => {}
+        }
+    }
+
     /// A tile was chosen: on one of the user's panels, on a built-in menu
     /// built from its document, or added to the mouse panel or the keyboard.
     /// A tile does the same thing wherever it sits. Only these differences
@@ -1477,6 +1497,10 @@ impl Workflow {
                 self.open_page(next, origin);
                 None
             }
+            PanelAction::HidePanel => {
+                self.hide_panel();
+                None
+            }
             PanelAction::Pause => {
                 match origin {
                     TileOrigin::BuiltInMenu | TileOrigin::Panel => self.menu.suspend(),
@@ -1580,7 +1604,9 @@ impl Workflow {
                     .block_actions("End drag before leaving the panel");
                 return None;
             }
-            self.mouse.choose(key);
+            if action != PanelAction::HidePanel {
+                self.mouse.choose(key);
+            }
             return self.panel_action(action, TileOrigin::Added(ExtraTarget::Mouse));
         }
         if key == Key::Home && self.mouse.dragging {
@@ -1836,7 +1862,7 @@ impl Workflow {
                 }
                 // Nothing to wait for: the keyboard scans on.
                 if request.is_none() && self.stage == Stage::Keyboard {
-                    if !predictions {
+                    if !predictions && !self.panel_hidden {
                         self.keyboard.cancel_activation();
                     }
                     self.error = None;
@@ -2172,6 +2198,7 @@ impl Workflow {
         None
     }
     fn reset_with_keyboard(&mut self, keyboard: crate::scan_keyboard::Keyboard) {
+        self.panel_hidden = false;
         self.keyboard = keyboard;
         self.keyboard_layout_pending = false;
         self.mouse = self.new_mouse();
@@ -2353,10 +2380,27 @@ impl Technique for Workflow {
     fn auto_selecting(&self) -> bool {
         self.stage == Stage::Countdown
     }
+    fn panel_hidden(&self) -> bool {
+        self.panel_hidden
+    }
     fn pausable(&self) -> bool {
         self.stage != Stage::Executing
     }
     fn handle(&mut self, action: Action) -> Option<Request> {
+        if self.panel_hidden {
+            self.panel_hidden = false;
+            if !action.opens_panel() {
+                // A switch can hide the highlight just before it moves. Give
+                // it a full interval without clearing a wait or changing direction.
+                match self.stage {
+                    Stage::Menu => self.menu.reset_scan_clock(),
+                    Stage::Keyboard => self.keyboard.reset_scan_clock(),
+                    Stage::Mouse => self.mouse.reset_scan_clock(),
+                    _ => {}
+                }
+                return None;
+            }
+        }
         if self.prediction_panel_open() && crate::prediction::inserting() {
             return None;
         }
@@ -2365,6 +2409,12 @@ impl Technique for Workflow {
         // Anything that reaches a repeating key stops it, and only an
         // explicit change of mode goes on to act.
         if self.end_key_repeat() && !action.opens_panel() {
+            return None;
+        }
+        // During Auto select a short press can still be Hide when a hold
+        // opens a panel. Let the countdown consume it and cancel the click.
+        if action == Action::HidePanel && self.stage != Stage::Countdown {
+            self.hide_panel();
             return None;
         }
         self.key_repeat = None;
@@ -2590,6 +2640,9 @@ impl Technique for Workflow {
         self.pending.take()
     }
     fn phase(&self) -> Phase {
+        if self.panel_hidden {
+            return Phase::Workflow(WorkflowPhase::PanelHidden);
+        }
         match self.stage {
             Stage::KeyboardOpening => Phase::Workflow(WorkflowPhase::KeyboardOpening),
             Stage::Mouse | Stage::Menu if self.key_repeating() => {
@@ -2634,6 +2687,9 @@ impl Technique for Workflow {
     }
 
     fn frame(&self) -> Frame {
+        if self.panel_hidden {
+            return Frame::default();
+        }
         let panel_area = match self.stage {
             Stage::Keyboard => self.keyboard_area,
             Stage::Menu => self.menu_area(),

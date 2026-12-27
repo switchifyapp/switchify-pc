@@ -72,6 +72,7 @@ The action list is split under headings, so related actions sit together. Give t
   - **Select** chooses the highlighted item. Automatic scanning needs one switch set to Select.
   - **Next** and **Previous** step through items. Manual scanning needs Select, Next and Previous.
   - **Reverse direction**, **Pause / resume**, **Stop scanning**.
+  - **Hide / show panel** hides the panel and pauses its scan. Press **Select** or use **Hide / show panel** again to bring it back. The first press restores the highlight without choosing anything.
   - **Auto select on / off** turns point scanning's [Auto select](/using/point-scanning/#auto-select) on or off.
 - **Mouse**
   - **Left click at the pointer** clicks wherever the pointer is, with no point scan or menu. It works while scanning runs and while it waits for Select. See [Clicking](/using/mouse-panel/#clicking) for when scanning stays where it was and when it doesn't click.
@@ -95,6 +96,12 @@ When the first hold action is ready, a message appears near the top of the scree
 On the last choice, **Last action** replaces the next action and the bar disappears. Release to choose it. If you keep holding for an emergency stop, the action is cancelled.
 
 Scanning instructions and messages use the same outline. They have no hold bar. If a hold covers a scanning instruction, releasing the switch clears the hold message.
+
+To clear the screen with one switch, keep **Select** as the press action and choose **Hide / show panel** for a hold under **Scanning**. Hold and release to hide the panel, then tap to bring it back. End a mouse drag before hiding the panel.
+
+While the panel is hidden, **Next**, **Previous**, **Reverse direction** and **Pause / resume** do nothing. If you paused before hiding, the panel stays paused when it returns. Otherwise the highlight gets a full scan interval when it comes back.
+
+**Hide / show panel** needs an open panel. It does nothing before scanning starts or while the point scanner is moving. During the Auto select countdown, a short press assigned to Hide opens the action menu and cancels the click.
 
 To open a panel with a hold, add a hold and pick the panel under **Open a panel**, **Open a menu** or **My panels**. Create and save custom panels on the **Panels** page first. Opening a menu or custom panel starts its scan, including when scanning was waiting or paused. Back returns to Home. If a custom panel is deleted, replace its unavailable assignment in the switch editor.
 
