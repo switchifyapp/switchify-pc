@@ -99,7 +99,7 @@ Scanning instructions and messages use the same outline. They have no hold bar. 
 
 To clear the screen with one switch, keep **Select** as the press action and choose **Hide / show panel** for a hold under **Scanning**. Hold and release to hide the panel, then tap to bring it back. End a mouse drag before hiding the panel.
 
-While the panel is hidden, **Next**, **Previous**, **Reverse direction** and **Pause / resume** do nothing. If you paused before hiding, the panel stays paused when it returns. Otherwise the highlight gets a full scan interval when it comes back.
+While a panel you hid this way is hidden, **Next**, **Previous**, **Reverse direction** and **Pause / resume** do nothing. A panel that hid by itself under [Hide panels after inactivity](/using/scanning-settings/#hide-panels-after-inactivity) comes back on any of them instead. If you paused before hiding, the panel stays paused when it returns. Otherwise the highlight gets a full scan interval when it comes back.
 
 **Hide / show panel** needs an open panel. It does nothing before scanning starts or while the point scanner is moving. During the Auto select countdown, a short press assigned to Hide opens the action menu and cancels the click.
 

@@ -100,13 +100,15 @@ Choosing **Back** in a menu opens the menu above it afresh, scanning from the be
 
 When you haven't used a switch for that long, the open panel leaves the screen so you can see what is behind it. Home and the other menus, [your own panels](/using/panels/), the keyboard and the mouse panel all hide this way. The panel keeps its page and highlight, and scanning stops until it comes back.
 
-Press any switch to bring the panel back. That press does nothing else, so it won't choose a tile, move the highlight or click. A switch set to open a panel, such as the keyboard, opens that panel as usual.
+Press any switch to bring the panel back. That press does nothing else, so it won't choose a tile, move the highlight or click. A switch set to open a panel, such as the keyboard, opens that panel as usual, and a switch set to **Stop scanning** stops it.
 
 This differs from a panel you hide yourself with [**Hide panel**](/using/panels/#hide-a-panel). That one stays hidden until you press **Select** or a switch set to **Hide / show panel**.
 
 Pressing or holding any switch counts as using the panel and starts the time again. That includes a switch that clicks at the pointer.
 
 In automatic scanning the time keeps counting while the highlight moves by itself, so choose a time long enough to reach the item you want. A panel that has reached its pass limit and is waiting for Select hides too. So does a paused panel, and it is still paused when it comes back.
+
+The time also counts while scanning is off and a panel is left on screen, such as after your phone disconnects. That panel comes back at the first switch press once scanning is on again. See [Hide a panel](/using/panels/#hide-a-panel) for what a phone connecting or disconnecting does to a hidden panel.
 
 The time never hides these:
 

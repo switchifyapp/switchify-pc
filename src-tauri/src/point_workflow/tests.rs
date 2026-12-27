@@ -3956,12 +3956,12 @@ fn highlight_hide_tile(target: ExtraTarget) -> Session<Workflow> {
 }
 
 /// The time the panels in these scans go unused before they hide.
-const HIDE_AFTER: u64 = 5000;
+const HIDE_AFTER_MS: u64 = 5000;
 
-/// `config` with panels that hide after [`HIDE_AFTER`]. No pass limit, so a
+/// `config` with panels that hide after [`HIDE_AFTER_MS`]. No pass limit, so a
 /// scan left alone is still running when its panel hides.
 fn hiding(mut config: Config) -> Config {
-    config.scan_preferences.hide_panel_after_ms = HIDE_AFTER;
+    config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
     config.scan_preferences.pass_limit = 0;
     config
 }
@@ -3974,7 +3974,7 @@ fn hiding_session(automatic: bool) -> Session<Workflow> {
         block_interval_ms: 250,
         ..Config::default()
     });
-    assert_eq!(HIDE_AFTER % config.block_interval_ms, 0);
+    assert_eq!(HIDE_AFTER_MS % config.block_interval_ms, 0);
     Session::new(workflow_on(&config, LEFT_SCREEN), automatic)
 }
 
@@ -3992,7 +3992,7 @@ fn unused_for(s: &mut Session<Workflow>, ms: u64) {
 
 /// The panel showing now is still there a moment before its time, and hidden at it.
 fn hides_at_its_time(s: &mut Session<Workflow>) {
-    unused_for(s, HIDE_AFTER - 1);
+    unused_for(s, HIDE_AFTER_MS - 1);
     assert!(!panel_hidden(s));
     assert!(!s.frame().tiles.is_empty());
     s.tick(1, false);
@@ -4034,7 +4034,7 @@ fn an_unused_panel_hides_at_its_time_and_any_switch_brings_it_back_in_place() {
                 if s.action(open.clone()).is_some() {
                     s.technique.execution_succeeded();
                 }
-                unused_for(&mut s, HIDE_AFTER - 1);
+                unused_for(&mut s, HIDE_AFTER_MS - 1);
                 let tiles = s.frame().tiles;
                 assert!(!panel_hidden(&s));
                 s.tick(1, false);
@@ -4068,14 +4068,14 @@ fn a_switch_or_a_hold_starts_the_time_to_hide_again() {
     let mut s = hiding_session(false);
     s.action(Action::Select);
     for used in [Action::Next, Action::Back, Action::Reverse, Action::Pause] {
-        unused_for(&mut s, HIDE_AFTER - 1);
+        unused_for(&mut s, HIDE_AFTER_MS - 1);
         s.action(used);
     }
-    unused_for(&mut s, HIDE_AFTER - 1);
+    unused_for(&mut s, HIDE_AFTER_MS - 1);
     // A switch held down, as during a hold action.
     s.tick(100, true);
     // A switch whose action runs outside the scan, such as a click at the pointer.
-    unused_for(&mut s, HIDE_AFTER - 1);
+    unused_for(&mut s, HIDE_AFTER_MS - 1);
     s.switch_used();
     hides_at_its_time(&mut s);
 }
@@ -4091,7 +4091,7 @@ fn a_panel_waiting_at_its_pass_limit_hides_and_select_then_scans_it_again() {
     s.action(Action::Select);
     let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
     assert_ne!(s.technique.phase(), waiting);
-    unused_for(&mut s, HIDE_AFTER - 1000);
+    unused_for(&mut s, HIDE_AFTER_MS - 1000);
     // The one pass is over, and Home waits for Select without moving.
     assert_eq!(s.technique.phase(), waiting);
     let tiles = s.frame().tiles;
@@ -4114,7 +4114,7 @@ fn a_failure_message_hides_with_its_panel_and_still_takes_its_own_select() {
     s.execution_failed("Input failed.".into());
     let shown = s.frame();
     assert!(shown.label.is_some());
-    unused_for(&mut s, HIDE_AFTER - 1);
+    unused_for(&mut s, HIDE_AFTER_MS - 1);
     assert_eq!(s.frame(), shown);
     s.tick(1, false);
     assert!(panel_hidden(&s));
@@ -4198,7 +4198,7 @@ fn a_panel_holding_a_drag_or_repeating_stays_then_gets_its_whole_time() {
             vec![("Close", PanelAction::Close)],
         ];
         let mut s = board_session(vec![board("keys", "Keys", rows)]);
-        s.technique.point.config.hide_panel_after_ms = Some(HIDE_AFTER);
+        s.technique.point.config.hide_panel_after_ms = Some(HIDE_AFTER_MS);
         s.action(Action::OpenCustomPanel("keys".into()));
         assert!(choose_in(&mut s, 0, 0).is_some());
         s.technique.execution_succeeded();
@@ -4236,7 +4236,7 @@ fn a_panel_holding_a_drag_or_repeating_stays_then_gets_its_whole_time() {
         (
             || {
                 let mut s = repeating_backspace(Release);
-                s.technique.point.config.hide_panel_after_ms = Some(HIDE_AFTER);
+                s.technique.point.config.hide_panel_after_ms = Some(HIDE_AFTER_MS);
                 s
             },
             stop_repeat,

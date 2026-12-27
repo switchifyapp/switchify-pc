@@ -316,7 +316,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     {area === 'shared' && <TimeStepper
       setting="hide-panels" label={hidePanelAfterLabel} range={hidePanelAfterRange} zeroLabel="Off" disabled={disabled} value={resolved.hidePanelAfterMs}
       onChange={hidePanelAfterMs => update('scanPreferences', { ...settings, hidePanelAfterMs })}
-      note={{ about: 'hiding panels after inactivity', summary: 'Hides an open panel when no switch is used for this long.', detail: 'Press any switch to bring the panel back where it was. That press does nothing else.' }}
+      note={{ about: 'hiding panels after inactivity', summary: 'Hides an open panel when no switch is used for this long.', detail: 'Press any switch to bring the panel back where it was. That press does nothing else, unless the switch opens a panel or stops scanning.' }}
     />}
 
     </div>

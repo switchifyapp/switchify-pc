@@ -903,7 +903,7 @@ it("saves a time to hide panels after inactivity, which starts off and belongs t
   }
   expect(within(hide).getByRole("status", { name: "Hide panels after inactivity" })).toHaveTextContent("15 s");
   fireEvent.click(screen.getByRole("button", { name: "More about hiding panels after inactivity" }));
-  expect(screen.getByText("Press any switch to bring the panel back where it was. That press does nothing else. Set from Off to 300 seconds.")).toBeVisible();
+  expect(screen.getByText("Press any switch to bring the panel back where it was. That press does nothing else, unless the switch opens a panel or stops scanning. Set from Off to 300 seconds.")).toBeVisible();
   // Back to off, one step below the shortest time.
   for (let i = 0; i < 3; i++) fireEvent.click(within(hide).getByRole("button", { name: "Decrease hide panels after inactivity by 5 seconds" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.hidePanelAfterMs).toBe(0));
