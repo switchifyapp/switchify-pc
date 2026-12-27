@@ -1154,6 +1154,7 @@ impl Keyboard {
                     PanelAction::Prediction => {
                         return self.choose_prediction(self.extra_prediction_index(key)?);
                     }
+                    PanelAction::HidePanel => return Some(Output::Tile(key)),
                     PanelAction::Pause => {
                         self.scan.wait();
                         return None;

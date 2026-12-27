@@ -11,6 +11,7 @@ pub enum Action {
     Next,
     Back,
     Pause,
+    HidePanel,
     Reverse,
     Stop,
     Cancel,
@@ -56,6 +57,7 @@ impl Action {
             Self::Next => "Next",
             Self::Back => "Previous",
             Self::Pause => "Pause / resume",
+            Self::HidePanel => "Hide / show panel",
             Self::Reverse => "Reverse direction",
             Self::Stop => "Stop scanning",
             Self::Cancel => "Disable scanning",
@@ -517,8 +519,9 @@ pub trait Technique {
     fn frame(&self) -> Frame;
     fn add_progress(&self, _frame: &mut Frame) {}
     fn phase(&self) -> Self::Phase;
-    /// True once automatic movement has completed the configured number of passes
-    /// without a selection; the session then resets and waits for Select.
+    fn panel_hidden(&self) -> bool {
+        false
+    }
     fn pausable(&self) -> bool {
         true
     }
@@ -538,6 +541,8 @@ pub trait Technique {
     fn take_selection(&mut self) -> Option<Self::Selection> {
         None
     }
+    /// True once automatic movement has completed the configured number of passes
+    /// without a selection; the session then resets and waits for Select.
     fn exhausted(&self) -> bool {
         false
     }
@@ -567,7 +572,7 @@ impl<T: Technique> Session<T> {
         self.active
     }
     pub fn paused(&self) -> bool {
-        self.paused
+        self.paused || self.technique.panel_hidden()
     }
     /// Begins the session on a page the technique opens itself, as trying a
     /// panel from its editor does, rather than on the page Select would open.
@@ -601,6 +606,13 @@ impl<T: Technique> Session<T> {
             }
             return None;
         }
+        if self.technique.panel_hidden() {
+            if matches!(action, Action::Select | Action::HidePanel) {
+                self.paused = false;
+                return self.technique.handle(action);
+            }
+            return None;
+        }
         if action == Action::Pause {
             if self.technique.pausable() {
                 self.paused = !self.paused;
@@ -622,7 +634,7 @@ impl<T: Technique> Session<T> {
         selection
     }
     pub fn tick(&mut self, elapsed_ms: u64, select_held: bool) {
-        if self.active && elapsed_ms > 0 {
+        if self.active && !self.technique.panel_hidden() && elapsed_ms > 0 {
             self.technique.update(
                 elapsed_ms.min(MAX_ELAPSED_MS),
                 UpdateContext {
@@ -659,7 +671,7 @@ impl<T: Technique> Session<T> {
     pub fn frame(&self) -> Frame {
         if self.active {
             let mut frame = self.technique.frame();
-            if !self.paused {
+            if !self.paused() {
                 self.technique.add_progress(&mut frame);
             }
             frame

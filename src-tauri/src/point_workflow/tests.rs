@@ -3804,6 +3804,96 @@ fn point_opened_from_any_tile_returns_home_if_it_fails() {
     fails_to_home(&mut s.technique, request);
 }
 
+fn check_hidden_panel(
+    s: &mut Session<Workflow>,
+    tiles: Vec<crate::scanning::FrameTile>,
+    resume: Action,
+) {
+    assert!(!tiles.is_empty());
+    assert!(s.paused());
+    assert!(s.frame().tiles.is_empty());
+    for _ in 0..40 {
+        s.tick(250, false);
+    }
+    assert_eq!(s.action(Action::Next), None);
+    assert!(s.frame().tiles.is_empty());
+    assert_eq!(s.action(resume), None);
+    assert!(!s.paused());
+    assert_eq!(s.frame().tiles, tiles);
+}
+
+#[test]
+fn hiding_home_freezes_the_highlight_until_select_or_the_same_switch() {
+    let mut s = board_session(vec![]);
+    s.action(Action::Select);
+    s.action(Action::Next);
+    for resume in [Action::Select, Action::HidePanel] {
+        let tiles = s.frame().tiles;
+        assert_eq!(s.action(Action::HidePanel), None);
+        check_hidden_panel(&mut s, tiles, resume);
+    }
+    s.action(Action::HidePanel);
+    assert!(!s.technique.retain_panel());
+    s.action(Action::Stop);
+    assert!(!s.active());
+    s.action(Action::Select);
+    assert!(!s.frame().tiles.is_empty());
+}
+
+#[test]
+fn hide_tile_returns_to_the_same_custom_panel_without_selecting_again() {
+    let mut s = board_session(vec![board(
+        "first",
+        "First",
+        vec![
+            vec![("Hide", PanelAction::HidePanel)],
+            vec![("Close", PanelAction::Close)],
+        ],
+    )]);
+    open_only_panel(&mut s);
+    let tiles = s.frame().tiles;
+    assert_eq!(s.action(Action::Select), None);
+    check_hidden_panel(&mut s, tiles, Action::Select);
+}
+
+#[test]
+fn hiding_during_a_drag_keeps_the_mouse_panel_visible() {
+    let mut s = session(false);
+    s.action(Action::OpenMouse);
+    s.technique.mouse.dragging = true;
+    assert_eq!(s.action(Action::HidePanel), None);
+    assert!(!s.frame().tiles.is_empty());
+    assert!(s.technique.mouse.dragging);
+}
+
+#[test]
+fn hide_tiles_on_the_keyboard_and_mouse_leave_the_scan_in_place() {
+    for target in [ExtraTarget::Keyboard, ExtraTarget::Mouse] {
+        let mut s = Session::new(
+            with_added_tiles(target, vec![extra("Hide", PanelAction::HidePanel, 1)]),
+            true,
+        );
+        let action = match target {
+            ExtraTarget::Keyboard => Action::OpenKeyboard,
+            ExtraTarget::Mouse => Action::OpenMouse,
+        };
+        s.action(action);
+        s.technique.execution_succeeded();
+        s.action(Action::Next);
+        let tiles = s.frame().tiles;
+        let request = match target {
+            ExtraTarget::Keyboard => s
+                .technique
+                .choose_key(crate::scan_keyboard::Key::Extra(0, 0)),
+            ExtraTarget::Mouse => s
+                .technique
+                .choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0)),
+        };
+        assert_eq!(request, None);
+        check_hidden_panel(&mut s, tiles, Action::Select);
+    }
+}
+
 #[test]
 fn pause_pauses_the_scan_the_tile_is_on() {
     // On one of the user's panels, the panel pauses and Select resumes it.

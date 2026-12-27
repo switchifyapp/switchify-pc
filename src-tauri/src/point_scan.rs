@@ -415,6 +415,7 @@ impl Engine {
             }
             Action::Reverse => self.direction = -self.direction,
             Action::Pause
+            | Action::HidePanel
             | Action::Stop
             | Action::Cancel
             | Action::OpenKeyboard

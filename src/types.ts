@@ -117,6 +117,7 @@ export type PanelAction =
   | { type: "prediction" }
   | { type: "predictions" }
   | { type: "pause" }
+  | { type: "hidePanel" }
   | { type: "reverse" }
   | { type: "display"; next: boolean }
   | { type: "back" }
@@ -252,7 +253,7 @@ export type SyncView = {
 
 /** A switch action that needs no value. The scanning module gives each one a label. */
 export type NamedSwitchAction =
-  | "select" | "openKeyboard" | "openPoint" | "openMouse" | "next" | "back" | "reverse" | "stop" | "pause"
+  | "select" | "openKeyboard" | "openPoint" | "openMouse" | "next" | "back" | "reverse" | "stop" | "pause" | "hidePanel"
   | "toggleMouseBlocks" | "toggleAutoSelect" | "clickAtPointer";
 
 export type SwitchAction = NamedSwitchAction | { openMenu: MenuKind } | { openCustomPanel: string };

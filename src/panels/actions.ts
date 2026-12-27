@@ -21,6 +21,7 @@ export function canChain(action: PanelAction) {
     case "prediction":
     case "predictions":
     case "myPanels":
+    case "hidePanel":
     case "pause":
     case "reverse":
     case "display":
