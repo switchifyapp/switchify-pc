@@ -932,6 +932,9 @@ impl Keyboard {
         self.prefer_predictions = false;
         self.scan.restart_in_place();
     }
+    pub(crate) fn reset_scan_clock(&mut self) {
+        self.scan.reset_clock();
+    }
     pub fn remaining(&self, period: u64) -> Option<crate::scanning::ScanProgress> {
         self.scan.remaining(period, &self.rows)
     }

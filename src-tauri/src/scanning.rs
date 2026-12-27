@@ -519,6 +519,7 @@ pub trait Technique {
     fn frame(&self) -> Frame;
     fn add_progress(&self, _frame: &mut Frame) {}
     fn phase(&self) -> Self::Phase;
+    /// A hidden panel keeps its navigation state but must not advance or accept selections.
     fn panel_hidden(&self) -> bool {
         false
     }
@@ -606,9 +607,10 @@ impl<T: Technique> Session<T> {
             }
             return None;
         }
+        // Consume navigation while the highlight is invisible. A separate
+        // Pause set before hiding still applies when the panel returns.
         if self.technique.panel_hidden() {
             if matches!(action, Action::Select | Action::HidePanel) {
-                self.paused = false;
                 return self.technique.handle(action);
             }
             return None;

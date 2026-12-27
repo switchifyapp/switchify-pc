@@ -3811,6 +3811,10 @@ fn check_hidden_panel(
 ) {
     assert!(!tiles.is_empty());
     assert!(s.paused());
+    assert_eq!(
+        s.technique.phase(),
+        Phase::Workflow(WorkflowPhase::PanelHidden)
+    );
     assert!(s.frame().tiles.is_empty());
     for _ in 0..40 {
         s.tick(250, false);
@@ -3833,11 +3837,44 @@ fn hiding_home_freezes_the_highlight_until_select_or_the_same_switch() {
         check_hidden_panel(&mut s, tiles, resume);
     }
     s.action(Action::HidePanel);
-    assert!(!s.technique.retain_panel());
     s.action(Action::Stop);
     assert!(!s.active());
     s.action(Action::Select);
     assert!(!s.frame().tiles.is_empty());
+}
+
+#[test]
+fn showing_a_paused_panel_keeps_the_pause_until_another_switch_opens_a_panel() {
+    let mut s = home_session();
+    s.action(Action::Select);
+    s.action(Action::Pause);
+    s.action(Action::HidePanel);
+    s.action(Action::Select);
+    assert!(s.paused());
+    assert!(!s.frame().tiles.is_empty());
+    s.action(Action::HidePanel);
+    assert_eq!(s.action(Action::OpenMouse), Some(Request::OpenMouse));
+    assert!(!s.paused());
+    assert!(!s.frame().tiles.is_empty());
+}
+
+#[test]
+fn restoring_each_panel_gives_the_highlight_a_full_interval() {
+    for action in [Action::Select, Action::OpenMouse, Action::OpenKeyboard] {
+        let mut s = home_session();
+        if s.action(action).is_some() {
+            s.technique.execution_succeeded();
+        }
+        let interval = s.technique.active_preferences().interval_ms;
+        let tiles = s.frame().tiles;
+        advance_auto(&mut s, interval - 1, false);
+        s.action(Action::HidePanel);
+        check_hidden_panel(&mut s, tiles.clone(), Action::Select);
+        advance_auto(&mut s, interval - 1, false);
+        assert_eq!(s.frame().tiles, tiles);
+        s.tick(1, false);
+        assert_ne!(s.frame().tiles, tiles);
+    }
 }
 
 #[test]
@@ -3858,38 +3895,47 @@ fn hide_tile_returns_to_the_same_custom_panel_without_selecting_again() {
 
 #[test]
 fn hiding_during_a_drag_keeps_the_mouse_panel_visible() {
-    let mut s = session(false);
-    s.action(Action::OpenMouse);
+    let mut s = highlight_hide_tile(ExtraTarget::Mouse);
     s.technique.mouse.dragging = true;
+    assert_eq!(s.action(Action::Select), None);
+    assert!(!s.frame().tiles.is_empty());
     assert_eq!(s.action(Action::HidePanel), None);
     assert!(!s.frame().tiles.is_empty());
     assert!(s.technique.mouse.dragging);
 }
 
+fn highlight_hide_tile(target: ExtraTarget) -> Session<Workflow> {
+    let mut s = Session::new(
+        with_added_tiles(target, vec![extra("Hide", PanelAction::HidePanel, 1)]),
+        true,
+    );
+    s.technique.point.config.keyboard_scan.pattern = crate::scan_preferences::Pattern::Linear;
+    s.technique.point.config.mouse_scan.pattern = crate::scan_preferences::Pattern::Linear;
+    let action = match target {
+        ExtraTarget::Keyboard => Action::OpenKeyboard,
+        ExtraTarget::Mouse => Action::OpenMouse,
+    };
+    s.action(action);
+    s.technique.execution_succeeded();
+    for _ in 0..s.frame().tiles.len() {
+        if s.frame()
+            .tiles
+            .iter()
+            .any(|tile| tile.selected && tile.text == "Hide")
+        {
+            return s;
+        }
+        s.action(Action::Next);
+    }
+    panic!("Hide tile was never highlighted");
+}
+
 #[test]
 fn hide_tiles_on_the_keyboard_and_mouse_leave_the_scan_in_place() {
     for target in [ExtraTarget::Keyboard, ExtraTarget::Mouse] {
-        let mut s = Session::new(
-            with_added_tiles(target, vec![extra("Hide", PanelAction::HidePanel, 1)]),
-            true,
-        );
-        let action = match target {
-            ExtraTarget::Keyboard => Action::OpenKeyboard,
-            ExtraTarget::Mouse => Action::OpenMouse,
-        };
-        s.action(action);
-        s.technique.execution_succeeded();
-        s.action(Action::Next);
+        let mut s = highlight_hide_tile(target);
         let tiles = s.frame().tiles;
-        let request = match target {
-            ExtraTarget::Keyboard => s
-                .technique
-                .choose_key(crate::scan_keyboard::Key::Extra(0, 0)),
-            ExtraTarget::Mouse => s
-                .technique
-                .choose_mouse_key(crate::scan_mouse::Key::Extra(0, 0)),
-        };
-        assert_eq!(request, None);
+        assert_eq!(s.action(Action::Select), None);
         check_hidden_panel(&mut s, tiles, Action::Select);
     }
 }

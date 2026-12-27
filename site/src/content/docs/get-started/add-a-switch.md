@@ -99,6 +99,10 @@ Scanning instructions and messages use the same outline. They have no hold bar. 
 
 To clear the screen with one switch, keep **Select** as the press action and choose **Hide / show panel** for a hold under **Scanning**. Hold and release to hide the panel, then tap to bring it back. End a mouse drag before hiding the panel.
 
+While the panel is hidden, **Next**, **Previous**, **Reverse direction** and **Pause / resume** do nothing. If you paused before hiding, the panel stays paused when it returns. Otherwise the highlight gets a full scan interval when it comes back.
+
+**Hide / show panel** needs an open panel. It does nothing before scanning starts or while the point scanner is moving. During the Auto select countdown, a short press assigned to Hide opens the action menu and cancels the click.
+
 To open a panel with a hold, add a hold and pick the panel under **Open a panel**, **Open a menu** or **My panels**. Create and save custom panels on the **Panels** page first. Opening a menu or custom panel starts its scan, including when scanning was waiting or paused. Back returns to Home. If a custom panel is deleted, replace its unavailable assignment in the switch editor.
 
 In the switch editor, hold actions are tiles under **Hold**, in the order holding reaches them. Each tile shows how long to hold and the action, such as *Hold 1 s, Open keyboard*. The last tile, **Add a hold for…**, adds another and opens it ready to change.

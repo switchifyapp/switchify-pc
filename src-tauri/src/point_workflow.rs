@@ -134,6 +134,7 @@ impl Default for Phase {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowPhase {
+    PanelHidden,
     Keyboard,
     KeyboardSuspended,
     KeyboardOpening,
@@ -210,6 +211,7 @@ enum ReturnTo {
     StartPage,
 }
 pub struct Workflow {
+    /// Keep the stage and its navigation stack intact while drawing an empty frame.
     panel_hidden: bool,
     keyboard: crate::scan_keyboard::Keyboard,
     /// A layout or number line chosen on the keyboard is being saved.
@@ -2379,6 +2381,14 @@ impl Technique for Workflow {
         if self.panel_hidden {
             self.panel_hidden = false;
             if !action.opens_panel() {
+                // A switch can hide the highlight just before it moves. Give
+                // it a full interval without clearing a wait or changing direction.
+                match self.stage {
+                    Stage::Menu => self.menu.reset_scan_clock(),
+                    Stage::Keyboard => self.keyboard.reset_scan_clock(),
+                    Stage::Mouse => self.mouse.reset_scan_clock(),
+                    _ => {}
+                }
                 return None;
             }
         }
@@ -2621,6 +2631,9 @@ impl Technique for Workflow {
         self.pending.take()
     }
     fn phase(&self) -> Phase {
+        if self.panel_hidden {
+            return Phase::Workflow(WorkflowPhase::PanelHidden);
+        }
         match self.stage {
             Stage::KeyboardOpening => Phase::Workflow(WorkflowPhase::KeyboardOpening),
             Stage::Mouse | Stage::Menu if self.key_repeating() => {
