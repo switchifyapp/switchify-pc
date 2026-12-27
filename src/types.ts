@@ -332,7 +332,9 @@ export type ScanPreferences = Pick<ScanOptions, "direction" | "passLimit" | "pat
     groupRatePercent?: number;
     scanProgress?: boolean;
     /** A short tick each time the highlight moves. Shared by every scanner; missing means off. */
-    scanSound?: boolean } & Partial<Pick<ScanOptions, "nextScan" | "startFrom" | "rowGroups">> & Record<ScanArea, Partial<ScanOptions>>;
+    scanSound?: boolean;
+    /** How long an open panel goes without a switch before it hides, in milliseconds. Shared by every panel; missing or 0 means off. */
+    hidePanelAfterMs?: number } & Partial<Pick<ScanOptions, "nextScan" | "startFrom" | "rowGroups">> & Record<ScanArea, Partial<ScanOptions>>;
 
 export type KeyboardLayout = "qwerty" | "simpleQwerty" | "commonLetters";
 

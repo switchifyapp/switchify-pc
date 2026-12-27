@@ -180,6 +180,8 @@ To see what's behind a panel, add a **Hide panel** tile under **Panels and menus
 
 Choose **Hide panel** to clear the screen and pause scanning. Press **Select** once to bring back the same page and highlight. That press won't choose a tile. You can also [assign Hide / show panel to a switch](/get-started/add-a-switch/) to use it without adding tiles.
 
+To have panels hide by themselves when you stop using your switches, set [Hide panels after inactivity](/using/scanning-settings/#hide-panels-after-inactivity).
+
 ## Open a panel
 
 Press Select to open Home. Once you have made a panel, Home has a **My panels** item beside Scanning. Choose it to see your panels by name, then choose one to open it. The same item sits beside Close menu on the page that opens after you choose a point. From the mouse panel, choose **Home**, then **My panels**.

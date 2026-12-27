@@ -5,10 +5,10 @@ import { ChevronRight } from 'lucide-react';
 import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { PatternOptions } from './PatternOptions';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
-import { autoSelectDelayRange, firstItemRange, scanRateRange } from './timing';
+import { autoSelectDelayRange, firstItemRange, hidePanelAfterRange, scanRateRange } from './timing';
 import { sectionLabel, type SettingId } from '../find/index';
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
@@ -313,6 +313,11 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     {field('direction', 'Initial direction', locked => <OptionGroup<ScanOptions['direction']> legend="Initial direction" disabled={locked} value={effective.direction} options={[{ value: 'forward', label: 'Forward' }, { value: 'reverse', label: 'Reverse' }]} onChange={value => change('direction', value)} />)}
     {field('passLimit', 'Pass limit', locked => <OptionGroup<number> legend="Pass limit" disabled={locked} value={effective.passLimit} options={[1, 2, 3, 5, 0].map(value => ({ value, label: value ? `${value} ${value === 1 ? 'pass' : 'passes'}` : 'Unlimited' }))} onChange={value => change('passLimit', value)}
       note={{ about: 'the pass limit', summary: 'After this many automatic passes, scanning waits for Select.', detail: 'Unlimited keeps scanning until you pause or stop.' }} />)}
+    {area === 'shared' && <TimeStepper
+      setting="hide-panels" label={hidePanelAfterLabel} range={hidePanelAfterRange} zeroLabel="Off" disabled={disabled} value={resolved.hidePanelAfterMs}
+      onChange={hidePanelAfterMs => update('scanPreferences', { ...settings, hidePanelAfterMs })}
+      note={{ about: 'hiding panels after inactivity', summary: 'Hides an open panel when no switch is used for this long.', detail: 'Press Select to bring the panel back where it was. That press chooses nothing.' }}
+    />}
 
     </div>
     <SettingGroup section="appearance" title="Appearance" description="Choose a highlight that is easy to see.">

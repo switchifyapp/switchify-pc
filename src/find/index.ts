@@ -6,7 +6,7 @@ import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
 import { afterSelectionLabels, lastModeName, scannerAreas, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
-import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, patternLabel, groupTimeLabel, scanProgressLabel, sharedOptions } from "../scanning/preferences";
+import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, patternLabel, groupTimeLabel, hidePanelAfterLabel, scanProgressLabel, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
 import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from "../settings/updateChannel";
@@ -187,7 +187,9 @@ const catalogue = [
   { id: "direction", label: "Initial direction", words: ["forward", "reverse", "backwards", "order"], page: "scanning", section: "after",
     value: (c) => c.config ? cap(sharedOptions(c.config).direction) : null, related: ["item-scanning"] },
   { id: "pass-limit", label: "Pass limit", words: ["loops", "how many times", "stop scanning", "passes", "unlimited"], page: "scanning", section: "after",
-    value: (c) => { if (!c.config) return null; const n = sharedOptions(c.config).passLimit; return n ? `${n} ${n === 1 ? "pass" : "passes"}` : "Unlimited"; }, related: ["scan-rate"] },
+    value: (c) => { if (!c.config) return null; const n = sharedOptions(c.config).passLimit; return n ? `${n} ${n === 1 ? "pass" : "passes"}` : "Unlimited"; }, related: ["scan-rate", "hide-panels"] },
+  { id: "hide-panels", label: hidePanelAfterLabel, words: ["auto hide", "hide automatically", "idle", "timeout", "not using", "clear the screen", "panel in the way", "disappear"], page: "scanning", section: "after",
+    value: (c) => { if (!c.config) return null; const ms = resolveScanPreferences(c.config).hidePanelAfterMs; return ms ? `After ${seconds(ms)}` : "Off"; }, related: ["pass-limit", "panel-opacity"] },
   { id: "item-scanning", label: patternLabel, words: [...Object.values(itemScanningLabels), "item scanning", "groups", "rows", "row-column scanning", "row column scanning", "one item at a time", "row groups", "group scanning", "rows then items"], page: "scanning", section: "pattern",
     value: (c) => c.config ? itemScanningLabels[itemScanning(sharedOptions(c.config))] : null, related: ["advanced", "direction"] },
   { id: "colour", label: "Scanner colour", words: ["color", "highlight colour", "red", "green", "blue", "yellow", "outline", "see the highlight", "contrast", "visible"], page: "scanning", section: "appearance",

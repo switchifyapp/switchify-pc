@@ -888,6 +888,32 @@ it("saves first-item and in-group timing, which start off", async () => {
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.groupRatePercent).toBe(200));
 });
 
+it("saves a time to hide panels after inactivity, which starts off and belongs to every panel", async () => {
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  more();
+  const hide = screen.getByRole("group", { name: "Hide panels after inactivity" });
+  expect(hide).toHaveAccessibleDescription("Hides an open panel when no switch is used for this long.");
+  expect(within(hide).getByRole("status", { name: "Hide panels after inactivity" })).toHaveTextContent("Off");
+  expect(within(hide).getByRole("button", { name: "Decrease hide panels after inactivity by 5 seconds" })).toBeDisabled();
+  // Five seconds at a time.
+  for (let i = 0; i < 3; i++) {
+    fireEvent.click(within(hide).getByRole("button", { name: "Increase hide panels after inactivity by 5 seconds" }));
+    await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.hidePanelAfterMs).toBe(5000 + i * 5000));
+  }
+  expect(within(hide).getByRole("status", { name: "Hide panels after inactivity" })).toHaveTextContent("15 s");
+  fireEvent.click(screen.getByRole("button", { name: "More about hiding panels after inactivity" }));
+  expect(screen.getByText("Press Select to bring the panel back where it was. That press chooses nothing. Set from Off to 300 seconds.")).toBeVisible();
+  // Back to off, one step below the shortest time.
+  for (let i = 0; i < 3; i++) fireEvent.click(within(hide).getByRole("button", { name: "Decrease hide panels after inactivity by 5 seconds" }));
+  await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.hidePanelAfterMs).toBe(0));
+  expect(within(hide).getByRole("status", { name: "Hide panels after inactivity" })).toHaveTextContent("Off");
+  // A single scanner has no time of its own.
+  fireEvent.click(screen.getByRole("button", { name: "Customise menus" }));
+  await screen.findByRole("button", { name: "Back to scanning settings" });
+  expect(screen.queryByRole("group", { name: "Hide panels after inactivity" })).toBeNull();
+});
+
 
 it("keeps the prediction position when word prediction is turned off", async () => {
   render(<PointScan />);

@@ -844,8 +844,13 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .engine
-        .as_ref()
-        .is_some_and(|engine| engine.technique.auto_selecting());
+        .as_mut()
+        .is_some_and(|engine| {
+            // Every switch action is use of the open panel, including the
+            // ones below that never reach the scan.
+            engine.switch_used();
+            engine.technique.auto_selecting()
+        });
     let runs_now = A::immediate_selection(&action).is_some();
     let action = during_countdown(action, runs_now, counting_down);
     if action == Action::ToggleMouseBlocks {

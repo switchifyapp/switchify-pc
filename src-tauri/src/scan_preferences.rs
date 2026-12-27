@@ -125,6 +125,9 @@ pub struct Preferences {
     /// every scanner; missing means off.
     pub scan_sound: bool,
     pub scan_progress: bool,
+    /// How long an open panel goes without a switch before it hides. Shared
+    /// by every panel. 0 is off.
+    pub hide_panel_after_ms: u64,
     pub point: Overrides,
     pub menu: Overrides,
     pub keyboard: Overrides,
@@ -151,6 +154,7 @@ impl Default for Preferences {
             group_rate_percent: 100,
             scan_sound: false,
             scan_progress: false,
+            hide_panel_after_ms: 0,
             point: Default::default(),
             menu: Default::default(),
             keyboard: Default::default(),
@@ -191,7 +195,20 @@ impl Resolved {
 fn valid_passes(value: usize) -> bool {
     matches!(value, 0 | 1 | 2 | 3 | 5)
 }
+/// A time to hide a panel after that this version offers, or off.
+fn offered_hide_panel_after(ms: u64) -> u64 {
+    if crate::timing::HIDE_PANEL_AFTER.contains_u64(ms) {
+        ms
+    } else {
+        0
+    }
+}
 impl Preferences {
+    /// How long an open panel goes without a switch before it hides, or
+    /// `None` when panels stay until they are used or hidden.
+    pub fn hide_panel_after(&self) -> Option<u64> {
+        Some(offered_hide_panel_after(self.hide_panel_after_ms)).filter(|ms| *ms > 0)
+    }
     pub fn resolve(
         &self,
         area: Area,
@@ -292,6 +309,7 @@ pub fn deserialize_preferences<'de, D: serde::Deserializer<'de>>(
     if !valid_group_rate(preferences.group_rate_percent) {
         preferences.group_rate_percent = 100;
     }
+    preferences.hide_panel_after_ms = offered_hide_panel_after(preferences.hide_panel_after_ms);
     for local in [
         &mut preferences.point,
         &mut preferences.menu,
@@ -521,6 +539,7 @@ mod tests {
             group_rate_percent: 200,
             scan_sound: true,
             scan_progress: true,
+            hide_panel_after_ms: 30_000,
             point: override_all,
             menu: override_all,
             keyboard: override_all,
@@ -667,6 +686,50 @@ mod tests {
         for first in [50, 3100] {
             let saved = read(serde_json::json!({ "firstItemMs": first }));
             assert_eq!(saved.first_item_ms, 0, "{first}");
+        }
+    }
+    #[test]
+    fn hiding_an_unused_panel_defaults_off_round_trips_and_is_shared() {
+        let saved = read(serde_json::json!({"direction": "reverse"}));
+        assert_eq!(saved.hide_panel_after_ms, 0);
+        assert_eq!(saved.hide_panel_after(), None);
+        let chosen = Preferences {
+            hide_panel_after_ms: 30_000,
+            ..Default::default()
+        };
+        assert_eq!(chosen.hide_panel_after(), Some(30_000));
+        let mut stored = serde_json::to_value(&chosen).unwrap();
+        assert_eq!(stored["hidePanelAfterMs"], 30_000);
+        // An area never has a time of its own.
+        stored["menu"] = serde_json::json!({"hidePanelAfterMs": 5000});
+        assert_eq!(read(stored), chosen);
+        // Any 5 seconds up to 5 minutes is kept.
+        for ms in [5000, 10_000, 65_000, 300_000] {
+            let saved = read(serde_json::json!({ "hidePanelAfterMs": ms }));
+            assert_eq!(saved.hide_panel_after(), Some(ms), "{ms}");
+        }
+        // A time this version does not offer falls back to off alone, read
+        // from a file or set without one.
+        for ms in [
+            serde_json::json!(1),
+            serde_json::json!(4999),
+            serde_json::json!(7500),
+            serde_json::json!(305_000),
+            serde_json::json!(u64::MAX),
+            serde_json::json!(-5000),
+            serde_json::json!("soon"),
+            serde_json::json!(null),
+        ] {
+            let saved = read(serde_json::json!({ "passLimit": 5, "hidePanelAfterMs": ms }));
+            assert_eq!(saved.pass_limit, 5);
+            assert_eq!(saved.hide_panel_after_ms, 0, "{ms}");
+            if let Some(ms) = ms.as_u64() {
+                let unread = Preferences {
+                    hide_panel_after_ms: ms,
+                    ..Default::default()
+                };
+                assert_eq!(unread.hide_panel_after(), None, "{ms}");
+            }
         }
     }
     #[test]
