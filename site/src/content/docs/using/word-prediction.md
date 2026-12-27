@@ -55,7 +55,7 @@ To put the full list where you can reach it easily, open **Panels**, choose **Ke
 
 ## Choosing a word
 
-Close the keyboard and reopen it in the same place to carry on with the word or sentence you were typing. Press **Enter** to start fresh. Stopping scanning also clears the text used for suggestions.
+Close the keyboard and reopen it in the same place to carry on with the word or sentence you were typing. If your phone disconnects and the panel stays open, you can continue the word when scanning resumes. Press **Enter** to start fresh. Stopping scanning and closing the panel clears the text used for suggestions.
 
 Before you type anything, the keyboard offers words that often begin a sentence, such as *I*, *the* and *you*, so you can start with one. They come back after a full stop, with a capital, and after Enter. They also come back when you click, scroll or switch to another app or window, because you may now be typing somewhere else.
 

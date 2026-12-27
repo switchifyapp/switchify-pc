@@ -699,8 +699,7 @@ impl Adapter for PointScan {
     fn release_scan_keys() -> Result<(), String> {
         crate::scan_executor::release_scan_keys()
     }
-    fn cleanup(_app: &AppHandle) -> Result<(), String> {
-        crate::prediction::stop();
+    fn cleanup_input() -> Result<(), String> {
         crate::scan_executor::cleanup()
     }
 }

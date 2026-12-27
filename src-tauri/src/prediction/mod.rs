@@ -1274,7 +1274,7 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, pan
 }
 
 #[cfg(test)]
-pub(crate) use tests::assert_ends_prediction;
+pub(crate) use tests::{assert_ends_prediction, assert_resumes_prediction};
 
 #[cfg(test)]
 mod tests {
@@ -2230,17 +2230,14 @@ mod tests {
         let listed = String::from_utf8_lossy(&output.unwrap().stdout).to_lowercase();
         listed.contains(image) && listed.split_whitespace().any(|w| w == pid.to_string())
     }
-    #[test]
-    fn closing_keeps_the_worker_and_unfinished_word_until_enter() {
+    pub(crate) fn assert_resumes_prediction(pause: impl FnOnce()) {
         let held = worker_with_unfinished_word();
         SERVICE.with(|slot| {
             slot.borrow_mut().accept = Some((1, 0));
             slot.borrow_mut().sync_keyboard(&mut Keyboard::new(false));
             slot.borrow_mut().outstanding = Some(Instant::now() - Duration::from_secs(5));
         });
-        // Both the close request and the polls between opens call close.
-        close();
-        close();
+        pause();
         SERVICE.with(|slot| {
             let mut s = slot.borrow_mut();
             let old_generation = s.generation;
@@ -2256,6 +2253,14 @@ mod tests {
         });
         stop();
         assert!(!alive(held));
+    }
+    #[test]
+    fn closing_keeps_the_worker_and_unfinished_word_until_enter() {
+        assert_resumes_prediction(|| {
+            // Both the close request and the polls between opens call close.
+            close();
+            close();
+        });
     }
     #[test]
     fn closing_without_a_working_worker_starts_no_spare_and_stop_kills_one() {

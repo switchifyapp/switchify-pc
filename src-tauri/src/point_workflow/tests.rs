@@ -422,8 +422,13 @@ fn disconnect_keeps_the_open_panel_but_drops_drag_and_point_scans() {
     assert_eq!(workflow.menu.custom_id.as_deref(), Some("greetings"));
     workflow.selected(Item::Keyboard);
     workflow.execution_succeeded();
+    use crate::scan_keyboard::{Modifier, Page};
+    workflow.keyboard.pages = crate::scan_panel::Pages::Showing(Page::Symbols);
+    workflow.keyboard.modifiers[1] = Modifier::Locked;
     assert!(workflow.retain_panel());
     assert!(workflow.keyboard_open());
+    assert_eq!(workflow.keyboard.pages.current(), Page::Symbols);
+    assert_eq!(workflow.keyboard.modifiers, [Modifier::Off; 4]);
     workflow.open_mouse(true);
     workflow.mouse.dragging = true;
     workflow.pending = Some(Request::MouseDrag);

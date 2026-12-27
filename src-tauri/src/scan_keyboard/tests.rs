@@ -696,6 +696,9 @@ fn smart_punctuation_owns_spacing_and_capitalizes_one_letter() {
         }))
     );
     keyboard.succeeded_with_context(context(1));
+    let mut resumed = Keyboard::new(false);
+    resumed.resume_typing_from(&keyboard);
+    let mut keyboard = resumed;
     assert_eq!(keyboard.label(Key::Character('a', 'A')), "A");
     assert_eq!(keyboard.choose_with_context(space, context(1)), None);
     assert_eq!(

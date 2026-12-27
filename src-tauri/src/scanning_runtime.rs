@@ -72,7 +72,7 @@ pub trait Adapter: Send + Sync + 'static {
     }
     fn holding_key(technique: &Self::Technique) -> bool;
     fn release_scan_keys() -> Result<(), String>;
-    fn cleanup(app: &AppHandle) -> Result<(), String>;
+    fn cleanup_input() -> Result<(), String>;
     fn validate(config: &Self::Config) -> Result<(), String>;
     fn switches(config: &Self::Config) -> SwitchSettings;
     fn create(
@@ -468,6 +468,21 @@ impl From<crate::control_session::EndReason> for Reset {
     }
 }
 impl<A: Adapter> Controller<A> {
+    fn reset_capture(&self, reset: Reset, message: &str) {
+        let retained = {
+            let mut data = self.data.lock().unwrap_or_else(|p| p.into_inner());
+            data.reset_capture(self.effective_reset(reset));
+            data.message = message.into();
+            data.engine.is_some()
+        };
+        if retained {
+            // Cancel pending insertions. The next poll checks focus and outside
+            // input before asking for suggestions for the unfinished word.
+            crate::prediction::close();
+        } else {
+            crate::prediction::stop();
+        }
+    }
     fn effective_reset(&self, reset: Reset) -> Reset {
         if self.stop_pending.swap(false, Ordering::SeqCst) || self.halted.load(Ordering::SeqCst) {
             Reset::Stop
@@ -521,12 +536,8 @@ fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, reset: 
     let c = app.state::<Controller<A>>();
     c.enabled.store(false, Ordering::SeqCst);
     c.generation.fetch_add(1, Ordering::SeqCst);
-    {
-        let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-        d.reset_capture(c.effective_reset(reset));
-        d.message = message.into();
-    }
-    let cleanup = A::cleanup(app);
+    c.reset_capture(reset, message);
+    let cleanup = A::cleanup_input();
     crate::remote_scan::record_cleanup(app, cleanup.is_ok());
     if cleanup.is_err() {
         c.data.lock().unwrap_or_else(|p| p.into_inner()).message =
@@ -1057,7 +1068,8 @@ fn dispatch<A: Adapter>(
             }
         }
         Err(error) => {
-            A::cleanup(app)?;
+            crate::prediction::stop();
+            A::cleanup_input()?;
             let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
             d.message = error.clone();
             if let Some(engine) = d.engine.as_mut() {
@@ -1821,7 +1833,8 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         }
     }
     if !c.enabled.load(Ordering::SeqCst) {
-        let cleanup = A::cleanup(app);
+        // Retry input release while a retained panel waits for switches.
+        let cleanup = A::cleanup_input();
         crate::remote_scan::record_cleanup(app, cleanup.is_ok());
         ensure::<A>(app);
         return;
@@ -2333,6 +2346,29 @@ mod arming_tests {
                 assert!(data.engine.is_none());
             }
         }
+    }
+
+    #[test]
+    fn retained_keyboard_resumes_prediction_until_a_full_stop() {
+        use super::{Controller, Reset, Session};
+        use crate::{
+            point_scan_runtime::PointScan,
+            scanning::{Action, Technique},
+        };
+        let controller = Controller::<PointScan>::with_config(Default::default());
+        let mut data = controller.data.lock().unwrap();
+        let mut session = Session::new(super::test_workflow(&data.config), true);
+        session.action(Action::OpenKeyboard);
+        session.technique.execution_succeeded();
+        data.engine = Some(session);
+        drop(data);
+        crate::prediction::assert_resumes_prediction(|| {
+            controller.reset_capture(Reset::Phone, "Disconnected");
+            controller.reset_capture(Reset::Phone, "Reconnected");
+        });
+        crate::prediction::assert_ends_prediction(|| {
+            controller.reset_capture(Reset::Stop, "Stopped")
+        });
     }
 
     #[test]
