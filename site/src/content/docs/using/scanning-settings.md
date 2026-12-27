@@ -98,7 +98,11 @@ Choosing **Back** in a menu opens the menu above it afresh, scanning from the be
 
 **Hide panels after inactivity** is off unless you set a time. It is under **More options** on the Scanning page, below **Pass limit**. Use **−** and **+** to change it five seconds at a time, up to 300 seconds, which is 5 minutes.
 
-When you haven't used a switch for that long, the open panel leaves the screen so you can see what is behind it. Home and the other menus, [your own panels](/using/panels/), the keyboard and the mouse panel all hide this way. The panel keeps its page and highlight, and scanning stops until it comes back. Press **Select** once to bring it back. That press doesn't choose anything. A switch set to [**Hide / show panel**](/get-started/add-a-switch/) brings it back too.
+When you haven't used a switch for that long, the open panel leaves the screen so you can see what is behind it. Home and the other menus, [your own panels](/using/panels/), the keyboard and the mouse panel all hide this way. The panel keeps its page and highlight, and scanning stops until it comes back.
+
+Press any switch to bring the panel back. That press does nothing else, so it won't choose a tile, move the highlight or click. A switch set to open a panel, such as the keyboard, opens that panel as usual.
+
+This differs from a panel you hide yourself with [**Hide panel**](/using/panels/#hide-a-panel). That one stays hidden until you press **Select** or a switch set to **Hide / show panel**.
 
 Pressing or holding any switch counts as using the panel and starts the time again. That includes a switch that clicks at the pointer.
 

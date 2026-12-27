@@ -523,13 +523,14 @@ impl<A: Adapter> Data<A> {
     }
     /// A switch action arrived. Whatever it goes on to do, it is use of the
     /// open panel, including the actions `switch` runs without the scan.
-    /// Returns whether Auto select is counting down.
-    fn switch_arrived(&mut self) -> bool {
+    /// Returns what the action does now, which for a panel that hid unused
+    /// is only to bring it back, and whether Auto select is counting down.
+    fn switch_arrived(&mut self, action: Action) -> (Action, bool) {
         let Some(engine) = self.engine.as_mut() else {
-            return false;
+            return (action, false);
         };
         engine.switch_used();
-        engine.technique.auto_selecting()
+        (engine.waking(action), engine.technique.auto_selecting())
     }
     fn update_prediction_capture(&self) {
         crate::prediction::set_captured_keys(&prediction_captured_keys(
@@ -849,11 +850,11 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
     }
     // The gestures keep a press action whose switch also has a panel on
     // hold, so a click arriving now still yields to the countdown.
-    let counting_down = c
+    let (action, counting_down) = c
         .data
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .switch_arrived();
+        .switch_arrived(action);
     let runs_now = A::immediate_selection(&action).is_some();
     let action = during_countdown(action, runs_now, counting_down);
     if action == Action::ToggleMouseBlocks {
@@ -2391,8 +2392,9 @@ mod arming_tests {
         config.scan_preferences.hide_panel_after_ms = HIDE_AFTER;
         let controller = Controller::<PointScan>::with_config(config);
         let mut data = controller.data.lock().unwrap();
+        let click = Action::ClickAtPointer;
         // No scan yet, as when the first switch arrives.
-        assert!(!data.switch_arrived());
+        assert_eq!(data.switch_arrived(click.clone()), (click.clone(), false));
         let mut session = Session::new(super::test_workflow(&data.config), false);
         session.action(Action::Select);
         data.engine = Some(session);
@@ -2406,9 +2408,22 @@ mod arming_tests {
         };
         // A click at the pointer or a saved setting never reaches the scan.
         assert!(!unused_for(&mut data, HIDE_AFTER - 250));
-        assert!(!data.switch_arrived());
+        assert_eq!(data.switch_arrived(click.clone()), (click.clone(), false));
         assert!(!unused_for(&mut data, HIDE_AFTER - 250));
         assert!(unused_for(&mut data, 250));
+        // Hidden for going unused, the same switch only brings the panel
+        // back, also after a phone joined or left meanwhile.
+        data.reset_capture(super::Reset::Phone);
+        assert!(unused_for(&mut data, 0));
+        let (wakes, _) = data.switch_arrived(click.clone());
+        assert_eq!(wakes, Action::Select);
+        let engine = data.engine.as_mut().unwrap();
+        assert_eq!(engine.action(wakes), None);
+        assert!(!engine.frame().tiles.is_empty());
+        // A panel the user hid leaves that switch its click.
+        engine.action(Action::HidePanel);
+        assert!(engine.frame().tiles.is_empty());
+        assert_eq!(data.switch_arrived(click.clone()), (click, false));
     }
 
     #[test]

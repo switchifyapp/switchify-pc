@@ -564,6 +564,9 @@ pub struct Session<T: Technique> {
     paused: bool,
     /// How long a panel that can hide has shown since a switch was last used.
     unused_ms: u64,
+    /// The panel hid because it went unused. One the user hid stays hidden
+    /// for switches that act outside the scan; this one comes back on any.
+    hid_unused: bool,
 }
 impl<T: Technique> Session<T> {
     pub fn new(technique: T, automatic: bool) -> Self {
@@ -573,6 +576,22 @@ impl<T: Technique> Session<T> {
             active: false,
             paused: false,
             unused_ms: 0,
+            hid_unused: false,
+        }
+    }
+    /// What a switch's action does now. A panel that hid because it went
+    /// unused comes back on any switch, and that press does nothing else:
+    /// the user cannot see what it would act on. A switch that opens a panel
+    /// or ends the scan still does.
+    pub fn waking(&self, action: Action) -> Action {
+        let wakes = self.hid_unused
+            && self.technique.panel_hidden()
+            && !action.opens_panel()
+            && !matches!(action, Action::Cancel | Action::Stop);
+        if wakes {
+            Action::Select
+        } else {
+            action
         }
     }
     /// A switch was used. `action` counts as use by itself; this is for a
@@ -600,6 +619,9 @@ impl<T: Technique> Session<T> {
         open(&mut self.technique)
     }
     pub fn action(&mut self, action: Action) -> Option<T::Selection> {
+        let action = self.waking(action);
+        // The user hides a panel with an action, so that hide starts from here.
+        self.hid_unused = false;
         self.switch_used();
         if matches!(action, Action::Cancel | Action::Stop) {
             self.reset();
@@ -696,6 +718,7 @@ impl<T: Technique> Session<T> {
         if self.unused_ms >= limit {
             self.unused_ms = 0;
             self.technique.hide_unused_panel();
+            self.hid_unused = self.technique.panel_hidden();
         }
     }
     pub fn take_selection(&mut self) -> Option<T::Selection> {
@@ -900,7 +923,7 @@ mod tests {
         assert_eq!(s.technique.elapsed, MAX_ELAPSED_MS);
     }
     #[test]
-    fn an_unused_panel_hides_at_its_time_and_select_brings_it_back() {
+    fn an_unused_panel_hides_at_its_time_and_a_switch_brings_it_back() {
         for automatic in [false, true] {
             let mut s = hiding_after(1000, automatic);
             tick_for(&mut s, 950);
@@ -909,15 +932,14 @@ mod tests {
             s.tick(50, false);
             assert!(s.technique.hidden);
             assert!(s.paused());
-            // Nothing moves or is chosen while it is hidden.
+            // Nothing moves while it is hidden.
             let place = s.technique.phase();
             tick_for(&mut s, 5000);
-            assert_eq!(s.action(Action::Next), None);
             assert_eq!(s.technique.phase(), place);
             assert!(s.technique.hidden);
-            // The press that brings it back chooses nothing, and the panel
-            // gets its whole time again.
-            assert_eq!(s.action(Action::Select), None);
+            // The press that brings it back neither moves nor chooses, and
+            // the panel gets its whole time again.
+            assert_eq!(s.action(Action::Next), None);
             assert!(s.active());
             assert!(!s.technique.hidden);
             assert_eq!(s.technique.phase(), place);
@@ -945,6 +967,75 @@ mod tests {
         assert_eq!(scanning.technique.phase(), seen);
         scanning.tick(50, false);
         assert_ne!(scanning.technique.phase(), seen);
+    }
+    #[test]
+    fn a_panel_that_hid_unused_comes_back_on_any_switch_which_does_nothing_else() {
+        for switch in [
+            Action::Select,
+            Action::Next,
+            Action::Back,
+            Action::Pause,
+            Action::HidePanel,
+            Action::Reverse,
+            Action::ToggleMouseBlocks,
+            Action::ToggleAutoSelect,
+            Action::ClickAtPointer,
+        ] {
+            let mut s = hiding_after(1000, false);
+            s.action(Action::Next);
+            let seen = s.technique.phase();
+            // Showing, each switch does what it always does.
+            assert_eq!(s.waking(switch.clone()), switch);
+            tick_for(&mut s, 1000);
+            assert!(s.technique.hidden);
+            // Hidden, the runtime sends the same press as the one that wakes.
+            assert_eq!(s.waking(switch.clone()), Action::Select, "{switch:?}");
+            assert_eq!(s.action(switch.clone()), None);
+            assert!(!s.technique.hidden, "{switch:?}");
+            assert!(!s.paused());
+            assert_eq!(s.technique.phase(), seen, "{switch:?}");
+            assert_eq!(s.waking(switch.clone()), switch);
+        }
+    }
+    #[test]
+    fn a_switch_that_opens_a_panel_or_ends_the_scan_still_does_when_the_panel_hid_unused() {
+        for switch in [
+            Action::OpenKeyboard,
+            Action::OpenPoint,
+            Action::OpenMouse,
+            Action::OpenCustomPanel("greetings".into()),
+            Action::Stop,
+            Action::Cancel,
+        ] {
+            let mut s = hiding_after(1000, false);
+            tick_for(&mut s, 1000);
+            assert!(s.technique.hidden);
+            assert_eq!(s.waking(switch.clone()), switch);
+        }
+        let mut s = hiding_after(1000, false);
+        tick_for(&mut s, 1000);
+        s.action(Action::Stop);
+        assert!(!s.active());
+    }
+    #[test]
+    fn a_panel_the_user_hid_waits_for_select_even_after_one_that_hid_unused() {
+        let mut s = hiding_after(1000, false);
+        let hidden_by_user = |s: &mut Session<Items>| {
+            s.technique.hidden = true;
+            for switch in [Action::Next, Action::Pause, Action::ClickAtPointer] {
+                assert_eq!(s.waking(switch.clone()), switch);
+                assert_eq!(s.action(switch), None);
+                assert!(s.technique.hidden);
+            }
+            s.action(Action::Select);
+            assert!(!s.technique.hidden);
+        };
+        hidden_by_user(&mut s);
+        tick_for(&mut s, 1000);
+        assert!(s.technique.hidden);
+        s.action(Action::Next);
+        assert!(!s.technique.hidden);
+        hidden_by_user(&mut s);
     }
     #[test]
     fn using_or_holding_a_switch_starts_the_time_to_hide_again() {
