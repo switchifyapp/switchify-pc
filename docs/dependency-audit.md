@@ -31,7 +31,8 @@ Cargo includes those dependencies in `src-tauri/Cargo.lock` even when
 building for Windows or macOS.
 
 Before ignoring this one advisory for that lockfile, the script checks
-the locked dependency trees with all features enabled. It stops if the
+locked Cargo metadata across all targets, including dev dependencies,
+and the desktop dependency trees with all features enabled. It stops if the
 zbus version changes, disappears or appears in the normal or build
 dependencies for Windows or macOS on x64 or arm64. The other four
 lockfiles get no exception.
