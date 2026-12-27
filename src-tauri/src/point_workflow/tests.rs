@@ -5193,6 +5193,24 @@ fn auto_click_runs_once_in_every_scan_mode_and_then_waits() {
     }
 }
 #[test]
+fn short_hide_press_with_a_keyboard_hold_cancels_the_countdown() {
+    let mut session = auto_session(crate::point_scan::Mode::Line, false);
+    let mut settings = crate::switches::Settings::migrate(&Config::default());
+    let binding = &mut settings.bindings[1];
+    binding.press_action = Action::HidePanel;
+    binding.hold_actions = vec![Action::OpenKeyboard];
+    let mut gestures = crate::switch_gestures::Gestures::default();
+    let id = &settings.bindings[1].id;
+    gestures.pressed_for_scan(id, 0, &settings, session.technique.auto_selecting());
+    let action = gestures.released(id, 100).unwrap();
+    assert_eq!(action, Action::HidePanel);
+    assert_eq!(session.action(action), None);
+    assert!(session.technique.menu_open());
+    advance_auto(&mut session, 2000, false);
+    assert_eq!(session.take_selection(), None);
+}
+
+#[test]
 fn held_switch_and_pause_freeze_countdown_and_menu_consumes_selection() {
     let mut session = auto_session(crate::point_scan::Mode::Line, false);
     advance_auto(&mut session, 900, false);

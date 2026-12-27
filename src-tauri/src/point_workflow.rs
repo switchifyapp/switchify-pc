@@ -2392,7 +2392,9 @@ impl Technique for Workflow {
         if self.end_key_repeat() && !action.opens_panel() {
             return None;
         }
-        if action == Action::HidePanel {
+        // During Auto select a short press can still be Hide when a hold
+        // opens a panel. Let the countdown consume it and cancel the click.
+        if action == Action::HidePanel && self.stage != Stage::Countdown {
             self.hide_panel();
             return None;
         }
