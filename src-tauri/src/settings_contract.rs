@@ -63,6 +63,7 @@ fn contract() -> String {
             "switchAccept": timing::SWITCH_ACCEPT,
             "switchIgnoreRepeat": timing::SWITCH_IGNORE_REPEAT,
             "firstItem": timing::FIRST_ITEM,
+            "hidePanelAfter": timing::HIDE_PANEL_AFTER,
             "scanRate": timing::SCAN_RATE,
             "autoSelectDelay": timing::AUTO_SELECT_DELAY,
             "holdInterval": timing::HOLD_INTERVAL,

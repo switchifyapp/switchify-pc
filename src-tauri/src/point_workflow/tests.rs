@@ -429,6 +429,16 @@ fn disconnect_keeps_the_open_panel_but_drops_drag_and_point_scans() {
     assert!(workflow.keyboard_open());
     assert_eq!(workflow.keyboard.pages.current(), Page::Symbols);
     assert_eq!(workflow.keyboard.modifiers, [Modifier::Off; 4]);
+    // A hidden panel is kept as it is: hidden, and in place for Select.
+    workflow.handle(Action::HidePanel);
+    assert!(workflow.retain_panel());
+    assert_eq!(
+        workflow.phase(),
+        Phase::Workflow(WorkflowPhase::PanelHidden)
+    );
+    assert_eq!(workflow.handle(Action::Select), None);
+    assert!(workflow.keyboard_open());
+    assert_eq!(workflow.keyboard.pages.current(), Page::Symbols);
     workflow.open_mouse(true);
     workflow.mouse.dragging = true;
     workflow.pending = Some(Request::MouseDrag);
@@ -438,10 +448,18 @@ fn disconnect_keeps_the_open_panel_but_drops_drag_and_point_scans() {
     assert_eq!(workflow.take_selection(), None);
     workflow.open_point();
     assert!(!workflow.retain_panel());
-    workflow.open(Kind::Actions);
-    workflow.selected(Item::Group(Kind::Mouse));
-    assert!(workflow.chosen_point().is_some());
-    assert!(!workflow.retain_panel());
+    // Showing or hidden, a menu for a chosen point closes.
+    for hidden in [false, true] {
+        workflow.open(Kind::Actions);
+        workflow.selected(Item::Group(Kind::Mouse));
+        assert!(workflow.chosen_point().is_some());
+        if hidden {
+            workflow.handle(Action::HidePanel);
+        }
+        assert_eq!(workflow.panel_hidden(), hidden);
+        assert!(!workflow.retain_panel());
+        assert!(!workflow.panel_hidden());
+    }
 }
 
 #[test]
@@ -3935,6 +3953,306 @@ fn highlight_hide_tile(target: ExtraTarget) -> Session<Workflow> {
         s.action(Action::Next);
     }
     panic!("Hide tile was never highlighted");
+}
+
+/// The time the panels in these scans go unused before they hide.
+const HIDE_AFTER_MS: u64 = 5000;
+
+/// `config` with panels that hide after [`HIDE_AFTER_MS`]. No pass limit, so a
+/// scan left alone is still running when its panel hides.
+fn hiding(mut config: Config) -> Config {
+    config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
+    config.scan_preferences.pass_limit = 0;
+    config
+}
+
+/// A scan from Home. Scanning automatically, its highlight is due to move on
+/// the very tick its panel hides.
+fn hiding_session(automatic: bool) -> Session<Workflow> {
+    let config = hiding(Config {
+        automatic,
+        block_interval_ms: 250,
+        ..Config::default()
+    });
+    assert_eq!(HIDE_AFTER_MS % config.block_interval_ms, 0);
+    Session::new(workflow_on(&config, LEFT_SCREEN), automatic)
+}
+
+fn panel_hidden(s: &Session<Workflow>) -> bool {
+    s.technique.phase() == Phase::Workflow(WorkflowPhase::PanelHidden)
+}
+
+/// Lets `ms` pass without a switch, taking each tick's request as the runtime does.
+fn unused_for(s: &mut Session<Workflow>, ms: u64) {
+    for elapsed in std::iter::repeat_n(100, (ms / 100) as usize).chain([ms % 100]) {
+        s.tick(elapsed, false);
+        s.take_selection();
+    }
+}
+
+/// The panel showing now is still there a moment before its time, and hidden at it.
+fn hides_at_its_time(s: &mut Session<Workflow>) {
+    unused_for(s, HIDE_AFTER_MS - 1);
+    assert!(!panel_hidden(s));
+    assert!(!s.frame().tiles.is_empty());
+    s.tick(1, false);
+    assert!(panel_hidden(s));
+    assert!(s.frame().tiles.is_empty());
+}
+
+/// The panel that hid unused stays hidden however long it is left. `switch`
+/// then brings it back as it was drawn in `tiles`, and does nothing else.
+fn comes_back_on(
+    s: &mut Session<Workflow>,
+    tiles: Vec<crate::scanning::FrameTile>,
+    switch: Action,
+) {
+    assert!(!tiles.is_empty());
+    assert!(panel_hidden(s));
+    unused_for(s, 10_000);
+    assert!(s.frame().tiles.is_empty());
+    assert_eq!(s.action(switch), None);
+    assert!(!s.paused());
+    assert_eq!(s.frame().tiles, tiles);
+}
+
+#[test]
+fn an_unused_panel_hides_at_its_time_and_any_switch_brings_it_back_in_place() {
+    for automatic in [false, true] {
+        for open in [Action::Select, Action::OpenMouse, Action::OpenKeyboard] {
+            for switch in [
+                Action::Select,
+                Action::HidePanel,
+                Action::Next,
+                Action::Back,
+                Action::Reverse,
+                Action::Pause,
+                Action::ClickAtPointer,
+                Action::ToggleMouseBlocks,
+            ] {
+                let mut s = hiding_session(automatic);
+                if s.action(open.clone()).is_some() {
+                    s.technique.execution_succeeded();
+                }
+                unused_for(&mut s, HIDE_AFTER_MS - 1);
+                let tiles = s.frame().tiles;
+                assert!(!panel_hidden(&s));
+                s.tick(1, false);
+                comes_back_on(&mut s, tiles, switch);
+                // Back on screen, it has its whole time again.
+                hides_at_its_time(&mut s);
+            }
+        }
+    }
+}
+
+#[test]
+fn panels_stay_until_they_are_used_unless_a_time_is_chosen() {
+    for automatic in [false, true] {
+        let config = Config {
+            automatic,
+            block_interval_ms: 300,
+            ..Config::default()
+        };
+        assert_eq!(config.point().hide_panel_after_ms, None);
+        let mut s = Session::new(workflow_on(&config, LEFT_SCREEN), automatic);
+        s.action(Action::Select);
+        unused_for(&mut s, 10 * 60 * 1000);
+        assert!(!panel_hidden(&s));
+        assert!(!s.frame().tiles.is_empty());
+    }
+}
+
+#[test]
+fn a_switch_or_a_hold_starts_the_time_to_hide_again() {
+    let mut s = hiding_session(false);
+    s.action(Action::Select);
+    for used in [Action::Next, Action::Back, Action::Reverse, Action::Pause] {
+        unused_for(&mut s, HIDE_AFTER_MS - 1);
+        s.action(used);
+    }
+    unused_for(&mut s, HIDE_AFTER_MS - 1);
+    // A switch held down, as during a hold action.
+    s.tick(100, true);
+    // A switch whose action runs outside the scan, such as a click at the pointer.
+    unused_for(&mut s, HIDE_AFTER_MS - 1);
+    s.switch_used();
+    hides_at_its_time(&mut s);
+}
+
+#[test]
+fn a_panel_waiting_at_its_pass_limit_hides_and_select_then_scans_it_again() {
+    let mut config = hiding(Config {
+        block_interval_ms: 300,
+        ..Config::default()
+    });
+    config.scan_preferences.pass_limit = 1;
+    let mut s = Session::new(workflow_on(&config, LEFT_SCREEN), true);
+    s.action(Action::Select);
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    assert_ne!(s.technique.phase(), waiting);
+    unused_for(&mut s, HIDE_AFTER_MS - 1000);
+    // The one pass is over, and Home waits for Select without moving.
+    assert_eq!(s.technique.phase(), waiting);
+    let tiles = s.frame().tiles;
+    unused_for(&mut s, 999);
+    assert_eq!(s.frame().tiles, tiles);
+    s.tick(1, false);
+    comes_back_on(&mut s, tiles.clone(), Action::Next);
+    assert_eq!(s.technique.phase(), waiting);
+    // The next press is the one that scans again.
+    assert_eq!(s.action(Action::Select), None);
+    assert_ne!(s.technique.phase(), waiting);
+    unused_for(&mut s, 300);
+    assert_ne!(s.frame().tiles, tiles);
+}
+
+#[test]
+fn a_failure_message_hides_with_its_panel_and_still_takes_its_own_select() {
+    let mut s = hiding_session(false);
+    s.action(Action::Select);
+    s.execution_failed("Input failed.".into());
+    let shown = s.frame();
+    assert!(shown.label.is_some());
+    unused_for(&mut s, HIDE_AFTER_MS - 1);
+    assert_eq!(s.frame(), shown);
+    s.tick(1, false);
+    assert!(panel_hidden(&s));
+    assert!(s.frame().label.is_none());
+    assert_eq!(s.action(Action::Select), None);
+    assert_eq!(s.frame(), shown);
+    assert_eq!(s.action(Action::Select), None);
+    assert!(s.technique.error.is_none());
+    assert!(s.frame().label.is_none());
+}
+
+#[test]
+fn point_scanning_the_countdown_and_radar_never_hide() {
+    let manual = || {
+        hiding(Config {
+            automatic: false,
+            ..last_mode()
+        })
+    };
+    // Lines waiting for a switch.
+    let mut point = Session::new(workflow_on(&manual(), SCREEN), false);
+    point.action(Action::Select);
+    assert!(matches!(point.technique.phase(), Phase::Point(_)));
+    // A paused Auto select countdown.
+    let mut countdown = Session::new(
+        workflow_on(
+            &Config {
+                auto_select_enabled: true,
+                ..manual()
+            },
+            SCREEN,
+        ),
+        false,
+    );
+    for _ in 0..3 {
+        countdown.action(Action::Select);
+    }
+    countdown.action(Action::Pause);
+    assert!(countdown.technique.auto_selecting());
+    // Radar waiting for a switch.
+    let mut radar = Session::new(workflow_on(&manual(), SCREEN), false);
+    radar.action(Action::OpenMouse);
+    radar.technique.execution_succeeded();
+    radar.technique.set_pointer(Some((640.0, 360.0)));
+    radar.technique.mouse_key(crate::scan_mouse::Key::Radar);
+    assert_eq!(
+        radar.technique.phase(),
+        Phase::Workflow(WorkflowPhase::MouseRadar)
+    );
+    for mut s in [point, countdown, radar] {
+        let phase = s.technique.phase();
+        let frame = s.frame();
+        unused_for(&mut s, 60_000);
+        assert_eq!(s.technique.phase(), phase);
+        assert_eq!(s.frame(), frame);
+    }
+}
+
+#[test]
+fn a_panel_holding_a_drag_or_repeating_stays_then_gets_its_whole_time() {
+    use crate::point_scan::MouseRepeatStopEdge::Release;
+    type Busy = (fn() -> Session<Workflow>, fn(&mut Session<Workflow>));
+    fn mouse_panel() -> Session<Workflow> {
+        let mut s = hiding_session(false);
+        s.action(Action::OpenMouse);
+        s.technique.execution_succeeded();
+        s
+    }
+    fn stop_repeat(s: &mut Session<Workflow>) {
+        assert!(s.technique.stop_mouse_repeat());
+    }
+    /// One of the user's panels with its key tile chosen: held down, or repeating.
+    fn key_tile(hold: bool) -> Session<Workflow> {
+        let key = PanelAction::Key {
+            keys: vec![if hold { "W" } else { "Tab" }.into()],
+            repeat: !hold,
+            hold,
+        };
+        let rows = vec![
+            vec![("Forward", key), ("Back", PanelAction::Back)],
+            vec![("Close", PanelAction::Close)],
+        ];
+        let mut s = board_session(vec![board("keys", "Keys", rows)]);
+        s.technique.point.config.hide_panel_after_ms = Some(HIDE_AFTER_MS);
+        s.action(Action::OpenCustomPanel("keys".into()));
+        assert!(choose_in(&mut s, 0, 0).is_some());
+        s.technique.execution_succeeded();
+        assert_eq!(s.technique.holding_key(), hold);
+        assert_eq!(
+            s.technique.phase(),
+            Phase::Workflow(WorkflowPhase::KeyboardRepeating)
+        );
+        s
+    }
+    let cases: [Busy; 5] = [
+        (|| key_tile(true), stop_repeat),
+        (|| key_tile(false), stop_repeat),
+        (
+            || {
+                let mut s = mouse_panel();
+                s.technique.mouse.dragging = true;
+                s
+            },
+            |s| s.technique.mouse.dragging = false,
+        ),
+        (
+            || {
+                let mut s = mouse_panel();
+                s.technique.set_mouse_settings(100, 1000, 250, 120, true);
+                s.technique.mouse_key(crate::scan_mouse::Key::Scroll(1));
+                assert_eq!(
+                    s.technique.phase(),
+                    Phase::Workflow(WorkflowPhase::MouseScrolling)
+                );
+                s
+            },
+            stop_repeat,
+        ),
+        (
+            || {
+                let mut s = repeating_backspace(Release);
+                s.technique.point.config.hide_panel_after_ms = Some(HIDE_AFTER_MS);
+                s
+            },
+            stop_repeat,
+        ),
+    ];
+    for (busy, end) in cases {
+        let mut s = busy();
+        let phase = s.technique.phase();
+        unused_for(&mut s, 60_000);
+        assert_eq!(s.technique.phase(), phase);
+        assert!(!s.frame().tiles.is_empty());
+        // A drag still held shows no message about hiding: nobody asked.
+        assert!(!s.technique.mouse.error);
+        end(&mut s);
+        hides_at_its_time(&mut s);
+    }
 }
 
 #[test]

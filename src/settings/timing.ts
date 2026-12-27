@@ -20,6 +20,8 @@ export const switchIgnoreRepeatRange = ranges.switchIgnoreRepeat;
 // the stepper moves on the step.
 export const holdIntervalRange = ranges.holdInterval;
 export const firstItemRange = ranges.firstItem;
+// How long an open panel goes without a switch before it hides; 0 is off.
+export const hidePanelAfterRange = ranges.hidePanelAfter;
 // The auto scan rate. Like the hold interval, any millisecond in the range
 // is accepted; the stepper moves on the step.
 export const scanRateRange = ranges.scanRate;

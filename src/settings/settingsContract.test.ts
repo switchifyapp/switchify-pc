@@ -43,6 +43,7 @@ describe("settings contract", () => {
       switchIgnoreRepeat: timing.switchIgnoreRepeatRange,
       holdInterval: timing.holdIntervalRange,
       firstItem: timing.firstItemRange,
+      hidePanelAfter: timing.hidePanelAfterRange,
       scanRate: timing.scanRateRange,
       autoSelectDelay: timing.autoSelectDelayRange,
       pointerScalePercent: timing.pointerScalePercentRange,
@@ -69,5 +70,6 @@ describe("settings contract", () => {
     expect(inside(pointScan.autoSelectDelayMs, ranges.autoSelectDelay)).toBe(true);
     expect(inside(switches.holdIntervalMs, ranges.holdInterval)).toBe(true);
     expect(inside(contract.scanPreferences.firstItemMs, ranges.firstItem)).toBe(true);
+    expect(inside(contract.scanPreferences.hidePanelAfterMs, ranges.hidePanelAfter)).toBe(true);
   });
 });

@@ -777,6 +777,7 @@ fn synced_scan_preferences_are_deliberate() {
             "direction",
             "firstItemMs",
             "groupRatePercent",
+            "hidePanelAfterMs",
             "keyboard",
             "menu",
             "mouse",
@@ -1781,6 +1782,48 @@ fn hide_panel_round_trips_and_version_41_settings_still_load() {
         "hidePanel"
     );
     assert_eq!(parse(value, SCHEMA_VERSION).unwrap(), document);
+}
+
+#[test]
+fn hiding_an_unused_panel_is_opt_in_for_version_42_settings() {
+    let mut sending = local();
+    sending.point_scan.scan_preferences.hide_panel_after_ms = 30_000;
+    let document = sending.document();
+    let current = serde_json::to_value(&document).unwrap();
+    assert_eq!(
+        current["pointScan"]["scanPreferences"]["hidePanelAfterMs"],
+        json!(30_000)
+    );
+    assert_eq!(parse(current.clone(), SCHEMA_VERSION).unwrap(), document);
+    // Version 42 never wrote a time, so its panels stay until they are used.
+    let mut old = written_by(current.clone(), 42);
+    let upgraded = parse(old.clone(), 42).unwrap();
+    assert_eq!(upgraded.schema_version, SCHEMA_VERSION);
+    assert_eq!(upgraded.point_scan.scan_preferences.hide_panel_after_ms, 0);
+    old["pointScan"]["scanPreferences"]["hidePanelAfterMs"] = json!(30_000);
+    assert!(matches!(parse(old, 42), Err(ParseError::Invalid(_))));
+    // A time this build does not offer is refused, not reset.
+    for ms in [1, 7500, 305_000] {
+        let mut lossy = current.clone();
+        lossy["pointScan"]["scanPreferences"]["hidePanelAfterMs"] = json!(ms);
+        assert!(
+            matches!(parse(lossy, SCHEMA_VERSION), Err(ParseError::Invalid(_))),
+            "{ms}"
+        );
+    }
+    // Another computer takes the time and changes nothing else.
+    let mut receiving = local();
+    receiving.point_scan.scan_preferences.hide_panel_after_ms = 5000;
+    let mut expected = receiving.point_scan.clone();
+    expected.scan_preferences.hide_panel_after_ms = 30_000;
+    assert_eq!(expected.point().hide_panel_after_ms, Some(30_000));
+    assert_eq!(
+        plan(&receiving, document).unwrap(),
+        Plan {
+            point_scan: Some(expected),
+            ..Plan::default()
+        }
+    );
 }
 
 #[test]
