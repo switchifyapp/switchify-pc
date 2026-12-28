@@ -130,7 +130,7 @@ When it is on, a touch or a mouse click on a tile chooses that tile, as if the h
 
 It works on [Home](/using/home-menu/) and the other menus, [your own panels](/using/panels/) and the [keyboard](/using/keyboard/). The [mouse panel](/using/mouse-panel/) does not change, because its tiles act where the pointer is.
 
-- Press and let go on the same tile. If you slide off the tile before letting go, or press a switch while holding, nothing is chosen.
+- Press and let go on the same tile. If you slide off the tile before letting go, or press a switch while holding, nothing is chosen. A touch made while a switch is held down chooses nothing either.
 - A touch on the gap between tiles, or on the panel's name, does nothing. The **Settings** button on the bar opens Settings as usual.
 - While you can choose their tiles, these panels do not pass clicks to the window behind them. Move or hide the panel to reach what it covers. A panel left on screen while scanning is off passes clicks through again, apart from its **Settings** button.
 - These panels stay where they are while the pointer is over them, even with **Move away from the pointer** turned on.

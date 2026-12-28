@@ -872,16 +872,35 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
 /// refused wherever a switch press would be.
 fn touch<A: Adapter>(app: &AppHandle, at: (f64, f64)) {
     let c = app.state::<Controller<A>>();
-    let (input_generation, remote) = {
+    let (input_generation, remote, switch_held) = {
         let d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-        (d.input_generation, d.remote)
+        (
+            d.input_generation,
+            d.remote,
+            d.pressed.held() || d.repeat_stop.held(),
+        )
     };
-    // A phone that has connected takes over from the local switches, and
-    // until its session is running nothing drives the scan.
-    if remote != crate::remote_scan::active(app) || (!remote && phone_connected(app)) {
+    if !takes_touch(
+        remote,
+        crate::remote_scan::active(app),
+        phone_connected(app),
+        switch_held,
+    ) {
         return;
     }
     press::<A>(app, Action::Select, Some(at), input_generation, remote);
+}
+/// Whether a touch may act now. A phone that has connected takes over from
+/// the local switches, and until its session is running nothing drives the
+/// scan. A switch that is held down has yet to act, and what it does on
+/// release was meant for the panel as it is, not one a touch opens.
+fn takes_touch(
+    remote: bool,
+    phone_session: bool,
+    phone_connected: bool,
+    switch_held: bool,
+) -> bool {
+    remote == phone_session && (remote || !phone_connected) && !switch_held
 }
 /// Handles a switch action, or, with `touched`, a touch at that point that
 /// stands for Select.
@@ -2760,6 +2779,24 @@ mod arming_tests {
                 reason: StopReason::Escape,
             },
         ];
+        // A touch acts for whichever source drives the scan, and never
+        // while a switch is held.
+        assert!(super::takes_touch(false, false, false, false));
+        assert!(super::takes_touch(true, true, true, false));
+        assert!(!super::takes_touch(false, false, false, true));
+        assert!(!super::takes_touch(true, true, true, true));
+        assert!(
+            !super::takes_touch(false, true, true, false),
+            "session starting"
+        );
+        assert!(
+            !super::takes_touch(true, false, true, false),
+            "session ended"
+        );
+        assert!(
+            !super::takes_touch(false, false, true, false),
+            "phone connected"
+        );
         // A release and a stop are not a switch going down.
         assert!(!super::switch_went_down(&events, None));
         {
