@@ -1081,6 +1081,22 @@ fn press<A: Adapter>(
         publish::<A>(app);
     }
 }
+/// Whether a local or phone switch was pressed down among what one tick read.
+fn switch_went_down(local: &[Event], phone: Option<&[crate::remote_scan::Edge]>) -> bool {
+    local.iter().any(|event| {
+        matches!(
+            event,
+            Event::Switch {
+                action: crate::switch_input::Action::Pressed,
+                ..
+            }
+        )
+    }) || phone.is_some_and(|edges| {
+        edges
+            .iter()
+            .any(|edge| matches!(edge, crate::remote_scan::Edge::Down(_)))
+    })
+}
 /// During an Auto select countdown every switch opens the action menu, so a
 /// click that would run outside the scan becomes Select there.
 fn during_countdown(action: Action, immediate: bool, counting_down: bool) -> Action {
@@ -1711,9 +1727,15 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
         return;
     }
+    // A switch going down ends a press held on a tile, and a click that
+    // arrived with it: the switch is about to act on the panel.
+    let switch_down = switch_went_down(&events, remote.as_ref().map(|remote| remote.2.as_slice()));
+    if switch_down {
+        crate::panel_clicks::switch_used();
+    }
     // After the phone session was polled, so a touch never acts for a
     // session that this tick has just ended.
-    if let Some(crate::panel_clicks::Target::Tile(at)) = clicked {
+    if let Some(crate::panel_clicks::Target::Tile(at)) = clicked.filter(|_| !switch_down) {
         touch::<A>(app, at);
     }
     if let Some((generation, settings, edges, _)) = remote {
@@ -2735,6 +2757,28 @@ mod arming_tests {
                 reason: StopReason::Escape,
             },
         ];
+        // A release and a stop are not a switch going down.
+        assert!(!super::switch_went_down(&events, None));
+        {
+            use crate::remote_scan::Edge;
+            assert!(!super::switch_went_down(
+                &events,
+                Some(&[Edge::Up(2), Edge::Reset])
+            ));
+            assert!(super::switch_went_down(
+                &events,
+                Some(&[Edge::Up(2), Edge::Down(3)])
+            ));
+            assert!(!super::switch_went_down(&[], Some(&[])));
+            let pressed = [Event::Switch {
+                generation: 1,
+                switch_id: "next".into(),
+                action: Action::Pressed,
+                monotonic_ms: 11,
+            }];
+            assert!(super::switch_went_down(&pressed, None));
+            assert!(super::switch_went_down(&pressed, Some(&[Edge::Up(2)])));
+        }
         super::pending_local_events(&mut events, true);
         assert!(matches!(
             events.as_slice(),
