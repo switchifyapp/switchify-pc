@@ -150,6 +150,18 @@ impl Rect {
         }
     }
 
+    /// The pixels a native window drawn for this rectangle may cover. The
+    /// hosts round each edge to a whole pixel, so a window can reach up to
+    /// a pixel beyond the rectangle on any side.
+    pub fn native_bounds(self) -> Self {
+        Self {
+            x: self.x.floor() - 1.0,
+            y: self.y.floor() - 1.0,
+            width: (self.x + self.width).ceil() - self.x.floor() + 2.0,
+            height: (self.y + self.height).ceil() - self.y.floor() + 2.0,
+        }
+    }
+
     /// Whether the point is inside, counting the left and top edges but not
     /// the right and bottom ones, so neighbours that share an edge never
     /// both hold a point.
@@ -542,8 +554,6 @@ pub trait Technique {
     fn steps_back(&self, _action: Action) -> bool {
         false
     }
-    /// Starts a scan when Select is pressed, with anything the runtime must do
-    /// to show it.
     /// A mouse click or touch landed at `point`, in the frame's coordinates,
     /// on a panel that takes touches. Returns whether it counts as a press of
     /// Select, having moved the highlight to the tile there if Select would
@@ -553,6 +563,8 @@ pub trait Technique {
     }
     /// The Select that `touch` asked for has been handled.
     fn touch_ended(&mut self) {}
+    /// Starts a scan when Select is pressed, with anything the runtime must do
+    /// to show it.
     fn start(&mut self) -> Option<Self::Selection>;
     fn advance(&mut self, elapsed_ms: u64);
     fn handle(&mut self, action: Action) -> Option<Self::Selection>;

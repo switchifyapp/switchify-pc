@@ -150,10 +150,7 @@ impl Dock {
         moved: Option<Dock>,
         menu_bar: Option<Rect>,
     ) -> Option<Dock> {
-        let (x, y) = pointer;
-        let within = |rect: Rect| {
-            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
-        };
+        let within = |rect: Rect| rect.contains(pointer);
         let covers = |dock: Dock| within(dock.rect(screen, size));
         let home = self.rect(screen, size);
         let menu_bar_at = |dock: Dock| {

@@ -124,6 +124,12 @@ mod platform {
         }
         Ok(())
     }
+    /// Whether the mouse message being handled was injected by Switchify.
+    fn own_press() -> bool {
+        // SAFETY: GetMessageExtraInfo takes no arguments and reads the extra
+        // information of the message this thread is handling.
+        crate::input::own_input(unsafe { GetMessageExtraInfo() }.0 as i64)
+    }
     /// Sent once after `TrackMouseEvent` when the pointer leaves the window.
     const WM_MOUSELEAVE: u32 = 0x02A3;
     /// Where a mouse message for `hwnd` happened, in screen coordinates.
@@ -152,6 +158,13 @@ mod platform {
     ) -> windows::Win32::Foundation::LRESULT {
         use windows::Win32::Foundation::LRESULT;
         match message {
+            // A click Switchify made itself is meant for the window behind
+            // the panel. The panel hides for it, and one that still arrives
+            // here chooses nothing.
+            WM_LBUTTONDOWN if own_press() => {
+                crate::panel_clicks::cancelled();
+                LRESULT(0)
+            }
             WM_LBUTTONDOWN => {
                 // The bar is a background window, so it only ever hears
                 // about the mouse while the pointer is over it. Ask to be
@@ -532,6 +545,18 @@ mod platform {
                 );
                 SendMessageW(window, WM_LBUTTONUP, up, inside(5, 7));
                 assert_eq!(take_click(), None, "a drag released over the bar");
+                // A press Switchify injected carries its marker and is not a
+                // click, whether a switch or a phone made it.
+                for marker in [
+                    crate::input::SCAN_EVENT_MARKER,
+                    crate::input::PHONE_EVENT_MARKER,
+                ] {
+                    SetMessageExtraInfo(LPARAM(marker as isize));
+                    SendMessageW(window, WM_LBUTTONDOWN, down, inside(5, 7));
+                    SetMessageExtraInfo(LPARAM(0));
+                    SendMessageW(window, WM_LBUTTONUP, up, inside(5, 7));
+                    assert_eq!(take_click(), None, "{marker:#x}");
+                }
                 SendMessageW(window, WM_LBUTTONDOWN, down, inside(5, 7));
                 SendMessageW(window, WM_LBUTTONUP, up, inside(9, 11));
             }
@@ -950,6 +975,19 @@ mod platform {
         impl HitAreaView {
             #[unsafe(method(mouseDown:))]
             fn mouse_down(&self, event: &objc2_app_kit::NSEvent) {
+                // A click Switchify made itself is meant for the window
+                // behind the panel. The panel hides for it, and one that
+                // still arrives here chooses nothing.
+                let own = event.CGEvent().is_some_and(|event| {
+                    crate::input::own_input(objc2_core_graphics::CGEvent::integer_value_field(
+                        Some(&event),
+                        objc2_core_graphics::CGEventField::EventSourceUserData,
+                    ))
+                });
+                if own {
+                    crate::panel_clicks::cancelled();
+                    return;
+                }
                 match self.screen_point(event) {
                     Some(at) => crate::panel_clicks::pressed(at),
                     None => crate::panel_clicks::cancelled(),
@@ -1310,7 +1348,11 @@ mod platform {
             Err("Scanning is unavailable.".into())
         }
         pub fn raise(&self) {}
-        pub fn tile(&mut self, _: &crate::scanning::FrameTile) -> Result<(), String> {
+        pub fn tile(
+            &mut self,
+            _: &crate::scanning::FrameTile,
+            _: crate::scanning::ClickArea,
+        ) -> Result<(), String> {
             Err("Scanning is unavailable.".into())
         }
         pub fn hide(&mut self) {}

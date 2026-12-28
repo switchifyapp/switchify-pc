@@ -428,11 +428,7 @@ mod tests {
 
     fn alpha_at(sketch: &Sketch, (x, y): (f64, f64)) -> u8 {
         // A point no cell covers is not drawn on at all.
-        let Some(cell) = sketch
-            .cells()
-            .into_iter()
-            .find(|c| x >= c.x && x < c.x + c.width && y >= c.y && y < c.y + c.height)
-        else {
+        let Some(cell) = sketch.cells().into_iter().find(|c| c.contains((x, y))) else {
             return 0;
         };
         let pixmap = sketch.draw(cell, 1.0).unwrap();

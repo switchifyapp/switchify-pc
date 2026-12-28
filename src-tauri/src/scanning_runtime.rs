@@ -881,6 +881,11 @@ fn touch<A: Adapter>(app: &AppHandle, at: (f64, f64)) {
     if remote != crate::remote_scan::active(app) || (!remote && phone_connected(app)) {
         return;
     }
+    // Capture that has stopped is dealt with by its own event, with its own
+    // reason. A touch arriving first is only dropped.
+    if !input_active(app, input_generation, remote) {
+        return;
+    }
     press::<A>(app, Action::Select, Some(at), input_generation, remote);
 }
 /// Handles a switch action, or, with `touched`, a touch at that point that
@@ -909,11 +914,16 @@ fn press<A: Adapter>(
     }
     // The gestures keep a press action whose switch also has a panel on
     // hold, so a click arriving now still yields to the countdown.
-    let (action, counting_down) = c
-        .data
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .switch_arrived(action);
+    // A touch is not a switch. It counts as use only once it has chosen a
+    // tile, which the session sees to.
+    let (action, counting_down) = if touched.is_some() {
+        (action, false)
+    } else {
+        c.data
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .switch_arrived(action)
+    };
     let runs_now = A::immediate_selection(&action).is_some();
     let action = during_countdown(action, runs_now, counting_down);
     if action == Action::ToggleMouseBlocks {
@@ -980,7 +990,9 @@ fn press<A: Adapter>(
     if acts_unseen {
         return;
     }
-    hide_prompt();
+    if touched.is_none() {
+        hide_prompt();
+    }
     let result = (|| -> Result<(), String> {
         let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
         let steps_back = d
@@ -1668,9 +1680,6 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
     if crate::switch_practice::tick(app) {
         return;
     }
-    if let Some(crate::panel_clicks::Target::Tile(at)) = clicked {
-        touch::<A>(app, at);
-    }
     let c = app.state::<Controller<A>>();
     let remote = crate::remote_scan::poll(app);
     let (mut events, local_now, _) = app.state::<switch_runtime::Controller>().poll(app);
@@ -1687,6 +1696,11 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
     if remote.is_none() && was_remote {
         phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
         return;
+    }
+    // After the phone session was polled, so a touch never acts for a
+    // session that this tick has just ended.
+    if let Some(crate::panel_clicks::Target::Tile(at)) = clicked {
+        touch::<A>(app, at);
     }
     if let Some((generation, settings, edges, _)) = remote {
         let needs_start = {

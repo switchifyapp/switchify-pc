@@ -1366,6 +1366,16 @@ impl Keyboard {
         self.failed();
         self.error_reason = dictation.then_some(reason);
     }
+    /// The key was not sent, for `reason`. Nothing failed, so what is held
+    /// stays held; the keyboard says why and waits for Select.
+    pub fn refused(&mut self, reason: &str) {
+        self.activation = None;
+        self.pending_typed = None;
+        self.restart();
+        self.error_reason = Some(reason.to_owned());
+        self.error = true;
+        self.scan.suspended = true;
+    }
     pub fn failed(&mut self) {
         self.error_reason = None;
         self.modifiers = [Modifier::Off; 4];

@@ -3,8 +3,11 @@
 //! whole panel. The native panel hosts report where a press and its release
 //! happened, in the scan engine's screen coordinates, and the scan tick,
 //! which runs on the main thread with the app handle, acts on the click.
-//! Nothing about a click is stored beyond those two points.
+//! Nothing about a click is stored beyond those two points. A press or click
+//! is dropped when the panel it was made on is replaced by a different one,
+//! so it never chooses a tile that took another's place.
 use crate::scanning::{ClickArea, FrameTile, Rect, TileRole};
+use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 
 type Point = (f64, f64);
@@ -32,13 +35,34 @@ struct State {
     click: Option<Click>,
     /// The panel on screen that takes touches on its tiles, if one does.
     touch_area: Option<Rect>,
+    /// What the panel on screen offers, as `offered` sums it up.
+    offered: Option<u64>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
     pressed: None,
     click: None,
     touch_area: None,
+    offered: None,
 });
+
+/// Sums up what a panel offers to a click: where each tile is, what it
+/// says and what kind it is. The scan highlight is left out, so a press
+/// lasts while the highlight moves. Only the sum is kept, never the text.
+fn offered(tiles: &[FrameTile], area: ClickArea) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (area == ClickArea::Panel).hash(&mut hasher);
+    for tile in tiles {
+        for edge in [tile.rect.x, tile.rect.y, tile.rect.width, tile.rect.height] {
+            edge.to_bits().hash(&mut hasher);
+        }
+        tile.text.hash(&mut hasher);
+        tile.style
+            .map(|style| std::mem::discriminant(&style.role))
+            .hash(&mut hasher);
+    }
+    hasher.finish()
+}
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE
@@ -100,9 +124,19 @@ pub fn target(tiles: &[FrameTile], area: ClickArea, click: Click) -> Option<Targ
 /// tell a touch on it from input to another application. `None` once no
 /// panel is on screen.
 pub fn shown(tiles: Option<(&[FrameTile], ClickArea)>) {
-    state().touch_area = tiles
+    let now = tiles.map(|(tiles, area)| offered(tiles, area));
+    let mut state = state();
+    if state.offered != now {
+        // The press was made on a panel that is no longer the one showing.
+        state.offered = now;
+        state.pressed = None;
+        state.click = None;
+    }
+    // The native window can reach a pixel past the area it was drawn for.
+    state.touch_area = tiles
         .filter(|(_, area)| *area == ClickArea::Panel)
-        .and_then(|(tiles, area)| area.rect(tiles));
+        .and_then(|(tiles, area)| area.rect(tiles))
+        .map(Rect::native_bounds);
 }
 
 /// Whether a mouse press or scroll at `at` lands on a panel that takes
@@ -258,6 +292,54 @@ mod tests {
     }
 
     #[test]
+    fn a_press_or_click_does_not_outlast_the_panel_it_was_made_on() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let tiles = panel((0.0, 0.0));
+        shown(Some((&tiles, ClickArea::Panel)));
+        let _ = take_click();
+        // The highlight moving redraws the same panel, and the press lasts.
+        let mut highlighted = tiles.clone();
+        highlighted[3].selected = true;
+        highlighted[3].style.as_mut().unwrap().active = true;
+        pressed(KEY);
+        shown(Some((&highlighted, ClickArea::Panel)));
+        released(KEY);
+        assert_eq!(take_click(), Some(click(KEY, KEY)));
+        // A tile that now says something else is another tile.
+        let mut replaced = tiles.clone();
+        replaced[3].text = "other".into();
+        pressed(KEY);
+        shown(Some((&replaced, ClickArea::Panel)));
+        released(KEY);
+        assert_eq!(take_click(), None, "pressed on the tile that was replaced");
+        pressed(KEY);
+        released(KEY);
+        shown(Some((&tiles, ClickArea::Panel)));
+        assert_eq!(
+            take_click(),
+            None,
+            "clicked, then replaced before it was read"
+        );
+        // A panel that moved, stopped taking touches or went away.
+        for next in [
+            Some((panel((0.0, 1.0)), ClickArea::Panel)),
+            Some((tiles.clone(), ClickArea::MenuBar)),
+            None,
+        ] {
+            shown(Some((&tiles, ClickArea::Panel)));
+            pressed(KEY);
+            released(KEY);
+            shown(next.as_ref().map(|(tiles, area)| (tiles.as_slice(), *area)));
+            assert_eq!(take_click(), None, "{:?}", next.map(|(_, area)| area));
+            pressed(KEY);
+            shown(Some((&tiles, ClickArea::Panel)));
+            released(KEY);
+            assert_eq!(take_click(), None);
+        }
+        shown(None);
+    }
+
+    #[test]
     fn only_a_shown_panel_that_takes_touches_counts_as_touched() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let tiles = panel((-400.0, 50.0));
@@ -269,9 +351,13 @@ mod tests {
         // The whole panel takes the touch, its gaps and its bar included.
         assert!(touches_panel((-400.0, 50.0)));
         assert!(touches_panel((-81.0, 169.0)));
-        assert!(!touches_panel((-80.0, 60.0)), "just past the right edge");
-        assert!(!touches_panel((-390.0, 170.0)), "just past the bottom edge");
-        assert!(!touches_panel((-401.0, 60.0)));
+        // Its window can reach a pixel past each edge, and no further.
+        assert!(touches_panel((-80.0, 60.0)));
+        assert!(touches_panel((-401.0, 49.0)));
+        assert!(!touches_panel((-79.0, 60.0)), "past the right edge");
+        assert!(!touches_panel((-390.0, 171.0)), "past the bottom edge");
+        assert!(!touches_panel((-402.0, 60.0)));
+        assert!(!touches_panel((-390.0, 48.0)));
         shown(Some((&[], ClickArea::Panel)));
         assert!(!touches_panel(inside), "nothing is drawn");
         shown(Some((&tiles, ClickArea::Panel)));

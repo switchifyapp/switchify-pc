@@ -3084,8 +3084,10 @@ fn a_saved_panel_position_is_restored_and_only_chosen_positions_are_saved() {
     assert_eq!(menu, chosen.rect(screen, (menu.width, menu.height)));
     let bar = crate::scan_panel::menu_bar(&next.frame()).unwrap();
     assert!(next.takes_clicks_at((bar.x + 1.0, bar.y + 1.0)));
-    assert!(!next.takes_clicks_at((bar.x + 1.0, bar.y + bar.height + 1.0)));
-    assert!(!next.takes_clicks_at((bar.x - 1.0, bar.y + 1.0)));
+    // The bar's window can reach a pixel past the bar, and no further.
+    assert!(next.takes_clicks_at((bar.x - 1.0, bar.y + 1.0)));
+    assert!(!next.takes_clicks_at((bar.x + 1.0, bar.y + bar.height + 2.0)));
+    assert!(!next.takes_clicks_at((bar.x - 2.0, bar.y + 1.0)));
     next.set_pointer(Some((bar.x + 1.0, bar.y + 1.0)));
     assert_eq!(
         next.frame().tiles[0].rect,
@@ -6450,7 +6452,7 @@ fn a_touch_that_misses_every_tile_chooses_nothing_and_moves_nothing() {
         (save.x + save.width, save.y + 1.0),
         (save.x + 1.0, save.y + save.height),
         // Off the panel, on this display and on another.
-        (panel.x - 1.0, panel.y + 1.0),
+        (panel.x - 2.0, panel.y + 1.0),
         (500.0, 500.0),
     ];
     for miss in misses {
@@ -6665,8 +6667,8 @@ fn keyboard_touches_skip_keys_that_cannot_be_chosen_and_dismiss_a_failure() {
     assert_eq!(s.touch(other), None);
     assert_ne!(s.technique.keyboard.pages, page);
     s.touch(by_role(&s, TileRole::Page).unwrap());
-    // The user's own tile types; one that clicks at the pointer is let go
-    // without a click, and the keyboard carries on.
+    // The user's own tile types; one that clicks at the pointer is refused
+    // without a click, and the keyboard says why until the next touch.
     assert_eq!(
         touch_tile(&mut s, "Greet"),
         Some(Request::Text("Hello".into()))
@@ -6676,11 +6678,19 @@ fn keyboard_touches_skip_keys_that_cannot_be_chosen_and_dismiss_a_failure() {
     s.technique.set_pointer(Some(at));
     assert_eq!(s.touch(at), None);
     assert!(!s.technique.touched);
-    assert!(!s.technique.keyboard.error);
-    assert_eq!(
-        s.technique.phase(),
-        Phase::Workflow(WorkflowPhase::Keyboard)
+    assert!(s.technique.keyboard.error);
+    assert!(
+        s.frame()
+            .label
+            .is_some_and(|label| label.text.starts_with(TOUCH_AT_POINTER)),
+        "the keyboard says why"
     );
+    assert_eq!(touch_tile(&mut s, "a"), None, "that touch only dismisses");
+    assert!(!s.technique.keyboard.error);
+    assert!(s
+        .frame()
+        .label
+        .is_none_or(|label| !label.text.starts_with(TOUCH_AT_POINTER)));
     let typed = touch_tile(&mut s, "a");
     assert!(
         matches!(&typed, Some(Request::Keyboard(stroke)) if stroke.character() == Some('a')),

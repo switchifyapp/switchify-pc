@@ -922,7 +922,9 @@ impl Workflow {
     /// mouse clicks: its menu bar, or all of it while tiles are chosen by
     /// touch. The rest passes clicks through.
     pub fn takes_clicks_at(&self, pointer: (f64, f64)) -> bool {
-        crate::scan_panel::click_area(&self.frame()).is_some_and(|area| area.contains(pointer))
+        // The native window can reach a pixel past the area it was drawn for.
+        crate::scan_panel::click_area(&self.frame())
+            .is_some_and(|area| area.native_bounds().contains(pointer))
     }
     /// Whether a click or touch on a tile of the panel showing now chooses
     /// it. The mouse panel is left out: what its keys do happens at the
@@ -1236,7 +1238,7 @@ impl Workflow {
             return false;
         }
         match self.stage {
-            Stage::Keyboard => self.keyboard.cancel_activation(),
+            Stage::Keyboard => self.keyboard.refused(TOUCH_AT_POINTER),
             _ => self.error = Some(TOUCH_AT_POINTER.into()),
         }
         true
@@ -1906,7 +1908,8 @@ impl Workflow {
                 }
                 // Nothing to wait for: the keyboard scans on.
                 if request.is_none() && self.stage == Stage::Keyboard {
-                    if !predictions && !self.panel_hidden {
+                    // A key that was refused waits for Select with its reason.
+                    if !predictions && !self.panel_hidden && !self.keyboard.error {
                         self.keyboard.cancel_activation();
                     }
                     self.error = None;
