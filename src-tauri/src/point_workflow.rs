@@ -2480,6 +2480,14 @@ impl Technique for Workflow {
     fn touch_ended(&mut self) {
         self.touched = false;
     }
+    fn open_panel(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(&self.stage).hash(&mut hasher);
+        std::mem::discriminant(&self.menu.kind).hash(&mut hasher);
+        self.menu.custom_id.hash(&mut hasher);
+        hasher.finish()
+    }
     fn handle(&mut self, action: Action) -> Option<Request> {
         if self.panel_hidden {
             self.panel_hidden = false;

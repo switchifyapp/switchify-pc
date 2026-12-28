@@ -6483,10 +6483,21 @@ fn touched_tiles_act_as_selected_ones_do_and_open_and_leave_panels() {
     s.technique.execution_succeeded();
     // The scan carries on from the top, as it does after a switch chose.
     assert_eq!(highlighted(&s), ["Save", "Click", "Up"]);
+    // A tile that acts leaves the same panel open; a link opens another,
+    // which is told apart whatever the two look like.
+    let first = s.technique.open_panel();
+    assert_eq!(
+        touch_tile(&mut s, "Save"),
+        Some(Request::Press(press(&["Ctrl", "S"])))
+    );
+    s.technique.execution_succeeded();
+    assert_eq!(s.technique.open_panel(), first);
     assert_eq!(touch_tile(&mut s, "Second"), None);
     assert_eq!(s.technique.menu.custom_id.as_deref(), Some("second"));
+    assert_ne!(s.technique.open_panel(), first);
     assert_eq!(touch_tile(&mut s, "Back"), None);
     assert_eq!(s.technique.menu.custom_id.as_deref(), Some("first"));
+    assert_eq!(s.technique.open_panel(), first);
     // Each touch counts as using a switch: none of them was handled as a
     // touch once it was over.
     assert!(!s.technique.touched);

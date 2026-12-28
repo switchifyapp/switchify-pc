@@ -1054,6 +1054,7 @@ fn press<A: Adapter>(
             // The touch chose from the panel as it was drawn. If settling
             // or anything since has changed the panel, it chose nothing.
             Some(at) => {
+                let open = d.engine.as_ref().map(|e| e.technique.open_panel());
                 let taken = d.engine.as_mut().and_then(|e| {
                     TILES
                         .with(|slot| slot.borrow().1.tiles == e.frame().tiles)
@@ -1065,9 +1066,13 @@ fn press<A: Adapter>(
                 let Some(chosen) = taken else {
                     return Ok(());
                 };
-                // What it chose may put another panel under a second press
-                // that began before this one was read.
-                crate::panel_clicks::cancelled();
+                // If it opened another panel, a second press that began
+                // before this one was read was not made on that panel, even
+                // if the two look alike. On the same panel the press stands,
+                // so quick taps on a keyboard are all typed.
+                if d.engine.as_ref().map(|e| e.technique.open_panel()) != open {
+                    crate::panel_clicks::cancelled();
+                }
                 chosen
             }
             None => d.engine.as_mut().and_then(|e| e.action(action)),

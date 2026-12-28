@@ -573,6 +573,12 @@ pub trait Technique {
     }
     /// The Select that `touch` asked for has been handled.
     fn touch_ended(&mut self) {}
+    /// Which panel is open, as a number that changes when another one opens,
+    /// even one that looks the same. A press held across such a change is
+    /// not a touch on the new panel.
+    fn open_panel(&self) -> u64 {
+        0
+    }
     /// Starts a scan when Select is pressed, with anything the runtime must do
     /// to show it.
     fn start(&mut self) -> Option<Self::Selection>;
