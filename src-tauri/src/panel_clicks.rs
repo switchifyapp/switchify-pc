@@ -33,8 +33,9 @@ pub enum Target {
 struct State {
     pressed: Option<Point>,
     click: Option<Click>,
-    /// The panel on screen that takes touches on its tiles, if one does.
-    touch_area: Option<Rect>,
+    /// The window of the panel on screen that takes touches on its tiles, if
+    /// one does, and how far in from each corner it may be see-through.
+    touch_area: Option<(Rect, f64)>,
     /// What the panel on screen offers, as `offered` sums it up.
     offered: Option<u64>,
 }
@@ -132,19 +133,27 @@ pub fn shown(tiles: Option<(&[FrameTile], ClickArea)>) {
         state.pressed = None;
         state.click = None;
     }
-    // The native window can reach a pixel past the area it was drawn for.
     state.touch_area = tiles
         .filter(|(_, area)| *area == ClickArea::Panel)
-        .and_then(|(tiles, area)| area.rect(tiles))
-        .map(Rect::native_bounds);
+        .and_then(|(tiles, area)| Some((area.rect(tiles)?.pixels(), CORNER * tiles[0].scale)));
 }
 
 /// Whether a mouse press or scroll at `at` lands on a panel that takes
 /// touches. Such input reaches Switchify alone, never the application
 /// being controlled.
 pub fn touches_panel(at: Point) -> bool {
-    state().touch_area.is_some_and(|area| area.contains(at))
+    state().touch_area.is_some_and(|(area, corner)| {
+        let from_edge = |at: f64, start: f64, length: f64| (at - start).min(start + length - at);
+        area.contains(at)
+            && (from_edge(at.0, area.x, area.width) >= corner
+                || from_edge(at.1, area.y, area.height) >= corner)
+    })
 }
+
+/// The largest corner radius a host rounds a panel by, before scaling. A
+/// press in a rounded-off corner may reach the window behind, so it is not
+/// counted as a touch on the panel.
+const CORNER: f64 = 8.0;
 
 /// Where the menu bar sends the user: the Settings page of the main window.
 pub const DESTINATION: &str = "settings";
@@ -349,15 +358,26 @@ mod tests {
         shown(Some((&tiles, ClickArea::Panel)));
         assert!(touches_panel(inside));
         // The whole panel takes the touch, its gaps and its bar included.
-        assert!(touches_panel((-400.0, 50.0)));
-        assert!(touches_panel((-81.0, 169.0)));
-        // Its window can reach a pixel past each edge, and no further.
-        assert!(touches_panel((-80.0, 60.0)));
-        assert!(touches_panel((-401.0, 49.0)));
-        assert!(!touches_panel((-79.0, 60.0)), "past the right edge");
-        assert!(!touches_panel((-390.0, 171.0)), "past the bottom edge");
-        assert!(!touches_panel((-402.0, 60.0)));
-        assert!(!touches_panel((-390.0, 48.0)));
+        assert!(touches_panel((-400.0, 110.0)), "the first pixel");
+        assert!(touches_panel((-81.0, 110.0)), "the last pixel");
+        assert!(touches_panel((-240.0, 50.0)));
+        assert!(touches_panel((-240.0, 169.0)));
+        // A press one pixel outside went to the window behind.
+        assert!(!touches_panel((-401.0, 110.0)));
+        assert!(!touches_panel((-80.0, 110.0)), "past the right edge");
+        assert!(!touches_panel((-240.0, 170.0)), "past the bottom edge");
+        assert!(!touches_panel((-240.0, 49.0)));
+        // So may one in a corner the host rounds off.
+        for corner in [
+            (-400.0, 50.0),
+            (-81.0, 50.0),
+            (-400.0, 169.0),
+            (-81.0, 169.0),
+        ] {
+            assert!(!touches_panel(corner), "{corner:?}");
+        }
+        assert!(touches_panel((-392.0, 58.0)), "clear of the corner");
+        assert!(!touches_panel((-393.0, 57.0)));
         shown(Some((&[], ClickArea::Panel)));
         assert!(!touches_panel(inside), "nothing is drawn");
         shown(Some((&tiles, ClickArea::Panel)));

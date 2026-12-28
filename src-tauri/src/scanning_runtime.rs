@@ -881,11 +881,6 @@ fn touch<A: Adapter>(app: &AppHandle, at: (f64, f64)) {
     if remote != crate::remote_scan::active(app) || (!remote && phone_connected(app)) {
         return;
     }
-    // Capture that has stopped is dealt with by its own event, with its own
-    // reason. A touch arriving first is only dropped.
-    if !input_active(app, input_generation, remote) {
-        return;
-    }
     press::<A>(app, Action::Select, Some(at), input_generation, remote);
 }
 /// Handles a switch action, or, with `touched`, a touch at that point that
@@ -905,6 +900,11 @@ fn press<A: Adapter>(
         return;
     }
     if !input_active(app, input_generation, remote) {
+        // Capture that stopped is dealt with by its own event. A touch only
+        // goes unanswered.
+        if touched.is_some() {
+            return;
+        }
         if remote {
             phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
         } else {
@@ -1027,15 +1027,25 @@ fn press<A: Adapter>(
             return Ok(());
         }
         A::validate_environment(app, d.display.as_ref())?;
-        let point = d.engine.as_mut().and_then(|e| match touched {
+        let point = match touched {
             // The touch chose from the panel as it was drawn. If settling
             // or anything since has changed the panel, it chose nothing.
-            Some(at) => TILES
-                .with(|slot| slot.borrow().1.tiles == e.frame().tiles)
-                .then(|| e.touch(at))
-                .flatten(),
-            None => e.action(action),
-        });
+            Some(at) => {
+                let taken = d.engine.as_mut().and_then(|e| {
+                    TILES
+                        .with(|slot| slot.borrow().1.tiles == e.frame().tiles)
+                        .then(|| e.touched(at))
+                        .flatten()
+                });
+                // A touch that took nothing leaves the scan, its timing
+                // and what is on screen as they were.
+                let Some(chosen) = taken else {
+                    return Ok(());
+                };
+                chosen
+            }
+            None => d.engine.as_mut().and_then(|e| e.action(action)),
+        };
         if let Some(engine) = d.engine.as_mut() {
             A::remember(app, &mut engine.technique);
         }

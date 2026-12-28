@@ -150,6 +150,16 @@ impl Rect {
         }
     }
 
+    /// The pixels the native hosts give a window drawn for this rectangle.
+    pub fn pixels(self) -> Self {
+        Self {
+            x: self.x.round(),
+            y: self.y.round(),
+            width: self.width.round().max(1.0),
+            height: self.height.round().max(1.0),
+        }
+    }
+
     /// The pixels a native window drawn for this rectangle may cover. The
     /// hosts round each edge to a whole pixel, so a window can reach up to
     /// a pixel beyond the rectangle on any side.
@@ -678,14 +688,21 @@ impl<T: Technique> Session<T> {
     }
     /// A mouse click or touch at `point` on a panel that takes touches. On a
     /// tile it acts as Select does there, and it counts as using a switch.
-    /// Anywhere else it does nothing.
-    pub fn touch(&mut self, point: (f64, f64)) -> Option<T::Selection> {
+    /// Anywhere else it does nothing, and `None` says so: the scan is as it
+    /// was. `Some` holds what the Select chose, if it chose anything.
+    pub fn touched(&mut self, point: (f64, f64)) -> Option<Option<T::Selection>> {
         if !self.active || !self.technique.touch(point) {
             return None;
         }
         let selection = self.action(Action::Select);
         self.technique.touch_ended();
-        selection
+        Some(selection)
+    }
+    /// What a touch at `point` chose, for tests that do not ask whether it
+    /// was taken.
+    #[cfg(test)]
+    pub fn touch(&mut self, point: (f64, f64)) -> Option<T::Selection> {
+        self.touched(point).flatten()
     }
     pub fn action(&mut self, action: Action) -> Option<T::Selection> {
         let action = self.waking(action);
@@ -1008,13 +1025,13 @@ mod tests {
         let before = s.technique.phase();
         // A miss is not use, chooses nothing and leaves the scan alone.
         for miss in [(30.0, 0.0), (-1.0, 0.0), (1000.0, 0.0)] {
-            assert_eq!(s.touch(miss), None);
+            assert_eq!(s.touched(miss), None, "the miss took nothing");
         }
         assert_eq!(s.technique.phase(), before);
         assert_eq!(s.technique.touches, (0, 0));
         assert!(s.technique.selects.is_empty());
         // A hit selects, as a touch, and the touch is over afterwards.
-        assert_eq!(s.touch((25.0, 3.0)), Some("three"));
+        assert_eq!(s.touched((25.0, 3.0)), Some(Some("three")));
         assert_eq!(s.technique.touches, (1, 1));
         assert_eq!(s.technique.selects, [true]);
         // The selection ended the session, so the next touch finds nothing

@@ -138,7 +138,7 @@ It works on [Home](/using/home-menu/) and the other menus, [your own panels](/us
 - A touch counts as using the panel, so it starts the **Hide panels after inactivity** time again.
 - While a key is repeating, a touch on a tile you could choose stops it and chooses nothing. While a message is waiting for Select, such a touch clears it and chooses nothing. An empty slot or the tab of the page already open does neither.
 - A tile that acts at the pointer, such as **Left click** on one of your panels, in More clicks or added to the keyboard, can't be chosen by touch, because the pointer is on the tile. A short message says so, and the next touch or Select clears it. After you choose a point with point scanning, the clicks offered there can be touched, and they act at the point you chose.
-- A click Switchify PC makes for you, such as from a switch set to **Left click at the pointer** or from your phone, never chooses a tile. The panel hides for a moment so the click reaches the window behind it, as it does with this setting off.
+- A click Switchify PC makes for you never chooses a tile. A click from a switch set to **Left click at the pointer** goes to the window behind the panel, which hides for a moment to let it through, as it does with this setting off. A click sent from your phone does nothing on the panel.
 
 ## Appearance
 
