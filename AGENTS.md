@@ -20,10 +20,44 @@ The frozen C# application is not maintained in this repository. Do not reintrodu
 - Close tracking or epic issues when every scoped child issue/PR they list is merged or closed. Do not leave completed tracking issues open with unchecked boxes.
 - Keep commits and pull requests focused on that issue.
 - Any change users can see (a feature, a setting, a menu item, a label, a behaviour) must update the docs site in `site/` in the same pull request. It is served at https://pc.theswitchify.app. Write for switch users and AT professionals in plain language, claim only what the app does, make no accuracy claims for word prediction, and check it builds (see `site/README.md`).
+- Before opening a pull request, check the change against every item under [Review readiness](#review-readiness).
 - Open a draft pull request with the issue-closing reference and validation evidence. Assign the same milestone as the issue.
-- Before handoff, deploy an independent agent that did not implement the change to review the pull request's latest head against `CODE_STANDARDS.md` and this file, and address all actionable findings. If review fixes change the head, repeat the independent review on the new latest head.
+- Before handoff, deploy an independent agent that did not implement the change to review the pull request's latest head against `CODE_STANDARDS.md` and this file, including Review readiness, and address all actionable findings. If review fixes change the head, repeat the independent review on the new latest head.
 - Make the pull request ready for review and normally ensure required CI passes. When the user authorizes a merge, use `gh pr merge --admin` with best judgment and without asking for separate admin permission. Weigh the change's scope, latest-head review, local validation, and CI results; pending CI need not block an admin merge when that evidence is sufficient. Fix known actionable failures before merging.
+- Aim for 5/5 from Greptile on the latest head. Greptile (`greptile-apps[bot]`) reviews a pull request and reviews it again after each push. It may skip a draft, so make the pull request ready first. Its summary comment gives a confidence score and names the last commit it reviewed; its findings are inline comments. Greptile does not gate a merge: when the user authorizes one, weigh a pending or lower score as you would pending CI.
+  - Wait for the review of the latest head, but only for as long as a CI run normally takes, counted from the push or from making the pull request ready, whichever was later. A score for an older commit does not count.
+  - Fix every valid finding, including those it calls non-blocking.
+  - Reply on the thread of any finding you reject or leave for another issue, and give the reason.
+  - Push the fixes and wait for the new review. A push made for Greptile changes the head, so repeat the independent review too.
+  - Stop when the latest head scores 5/5 and every finding is fixed or answered. If the latest head still scores below 5/5 and no finding, inline or in the summary, is left unfixed or unanswered, stop and say so in the handoff. Do not make a change you believe is wrong to raise the score.
+  - If Greptile has not reviewed the latest head in that time, or posts that it skipped the review or has no credits, do not wait for it. Say so in the handoff.
 - Do not merge without explicit user instruction.
+
+## Review readiness
+
+Greptile has scored most pull requests here 5/5. The ones that scored lower shared a few causes. Check each of these before opening the pull request.
+
+- **Failure paths.** For each call that can fail (input injection, storage, Bluetooth, network), work out what state is left when it does.
+  - Keep tracked state, such as a held button or modifier, until the operation it tracks has succeeded, so cleanup can try again.
+  - Save a setting before applying it to the running app.
+  - Save values that belong together in one write, or undo the first when the second fails.
+- **Errors are not empty results.** Do not turn a failed query into zero, an empty list or `false` and then act on it. A subscriber count that could not be read is not a disconnect. A pairing store that could not be read is not a new install.
+- **Stale state.** A value read before an `await`, a lock release, a queued main-thread call or a spawned task may be out of date when the code acts on it.
+  - Check the condition again where the action happens: consent, sign-in, a setting, the current session or generation.
+  - Read a generation or cancellation marker in the same lock scope that admits the work.
+  - Do not let the response to an older request replace newer state, in Rust or in React.
+- **Saved and synced data.**
+  - A new, removed or renamed field, action or enum value in synced settings needs a higher `portable_settings::SCHEMA_VERSION`, so an older desktop asks the user to update instead of reporting invalid settings.
+  - When a default menu or panel changes, upgrade the layouts users have already saved so that no feature becomes unreachable. Test this with an older saved layout, including a full one.
+- **Boundary values.** Try the edges of each range: an exact-length step, a full panel or list, a negative screen coordinate, a width one pixel either side of a breakpoint, and a saved value outside the choices on offer.
+- **Shared state.** Key pending requests and connections by the device or client that owns them, so one cannot evict or disconnect another's. Check ownership before cleaning up.
+- **Tests that can fail.** Cover each new branch. Give a test values that differ from the defaults and from each other, and fakes it can tell apart, so it fails when the behaviour is removed.
+- **Interface state.**
+  - Text on screen must be true in every state, including errors and recovery.
+  - Focus must move to a control that is on screen.
+  - A listener registered asynchronously must still be removed when the component unmounts first.
+  - Check the layout at each breakpoint width, and text contrast in light and dark.
+- **Workflows and scripts.** Pass workflow inputs to the shell through `env`, never by writing them into the script. Pin third-party actions to a commit SHA; #2020 tracks the one existing action that is not. Check a release artifact's content, not only its file name.
 
 ## Validation
 
