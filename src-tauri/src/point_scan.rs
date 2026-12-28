@@ -219,6 +219,7 @@ impl Config {
             keyboard_number_line: self.keyboard_number_line,
             panel_avoids_pointer: self.panel_avoids_pointer,
             hide_panel_after_ms: self.scan_preferences.unused_panel_hides_after_ms(),
+            touch_panels: self.scan_preferences.touch_panels,
             scanner_color: self.resolved(crate::scan_preferences::Area::Point).color,
             mode: self.mode,
             speed: self.speed,
@@ -256,6 +257,8 @@ pub struct PointSettings {
     pub panel_avoids_pointer: bool,
     /// How long an open panel goes without a switch before it hides, if it does.
     pub hide_panel_after_ms: Option<u64>,
+    /// A click or touch on a tile of a menu or the keyboard chooses it.
+    pub touch_panels: bool,
     pub scanner_color: crate::scanning::ScannerColor,
     pub mode: Mode,
     pub speed: usize,
@@ -648,6 +651,7 @@ impl Technique for Engine {
             });
         }
         Frame {
+            clicks: Default::default(),
             color: self.config.scanner_color,
             fills,
             grid,

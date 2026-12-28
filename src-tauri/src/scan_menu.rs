@@ -531,6 +531,21 @@ impl Menu {
         failed: bool,
         repeating: Option<(usize, usize)>,
     ) -> Frame {
+        self.panel(dock, failed, repeating).frame(screen, units)
+    }
+    /// The item drawn at `point` in `frame`, this menu's frame, by row and
+    /// place in the row, when it is one that can be chosen.
+    pub fn cell_at(&self, frame: &Frame, point: (f64, f64)) -> Option<(usize, usize)> {
+        // Where the keys are does not depend on the dock or the highlight.
+        self.panel(Dock::default(), false, None)
+            .cell_at(frame, point)
+    }
+    /// Puts the highlight on the item at `row` and `column`, so that Select
+    /// chooses it. False when it cannot be chosen now.
+    pub fn go_to(&mut self, row: usize, column: usize) -> bool {
+        self.scan.go_to(&self.rows, row, column)
+    }
+    fn panel(&self, dock: Dock, failed: bool, repeating: Option<(usize, usize)>) -> Panel {
         Panel {
             key_width: 176.0,
             rows: self
@@ -584,7 +599,6 @@ impl Menu {
                 crate::builtin_panels::menu_color(self.kind),
             )
         }
-        .frame(screen, units)
     }
 }
 

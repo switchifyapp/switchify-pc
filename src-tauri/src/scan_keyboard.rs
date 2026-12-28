@@ -1576,6 +1576,26 @@ impl Keyboard {
     /// Marks the repeating key as active and labels it, while hiding the scan
     /// highlight so it cannot suggest that Select will choose another key.
     pub fn frame_repeating(&self, screen: Rect, units: f64, repeating: Option<Key>) -> Frame {
+        self.panel(repeating)
+            .frame_with_left_column(screen, units, self.left_predictions())
+    }
+    /// The key drawn at `point` in `frame`, this keyboard's frame, by row and
+    /// place in the row, when it is one that can be chosen.
+    pub fn cell_at(&self, frame: &Frame, point: (f64, f64)) -> Option<(usize, usize)> {
+        self.panel(None).cell_at(frame, point)
+    }
+    /// Puts the highlight on the key at `row` and `column`, so that Select
+    /// chooses it. False when it cannot be chosen now.
+    pub fn go_to(&mut self, row: usize, column: usize) -> bool {
+        if !self.scan.go_to(&self.rows, row, column) {
+            return false;
+        }
+        // The scan no longer waits, and the highlight stays where it was put.
+        self.waiting_after_selection = false;
+        self.prefer_predictions = false;
+        true
+    }
+    fn panel(&self, repeating: Option<Key>) -> Panel {
         let message = if self.error {
             Some(match &self.error_reason {
                 Some(reason) => format!("{reason} · Select to carry on"),
@@ -1614,7 +1634,6 @@ impl Keyboard {
             dock: self.dock,
             ..panel
         }
-        .frame_with_left_column(screen, units, self.left_predictions())
     }
     /// A key as the keyboard draws it, marked when it is `repeating`.
     fn tile(&self, key: Key, repeating: Option<Key>) -> PanelKey {

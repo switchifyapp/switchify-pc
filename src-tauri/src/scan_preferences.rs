@@ -128,6 +128,10 @@ pub struct Preferences {
     /// How long an open panel goes without a switch before it hides. Shared
     /// by every panel. 0 is off.
     pub hide_panel_after_ms: u64,
+    /// A mouse click or touch on a tile of a menu or the keyboard chooses
+    /// it, and the panel no longer passes clicks through. Shared by those
+    /// panels; missing means off.
+    pub touch_panels: bool,
     pub point: Overrides,
     pub menu: Overrides,
     pub keyboard: Overrides,
@@ -155,6 +159,7 @@ impl Default for Preferences {
             scan_sound: false,
             scan_progress: false,
             hide_panel_after_ms: 0,
+            touch_panels: false,
             point: Default::default(),
             menu: Default::default(),
             keyboard: Default::default(),
@@ -540,6 +545,7 @@ mod tests {
             scan_sound: true,
             scan_progress: true,
             hide_panel_after_ms: 30_000,
+            touch_panels: true,
             point: override_all,
             menu: override_all,
             keyboard: override_all,

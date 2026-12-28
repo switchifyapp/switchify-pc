@@ -411,6 +411,38 @@ pub fn row_groups(len: usize) -> Vec<std::ops::Range<usize>> {
 }
 
 impl<T: Clone + PartialEq> ItemScanner<T> {
+    /// Puts the highlight on the one item at `row` and `column` of `rows`,
+    /// wherever the scan was, so that Select chooses it. This is how a touch
+    /// reaches an item, and a touched item is not waited for: a wait after
+    /// the last selection, or after the last pass, ends here. Returns false,
+    /// leaving the scan as it was, while an activation is pending or when
+    /// that item is not scanned.
+    pub fn go_to(&mut self, rows: &[Vec<T>], row: usize, column: usize) -> bool {
+        let Some(item) = rows.get(row).and_then(|items| items.get(column)) else {
+            return false;
+        };
+        if self.pending {
+            return false;
+        }
+        let (path, index) = if self.options.pattern == Pattern::Linear {
+            let before: usize = rows[..row].iter().map(Vec::len).sum();
+            (vec![], before + column)
+        } else if rows[row].len() == 1 {
+            (vec![], row)
+        } else if let Some(groups) = self.groups(rows, row) {
+            let Some(group) = groups.iter().position(|group| group.contains(&column)) else {
+                return false;
+            };
+            (vec![row, group], column - groups[group].start)
+        } else {
+            (vec![row], column)
+        };
+        if !self.nav.go_to(&path, index, item) {
+            return false;
+        }
+        self.restart_interval();
+        true
+    }
     /// Replaces the rows, scanned as this scanner's pattern scans them.
     pub fn replace_rows(&mut self, rows: &[Vec<T>]) -> bool {
         self.replace(self.configured_nodes(rows))
@@ -1155,5 +1187,116 @@ mod tests {
         assert!(scan.replace_rows(&longer));
         assert!(scan.group_scan());
         assert_eq!(scan.highlight(&longer), (0, Some(3..6)));
+    }
+
+    /// Every way the rows can be scanned, with a long row that splits into
+    /// groups, a short row and a row of one item.
+    fn patterns() -> Vec<(&'static str, Resolved)> {
+        vec![
+            ("rows", Resolved::default()),
+            (
+                "row groups",
+                Resolved {
+                    row_groups: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "linear",
+                Resolved {
+                    pattern: Pattern::Linear,
+                    ..Default::default()
+                },
+            ),
+            (
+                "reverse row groups",
+                Resolved {
+                    row_groups: true,
+                    direction: Direction::Reverse,
+                    ..Default::default()
+                },
+            ),
+        ]
+    }
+    fn touch_rows() -> Vec<Vec<&'static str>> {
+        vec![
+            vec!["a", "b", "c", "d", "e", "f", "g", "h"],
+            vec!["p", "q", "r"],
+            vec!["only"],
+        ]
+    }
+
+    #[test]
+    fn going_to_an_item_puts_the_highlight_on_it_in_every_pattern() {
+        let rows = touch_rows();
+        for (name, options) in patterns() {
+            for policy in [Policy::MENU, Policy::KEYBOARD] {
+                let mut scan = ItemScanner::configured_rows(&rows, policy, options);
+                // Start somewhere awkward: inside the last group of the long row.
+                scan.handle(Action::Select);
+                scan.handle(Action::Back);
+                for (row, items) in rows.iter().enumerate() {
+                    for (column, item) in items.iter().enumerate() {
+                        assert!(scan.go_to(&rows, row, column), "{name} {item}");
+                        // A row of one item is highlighted as a row.
+                        assert_eq!(scan.position(&rows).0, row, "{name} {item}");
+                        assert_eq!(scan.highlighted(&rows), [*item], "{name} {item}");
+                        // One item, not its row or group, unless it is the whole row.
+                        assert!(
+                            items.len() == 1 || (!scan.row_scan() && !scan.group_scan()),
+                            "{name} {item}"
+                        );
+                        assert_eq!(scan.handle(Action::Select), Some(*item), "{name} {item}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn going_to_an_item_ends_a_wait_and_is_refused_where_nothing_is_scanned() {
+        let rows = touch_rows();
+        for (name, options) in patterns() {
+            let mut scan = ItemScanner::configured_rows(
+                &rows,
+                Policy::MENU,
+                Resolved {
+                    automatic: true,
+                    next_scan: NextScan::Wait,
+                    pass_limit: 1,
+                    ..options
+                },
+            );
+            // Waiting after a selection: Select alone would only resume.
+            scan.continue_after_selection();
+            assert!(scan.waiting() && scan.suspended, "{name}");
+            assert!(scan.go_to(&rows, 1, 2), "{name}");
+            assert!(!scan.waiting() && !scan.suspended, "{name}");
+            assert_eq!(scan.handle(Action::Select), Some("r"), "{name}");
+            // After the last pass the scan stops, and a touch still chooses.
+            scan.restart();
+            for _ in 0..200 {
+                scan.advance(1000, 1000);
+            }
+            assert!(scan.suspended, "{name}");
+            assert!(scan.go_to(&rows, 2, 0), "{name}");
+            assert_eq!(scan.handle(Action::Select), Some("only"), "{name}");
+            // No such row or column, and nothing moves.
+            assert!(scan.go_to(&rows, 0, 6), "{name}");
+            for (row, column) in [(3, 0), (0, 8), (1, 3), (2, 1), (usize::MAX, 0)] {
+                assert!(!scan.go_to(&rows, row, column), "{name} {row} {column}");
+                assert_eq!(scan.position(&rows), (0, Some(6)), "{name}");
+            }
+            // An item that is being activated is finished first.
+            let revision = scan.begin_activation().unwrap();
+            assert!(!scan.go_to(&rows, 1, 0), "{name}");
+            assert_eq!(scan.position(&rows), (0, Some(6)), "{name}");
+            assert!(scan.complete_activation(revision));
+            assert!(scan.go_to(&rows, 1, 0), "{name}");
+            // Rows the scanner was not given: the item there is another one.
+            let other = vec![vec!["z", "y"], vec!["x"]];
+            assert!(!scan.go_to(&other, 0, 1), "{name}");
+            assert_eq!(scan.position(&rows), (1, Some(0)), "{name}");
+        }
     }
 }

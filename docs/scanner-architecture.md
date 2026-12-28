@@ -122,3 +122,7 @@ A value that is not recognised is dropped on its own when the file is read, and 
 The existing configure API cancels a running scan and waits for Select. Native
 frames carry effective colour and thickness; individual renderers do not resolve
 settings. Point line/grid geometry and movement speed remain separate controls.
+
+## Touch
+
+With the shared `touchPanels` preference on, a mouse click or touch on a tile of a menu or the keyboard chooses it. The native hosts stay non-activating and report the press and release points to `panel_clicks`. The scan tick resolves them against the tiles it last presented, and `Session::touch` moves the highlight to that tile and runs the ordinary Select path, so a touch is refused wherever a switch press would be. The mouse panel stays click-through. Clicks Switchify injects hide the panel first when the pointer is over it, so they never press a tile. A tile that acts at the pointer with no chosen point is refused with a message.

@@ -1,6 +1,6 @@
 ---
 title: Scanning settings
-description: Automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, hiding panels after inactivity, and how the highlight looks.
+description: Automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, hiding panels after inactivity, choosing tiles by touch, and how the highlight looks.
 ---
 
 These settings are on the **Scanning** page. They save as you change them and apply straight away. The row of tiles at the top of the page shows what each section is set to; choose one to go to it, or type what you are looking for in **Find a setting**.
@@ -110,6 +110,24 @@ In automatic scanning the time keeps counting while the highlight moves by itsel
 
 The time also counts while scanning is off and a panel is left on screen, such as after your phone disconnects. That panel comes back at the first switch press once scanning is on again. See [Hide a panel](/using/panels/#hide-a-panel) for what a phone connecting or disconnecting does to a hidden panel.
 
+## Choose tiles by touch
+
+**Choose tiles by touch** is off unless you turn it on. It is under **More options** on the Scanning page, below **Hide panels after inactivity**.
+
+When it is on, a touch or a mouse click on a tile chooses that tile, as if the highlight had been on it when you pressed Select. Use it with anything that clicks where you point: a mouse, a head mouse, a touchscreen on Windows, or eye gaze software that moves the pointer and clicks for you. Your switches and scanning carry on working as before, so you can mix the two.
+
+It works on [Home](/using/home-menu/) and the other menus, [your own panels](/using/panels/) and the [keyboard](/using/keyboard/). The [mouse panel](/using/mouse-panel/) does not change, because its tiles act where the pointer is.
+
+- Press and let go on the same tile. If you slide off the tile before letting go, nothing is chosen.
+- A touch on the gap between tiles, or on the panel's name, does nothing. The **Settings** button on the bar opens Settings as usual.
+- These panels no longer pass clicks to the window behind them. Move or hide the panel to reach what it covers.
+- These panels stay where they are while the pointer is over them, even with **Move away from the pointer** turned on.
+- Open a panel with a switch first. A touch does not start scanning, and it does not bring back a hidden panel.
+- A touch counts as using the panel, so it starts the **Hide panels after inactivity** time again.
+- While a key is repeating, a touch on any tile stops it. While a message is waiting for Select, a touch on any tile clears it.
+- A tile that acts at the pointer, such as **Left click** on one of your panels or in More clicks, can't be chosen by touch, because the pointer is on the tile. A short message says so. After you choose a point with point scanning, the clicks offered there can be touched, and they act at the point you chose.
+- A switch set to **Left click at the pointer** never chooses a tile. It clicks the window behind the panel, as it does with this setting off.
+
 The time never hides these:
 
 - point scanning's lines and grid, and the Auto select countdown
@@ -133,7 +151,7 @@ Every panel shares the one time, and it follows you to other computers when you 
 
 The keyboard, the mouse panel, Home and the action menus share one position on the screen. Change it with the **Position** tile on the keyboard or the mouse panel.
 
-**Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
+Menus and the keyboard stay put while [Choose tiles by touch](#choose-tiles-by-touch) is on. **Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
 
 ## Point scanning
 

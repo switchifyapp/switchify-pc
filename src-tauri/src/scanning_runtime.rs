@@ -119,6 +119,8 @@ thread_local! {
 struct TileCache {
     tiles: Vec<crate::scanning::FrameTile>,
     opacity: u8,
+    /// The part of the panel that was told to take clicks.
+    clicks: crate::scanning::ClickArea,
     #[cfg(target_os = "windows")]
     pixels: Vec<tiny_skia::Pixmap>,
 }
@@ -863,6 +865,33 @@ fn reset_after_failure<A: Adapter>(app: &AppHandle, error: &str) {
     }
 }
 fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, remote: bool) {
+    press::<A>(app, action, None, input_generation, remote);
+}
+/// A mouse click or touch on a tile of the panel. It acts as a press of
+/// Select on that tile, from whichever source is driving the scan, so it is
+/// refused wherever a switch press would be.
+fn touch<A: Adapter>(app: &AppHandle, at: (f64, f64)) {
+    let c = app.state::<Controller<A>>();
+    let (input_generation, remote) = {
+        let d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+        (d.input_generation, d.remote)
+    };
+    // A phone that has connected takes over from the local switches, and
+    // until its session is running nothing drives the scan.
+    if remote != crate::remote_scan::active(app) || (!remote && phone_connected(app)) {
+        return;
+    }
+    press::<A>(app, Action::Select, Some(at), input_generation, remote);
+}
+/// Handles a switch action, or, with `touched`, a touch at that point that
+/// stands for Select.
+fn press<A: Adapter>(
+    app: &AppHandle,
+    action: Action,
+    touched: Option<(f64, f64)>,
+    input_generation: u64,
+    remote: bool,
+) {
     if !crate::licensing::allowed(app) {
         return;
     }
@@ -958,8 +987,11 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
             .engine
             .as_ref()
             .is_some_and(|e| e.technique.steps_back(action.clone()));
+        // A touch never starts a scan: it only chooses from a panel on screen.
         if (action.opens_panel() && !steps_back)
-            || (d.engine.as_ref().is_none_or(|e| !e.active()) && action == Action::Select)
+            || (d.engine.as_ref().is_none_or(|e| !e.active())
+                && action == Action::Select
+                && touched.is_none())
         {
             if matches!(action, Action::OpenMenu(_) | Action::OpenCustomPanel(_)) {
                 crate::prediction::close();
@@ -983,7 +1015,15 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
             return Ok(());
         }
         A::validate_environment(app, d.display.as_ref())?;
-        let point = d.engine.as_mut().and_then(|e| e.action(action));
+        let point = d.engine.as_mut().and_then(|e| match touched {
+            // The touch chose from the panel as it was drawn. If settling
+            // or anything since has changed the panel, it chose nothing.
+            Some(at) => TILES
+                .with(|slot| slot.borrow().1.tiles == e.frame().tiles)
+                .then(|| e.touch(at))
+                .flatten(),
+            None => e.action(action),
+        });
         if let Some(engine) = d.engine.as_mut() {
             A::remember(app, &mut engine.technique);
         }
@@ -1304,6 +1344,7 @@ fn clear_cached_visual<H, C: Default>(state: &mut (H, C), hide: impl FnOnce(&mut
 }
 
 fn hide_tiles(state: &mut (TileHosts, TileCache)) {
+    crate::panel_clicks::shown(None);
     clear_cached_visual(state, |hosts| {
         for host in hosts.iter_mut() {
             host.hide();
@@ -1323,9 +1364,12 @@ fn idle_tiles(technique: &impl Technique) -> Vec<crate::scanning::FrameTile> {
 }
 fn render_retained_panel<A: Adapter>(data: &Data<A>) -> Result<(), String> {
     if let Some(engine) = &data.engine {
+        // Nothing can be chosen while scanning is off, so only Settings
+        // takes clicks.
         let result = render_tiles(
             &idle_tiles(&engine.technique),
             A::panel_opacity(&data.config),
+            crate::scanning::ClickArea::MenuBar,
         );
         if result.is_err() {
             TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
@@ -1375,10 +1419,16 @@ fn update_tiles(
     }
     Ok(())
 }
-fn render_tiles(tiles: &[crate::scanning::FrameTile], opacity: u8) -> Result<(), String> {
+fn render_tiles(
+    tiles: &[crate::scanning::FrameTile],
+    opacity: u8,
+    clicks: crate::scanning::ClickArea,
+) -> Result<(), String> {
     TILES.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if slot.1.tiles == tiles && (tiles.is_empty() || slot.1.opacity == opacity) {
+        if slot.1.tiles == tiles
+            && (tiles.is_empty() || (slot.1.opacity == opacity && slot.1.clicks == clicks))
+        {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
@@ -1387,22 +1437,26 @@ fn render_tiles(tiles: &[crate::scanning::FrameTile], opacity: u8) -> Result<(),
                 slot.0 = Some(crate::scan_host::TilePanel::new()?);
             }
             if let Some(panel) = &mut slot.0 {
-                panel.present(tiles, opacity)?;
+                panel.present(tiles, opacity, clicks)?;
             }
         }
         #[cfg(not(target_os = "macos"))]
         {
-            if slot.1.opacity != opacity {
+            // Unchanged tiles are not presented again, so a change that
+            // reaches every tile starts from nothing.
+            if slot.1.opacity != opacity || slot.1.clicks != clicks {
                 hide_tiles(&mut slot);
             }
             let (hosts, previous) = &mut *slot;
-            if let Err(error) = present_tiles(hosts, previous, tiles, opacity) {
+            if let Err(error) = present_tiles(hosts, previous, tiles, opacity, clicks) {
                 hide_tiles(&mut slot);
                 return Err(error);
             }
         }
         slot.1.tiles = tiles.to_vec();
         slot.1.opacity = opacity;
+        slot.1.clicks = clicks;
+        crate::panel_clicks::shown(Some((tiles, clicks)));
         Ok(())
     })
 }
@@ -1412,6 +1466,7 @@ fn present_tiles(
     previous: &mut TileCache,
     tiles: &[crate::scanning::FrameTile],
     _opacity: u8,
+    clicks: crate::scanning::ClickArea,
 ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     if _opacity < 100 && !tiles.is_empty() {
@@ -1422,6 +1477,7 @@ fn present_tiles(
             hosts,
             tiles,
             _opacity,
+            clicks,
             &previous.tiles,
             &mut previous.pixels,
         );
@@ -1433,7 +1489,7 @@ fn present_tiles(
     }
     update_tiles(&previous.tiles, tiles, hosts.len(), |index, tile| {
         if let Some(tile) = tile {
-            hosts[index].tile(tile)
+            hosts[index].tile(tile, clicks)
         } else {
             hosts[index].hide();
             Ok(())
@@ -1511,7 +1567,7 @@ fn render<A: Adapter>(
             Ok(())
         }
     })?;
-    render_tiles(&frame.tiles, A::panel_opacity(&d.config))?;
+    render_tiles(&frame.tiles, A::panel_opacity(&d.config), frame.clicks)?;
     render_sketch(frame.sketch.as_ref(), &rectangles)?;
     FOREGROUND.with(|slot| {
         render_picture(slot, frame.foreground.as_ref(), |host, foreground| {
@@ -1598,11 +1654,22 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         return;
     }
     crate::licensing::recovery_tick(app);
-    if crate::scan_menu_bar::take_click() {
-        crate::show_main_window(app, Some(crate::scan_menu_bar::DESTINATION));
+    // What a click chose is read from the panel as it was drawn, before
+    // anything below can change it.
+    let clicked = crate::panel_clicks::take_click().and_then(|click| {
+        TILES.with(|slot| {
+            let (_, shown) = &*slot.borrow();
+            crate::panel_clicks::target(&shown.tiles, shown.clicks, click)
+        })
+    });
+    if clicked == Some(crate::panel_clicks::Target::Settings) {
+        crate::show_main_window(app, Some(crate::panel_clicks::DESTINATION));
     }
     if crate::switch_practice::tick(app) {
         return;
+    }
+    if let Some(crate::panel_clicks::Target::Tile(at)) = clicked {
+        touch::<A>(app, at);
     }
     let c = app.state::<Controller<A>>();
     let remote = crate::remote_scan::poll(app);

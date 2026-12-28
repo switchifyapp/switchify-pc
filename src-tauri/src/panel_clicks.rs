@@ -1,0 +1,281 @@
+//! Mouse clicks and touches on a scanned panel. A panel takes them on the
+//! Settings item of its menu bar and, when tiles are chosen by touch, on the
+//! whole panel. The native panel hosts report where a press and its release
+//! happened, in the scan engine's screen coordinates, and the scan tick,
+//! which runs on the main thread with the app handle, acts on the click.
+//! Nothing about a click is stored beyond those two points.
+use crate::scanning::{ClickArea, FrameTile, Rect, TileRole};
+use std::sync::Mutex;
+
+type Point = (f64, f64);
+
+/// A press and the release that ended it, both on a part of a panel that
+/// takes clicks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Click {
+    pub pressed: Point,
+    pub released: Point,
+}
+
+/// What a click on a panel chose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target {
+    /// The Settings item on the menu bar.
+    Settings,
+    /// A tile of a panel that takes touches, touched at this point.
+    Tile(Point),
+}
+
+#[derive(Default)]
+struct State {
+    pressed: Option<Point>,
+    click: Option<Click>,
+    /// The panel on screen that takes touches on its tiles, if one does.
+    touch_area: Option<Rect>,
+}
+
+static STATE: Mutex<State> = Mutex::new(State {
+    pressed: None,
+    click: None,
+    touch_area: None,
+});
+
+fn state() -> std::sync::MutexGuard<'static, State> {
+    STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A native host saw the mouse pressed at `at`, over a part of a panel that
+/// takes clicks.
+pub fn pressed(at: Point) {
+    state().pressed = Some(at);
+}
+
+/// A native host saw the mouse released at `at`. Only a release that follows
+/// a press is a click; a drag that ends over the panel is not.
+pub fn released(at: Point) {
+    let mut state = state();
+    if let Some(pressed) = state.pressed.take() {
+        state.click = Some(Click {
+            pressed,
+            released: at,
+        });
+    }
+}
+
+/// The press ended somewhere that takes no clicks, or the panel went away,
+/// so it is not a click.
+pub fn cancelled() {
+    state().pressed = None;
+}
+
+/// The click made since the last call, if there was one.
+pub fn take_click() -> Option<Click> {
+    state().click.take()
+}
+
+/// What `click` chose on the panel drawn as `tiles`, which takes clicks on
+/// `area`. A click chooses the topmost tile under the press, and only when
+/// the release is on that tile too: a press dragged to another tile chooses
+/// neither. Tiles are only chosen on a panel that takes touches, and the
+/// background and the panel's name are never chosen.
+pub fn target(tiles: &[FrameTile], area: ClickArea, click: Click) -> Option<Target> {
+    // Later tiles are drawn over earlier ones.
+    let tile = tiles
+        .iter()
+        .rev()
+        .find(|tile| tile.rect.contains(click.pressed))?;
+    if !tile.rect.contains(click.released) {
+        return None;
+    }
+    match tile.style.map(|style| style.role) {
+        Some(TileRole::MenuBar) => Some(Target::Settings),
+        Some(TileRole::Panel | TileRole::Title) => None,
+        _ => (area == ClickArea::Panel).then_some(Target::Tile(click.released)),
+    }
+}
+
+/// Records the panel now on screen as `tiles`, so that input observers can
+/// tell a touch on it from input to another application. `None` once no
+/// panel is on screen.
+pub fn shown(tiles: Option<(&[FrameTile], ClickArea)>) {
+    state().touch_area = tiles
+        .filter(|(_, area)| *area == ClickArea::Panel)
+        .and_then(|(tiles, area)| area.rect(tiles));
+}
+
+/// Whether a mouse press or scroll at `at` lands on a panel that takes
+/// touches. Such input reaches Switchify alone, never the application
+/// being controlled.
+pub fn touches_panel(at: Point) -> bool {
+    state().touch_area.is_some_and(|area| area.contains(at))
+}
+
+/// Where the menu bar sends the user: the Settings page of the main window.
+pub const DESTINATION: &str = "settings";
+
+/// Tests that drive the shared click state take this so they do not see each
+/// other's presses.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scanning::TileStyle;
+
+    const BAR: Point = (290.0, 10.0);
+    const KEY: Point = (20.0, 60.0);
+    const OTHER_KEY: Point = (120.0, 60.0);
+    const GAP: Point = (105.0, 60.0);
+
+    fn tile(role: TileRole, rect: Rect) -> FrameTile {
+        FrameTile {
+            thickness: Default::default(),
+            color: Default::default(),
+            appearance: Default::default(),
+            band: None,
+            text: String::new(),
+            rect,
+            scale: 1.0,
+            style: Some(TileStyle {
+                icon: None,
+                role,
+                active: false,
+                row_scan: None,
+                strip: Default::default(),
+            }),
+            selected: false,
+        }
+    }
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+    /// A panel at a negative origin has the same layout shifted, so the
+    /// points above are given relative to it.
+    fn panel(origin: Point) -> Vec<FrameTile> {
+        let at = |x, y, width, height| rect(origin.0 + x, origin.1 + y, width, height);
+        vec![
+            tile(TileRole::Panel, at(0.0, 0.0, 320.0, 120.0)),
+            tile(TileRole::Title, at(10.0, 0.0, 100.0, 28.0)),
+            tile(TileRole::MenuBar, at(240.0, 4.0, 70.0, 20.0)),
+            tile(TileRole::Utility, at(10.0, 40.0, 90.0, 40.0)),
+            tile(TileRole::Character, at(110.0, 40.0, 90.0, 40.0)),
+            tile(TileRole::Placeholder, at(210.0, 40.0, 90.0, 40.0)),
+        ]
+    }
+    fn click(pressed: Point, released: Point) -> Click {
+        Click { pressed, released }
+    }
+
+    #[test]
+    fn a_release_after_a_press_is_one_click_with_both_points() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = take_click();
+        cancelled();
+        assert_eq!(take_click(), None);
+        released(BAR);
+        assert_eq!(take_click(), None, "a drag released over the bar");
+        pressed(KEY);
+        released(OTHER_KEY);
+        released(BAR);
+        assert_eq!(
+            take_click(),
+            Some(click(KEY, OTHER_KEY)),
+            "two releases in one tick are one click"
+        );
+        assert_eq!(take_click(), None);
+        pressed(BAR);
+        pressed(KEY);
+        released(GAP);
+        assert_eq!(take_click(), Some(click(KEY, GAP)), "the last press counts");
+        pressed(BAR);
+        cancelled();
+        released(BAR);
+        assert_eq!(take_click(), None, "a press dragged off the panel");
+    }
+
+    #[test]
+    fn settings_is_clicked_on_any_panel_and_tiles_only_on_one_that_takes_touches() {
+        for origin in [(0.0, 0.0), (-1920.0, -300.0)] {
+            let tiles = panel(origin);
+            let at = |(x, y): Point| (origin.0 + x, origin.1 + y);
+            for area in [ClickArea::MenuBar, ClickArea::Panel] {
+                assert_eq!(
+                    target(&tiles, area, click(at(BAR), at(BAR))),
+                    Some(Target::Settings)
+                );
+            }
+            // Without touch a tile is never chosen, even if a click on it
+            // is somehow reported.
+            assert_eq!(
+                target(&tiles, ClickArea::MenuBar, click(at(KEY), at(KEY))),
+                None
+            );
+            let released = at((KEY.0 + 5.0, KEY.1 + 3.0));
+            assert_eq!(
+                target(&tiles, ClickArea::Panel, click(at(KEY), released)),
+                Some(Target::Tile(released)),
+                "the tile is found again where the touch was released"
+            );
+            // An empty slot is a tile here; the technique decides it
+            // cannot be chosen.
+            let slot = at((220.0, 60.0));
+            assert_eq!(
+                target(&tiles, ClickArea::Panel, click(slot, slot)),
+                Some(Target::Tile(slot))
+            );
+        }
+    }
+
+    #[test]
+    fn a_press_dragged_to_another_tile_or_off_a_tile_chooses_nothing() {
+        let tiles = panel((0.0, 0.0));
+        let touch = |pressed, released| target(&tiles, ClickArea::Panel, click(pressed, released));
+        assert_eq!(touch(KEY, OTHER_KEY), None);
+        assert_eq!(touch(KEY, GAP), None);
+        assert_eq!(touch(GAP, KEY), None, "pressed on the background");
+        assert_eq!(touch(GAP, GAP), None);
+        assert_eq!(touch(KEY, BAR), None);
+        assert_eq!(touch(BAR, KEY), None, "pressed on Settings");
+        // The panel's name is passive.
+        assert_eq!(touch((20.0, 10.0), (20.0, 10.0)), None);
+        // Outside the panel altogether.
+        assert_eq!(touch((500.0, 500.0), (500.0, 500.0)), None);
+        // The right and bottom edges belong to no tile; the left and top do.
+        assert_eq!(touch((100.0, 60.0), (100.0, 60.0)), None);
+        assert_eq!(touch((20.0, 80.0), (20.0, 80.0)), None);
+        assert_eq!(
+            touch((10.0, 40.0), (10.0, 40.0)),
+            Some(Target::Tile((10.0, 40.0)))
+        );
+    }
+
+    #[test]
+    fn only_a_shown_panel_that_takes_touches_counts_as_touched() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let tiles = panel((-400.0, 50.0));
+        let inside = (-390.0, 60.0);
+        shown(Some((&tiles, ClickArea::MenuBar)));
+        assert!(!touches_panel(inside), "the panel passes clicks through");
+        shown(Some((&tiles, ClickArea::Panel)));
+        assert!(touches_panel(inside));
+        // The whole panel takes the touch, its gaps and its bar included.
+        assert!(touches_panel((-400.0, 50.0)));
+        assert!(touches_panel((-81.0, 169.0)));
+        assert!(!touches_panel((-80.0, 60.0)), "just past the right edge");
+        assert!(!touches_panel((-390.0, 170.0)), "just past the bottom edge");
+        assert!(!touches_panel((-401.0, 60.0)));
+        shown(Some((&[], ClickArea::Panel)));
+        assert!(!touches_panel(inside), "nothing is drawn");
+        shown(Some((&tiles, ClickArea::Panel)));
+        shown(None);
+        assert!(!touches_panel(inside), "the panel hid");
+    }
+}

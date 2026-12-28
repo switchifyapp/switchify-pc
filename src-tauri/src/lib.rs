@@ -48,6 +48,7 @@ use panel_transfer::{
     cancel_panel_transfer, confirm_panel_import, panel_file_pending, review_panel_export,
     review_panel_import, save_panel_export,
 };
+mod panel_clicks;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod phone_messages;
 mod point_scan;
@@ -65,7 +66,6 @@ mod scan_host;
 mod scan_items;
 mod scan_keyboard;
 mod scan_menu;
-mod scan_menu_bar;
 mod scan_mouse;
 mod scan_panel;
 mod scan_preferences;

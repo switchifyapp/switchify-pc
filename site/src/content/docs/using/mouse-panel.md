@@ -72,6 +72,8 @@ The click switch doesn't click:
 
 Every scanning panel has a slim bar along its top, with the panel's name on the left and a **Settings** button on the right. Click the button with a mouse to open the Switchify PC window on its Settings page. The panel stays where it is while the pointer is over the bar, even when it is set to move out of the pointer's way. The bar itself never takes focus; the Switchify PC window opens in front of your work, as it does from the tray or menu bar.
 
+The rest of the mouse panel lets touches and mouse clicks through to the window behind it, with [Choose tiles by touch](/using/scanning-settings/#choose-tiles-by-touch) on or off.
+
 ## Radar
 
 Choose **Mouse** in the sidebar, then **Radar**. Under **Start Radar**, choose where the beam starts:

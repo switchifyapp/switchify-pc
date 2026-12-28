@@ -84,6 +84,7 @@ mod platform {
         hosts: &mut [Host],
         tiles: &[crate::scanning::FrameTile],
         opacity: u8,
+        clicks: crate::scanning::ClickArea,
         previous: &[crate::scanning::FrameTile],
         cache: &mut Vec<tiny_skia::Pixmap>,
     ) -> Result<(), String> {
@@ -102,30 +103,47 @@ mod platform {
             rect.y.round() as i32,
             opacity,
         )?;
-        let bar = &mut hosts[1];
-        if let Some(tile) = tiles.iter().find(|tile| tile.is_menu_bar()) {
+        // The panel itself passes clicks through. A second window over the
+        // part that takes them, drawn all but clear, receives them.
+        let hit = &mut hosts[1];
+        if let Some(area) = clicks.rect(tiles) {
             // A fully transparent pixel passes clicks through on Windows.
-            bar.ensure_windows(1)?;
-            bar.set_clickable(true);
-            bar.picture(tile.rect, |_| {
-                let mut hit = tiny_skia::Pixmap::new(
-                    tile.rect.width.round().max(1.0) as u32,
-                    tile.rect.height.round().max(1.0) as u32,
+            hit.ensure_windows(1)?;
+            hit.set_clickable(true);
+            hit.picture(area, |_| {
+                let mut pixels = tiny_skia::Pixmap::new(
+                    area.width.round().max(1.0) as u32,
+                    area.height.round().max(1.0) as u32,
                 )
-                .ok_or("Cannot allocate Settings hit area")?;
-                hit.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 1));
-                Ok(hit)
+                .ok_or("Cannot allocate the panel's hit area")?;
+                pixels.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 1));
+                Ok(pixels)
             })?;
         } else {
-            bar.hide();
+            hit.hide();
         }
         Ok(())
     }
     /// Sent once after `TrackMouseEvent` when the pointer leaves the window.
     const WM_MOUSELEAVE: u32 = 0x02A3;
-    /// Only a menu bar host receives mouse messages; every other host is
-    /// click-through. A click on the bar opens Settings without activating
-    /// the host, so the controlled application keeps focus.
+    /// Where a mouse message for `hwnd` happened, in screen coordinates.
+    /// The message carries the position inside the window, which has no
+    /// frame, so the window's corner is the client area's.
+    fn screen_point(hwnd: HWND, lparam: windows::Win32::Foundation::LPARAM) -> Option<(f64, f64)> {
+        let mut window = windows::Win32::Foundation::RECT::default();
+        // SAFETY: `hwnd` is the live window the calling procedure was called
+        // for, and GetWindowRect writes only into `window`, a live local.
+        unsafe { GetWindowRect(hwnd, &mut window) }.ok()?;
+        // The low and high words are signed: a captured or dragged pointer
+        // can be left of or above the window.
+        let x = i32::from(lparam.0 as u16 as i16);
+        let y = i32::from((lparam.0 >> 16) as u16 as i16);
+        Some((f64::from(window.left + x), f64::from(window.top + y)))
+    }
+    /// Only a host that takes clicks receives mouse messages: the menu bar,
+    /// and every tile of a panel chosen by touch. Every other host is
+    /// click-through. A click never activates the host, so the controlled
+    /// application keeps focus.
     unsafe extern "system" fn window_proc(
         hwnd: HWND,
         message: u32,
@@ -150,22 +168,28 @@ mod platform {
                         dwHoverTime: 0,
                     });
                 }
-                crate::scan_menu_bar::pressed();
+                match screen_point(hwnd, lparam) {
+                    Some(at) => crate::panel_clicks::pressed(at),
+                    None => crate::panel_clicks::cancelled(),
+                }
                 LRESULT(0)
             }
-            // A release only reaches the bar with the pointer over it.
+            // A release only reaches the host with the pointer over it.
             WM_LBUTTONUP => {
-                crate::scan_menu_bar::released();
+                match screen_point(hwnd, lparam) {
+                    Some(at) => crate::panel_clicks::released(at),
+                    None => crate::panel_clicks::cancelled(),
+                }
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
-                crate::scan_menu_bar::cancelled();
+                crate::panel_clicks::cancelled();
                 LRESULT(0)
             }
             // The pointer is over the bar with the button up: whatever was
             // pressed ended elsewhere. 0x0001 is MK_LBUTTON.
             WM_MOUSEMOVE if wparam.0 & 0x0001 == 0 => {
-                crate::scan_menu_bar::cancelled();
+                crate::panel_clicks::cancelled();
                 LRESULT(0)
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -195,7 +219,7 @@ mod platform {
         last_rects: Vec<crate::scanning::PaintedRect>,
         /// The last bitmap shown by `picture`, so an unchanged one is not sent again.
         last_picture: Option<(Rect, Vec<u8>)>,
-        /// The host shows a menu bar, so it takes mouse clicks instead of passing them through.
+        /// The host takes mouse clicks instead of passing them through.
         clickable: bool,
     }
     impl Host {
@@ -349,17 +373,25 @@ mod platform {
                 }
             }
         }
-        pub fn tile(&mut self, tile: &crate::scanning::FrameTile) -> Result<(), String> {
+        /// Shows one tile of a panel that takes clicks on `clicks`.
+        pub fn tile(
+            &mut self,
+            tile: &crate::scanning::FrameTile,
+            clicks: crate::scanning::ClickArea,
+        ) -> Result<(), String> {
             self.ensure_windows(1)?;
             self.last_picture = None;
-            self.set_clickable(tile.is_menu_bar());
+            // A panel chosen by touch takes clicks everywhere, its background
+            // included, so a touch that misses a tile does not land on the
+            // window behind.
+            self.set_clickable(tile.is_menu_bar() || clicks == crate::scanning::ClickArea::Panel);
             crate::modifier_overlay::windows_backend::present_scan_tile(self.windows[0], tile)
         }
         pub fn hide(&mut self) {
             self.last_rects.clear();
             self.last_picture = None;
             if self.clickable {
-                crate::scan_menu_bar::cancelled();
+                crate::panel_clicks::cancelled();
             }
             for window in &self.windows {
                 // SAFETY: `window` is a live handle owned by this host (only
@@ -401,15 +433,18 @@ mod platform {
                 .unwrap();
             let mut panel = Host::new().unwrap();
             panel
-                .tile(&crate::scanning::FrameTile::panel_background(
-                    Rect {
-                        height: 240.0,
-                        ..rect
-                    },
-                    1.0,
+                .tile(
+                    &crate::scanning::FrameTile::panel_background(
+                        Rect {
+                            height: 240.0,
+                            ..rect
+                        },
+                        1.0,
+                        Default::default(),
+                        Default::default(),
+                    ),
                     Default::default(),
-                    Default::default(),
-                ))
+                )
                 .unwrap();
             // Reuse the prompt created before the opaque panel, including an
             // unchanged prompt on the next scan tick and a change of text.
@@ -435,11 +470,15 @@ mod platform {
         }
 
         #[test]
-        fn only_a_menu_bar_host_takes_clicks_and_never_activates() {
+        fn a_host_takes_clicks_on_the_menu_bar_or_a_touched_panel_and_never_activates() {
+            use crate::panel_clicks::{take_click, Click};
+            use crate::scanning::{ClickArea, TileRole};
             use windows::Win32::Foundation::{LPARAM, WPARAM};
+            // Away from the screen's corner, so a point that ignored the
+            // window's position would be wrong.
             let rect = Rect {
-                x: 0.0,
-                y: 0.0,
+                x: 40.0,
+                y: 60.0,
                 width: 300.0,
                 height: 28.0,
             };
@@ -460,6 +499,11 @@ mod platform {
                 }),
                 selected: false,
             };
+            // A mouse message's position inside the window, as two signed words.
+            let inside =
+                |x: i16, y: i16| Some(LPARAM(((y as u16 as isize) << 16) | (x as u16 as isize)));
+            let down = Some(WPARAM(1));
+            let up = Some(WPARAM(0));
             // SAFETY: GetForegroundWindow takes no arguments.
             let foreground = unsafe { GetForegroundWindow() };
             let mut host = Host::new().unwrap();
@@ -467,14 +511,16 @@ mod platform {
                 // SAFETY: only called after `tile`, which creates
                 // `windows[0]`, while the host is alive; no pointers are passed.
                 |host: &Host| unsafe { GetWindowLongPtrW(host.windows[0], GWL_EXSTYLE) as u32 };
-            host.tile(&key(crate::scanning::TileRole::MenuBar)).unwrap();
+            host.tile(&key(TileRole::MenuBar), ClickArea::MenuBar)
+                .unwrap();
             let bar = styles(&host);
             assert_eq!(bar & WS_EX_TRANSPARENT.0, 0, "the bar takes clicks");
             assert_ne!(bar & WS_EX_NOACTIVATE.0, 0, "but never takes focus");
-            let _guard = crate::scan_menu_bar::TEST_LOCK
+            let _guard = crate::panel_clicks::TEST_LOCK
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            let _ = crate::scan_menu_bar::take_click();
+            crate::panel_clicks::cancelled();
+            let _ = take_click();
             // SAFETY: `window` is the live host window created by `tile`,
             // the messages are sent from the thread that created it, and none
             // of them carries a pointer parameter.
@@ -484,17 +530,18 @@ mod platform {
                     SendMessageW(window, WM_MOUSEACTIVATE, None, None).0,
                     MA_NOACTIVATE as isize
                 );
-                SendMessageW(window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0)));
-                assert!(
-                    !crate::scan_menu_bar::take_click(),
-                    "a drag released over the bar is not a click"
-                );
-                SendMessageW(window, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(LPARAM(0)));
-                SendMessageW(window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0)));
+                SendMessageW(window, WM_LBUTTONUP, up, inside(5, 7));
+                assert_eq!(take_click(), None, "a drag released over the bar");
+                SendMessageW(window, WM_LBUTTONDOWN, down, inside(5, 7));
+                SendMessageW(window, WM_LBUTTONUP, up, inside(9, 11));
             }
-            assert!(
-                crate::scan_menu_bar::take_click(),
-                "a press and release opens settings"
+            assert_eq!(
+                take_click(),
+                Some(Click {
+                    pressed: (45.0, 67.0),
+                    released: (49.0, 71.0),
+                }),
+                "a press and release is a click, placed on the screen"
             );
             // SAFETY: as above, the host window is alive and owned by this
             // thread, and no message carries a pointer parameter.
@@ -502,62 +549,97 @@ mod platform {
                 let window = host.windows[0];
                 // A press dragged off the bar: the pointer leaves before any
                 // release reaches the bar.
-                SendMessageW(window, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(LPARAM(0)));
+                SendMessageW(window, WM_LBUTTONDOWN, down, inside(5, 7));
                 SendMessageW(window, WM_MOUSELEAVE, None, None);
-                SendMessageW(window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0)));
-                assert!(!crate::scan_menu_bar::take_click(), "released off the bar");
+                SendMessageW(window, WM_LBUTTONUP, up, inside(5, 7));
+                assert_eq!(take_click(), None, "released off the bar");
                 // A press whose release the bar never saw: the pointer comes
                 // back over the bar with the button up.
-                SendMessageW(window, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(LPARAM(0)));
-                SendMessageW(window, WM_MOUSEMOVE, Some(WPARAM(0)), Some(LPARAM(0)));
-                SendMessageW(window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0)));
-                assert!(!crate::scan_menu_bar::take_click(), "button already up");
+                SendMessageW(window, WM_LBUTTONDOWN, down, inside(5, 7));
+                SendMessageW(window, WM_MOUSEMOVE, up, inside(5, 7));
+                SendMessageW(window, WM_LBUTTONUP, up, inside(5, 7));
+                assert_eq!(take_click(), None, "button already up");
                 // Moving over the bar with the button held keeps the press.
-                SendMessageW(window, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(LPARAM(0)));
-                SendMessageW(window, WM_MOUSEMOVE, Some(WPARAM(1)), Some(LPARAM(0)));
-                SendMessageW(window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0)));
-                assert!(crate::scan_menu_bar::take_click(), "held across a move");
+                // A position left of and above the window is negative.
+                SendMessageW(window, WM_LBUTTONDOWN, down, inside(5, 7));
+                SendMessageW(window, WM_MOUSEMOVE, down, inside(6, 7));
+                SendMessageW(window, WM_LBUTTONUP, up, inside(-3, -4));
+                assert_eq!(
+                    take_click(),
+                    Some(Click {
+                        pressed: (45.0, 67.0),
+                        released: (37.0, 56.0),
+                    }),
+                    "held across a move"
+                );
             }
             // A press still held when the panel hides is forgotten, so a later
             // drag released over the bar is not a click.
             // SAFETY: the host window is alive and owned by this thread, and
             // the message carries no pointer parameter.
             unsafe {
-                SendMessageW(
-                    host.windows[0],
-                    WM_LBUTTONDOWN,
-                    Some(WPARAM(1)),
-                    Some(LPARAM(0)),
-                );
+                SendMessageW(host.windows[0], WM_LBUTTONDOWN, down, inside(5, 7));
             }
             host.hide();
-            host.tile(&key(crate::scanning::TileRole::MenuBar)).unwrap();
+            host.tile(&key(TileRole::MenuBar), ClickArea::MenuBar)
+                .unwrap();
             // SAFETY: hiding keeps the window and `tile` shows it again, so
             // the handle is live; the message carries no pointer parameter.
             unsafe {
-                SendMessageW(
-                    host.windows[0],
-                    WM_LBUTTONUP,
-                    Some(WPARAM(0)),
-                    Some(LPARAM(0)),
-                );
+                SendMessageW(host.windows[0], WM_LBUTTONUP, up, inside(5, 7));
             }
-            assert!(!crate::scan_menu_bar::take_click(), "hidden mid-press");
+            assert_eq!(take_click(), None, "hidden mid-press");
+            // The same host later shows a key, which passes clicks through
+            // unless the panel is chosen by touch.
+            host.tile(&key(TileRole::Utility), ClickArea::MenuBar)
+                .unwrap();
+            assert_ne!(styles(&host) & WS_EX_TRANSPARENT.0, 0);
+            for role in [TileRole::Utility, TileRole::Panel, TileRole::MenuBar] {
+                host.tile(&key(role), ClickArea::Panel).unwrap();
+                let touched = styles(&host);
+                assert_eq!(touched & WS_EX_TRANSPARENT.0, 0, "{role:?} takes touches");
+                assert_ne!(touched & WS_EX_NOACTIVATE.0, 0, "{role:?} takes no focus");
+            }
+            host.tile(&key(TileRole::Utility), ClickArea::Panel)
+                .unwrap();
+            // SAFETY: the host window is alive and owned by this thread, and
+            // the messages carry no pointer parameter.
+            unsafe {
+                let window = host.windows[0];
+                assert_eq!(
+                    SendMessageW(window, WM_MOUSEACTIVATE, None, None).0,
+                    MA_NOACTIVATE as isize
+                );
+                SendMessageW(window, WM_LBUTTONDOWN, down, inside(20, 10));
+                SendMessageW(window, WM_LBUTTONUP, up, inside(21, 12));
+            }
+            assert_eq!(
+                take_click(),
+                Some(Click {
+                    pressed: (60.0, 70.0),
+                    released: (61.0, 72.0),
+                }),
+                "a touch on a key is reported where it happened"
+            );
+            // A touched key hidden mid-press forgets the press too.
+            // SAFETY: as above.
+            unsafe {
+                SendMessageW(host.windows[0], WM_LBUTTONDOWN, down, inside(20, 10));
+            }
+            host.hide();
+            host.tile(&key(TileRole::Utility), ClickArea::Panel)
+                .unwrap();
+            // SAFETY: as above; `tile` shows the kept window again.
+            unsafe {
+                SendMessageW(host.windows[0], WM_LBUTTONUP, up, inside(20, 10));
+            }
+            assert_eq!(take_click(), None, "hidden mid-touch");
+            // Turning touch off makes the key pass clicks through again.
+            host.tile(&key(TileRole::Utility), ClickArea::MenuBar)
+                .unwrap();
+            assert_ne!(styles(&host) & WS_EX_TRANSPARENT.0, 0);
             // SAFETY: GetForegroundWindow takes no arguments.
             assert_eq!(unsafe { GetForegroundWindow() }, foreground);
-            // The same host later shows a key, which passes clicks through again.
-            host.tile(&key(crate::scanning::TileRole::Utility)).unwrap();
-            assert_ne!(styles(&host) & WS_EX_TRANSPARENT.0, 0);
-            // SAFETY: the host window is alive and owned by this thread, and
-            // the messages carry no parameters.
-            unsafe {
-                SendMessageW(host.windows[0], WM_LBUTTONDOWN, None, None);
-                SendMessageW(host.windows[0], WM_LBUTTONUP, None, None);
-            }
-            assert!(
-                crate::scan_menu_bar::take_click(),
-                "the window procedure is shared; click-through comes from the window style"
-            );
         }
     }
 }
@@ -852,45 +934,42 @@ mod platform {
         panel: Retained<NSPanel>,
         content: Retained<objc2_app_kit::NSView>,
         views: Vec<TileView>,
-        /// The menu bar in a panel of its own: it takes mouse clicks while the
-        /// tile panel passes them through.
-        menu_bar: Option<Retained<NSPanel>>,
+        /// The part that takes mouse clicks, in a panel of its own over the
+        /// tile panel, which passes them through.
+        hit_area: Option<Retained<NSPanel>>,
     }
     objc2::define_class!(
-        /// The content of the menu bar panel. Releasing the mouse over it
-        /// opens Settings; the nonactivating panel keeps focus where it was.
+        /// The content of the panel that takes clicks. It reports where the
+        /// mouse was pressed and released; the nonactivating panel keeps
+        /// focus where it was.
         #[unsafe(super(objc2_app_kit::NSView))]
         #[thread_kind = objc2::MainThreadOnly]
-        #[name = "SwitchifyScanMenuBarView"]
-        struct MenuBarView;
+        #[name = "SwitchifyScanHitAreaView"]
+        struct HitAreaView;
 
-        impl MenuBarView {
+        impl HitAreaView {
             #[unsafe(method(mouseDown:))]
-            fn mouse_down(&self, _event: &objc2_app_kit::NSEvent) {
-                crate::scan_menu_bar::pressed();
+            fn mouse_down(&self, event: &objc2_app_kit::NSEvent) {
+                match self.screen_point(event) {
+                    Some(at) => crate::panel_clicks::pressed(at),
+                    None => crate::panel_clicks::cancelled(),
+                }
             }
             #[unsafe(method(mouseUp:))]
             fn mouse_up(&self, event: &objc2_app_kit::NSEvent) {
                 // The release comes here wherever the pointer went after the
-                // press; one dragged off the bar is not a click.
-                let point = self.convertPoint_fromView(event.locationInWindow(), None);
-                let bounds = self.bounds();
-                let inside = point.x >= bounds.origin.x
-                    && point.x < bounds.origin.x + bounds.size.width
-                    && point.y >= bounds.origin.y
-                    && point.y < bounds.origin.y + bounds.size.height;
-                if inside {
-                    crate::scan_menu_bar::released();
-                } else {
-                    crate::scan_menu_bar::cancelled();
+                // press. One that ended off the tile it began on, or off the
+                // panel, chooses nothing.
+                match self.screen_point(event) {
+                    Some(at) => crate::panel_clicks::released(at),
+                    None => crate::panel_clicks::cancelled(),
                 }
             }
             #[unsafe(method(acceptsFirstMouse:))]
             fn accepts_first_mouse(&self, _event: Option<&objc2_app_kit::NSEvent>) -> bool {
                 true
             }
-            /// The image and label inside are controls that would track the
-            /// mouse themselves; the bar takes every click as a whole.
+            /// The view takes every click as a whole.
             #[unsafe(method_id(hitTest:))]
             fn hit_test(&self, point: NSPoint) -> Option<Retained<objc2_app_kit::NSView>> {
                 use objc2::Message;
@@ -903,11 +982,21 @@ mod platform {
             }
         }
     );
-    impl MenuBarView {
+    impl HitAreaView {
+        /// Where a mouse event for this view happened, in the scan engine's
+        /// screen coordinates, which run down from the top of the primary
+        /// display. AppKit's run up from its bottom.
+        fn screen_point(&self, event: &objc2_app_kit::NSEvent) -> Option<(f64, f64)> {
+            let window = self.window()?.frame();
+            let at = event.locationInWindow();
+            let primary = NSScreen::screens(self.mtm()).firstObject()?.frame();
+            let top = primary.origin.y + primary.size.height;
+            Some((window.origin.x + at.x, top - (window.origin.y + at.y)))
+        }
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
             use objc2::MainThreadOnly;
             let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-            // SAFETY: MenuBarView is an NSView subclass, so `initWithFrame:`
+            // SAFETY: HitAreaView is an NSView subclass, so `initWithFrame:`
             // takes an NSRect and returns the initialised view; `mtm` proves
             // this runs on the main thread, as AppKit views require.
             unsafe { objc2::msg_send![Self::alloc(mtm), initWithFrame: frame] }
@@ -950,31 +1039,31 @@ mod platform {
                 panel,
                 content,
                 views: vec![],
-                menu_bar: None,
+                hit_area: None,
             })
         }
-        /// Positions the clickable area of the menu bar over
-        /// the tile panel, at the tile's place on screen.
-        fn update_menu_bar(
+        /// Positions the panel that takes clicks over the tile panel, at
+        /// `area`'s place on screen, or takes it away when there is none.
+        fn update_hit_area(
             &mut self,
             mtm: MainThreadMarker,
-            tiles: &[crate::scanning::FrameTile],
+            area: Option<Rect>,
             top: f64,
         ) -> Result<(), String> {
-            let Some(tile) = tiles.iter().find(|tile| tile.is_menu_bar()) else {
-                if let Some(panel) = &self.menu_bar {
+            let Some(area) = area else {
+                if let Some(panel) = &self.hit_area {
                     panel.orderOut(None);
-                    crate::scan_menu_bar::cancelled();
+                    crate::panel_clicks::cancelled();
                 }
                 return Ok(());
             };
-            let panel = self.menu_bar.get_or_insert_with(|| {
+            let panel = self.hit_area.get_or_insert_with(|| {
                 let panel = crate::overlay::platform::make_panel(mtm);
                 panel.setIgnoresMouseEvents(false);
-                let content = MenuBarView::new(mtm);
+                let content = HitAreaView::new(mtm);
                 content.setWantsLayer(true);
                 panel.setContentView(Some(&content));
-                // Draw Settings with the other tiles so the whole panel fades
+                // Draw every tile in the tile panel so the whole panel fades
                 // once. Only this nearly clear hit target receives clicks.
                 panel.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
                     0.0,
@@ -987,21 +1076,18 @@ mod platform {
             let frame = Rect {
                 x: 0.0,
                 y: 0.0,
-                width: tile.rect.width.round().max(1.0),
-                height: tile.rect.height.round().max(1.0),
+                width: area.width.round().max(1.0),
+                height: area.height.round().max(1.0),
             };
             panel.setFrame_display(
                 NSRect::new(
-                    NSPoint::new(
-                        tile.rect.x.round(),
-                        top - tile.rect.y.round() - frame.height,
-                    ),
+                    NSPoint::new(area.x.round(), top - area.y.round() - frame.height),
                     NSSize::new(frame.width, frame.height),
                 ),
                 panel.isVisible(),
             );
-            // As for the tile panel: a bar not yet shown is drawn before it
-            // appears, so its first frame is never blank.
+            // As for the tile panel: a hit area not yet shown is drawn before
+            // it appears, so its first frame is never blank.
             if !panel.isVisible() {
                 panel.displayIfNeeded();
             }
@@ -1011,6 +1097,7 @@ mod platform {
             &mut self,
             tiles: &[crate::scanning::FrameTile],
             opacity: u8,
+            clicks: crate::scanning::ClickArea,
         ) -> Result<(), String> {
             use objc2_quartz_core::CATransaction;
             let mtm =
@@ -1029,7 +1116,7 @@ mod platform {
             CATransaction::setDisableActions(true);
             let result = self
                 .update_views(mtm, tiles, &frames)
-                .and_then(|()| self.update_menu_bar(mtm, tiles, top));
+                .and_then(|()| self.update_hit_area(mtm, clicks.rect(tiles), top));
             if result.is_ok() {
                 self.panel.setAlphaValue(f64::from(opacity) / 100.0);
                 let visible = self.panel.isVisible();
@@ -1055,13 +1142,13 @@ mod platform {
             // reopened panel never shows its previous frame.
             CATransaction::flush();
             self.panel.orderFrontRegardless();
-            // The bar is ordered after the tiles so it is in front of them.
-            if let Some(bar) = self
-                .menu_bar
+            // The hit area is ordered after the tiles so it is in front of them.
+            if let Some(hit_area) = self
+                .hit_area
                 .as_ref()
-                .filter(|_| tiles.iter().any(|tile| tile.is_menu_bar()))
+                .filter(|_| clicks.rect(tiles).is_some())
             {
-                bar.orderFrontRegardless();
+                hit_area.orderFrontRegardless();
             }
             Ok(())
         }
@@ -1100,9 +1187,9 @@ mod platform {
         }
         pub fn hide(&mut self) {
             self.panel.orderOut(None);
-            if let Some(bar) = &self.menu_bar {
-                bar.orderOut(None);
-                crate::scan_menu_bar::cancelled();
+            if let Some(hit_area) = &self.hit_area {
+                hit_area.orderOut(None);
+                crate::panel_clicks::cancelled();
             }
         }
     }
