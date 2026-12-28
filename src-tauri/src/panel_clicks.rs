@@ -132,6 +132,15 @@ pub fn cancelled() {
     state().pressed = None;
 }
 
+/// A switch was used. It may open another panel or page whose tiles look
+/// just like the ones a press is held on and do something else, so a press
+/// or click not yet acted on is dropped.
+pub fn switch_used() {
+    let mut state = state();
+    state.pressed = None;
+    state.click = None;
+}
+
 /// The click made since the last call, if there was one.
 pub fn take_click() -> Option<Click> {
     state().click.take().map(|(click, _)| click)
@@ -388,6 +397,19 @@ mod tests {
         shown(Some((&linked, ClickArea::Panel)));
         released(KEY);
         assert_eq!(take_click(), None, "the panel changed under the press");
+        // A switch used while a press is held ends it, whatever the panel
+        // then shows: two panels can look alike and do different things.
+        pressed(KEY);
+        switch_used();
+        released(KEY);
+        assert_eq!(take_click(), None, "a switch was used under the press");
+        pressed(KEY);
+        released(KEY);
+        switch_used();
+        assert_eq!(take_click(), None, "a switch was used before the click");
+        pressed(KEY);
+        released(KEY);
+        assert_eq!(take_click(), Some(click(KEY, KEY)), "the next click counts");
         // So is one on another page of the same panel.
         let mut paged = tiles.clone();
         paged[5].style.as_mut().unwrap().role = TileRole::CurrentPage;

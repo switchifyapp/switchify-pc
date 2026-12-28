@@ -892,6 +892,10 @@ fn press<A: Adapter>(
     input_generation: u64,
     remote: bool,
 ) {
+    if touched.is_none() {
+        // A switch may put another panel under a press that is still held.
+        crate::panel_clicks::switch_used();
+    }
     if !crate::licensing::allowed(app) {
         return;
     }
