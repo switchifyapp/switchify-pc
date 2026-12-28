@@ -63,6 +63,8 @@ pub fn text_rgb(tile: &FrameTile) -> [u8; 3] {
 }
 
 const ICON_VERTICAL_PADDING: f64 = 8.0;
+/// The radius a panel's background is rounded by, before scaling.
+pub const PANEL_RADIUS: f64 = 18.0;
 
 /// Centre the icon and measured label together. Return the height above
 /// the label to reserve before centring it in the remaining space.
@@ -117,7 +119,7 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
             bitmap.width() as f32,
             bitmap.height() as f32,
             0.0,
-            (18.0 * tile.scale) as f32,
+            (PANEL_RADIUS * tile.scale) as f32,
         );
         bitmap.fill_path(
             &path,

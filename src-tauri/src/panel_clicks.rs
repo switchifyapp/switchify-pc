@@ -56,8 +56,9 @@ static STATE: Mutex<State> = Mutex::new(State {
 /// Sums up what a tile offers to a click on a panel that takes clicks on
 /// `area`: what it says, what kind it is and its icon. The scan highlight
 /// is left out, so a press lasts while the highlight moves.
-fn offer(tile: &FrameTile, area: ClickArea) -> Offer {
+fn offer(tile: &FrameTile, area: ClickArea, panel: u64) -> Offer {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    panel.hash(&mut hasher);
     (area == ClickArea::Panel).hash(&mut hasher);
     tile.text.hash(&mut hasher);
     let style = tile
@@ -65,6 +66,26 @@ fn offer(tile: &FrameTile, area: ClickArea) -> Offer {
         .map(|style| (std::mem::discriminant(&style.role), style.icon));
     style.hash(&mut hasher);
     (tile.rect, hasher.finish())
+}
+
+/// Sums up which panel `tiles` draw: its background, its name and which of
+/// its pages is open. Two
+/// panels can hold tiles that look alike in the same place and do different
+/// things, so a tile is told apart by the panel it is on as well.
+fn panel_of(tiles: &[FrameTile]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for tile in tiles {
+        if matches!(
+            tile.style.map(|style| style.role),
+            Some(TileRole::Panel | TileRole::Title | TileRole::CurrentPage)
+        ) {
+            for edge in [tile.rect.x, tile.rect.y, tile.rect.width, tile.rect.height] {
+                edge.to_bits().hash(&mut hasher);
+            }
+            tile.text.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 /// The topmost of `offered` under `at`. Later tiles are drawn over earlier
@@ -143,7 +164,8 @@ pub fn target(tiles: &[FrameTile], area: ClickArea, click: Click) -> Option<Targ
 pub fn shown(tiles: Option<(&[FrameTile], ClickArea)>) {
     let mut state = state();
     state.offered = tiles.map_or_else(Vec::new, |(tiles, area)| {
-        tiles.iter().map(|tile| offer(tile, area)).collect()
+        let panel = panel_of(tiles);
+        tiles.iter().map(|tile| offer(tile, area, panel)).collect()
     });
     // A press lasts only while the tile it was made on is still the one
     // there. Other tiles may change under it, as suggestions do.
@@ -174,10 +196,9 @@ pub fn touches_panel(at: Point) -> bool {
     })
 }
 
-/// The largest corner radius a host rounds a panel by, before scaling. A
-/// press in a rounded-off corner may reach the window behind, so it is not
-/// counted as a touch on the panel.
-const CORNER: f64 = 8.0;
+/// A press in a corner the panel is rounded off by may reach the window
+/// behind, so it is not counted as a touch on the panel.
+const CORNER: f64 = crate::scan_tile::PANEL_RADIUS;
 
 /// Where the menu bar sends the user: the Settings page of the main window.
 pub const DESTINATION: &str = "settings";
@@ -359,6 +380,22 @@ mod tests {
         released(KEY);
         assert_eq!(take_click(), None, "the icon changed");
         shown(Some((&tiles, ClickArea::Panel)));
+        // A tile that looks the same on a panel with another name is
+        // another tile: it may do something else.
+        let mut linked = tiles.clone();
+        linked[1].text = "Second".into();
+        pressed(KEY);
+        shown(Some((&linked, ClickArea::Panel)));
+        released(KEY);
+        assert_eq!(take_click(), None, "the panel changed under the press");
+        // So is one on another page of the same panel.
+        let mut paged = tiles.clone();
+        paged[5].style.as_mut().unwrap().role = TileRole::CurrentPage;
+        pressed(KEY);
+        shown(Some((&paged, ClickArea::Panel)));
+        released(KEY);
+        assert_eq!(take_click(), None, "the page changed under the press");
+        shown(Some((&tiles, ClickArea::Panel)));
         // A tile that now says something else is another tile.
         let mut replaced = tiles.clone();
         replaced[3].text = "other".into();
@@ -397,7 +434,7 @@ mod tests {
     fn only_a_shown_panel_that_takes_touches_counts_as_touched() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let tiles = panel((-400.0, 50.0));
-        let inside = (-390.0, 60.0);
+        let inside = (-380.0, 70.0);
         shown(Some((&tiles, ClickArea::MenuBar)));
         assert!(!touches_panel(inside), "the panel passes clicks through");
         shown(Some((&tiles, ClickArea::Panel)));
@@ -421,8 +458,12 @@ mod tests {
         ] {
             assert!(!touches_panel(corner), "{corner:?}");
         }
-        assert!(touches_panel((-392.0, 58.0)), "clear of the corner");
-        assert!(!touches_panel((-393.0, 57.0)));
+        let radius = crate::scan_tile::PANEL_RADIUS;
+        assert!(
+            touches_panel((-400.0 + radius, 50.0 + radius)),
+            "clear of the corner"
+        );
+        assert!(!touches_panel((-401.0 + radius, 49.0 + radius)));
         shown(Some((&[], ClickArea::Panel)));
         assert!(!touches_panel(inside), "nothing is drawn");
         shown(Some((&tiles, ClickArea::Panel)));
