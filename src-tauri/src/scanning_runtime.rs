@@ -1046,6 +1046,9 @@ fn press<A: Adapter>(
                 let Some(chosen) = taken else {
                     return Ok(());
                 };
+                // What it chose may put another panel under a second press
+                // that began before this one was read.
+                crate::panel_clicks::cancelled();
                 chosen
             }
             None => d.engine.as_mut().and_then(|e| e.action(action)),

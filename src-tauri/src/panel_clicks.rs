@@ -75,10 +75,13 @@ fn offer(tile: &FrameTile, area: ClickArea, panel: u64) -> Offer {
 fn panel_of(tiles: &[FrameTile]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for tile in tiles {
+        let role = tile.style.map(|style| style.role);
         if matches!(
-            tile.style.map(|style| style.role),
+            role,
             Some(TileRole::Panel | TileRole::Title | TileRole::CurrentPage)
         ) {
+            role.map(|role| std::mem::discriminant(&role))
+                .hash(&mut hasher);
             for edge in [tile.rect.x, tile.rect.y, tile.rect.width, tile.rect.height] {
                 edge.to_bits().hash(&mut hasher);
             }
