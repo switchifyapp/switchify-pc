@@ -61,6 +61,17 @@ fn radar_highlight(frame: &Frame) -> Rect {
     }
 }
 
+/// A session that has just chosen Radar on the mouse panel, with the pointer
+/// in the middle of the display.
+fn radar_session(config: &Config) -> Session<Workflow> {
+    let mut session = Session::new(workflow_on(config, SCREEN), false);
+    session.action(Action::Select);
+    session.technique.handle(Action::OpenMouse);
+    session.technique.set_pointer(Some((640.0, 360.0)));
+    session.technique.mouse_key(crate::scan_mouse::Key::Radar);
+    session
+}
+
 /// Select starts the last mode, as these scans were written for.
 fn last_mode() -> Config {
     Config {
@@ -1308,7 +1319,7 @@ fn radar_divides_a_scaled_display_left_of_the_main_one() {
     workflow.handle(Action::Select);
     workflow.handle(Action::Select);
     // Due left, in steps of 20 logical pixels (30 units). The quarter's
-    // edge is 640 units away, so the 22nd step wraps back to the centre.
+    // edge is 640 units away, so the 22nd step stops there.
     for _ in 0..18 {
         workflow.handle(Action::Back);
     }
@@ -1319,19 +1330,13 @@ fn radar_divides_a_scaled_display_left_of_the_main_one() {
     let Some(Request::MouseMoveAbsolute { x, y }) = workflow.handle(Action::Select) else {
         panic!("the radar chooses a point");
     };
-    assert_eq!(x, -1921 - 8 * 30);
+    assert_eq!(x, -2561, "the left edge of the display");
     assert!((419..=1139).contains(&y));
 }
 
 #[test]
 fn stepping_back_from_a_paused_direction_resumes_picking_an_area() {
-    use crate::scan_mouse::Key;
-    let screen = SCREEN;
-    let mut s = Session::new(workflow_on(&last_mode(), screen), false);
-    s.action(Action::Select);
-    s.technique.handle(Action::OpenMouse);
-    s.technique.set_pointer(Some((640.0, 360.0)));
-    s.technique.mouse_key(Key::Radar);
+    let mut s = radar_session(&last_mode());
     // The top row, then its left quarter.
     s.action(Action::Select);
     s.action(Action::Select);
@@ -1359,13 +1364,7 @@ fn stepping_back_from_a_paused_direction_resumes_picking_an_area() {
 
 #[test]
 fn radar_returns_to_the_panel_after_unattended_passes() {
-    use crate::scan_mouse::Key;
-    let screen = SCREEN;
-    let mut s = Session::new(workflow_on(&last_mode(), screen), false);
-    s.action(Action::Select);
-    s.technique.handle(Action::OpenMouse);
-    s.technique.set_pointer(Some((640.0, 360.0)));
-    s.technique.mouse_key(Key::Radar);
+    let mut s = radar_session(&last_mode());
     // The top row, then its left quarter.
     s.action(Action::Select);
     s.action(Action::Select);
@@ -1388,14 +1387,64 @@ fn radar_returns_to_the_panel_after_unattended_passes() {
 }
 
 #[test]
+fn radar_takes_the_pointer_to_the_edge_once_and_waits_there() {
+    use crate::point_scan::RadarStart;
+    for (radar_start, selects, edge) in [
+        // Straight up from the pointer, 360 pixels to the top edge.
+        (RadarStart::Pointer, 1, (640, 0)),
+        // The top row, its left quarter, then straight up from (320, 180).
+        (RadarStart::Area, 3, (320, 0)),
+    ] {
+        let mut s = radar_session(&Config {
+            radar_start,
+            ..last_mode()
+        });
+        for _ in 0..selects {
+            s.action(Action::Select);
+        }
+        let travelling = |s: &Session<Workflow>| {
+            let radar = s.technique.radar.as_ref();
+            radar.is_some_and(|radar| radar.phase == crate::scan_radar::Phase::Distance)
+        };
+        assert!(travelling(&s), "{radar_start:?}");
+        let mut moves = vec![];
+        let mut waited = 0;
+        while travelling(&s) {
+            // 360 pixels at no less than 45 a second, then the wait.
+            assert!(moves.len() < 100 && waited < 100_000, "the wait ends");
+            s.tick(100, false);
+            match s.take_selection() {
+                Some(Request::MouseMoveAbsolute { x, y }) => moves.push((x, y)),
+                None if moves.last() == Some(&edge) => waited += 100,
+                other => panic!("the pointer moves each tick until the edge: {other:?}"),
+            }
+        }
+        assert!(
+            moves.is_sorted_by(|from, to| from.0 == edge.0 && to.0 == edge.0 && from.1 > to.1),
+            "the pointer only travels outwards: {moves:?}"
+        );
+        assert_eq!(moves.last(), Some(&edge), "as far as the top edge");
+        let interval = s.technique.point.config.mouse_scan.interval_ms;
+        assert_eq!(waited, 3 * interval, "{radar_start:?}");
+
+        // Then back a step: to the areas, or straight to the panel. Left
+        // alone from there, the pointer is never sent anywhere else.
+        assert_eq!(s.technique.radar.is_some(), radar_start == RadarStart::Area);
+        let mut ticks = 0;
+        while s.technique.radar.is_some() {
+            assert!(ticks < 100_000, "the radar ends");
+            s.tick(100, false);
+            assert_eq!(s.take_selection(), None);
+            ticks += 1;
+        }
+        assert_eq!(s.technique.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+        assert!(s.active());
+    }
+}
+
+#[test]
 fn radar_left_alone_inside_a_row_returns_straight_to_the_panel() {
-    use crate::scan_mouse::Key;
-    let screen = SCREEN;
-    let mut s = Session::new(workflow_on(&last_mode(), screen), false);
-    s.action(Action::Select);
-    s.technique.handle(Action::OpenMouse);
-    s.technique.set_pointer(Some((640.0, 360.0)));
-    s.technique.mouse_key(Key::Radar);
+    let mut s = radar_session(&last_mode());
     // Into the top row, then left alone.
     s.action(Action::Select);
     let mut ticks = 0;
