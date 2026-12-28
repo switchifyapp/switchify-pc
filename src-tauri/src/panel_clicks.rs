@@ -3,9 +3,9 @@
 //! whole panel. The native panel hosts report where a press and its release
 //! happened, in the scan engine's screen coordinates, and the scan tick,
 //! which runs on the main thread with the app handle, acts on the click.
-//! Nothing about a click is stored beyond those two points. A press or click
-//! is dropped when the panel it was made on is replaced by a different one,
-//! so it never chooses a tile that took another's place.
+//! A press is kept with a sum of the tile it was made on, never the tile's
+//! text, and is dropped when that tile is replaced, moves or goes away, so
+//! it never chooses a tile that took another's place.
 use crate::scanning::{ClickArea, FrameTile, Rect, TileRole};
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
@@ -29,40 +29,52 @@ pub enum Target {
     Tile(Point),
 }
 
+/// What a click can land on: where a tile is and a sum of what it is. Only
+/// the sum is kept, never the tile's text.
+type Offer = (Rect, u64);
+
 #[derive(Default)]
 struct State {
-    pressed: Option<Point>,
-    click: Option<Click>,
+    /// A press, and the tile under it when it was made.
+    pressed: Option<(Point, Option<Offer>)>,
+    /// A click, and the tile under its press when that was made.
+    click: Option<(Click, Option<Offer>)>,
     /// The window of the panel on screen that takes touches on its tiles, if
     /// one does, and how far in from each corner it may be see-through.
     touch_area: Option<(Rect, f64)>,
-    /// What the panel on screen offers, as `offered` sums it up.
-    offered: Option<u64>,
+    /// The tiles of the panel on screen, in the order they are drawn.
+    offered: Vec<Offer>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
     pressed: None,
     click: None,
     touch_area: None,
-    offered: None,
+    offered: Vec::new(),
 });
 
-/// Sums up what a panel offers to a click: where each tile is, what it
-/// says and what kind it is. The scan highlight is left out, so a press
-/// lasts while the highlight moves. Only the sum is kept, never the text.
-fn offered(tiles: &[FrameTile], area: ClickArea) -> u64 {
+/// Sums up what a tile offers to a click on a panel that takes clicks on
+/// `area`: what it says, what kind it is and its icon. The scan highlight
+/// is left out, so a press lasts while the highlight moves.
+fn offer(tile: &FrameTile, area: ClickArea) -> Offer {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (area == ClickArea::Panel).hash(&mut hasher);
-    for tile in tiles {
-        for edge in [tile.rect.x, tile.rect.y, tile.rect.width, tile.rect.height] {
-            edge.to_bits().hash(&mut hasher);
-        }
-        tile.text.hash(&mut hasher);
-        tile.style
-            .map(|style| std::mem::discriminant(&style.role))
-            .hash(&mut hasher);
-    }
-    hasher.finish()
+    tile.text.hash(&mut hasher);
+    let style = tile
+        .style
+        .map(|style| (std::mem::discriminant(&style.role), style.icon));
+    style.hash(&mut hasher);
+    (tile.rect, hasher.finish())
+}
+
+/// The topmost of `offered` under `at`. Later tiles are drawn over earlier
+/// ones.
+fn under(offered: &[Offer], at: Point) -> Option<Offer> {
+    offered
+        .iter()
+        .rev()
+        .find(|(rect, _)| rect.contains(at))
+        .copied()
 }
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -74,18 +86,22 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 /// A native host saw the mouse pressed at `at`, over a part of a panel that
 /// takes clicks.
 pub fn pressed(at: Point) {
-    state().pressed = Some(at);
+    let mut state = state();
+    state.pressed = Some((at, under(&state.offered, at)));
 }
 
 /// A native host saw the mouse released at `at`. Only a release that follows
 /// a press is a click; a drag that ends over the panel is not.
 pub fn released(at: Point) {
     let mut state = state();
-    if let Some(pressed) = state.pressed.take() {
-        state.click = Some(Click {
-            pressed,
-            released: at,
-        });
+    if let Some((pressed, tile)) = state.pressed.take() {
+        state.click = Some((
+            Click {
+                pressed,
+                released: at,
+            },
+            tile,
+        ));
     }
 }
 
@@ -97,7 +113,7 @@ pub fn cancelled() {
 
 /// The click made since the last call, if there was one.
 pub fn take_click() -> Option<Click> {
-    state().click.take()
+    state().click.take().map(|(click, _)| click)
 }
 
 /// What `click` chose on the panel drawn as `tiles`, which takes clicks on
@@ -121,17 +137,25 @@ pub fn target(tiles: &[FrameTile], area: ClickArea, click: Click) -> Option<Targ
     }
 }
 
-/// Records the panel now on screen as `tiles`, so that input observers can
-/// tell a touch on it from input to another application. `None` once no
-/// panel is on screen.
+/// Records the panel now on screen as `tiles`, so that a press is tied to
+/// the tile it was made on and input observers can tell a touch on the panel
+/// from input to another application. `None` once no panel is on screen.
 pub fn shown(tiles: Option<(&[FrameTile], ClickArea)>) {
-    let now = tiles.map(|(tiles, area)| offered(tiles, area));
     let mut state = state();
-    if state.offered != now {
-        // The press was made on a panel that is no longer the one showing.
-        state.offered = now;
-        state.pressed = None;
-        state.click = None;
+    state.offered = tiles.map_or_else(Vec::new, |(tiles, area)| {
+        tiles.iter().map(|tile| offer(tile, area)).collect()
+    });
+    // A press lasts only while the tile it was made on is still the one
+    // there. Other tiles may change under it, as suggestions do.
+    if let Some((at, tile)) = state.pressed {
+        if tile.is_none() || under(&state.offered, at) != tile {
+            state.pressed = None;
+        }
+    }
+    if let Some((click, tile)) = state.click {
+        if tile.is_none() || under(&state.offered, click.pressed) != tile {
+            state.click = None;
+        }
     }
     state.touch_area = tiles
         .filter(|(_, area)| *area == ClickArea::Panel)
@@ -314,6 +338,27 @@ mod tests {
         shown(Some((&highlighted, ClickArea::Panel)));
         released(KEY);
         assert_eq!(take_click(), Some(click(KEY, KEY)));
+        // Another tile changing, as a suggestion does, leaves the press on
+        // this one alone, on a key and on Settings alike.
+        let mut refreshed = tiles.clone();
+        refreshed[4].text = "suggestion".into();
+        for (at, area) in [(KEY, ClickArea::Panel), (BAR, ClickArea::MenuBar)] {
+            shown(Some((&tiles, area)));
+            pressed(at);
+            shown(Some((&refreshed, area)));
+            released(at);
+            shown(Some((&tiles, area)));
+            assert_eq!(take_click(), Some(click(at, at)), "{area:?}");
+        }
+        shown(Some((&tiles, ClickArea::Panel)));
+        // The same words under another icon are another tile.
+        let mut drawn = tiles.clone();
+        drawn[3].style.as_mut().unwrap().icon = Some("other");
+        pressed(KEY);
+        shown(Some((&drawn, ClickArea::Panel)));
+        released(KEY);
+        assert_eq!(take_click(), None, "the icon changed");
+        shown(Some((&tiles, ClickArea::Panel)));
         // A tile that now says something else is another tile.
         let mut replaced = tiles.clone();
         replaced[3].text = "other".into();
