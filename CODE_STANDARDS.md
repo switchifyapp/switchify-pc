@@ -1,6 +1,6 @@
 # Code standards
 
-These rules apply to every change in this repository, by people and by agents. Reviewers check pull requests against them. `AGENTS.md` covers workflow, validation, architecture and security; this file covers how the code itself is written.
+These rules apply to every change in this repository, by people and by agents. Reviewers check pull requests against them. `AGENTS.md` covers workflow, review readiness, validation, architecture and security; this file covers how the code itself is written.
 
 "Must" rules always hold. "Should" rules hold unless the pull request explains why not.
 
