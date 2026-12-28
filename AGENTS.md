@@ -25,17 +25,17 @@ The frozen C# application is not maintained in this repository. Do not reintrodu
 - Before handoff, deploy an independent agent that did not implement the change to review the pull request's latest head against `CODE_STANDARDS.md` and this file, including Review readiness, and address all actionable findings. If review fixes change the head, repeat the independent review on the new latest head.
 - Make the pull request ready for review and normally ensure required CI passes. When the user authorizes a merge, use `gh pr merge --admin` with best judgment and without asking for separate admin permission. Weigh the change's scope, latest-head review, local validation, and CI results; pending CI need not block an admin merge when that evidence is sufficient. Fix known actionable failures before merging.
 - Aim for 5/5 from Greptile on the latest head. Greptile (`greptile-apps[bot]`) reviews a pull request and reviews it again after each push. It may skip a draft, so make the pull request ready first. Its summary comment gives a confidence score and names the last commit it reviewed; its findings are inline comments. Greptile does not gate a merge: when the user authorizes one, weigh a pending or lower score as you would pending CI.
-  - Wait for the review of the latest head, but no longer than CI takes (see the last point). A score for an older commit does not count.
+  - Wait for the review of the latest head, but no longer than CI takes (see the last point in this list). A score for an older commit does not count.
   - Fix every valid finding, including those it calls non-blocking.
   - Reply on the thread of any finding you reject or leave for another issue, and give the reason.
   - Push the fixes and wait for the new review. A push made for Greptile changes the head, so repeat the independent review too.
-  - Stop when the latest head scores 5/5 and every finding is fixed or answered. If the score stays below 5/5 only because of findings you have answered, stop and say so in the handoff. Do not make a change you believe is wrong to raise the score.
+  - Stop when the latest head scores 5/5 and every finding is fixed or answered. If the latest head still scores below 5/5 and no finding, inline or in the summary, is left unfixed or unanswered, stop and say so in the handoff. Do not make a change you believe is wrong to raise the score.
   - After any push, if Greptile has not reviewed by the time CI finishes, or posts that it skipped the review or has no credits, do not wait for it. Say so in the handoff.
 - Do not merge without explicit user instruction.
 
 ## Review readiness
 
-Greptile has scored most pull requests here 5/5. The ones that scored lower shared a few causes. Check each of these before asking for review.
+Greptile has scored most pull requests here 5/5. The ones that scored lower shared a few causes. Check each of these before opening the pull request.
 
 - **Failure paths.** For each call that can fail (input injection, storage, Bluetooth, network), work out what state is left when it does.
   - Keep tracked state, such as a held button or modifier, until the operation it tracks has succeeded, so cleanup can try again.
@@ -57,7 +57,7 @@ Greptile has scored most pull requests here 5/5. The ones that scored lower shar
   - Focus must move to a control that is on screen.
   - A listener registered asynchronously must still be removed when the component unmounts first.
   - Check the layout at each breakpoint width, and text contrast in light and dark.
-- **Workflows and scripts.** Pass workflow inputs to the shell through `env`, never by writing them into the script. Pin third-party actions to a commit SHA. Check a release artifact's content, not only its file name.
+- **Workflows and scripts.** Pass workflow inputs to the shell through `env`, never by writing them into the script. Pin third-party actions to a commit SHA; #2020 tracks the one existing action that is not. Check a release artifact's content, not only its file name.
 
 ## Validation
 
