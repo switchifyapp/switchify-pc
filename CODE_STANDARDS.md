@@ -121,7 +121,7 @@ Reviewers, including the independent review agent, check each pull request for:
 2. Any `any`, unchecked `as` cast, `@ts-ignore`, or unhandled union case.
 3. Rust `unwrap()`, panics on external input, `unsafe` without `// SAFETY:`, or silenced lints without a reason.
 4. Dead code, commented-out code, or a `TODO` without an issue link.
-5. Every item in `AGENTS.md` under Architecture and security.
+5. Every item in `AGENTS.md` under Review readiness and under Architecture and security.
 
 ## Sources
 
