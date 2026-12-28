@@ -1339,15 +1339,20 @@ mod tests {
 
     #[test]
     fn flush_shutdown_detects_reports_queued_during_handoff() {
-        let transport = Arc::new(FakeTransport::new([SendOutcome::Retry]));
-        let (service, path) = test_service(TelemetryConsent::Undecided, transport);
-        service.set_consent(TelemetryConsent::Enabled);
+        let transport = Arc::new(FakeTransport::new([]));
+        let (service, path) = test_service(TelemetryConsent::Undecided, transport.clone());
+        // Hold the flag before anything can flush, as a flush in flight would.
+        // Opting in and reporting then find it taken and start no task, so
+        // nothing else can release the flag or deliver the queued report.
         service.inner.flushing.store(true, Ordering::Release);
+        service.set_consent(TelemetryConsent::Enabled);
         service.report_exception("handoff failure", "1.0.0", "macos");
+        assert!(service.inner.flushing.load(Ordering::Acquire));
 
         assert!(service.finish_flush(false));
         assert!(!service.inner.flushing.load(Ordering::Acquire));
         assert_eq!(load_disk(&path).unwrap().queue.len(), 1);
+        assert!(transport.sent().is_empty());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
