@@ -3,7 +3,7 @@ title: Keyboard
 description: Switchify PC's own scanning keyboard, with three layouts, modifier keys, automatic spacing and capitals, and word prediction.
 ---
 
-Switchify PC has its own on-screen keyboard that scans with your switches. It is not the operating system's on-screen keyboard, it never takes focus, and it does not accept mouse clicks.
+Switchify PC has its own on-screen keyboard that scans with your switches. It is not the operating system's on-screen keyboard, and it never takes focus. Its keys ignore touches and mouse clicks unless you turn on [Choose tiles by touch](/using/scanning-settings/#choose-tiles-by-touch). The **Settings** button on its bar can always be clicked.
 
 Open it from [Home](/using/home-menu/), from the point scan action menu, from the mouse panel, or with a switch set to **Keyboard** under **Open a panel**. The text goes wherever the cursor already is.
 

@@ -3083,9 +3083,11 @@ fn a_saved_panel_position_is_restored_and_only_chosen_positions_are_saved() {
     let menu = next.frame().tiles[0].rect;
     assert_eq!(menu, chosen.rect(screen, (menu.width, menu.height)));
     let bar = crate::scan_panel::menu_bar(&next.frame()).unwrap();
-    assert!(next.menu_bar_contains((bar.x + 1.0, bar.y + 1.0)));
-    assert!(!next.menu_bar_contains((bar.x + 1.0, bar.y + bar.height + 1.0)));
-    assert!(!next.menu_bar_contains((bar.x - 1.0, bar.y + 1.0)));
+    assert!(next.takes_clicks_at((bar.x + 1.0, bar.y + 1.0)));
+    // The bar's window can reach a pixel past the bar, and no further.
+    assert!(next.takes_clicks_at((bar.x - 1.0, bar.y + 1.0)));
+    assert!(!next.takes_clicks_at((bar.x + 1.0, bar.y + bar.height + 2.0)));
+    assert!(!next.takes_clicks_at((bar.x - 2.0, bar.y + 1.0)));
     next.set_pointer(Some((bar.x + 1.0, bar.y + 1.0)));
     assert_eq!(
         next.frame().tiles[0].rect,
@@ -6257,3 +6259,522 @@ fn a_panel_with_no_way_out_gets_a_back_tile_while_scanning() {
 }
 
 mod navigation;
+
+// Choosing tiles by touch.
+
+fn touch_config() -> Config {
+    let mut config = Config {
+        block_interval_ms: 250,
+        ..Config::default()
+    };
+    config.scan_preferences.touch_panels = true;
+    config.scan_preferences.start_from = crate::scan_preferences::StartFrom::Beginning;
+    config
+}
+fn touch_session(config: &Config, panels: Vec<CustomPanel>) -> Session<Workflow> {
+    let mut session = Session::new(workflow_on(config, LEFT_SCREEN), config.automatic);
+    session.technique.set_panels(panels);
+    session
+}
+fn middle(rect: Rect) -> (f64, f64) {
+    (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+}
+/// The tile with exactly this label, which the panel's name never has here.
+fn tile_at(s: &Session<Workflow>, text: &str) -> (f64, f64) {
+    let tile = s
+        .frame()
+        .tiles
+        .into_iter()
+        .find(|tile| tile.text == text && !matches!(tile.style, Some(style) if style.role == crate::scanning::TileRole::Title))
+        .unwrap_or_else(|| panic!("no tile {text}"));
+    middle(tile.rect)
+}
+fn touch_tile(s: &mut Session<Workflow>, text: &str) -> Option<Request> {
+    let at = tile_at(s, text);
+    s.touch(at)
+}
+fn highlighted(s: &Session<Workflow>) -> Vec<String> {
+    s.frame()
+        .tiles
+        .into_iter()
+        .filter(|tile| tile.selected)
+        .map(|tile| tile.text)
+        .collect()
+}
+/// A panel of keys, a click, a scroll and links, opened from Home.
+fn touch_board(config: &Config) -> Session<Workflow> {
+    let key = |label, keys: &[&str], repeat| {
+        (
+            label,
+            PanelAction::Key {
+                keys: keys.iter().map(|key| (*key).into()).collect(),
+                repeat,
+                hold: false,
+            },
+        )
+    };
+    let mut s = touch_session(
+        config,
+        vec![
+            board(
+                "first",
+                "First",
+                vec![
+                    vec![
+                        key("Save", &["Ctrl", "S"], false),
+                        (
+                            "Click",
+                            PanelAction::Click {
+                                button: MouseButton::Left,
+                                count: 2,
+                            },
+                        ),
+                        (
+                            "Up",
+                            PanelAction::Scroll {
+                                direction: ScrollDirection::Up,
+                            },
+                        ),
+                    ],
+                    vec![
+                        key("Tab", &["Tab"], true),
+                        (
+                            "Second",
+                            PanelAction::OpenCustomPanel {
+                                id: "second".into(),
+                            },
+                        ),
+                        (
+                            "Shift click",
+                            PanelAction::Command {
+                                command: crate::scan_menu::Command::ShiftClick,
+                            },
+                        ),
+                    ],
+                    vec![(
+                        "Both",
+                        PanelAction::Sequence {
+                            steps: vec![
+                                PanelAction::Text { text: "hi".into() },
+                                PanelAction::Click {
+                                    button: MouseButton::Right,
+                                    count: 1,
+                                },
+                            ],
+                        },
+                    )],
+                ],
+            ),
+            board("second", "Second", vec![vec![("Back", PanelAction::Back)]]),
+        ],
+    );
+    s.technique.set_key_repeat_settings(true, 250, 500);
+    s.action(Action::Select);
+    assert_eq!(touch_tile(&mut s, "My panels"), None);
+    assert_eq!(touch_tile(&mut s, "First"), None);
+    assert_eq!(s.technique.menu.custom_id.as_deref(), Some("first"));
+    s
+}
+
+#[test]
+fn a_touch_chooses_a_tile_wherever_the_highlight_is_in_every_pattern() {
+    use crate::scan_preferences::Pattern;
+    for (pattern, row_groups) in [
+        (Pattern::Grouped, false),
+        (Pattern::Grouped, true),
+        (Pattern::Linear, false),
+    ] {
+        let mut config = touch_config();
+        config.scan_preferences.pattern = pattern;
+        config.scan_preferences.row_groups = row_groups;
+        let mut s = touch_session(&config, vec![]);
+        // A touch never starts a scan.
+        assert_eq!(s.touch((-500.0, 400.0)), None);
+        assert!(!s.active());
+        s.action(Action::Select);
+        assert_eq!(s.frame().clicks, crate::scanning::ClickArea::Panel);
+        // The highlight is on another row.
+        s.action(Action::Next);
+        assert!(!highlighted(&s).contains(&"Keyboard".to_owned()));
+        assert_eq!(
+            touch_tile(&mut s, "Keyboard"),
+            Some(Request::OpenKeyboard),
+            "{pattern:?} {row_groups}"
+        );
+        s.technique.execution_succeeded();
+        // The keyboard takes touches too, in one touch, with the scan on its rows.
+        assert_eq!(s.frame().clicks, crate::scanning::ClickArea::Panel);
+        for letter in ['m', 'q'] {
+            let request = touch_tile(&mut s, &letter.to_string());
+            assert!(
+                matches!(&request, Some(Request::Keyboard(stroke)) if stroke.character() == Some(letter)),
+                "{pattern:?} {row_groups} {letter}: {request:?}"
+            );
+            s.technique.execution_succeeded();
+        }
+    }
+}
+
+#[test]
+fn without_the_setting_a_touch_does_nothing_and_only_settings_takes_clicks() {
+    let mut config = touch_config();
+    config.scan_preferences.touch_panels = false;
+    let mut s = touch_session(&config, vec![]);
+    s.action(Action::Select);
+    let before = s.frame();
+    assert_eq!(before.clicks, crate::scanning::ClickArea::MenuBar);
+    assert_eq!(touch_tile(&mut s, "Keyboard"), None);
+    assert_eq!(s.frame(), before);
+    let panel = before.tiles[0].rect;
+    let bar = crate::scan_panel::menu_bar(&before).unwrap();
+    assert!(s.technique.takes_clicks_at((bar.x + 1.0, bar.y + 1.0)));
+    assert!(!s
+        .technique
+        .takes_clicks_at((panel.x + 1.0, panel.y + panel.height - 1.0)));
+    assert!(!s.technique.takes_clicks_at(tile_at(&s, "Keyboard")));
+}
+
+#[test]
+fn a_touch_that_misses_every_tile_chooses_nothing_and_moves_nothing() {
+    let mut s = touch_board(&touch_config());
+    s.action(Action::Next);
+    let before = s.frame();
+    let panel = before.tiles[0].rect;
+    let save = tile_rect(&before, "Save");
+    let click = tile_rect(&before, "Click");
+    let misses = [
+        // The background below the keys, the panel's name and Settings.
+        (panel.x + 1.0, panel.y + panel.height - 1.0),
+        (before.tiles[1].rect.x + 1.0, before.tiles[1].rect.y + 1.0),
+        middle(before.tiles[2].rect),
+        // The gap between two keys, and a key's right and bottom edges.
+        ((save.x + save.width + click.x) / 2.0, save.y + 1.0),
+        (save.x + save.width, save.y + 1.0),
+        (save.x + 1.0, save.y + save.height),
+        // Off the panel, on this display and on another.
+        (panel.x - 2.0, panel.y + 1.0),
+        (500.0, 500.0),
+    ];
+    for miss in misses {
+        assert_eq!(s.touch(miss), None, "{miss:?}");
+        assert_eq!(s.frame(), before, "{miss:?}");
+    }
+    // The whole panel takes the click all the same, so none of those that
+    // landed on it reaches the window behind.
+    for (index, inside) in misses[..6].iter().enumerate() {
+        assert!(s.technique.takes_clicks_at(*inside), "{index}");
+    }
+    assert!(!s.technique.takes_clicks_at(misses[6]));
+    assert!(!s.technique.takes_clicks_at(misses[7]));
+    // The first and last points of a key are the key.
+    assert_eq!(
+        s.touch((save.x, save.y)),
+        Some(Request::Press(press(&["Ctrl", "S"])))
+    );
+}
+
+#[test]
+fn touched_tiles_act_as_selected_ones_do_and_open_and_leave_panels() {
+    let mut s = touch_board(&touch_config());
+    assert_eq!(
+        touch_tile(&mut s, "Save"),
+        Some(Request::Press(press(&["Ctrl", "S"])))
+    );
+    s.technique.execution_succeeded();
+    // The scan carries on from the top, as it does after a switch chose.
+    assert_eq!(highlighted(&s), ["Save", "Click", "Up"]);
+    // A tile that acts leaves the same panel open; a link opens another,
+    // which is told apart whatever the two look like.
+    let first = s.technique.open_panel();
+    assert_eq!(
+        touch_tile(&mut s, "Save"),
+        Some(Request::Press(press(&["Ctrl", "S"])))
+    );
+    s.technique.execution_succeeded();
+    assert_eq!(s.technique.open_panel(), first);
+    assert_eq!(touch_tile(&mut s, "Second"), None);
+    assert_eq!(s.technique.menu.custom_id.as_deref(), Some("second"));
+    assert_ne!(s.technique.open_panel(), first);
+    assert_eq!(touch_tile(&mut s, "Back"), None);
+    assert_eq!(s.technique.menu.custom_id.as_deref(), Some("first"));
+    assert_eq!(s.technique.open_panel(), first);
+    // Each touch counts as using a switch: none of them was handled as a
+    // touch once it was over.
+    assert!(!s.technique.touched);
+}
+
+#[test]
+fn a_touched_tile_that_acts_at_the_pointer_is_refused_with_a_reason() {
+    let mut s = touch_board(&touch_config());
+    // The touch itself put the pointer on the tile.
+    for tile in ["Click", "Up", "Shift click", "Both"] {
+        let at = tile_at(&s, tile);
+        s.technique.set_pointer(Some(at));
+        let before = s.frame().tiles[0].clone();
+        assert_eq!(s.touch(at), None, "{tile}");
+        assert_eq!(
+            s.technique.error.as_deref(),
+            Some(TOUCH_AT_POINTER),
+            "{tile}"
+        );
+        assert!(!s.technique.touched, "{tile}");
+        let frame = s.frame();
+        // The reason is shown beside the panel, with how to carry on.
+        assert!(
+            frame.label.unwrap().text.starts_with(TOUCH_AT_POINTER),
+            "{tile}"
+        );
+        assert_eq!(frame.tiles[0], before, "{tile}: the panel stays");
+        assert!(highlighted(&s).is_empty(), "{tile}");
+        // The next touch on any tile only dismisses the message.
+        assert_eq!(touch_tile(&mut s, "Save"), None, "{tile}");
+        assert_eq!(s.technique.error, None, "{tile}");
+        assert!(!highlighted(&s).is_empty(), "{tile}");
+    }
+    // A switch still chooses such a tile, with the pointer where it is.
+    // The highlight was left further down, so step round to the first row.
+    while highlighted(&s) != ["Save", "Click", "Up"] {
+        s.action(Action::Next);
+    }
+    s.technique.set_pointer(Some((-300.0, 200.0)));
+    assert_eq!(
+        choose_in(&mut s, 0, 1),
+        Some(Request::MouseClick {
+            right: false,
+            count: 2
+        })
+    );
+    s.technique.execution_succeeded();
+    assert_eq!(
+        choose_in(&mut s, 0, 2),
+        Some(Request::Scroll {
+            point: (-300, 200),
+            dx: 0,
+            dy: 3
+        })
+    );
+}
+
+#[test]
+fn a_touched_click_lands_on_the_chosen_point_when_there_is_one() {
+    let mut s = touch_session(&touch_config(), vec![]);
+    s.action(Action::Select);
+    assert_eq!(touch_tile(&mut s, "Point"), Some(Request::OpenPoint));
+    s.action(Action::Select);
+    s.action(Action::Select);
+    assert_eq!(s.technique.menu.kind, Kind::Actions);
+    let chosen = s.technique.source;
+    // The touch moved the pointer onto the menu; the click goes to the point.
+    let at = tile_at(&s, "Left click");
+    s.technique.set_pointer(Some(at));
+    assert_ne!((at.0.round() as i32, at.1.round() as i32), chosen);
+    let request = s.touch(at);
+    assert!(
+        matches!(request, Some(Request::Click { point, right: false, count: 1 }) if point == chosen),
+        "{request:?}"
+    );
+    assert_eq!(s.technique.error, None);
+}
+
+#[test]
+fn a_touch_is_not_waited_for_after_a_selection_or_a_finished_pass() {
+    let mut config = touch_config();
+    config.automatic = true;
+    config.scan_preferences.next_scan = crate::scan_preferences::NextScan::Wait;
+    config.scan_preferences.pass_limit = 1;
+    let mut s = touch_board(&config);
+    let save = Some(Request::Press(press(&["Ctrl", "S"])));
+    for _ in 0..3 {
+        assert_eq!(touch_tile(&mut s, "Save"), save);
+        s.technique.execution_succeeded();
+        // The page now waits for a switch, and a switch would only resume it.
+        assert_eq!(
+            s.technique.phase(),
+            Phase::Workflow(WorkflowPhase::MenuSuspended)
+        );
+        assert!(highlighted(&s).is_empty());
+    }
+    assert_eq!(s.action(Action::Select), None, "a switch resumes first");
+    // Left alone for its one pass, the scan stops. A touch still chooses.
+    for _ in 0..100 {
+        s.tick(250, false);
+    }
+    assert_eq!(
+        s.technique.phase(),
+        Phase::Workflow(WorkflowPhase::MenuSuspended)
+    );
+    assert_eq!(touch_tile(&mut s, "Save"), save);
+    s.technique.execution_succeeded();
+    // The menu's own Pause is ended by a touch on a tile as well.
+    s.technique.menu.suspend();
+    assert_eq!(touch_tile(&mut s, "Save"), save);
+}
+
+#[test]
+fn a_touch_stops_a_repeating_key_and_chooses_nothing() {
+    let mut s = touch_board(&touch_config());
+    assert_eq!(
+        touch_tile(&mut s, "Tab"),
+        Some(Request::Press(press(&["Tab"])))
+    );
+    s.technique.execution_succeeded();
+    assert_eq!(repeating_tiles(&s), ["Tab\nRepeating"]);
+    // Any tile stops it, and that tile does not act.
+    assert_eq!(touch_tile(&mut s, "Save"), None);
+    assert!(repeating_tiles(&s).is_empty());
+    assert!(!s.technique.touched);
+    for _ in 0..8 {
+        s.tick(250, false);
+        assert_eq!(s.take_selection(), None);
+    }
+    assert_eq!(
+        touch_tile(&mut s, "Save"),
+        Some(Request::Press(press(&["Ctrl", "S"])))
+    );
+}
+
+#[test]
+fn keyboard_touches_skip_keys_that_cannot_be_chosen_and_dismiss_a_failure() {
+    use crate::scanning::TileRole;
+    let mut s = touch_session(&touch_config(), vec![]);
+    s.technique.set_panel_extras(extra_rows(
+        ExtraTarget::Keyboard,
+        vec![vec![
+            extra(
+                "Clicker",
+                PanelAction::Click {
+                    button: MouseButton::Left,
+                    count: 1,
+                },
+                1,
+            ),
+            extra(
+                "Greet",
+                PanelAction::Text {
+                    text: "Hello".into(),
+                },
+                1,
+            ),
+        ]],
+    ));
+    s.action(Action::Select);
+    assert_eq!(touch_tile(&mut s, "Keyboard"), Some(Request::OpenKeyboard));
+    s.technique.execution_succeeded();
+    let by_role = |s: &Session<Workflow>, role: TileRole| {
+        s.frame()
+            .tiles
+            .into_iter()
+            .find(|tile| tile.style.is_some_and(|style| style.role == role))
+            .map(|tile| middle(tile.rect))
+    };
+    // The page showing is not a key.
+    let before = s.frame();
+    let current = by_role(&s, TileRole::CurrentPage).expect("a current page");
+    assert_eq!(s.touch(current), None);
+    assert_eq!(s.frame(), before);
+    // Another page's key turns to it.
+    let page = s.technique.keyboard.pages;
+    let other = by_role(&s, TileRole::Page).expect("another page");
+    assert_eq!(s.touch(other), None);
+    assert_ne!(s.technique.keyboard.pages, page);
+    s.touch(by_role(&s, TileRole::Page).unwrap());
+    // The user's own tile types; one that clicks at the pointer is refused
+    // without a click, and the keyboard says why until the next touch.
+    assert_eq!(
+        touch_tile(&mut s, "Greet"),
+        Some(Request::Text("Hello".into()))
+    );
+    s.technique.execution_succeeded();
+    let at = tile_at(&s, "Clicker");
+    s.technique.set_pointer(Some(at));
+    assert_eq!(s.touch(at), None);
+    assert!(!s.technique.touched);
+    assert!(s.technique.keyboard.error);
+    assert!(
+        s.frame()
+            .label
+            .is_some_and(|label| label.text.starts_with(TOUCH_AT_POINTER)),
+        "the keyboard says why"
+    );
+    assert_eq!(touch_tile(&mut s, "a"), None, "that touch only dismisses");
+    assert!(!s.technique.keyboard.error);
+    assert!(s
+        .frame()
+        .label
+        .is_none_or(|label| !label.text.starts_with(TOUCH_AT_POINTER)));
+    let typed = touch_tile(&mut s, "a");
+    assert!(
+        matches!(&typed, Some(Request::Keyboard(stroke)) if stroke.character() == Some('a')),
+        "{typed:?}"
+    );
+    // A key that failed waits for Select, and a touch is that Select.
+    s.execution_failed("Input failed.".into());
+    assert!(s.technique.keyboard.error);
+    assert_eq!(touch_tile(&mut s, "b"), None);
+    assert!(!s.technique.keyboard.error);
+    let typed = touch_tile(&mut s, "b");
+    assert!(
+        matches!(&typed, Some(Request::Keyboard(stroke)) if stroke.character() == Some('b')),
+        "{typed:?}"
+    );
+}
+
+#[test]
+fn the_mouse_panel_and_a_hidden_panel_take_no_touches() {
+    let mut s = touch_session(&touch_config(), vec![]);
+    s.action(Action::Select);
+    assert_eq!(touch_tile(&mut s, "Mouse"), Some(Request::OpenMouse));
+    s.technique.execution_succeeded();
+    assert_eq!(s.technique.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    let frame = s.frame();
+    assert_eq!(frame.clicks, crate::scanning::ClickArea::MenuBar);
+    // Its keys act at the pointer, so clicks pass through it as before.
+    let key = frame.tiles[3].rect;
+    assert!(!s.technique.takes_clicks_at(middle(key)));
+    assert_eq!(s.touch(middle(key)), None);
+    assert_eq!(s.frame(), frame);
+    let bar = crate::scan_panel::menu_bar(&frame).unwrap();
+    assert!(s.technique.takes_clicks_at((bar.x + 1.0, bar.y + 1.0)));
+
+    let mut s = touch_board(&touch_config());
+    let save = tile_at(&s, "Save");
+    assert!(s.technique.takes_clicks_at(save));
+    s.action(Action::HidePanel);
+    assert_eq!(s.frame().clicks, crate::scanning::ClickArea::MenuBar);
+    assert!(s.frame().tiles.is_empty());
+    assert!(!s.technique.takes_clicks_at(save));
+    assert_eq!(s.touch(save), None);
+    assert!(s.frame().tiles.is_empty(), "a touch does not bring it back");
+    s.action(Action::Select);
+    assert_eq!(s.touch(save), Some(Request::Press(press(&["Ctrl", "S"]))));
+}
+
+#[test]
+fn a_panel_that_takes_touches_stays_under_the_pointer() {
+    for touch in [false, true] {
+        let mut config = touch_config();
+        config.panel_avoids_pointer = true;
+        config.scan_preferences.touch_panels = touch;
+        let mut workflow = workflow_on(&config, LEFT_SCREEN);
+        workflow.open_home();
+        let home = workflow.frame().tiles[0].rect;
+        workflow.set_pointer(Some((
+            home.x + home.width / 2.0,
+            home.y + home.height - 2.0,
+        )));
+        assert_eq!(
+            workflow.frame().tiles[0].rect == home,
+            touch,
+            "a menu moves away only when it cannot be touched"
+        );
+        // The mouse panel passes clicks through either way, so it still moves.
+        workflow.set_pointer(None);
+        workflow.handle(Action::OpenMouse);
+        let mouse = workflow.frame().tiles[0].rect;
+        workflow.set_pointer(Some((
+            mouse.x + mouse.width / 2.0,
+            mouse.y + mouse.height - 2.0,
+        )));
+        assert_ne!(workflow.frame().tiles[0].rect, mouse, "touch {touch}");
+    }
+}

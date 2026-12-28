@@ -151,6 +151,8 @@ pub enum WorkflowPhase {
     DragConfirmation,
     Executing,
 }
+/// Shown when a touched tile would have acted where the pointer is.
+const TOUCH_AT_POINTER: &str = "This tile acts at the pointer, so it cannot be chosen by touch.";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Keyboard,
@@ -276,6 +278,8 @@ pub struct Workflow {
     error: Option<String>,
     /// A point scan in which no switch has moved or chosen anything yet.
     following: bool,
+    /// The Select being handled is a touch on the highlighted tile.
+    touched: bool,
 }
 impl Workflow {
     pub fn new(config: PointSettings, screen: Rect, scale: f64) -> Result<Self, String> {
@@ -331,6 +335,7 @@ impl Workflow {
             pending: None,
             error: None,
             following: false,
+            touched: false,
         })
     }
     /// Replaces the user's panels. An open page keeps its tiles until it is
@@ -913,12 +918,21 @@ impl Workflow {
     pub fn panel_avoids_pointer(&self) -> bool {
         self.point.config.panel_avoids_pointer
     }
-    /// Whether `pointer` is over the menu bar of the panel showing now. The
-    /// bar takes mouse clicks; the rest of the panel passes them through.
-    pub fn menu_bar_contains(&self, (x, y): (f64, f64)) -> bool {
-        crate::scan_panel::menu_bar(&self.frame()).is_some_and(|bar| {
-            x >= bar.x && x < bar.x + bar.width && y >= bar.y && y < bar.y + bar.height
-        })
+    /// Whether `pointer` is over a part of the panel showing now that takes
+    /// mouse clicks: its menu bar, or all of it while tiles are chosen by
+    /// touch. The rest passes clicks through.
+    pub fn takes_clicks_at(&self, pointer: (f64, f64)) -> bool {
+        // The native window can reach a pixel past the area it was drawn for.
+        crate::scan_panel::click_area(&self.frame())
+            .is_some_and(|area| area.native_bounds().contains(pointer))
+    }
+    /// Whether a click or touch on a tile of the panel showing now chooses
+    /// it. The mouse panel is left out: what its keys do happens at the
+    /// pointer, which a touch would have put on the panel.
+    fn touchable(&self) -> bool {
+        self.point.config.touch_panels
+            && !self.panel_hidden
+            && matches!(self.stage, Stage::Menu | Stage::Keyboard)
     }
     pub fn set_pointer(&mut self, pointer: Option<(f64, f64)>) {
         self.pointer = pointer;
@@ -1046,7 +1060,8 @@ impl Workflow {
             Stage::Menu => self.menu_area(),
             _ => return None,
         };
-        if !self.point.config.panel_avoids_pointer {
+        // A panel that moved away from the pointer could never be touched.
+        if !self.point.config.panel_avoids_pointer || self.touchable() {
             return None;
         }
         // Use the same measured frame as rendering, never a keyboard-sized proxy.
@@ -1204,6 +1219,9 @@ impl Workflow {
         if let Some(point) = self.chosen_point() {
             return Some(point);
         }
+        if self.refuses_touch_at_pointer() {
+            return None;
+        }
         match self.pointer {
             Some((x, y)) => Some((x.round() as i32, y.round() as i32)),
             None => {
@@ -1211,6 +1229,19 @@ impl Workflow {
                 None
             }
         }
+    }
+    /// A touch put the pointer on the tile it chose, so that tile cannot act
+    /// at the pointer: it would act on the panel, or on whatever is behind
+    /// it. Says so and returns true when the tile being chosen was touched.
+    fn refuses_touch_at_pointer(&mut self) -> bool {
+        if !self.touched {
+            return false;
+        }
+        match self.stage {
+            Stage::Keyboard => self.keyboard.refused(TOUCH_AT_POINTER),
+            _ => self.error = Some(TOUCH_AT_POINTER.into()),
+        }
+        true
     }
     /// Where a command acts. Modifier clicks act at the chosen point or the
     /// pointer, wherever they were chosen from; the rest act on the window in
@@ -1375,6 +1406,7 @@ impl Workflow {
                         right,
                         count,
                     },
+                    None if self.refuses_touch_at_pointer() => return None,
                     None => Request::MouseClick { right, count },
                 })
             }
@@ -1876,7 +1908,8 @@ impl Workflow {
                 }
                 // Nothing to wait for: the keyboard scans on.
                 if request.is_none() && self.stage == Stage::Keyboard {
-                    if !predictions && !self.panel_hidden {
+                    // A key that was refused waits for Select with its reason.
+                    if !predictions && !self.panel_hidden && !self.keyboard.error {
                         self.keyboard.cancel_activation();
                     }
                     self.error = None;
@@ -2411,6 +2444,50 @@ impl Technique for Workflow {
     fn pausable(&self) -> bool {
         self.stage != Stage::Executing
     }
+    fn touch(&mut self, point: (f64, f64)) -> bool {
+        if !self.touchable() {
+            return false;
+        }
+        let frame = self.frame();
+        let cell = match self.stage {
+            Stage::Menu => self.menu.cell_at(&frame, point),
+            Stage::Keyboard => self.keyboard.cell_at(&frame, point),
+            _ => None,
+        };
+        let Some((row, column)) = cell else {
+            return false;
+        };
+        // A repeating key, or a failure that waits for Select, takes the
+        // touch as that Select: it stops or dismisses, and chooses nothing.
+        let failed = match self.stage {
+            Stage::Menu => self.error.is_some(),
+            _ => self.keyboard.error,
+        };
+        if failed || self.key_repeating() {
+            return true;
+        }
+        // Select does nothing while a suggestion is typed, so the highlight
+        // stays where it is.
+        if self.prediction_panel_open() && crate::prediction::inserting() {
+            return false;
+        }
+        self.touched = match self.stage {
+            Stage::Menu => self.menu.go_to(row, column),
+            _ => self.keyboard.go_to(row, column),
+        };
+        self.touched
+    }
+    fn touch_ended(&mut self) {
+        self.touched = false;
+    }
+    fn open_panel(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(&self.stage).hash(&mut hasher);
+        std::mem::discriminant(&self.menu.kind).hash(&mut hasher);
+        self.menu.custom_id.hash(&mut hasher);
+        hasher.finish()
+    }
     fn handle(&mut self, action: Action) -> Option<Request> {
         if self.panel_hidden {
             self.panel_hidden = false;
@@ -2816,6 +2893,9 @@ impl Technique for Workflow {
         // with. Settings applied without a restart do not remake the open
         // panel, so the current settings for the stage are applied here, to
         // panels and to point scanning alike.
+        if self.touchable() {
+            frame.clicks = crate::scanning::ClickArea::Panel;
+        }
         let preferences = self.active_preferences();
         frame.color = match (&self.stage, self.cursor_color) {
             (Stage::MouseRadar, Some(color)) => color,

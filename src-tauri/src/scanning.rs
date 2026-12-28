@@ -150,6 +150,35 @@ impl Rect {
         }
     }
 
+    /// The pixels the native hosts give a window drawn for this rectangle.
+    pub fn pixels(self) -> Self {
+        Self {
+            x: self.x.round(),
+            y: self.y.round(),
+            width: self.width.round().max(1.0),
+            height: self.height.round().max(1.0),
+        }
+    }
+
+    /// The pixels a native window drawn for this rectangle may cover. The
+    /// hosts round each edge to a whole pixel, so a window can reach up to
+    /// a pixel beyond the rectangle on any side.
+    pub fn native_bounds(self) -> Self {
+        Self {
+            x: self.x.floor() - 1.0,
+            y: self.y.floor() - 1.0,
+            width: (self.x + self.width).ceil() - self.x.floor() + 2.0,
+            height: (self.y + self.height).ceil() - self.y.floor() + 2.0,
+        }
+    }
+
+    /// Whether the point is inside, counting the left and top edges but not
+    /// the right and bottom ones, so neighbours that share an edge never
+    /// both hold a point.
+    pub fn contains(self, (x, y): (f64, f64)) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
     pub fn valid(self) -> bool {
         [self.x, self.y, self.width, self.height]
             .iter()
@@ -203,8 +232,33 @@ pub struct PaintedRect {
     pub opacity: u8,
     pub role: VisualRole,
 }
+/// The part of a panel that takes mouse clicks and touches. The rest of it,
+/// like every other scan overlay, passes them to the window behind.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ClickArea {
+    /// Only the Settings item on the panel's bar.
+    #[default]
+    MenuBar,
+    /// The whole panel, so that a touch on a tile chooses it and one that
+    /// misses a tile does not land on the window behind.
+    Panel,
+}
+impl ClickArea {
+    /// The rectangle of `tiles`, one panel's tiles, that takes clicks.
+    pub fn rect(self, tiles: &[FrameTile]) -> Option<Rect> {
+        tiles
+            .iter()
+            .find(|tile| match self {
+                Self::MenuBar => tile.is_menu_bar(),
+                Self::Panel => tile.is_panel_background(),
+            })
+            .map(|tile| tile.rect)
+    }
+}
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Frame {
+    /// Which part of the panel in `tiles` takes clicks and touches.
+    pub clicks: ClickArea,
     pub color: ScannerColor,
     pub fills: Vec<Rect>,
     pub grid: Vec<Rect>,
@@ -510,6 +564,21 @@ pub trait Technique {
     fn steps_back(&self, _action: Action) -> bool {
         false
     }
+    /// A mouse click or touch landed at `point`, in the frame's coordinates,
+    /// on a panel that takes touches. Returns whether it counts as a press of
+    /// Select, having moved the highlight to the tile there if Select would
+    /// then choose it.
+    fn touch(&mut self, _point: (f64, f64)) -> bool {
+        false
+    }
+    /// The Select that `touch` asked for has been handled.
+    fn touch_ended(&mut self) {}
+    /// Which panel is open, as a number that changes when another one opens,
+    /// even one that looks the same. A press held across such a change is
+    /// not a touch on the new panel.
+    fn open_panel(&self) -> u64 {
+        0
+    }
     /// Starts a scan when Select is pressed, with anything the runtime must do
     /// to show it.
     fn start(&mut self) -> Option<Self::Selection>;
@@ -622,6 +691,24 @@ impl<T: Technique> Session<T> {
         self.paused = false;
         self.switch_used();
         open(&mut self.technique)
+    }
+    /// A mouse click or touch at `point` on a panel that takes touches. On a
+    /// tile it acts as Select does there, and it counts as using a switch.
+    /// Anywhere else it does nothing, and `None` says so: the scan is as it
+    /// was. `Some` holds what the Select chose, if it chose anything.
+    pub fn touched(&mut self, point: (f64, f64)) -> Option<Option<T::Selection>> {
+        if !self.active || !self.technique.touch(point) {
+            return None;
+        }
+        let selection = self.action(Action::Select);
+        self.technique.touch_ended();
+        Some(selection)
+    }
+    /// What a touch at `point` chose, for tests that do not ask whether it
+    /// was taken.
+    #[cfg(test)]
+    pub fn touch(&mut self, point: (f64, f64)) -> Option<T::Selection> {
+        self.touched(point).flatten()
     }
     pub fn action(&mut self, action: Action) -> Option<T::Selection> {
         let action = self.waking(action);
@@ -810,12 +897,18 @@ mod tests {
         elapsed: u64,
         hides_after: Option<u64>,
         hidden: bool,
+        /// Touches end before the next begins: one more begun than ended
+        /// means Select is being handled for a touch.
+        touches: (u32, u32),
+        /// Whether each Select was handled for a touch.
+        selects: Vec<bool>,
     }
+    const ITEMS: [&str; 3] = ["one", "two", "three"];
     impl Default for Items {
         fn default() -> Self {
             Self {
                 cursor: crate::scan_tree::Navigator::new(
-                    ["one", "two", "three"]
+                    ITEMS
                         .into_iter()
                         .map(crate::scan_tree::Node::Leaf)
                         .collect(),
@@ -824,6 +917,8 @@ mod tests {
                 elapsed: 0,
                 hides_after: None,
                 hidden: false,
+                touches: (0, 0),
+                selects: vec![],
             }
         }
     }
@@ -866,9 +961,30 @@ mod tests {
         fn hide_unused_panel(&mut self) {
             self.hidden = true;
         }
+        /// Items are ten units wide, side by side, as `frame` draws them.
+        fn touch(&mut self, (x, _): (f64, f64)) -> bool {
+            let index = (x / 10.0).floor();
+            if self.hidden || index < 0.0 {
+                return false;
+            }
+            let index = index as usize;
+            let found = ITEMS
+                .get(index)
+                .is_some_and(|item| self.cursor.go_to(&[], index, item));
+            if found {
+                self.touches.0 += 1;
+            }
+            found
+        }
+        fn touch_ended(&mut self) {
+            self.touches.1 += 1;
+        }
         fn handle(&mut self, action: Action) -> Option<Self::Selection> {
             if std::mem::take(&mut self.hidden) {
                 return None;
+            }
+            if action == Action::Select {
+                self.selects.push(self.touches.0 > self.touches.1);
             }
             match action {
                 Action::Select => {
@@ -906,6 +1022,104 @@ mod tests {
         fn phase(&self) -> usize {
             self.cursor.index()
         }
+    }
+    #[test]
+    fn a_touch_selects_the_item_under_it_and_counts_as_using_a_switch() {
+        let mut s = hiding_after(1000, true);
+        tick_for(&mut s, 950);
+        s.technique.interval.reset();
+        let before = s.technique.phase();
+        // A miss is not use, chooses nothing and leaves the scan alone.
+        for miss in [(30.0, 0.0), (-1.0, 0.0), (1000.0, 0.0)] {
+            assert_eq!(s.touched(miss), None, "the miss took nothing");
+        }
+        assert_eq!(s.technique.phase(), before);
+        assert_eq!(s.technique.touches, (0, 0));
+        assert!(s.technique.selects.is_empty());
+        // A hit selects, as a touch, and the touch is over afterwards.
+        assert_eq!(s.touched((25.0, 3.0)), Some(Some("three")));
+        assert_eq!(s.technique.touches, (1, 1));
+        assert_eq!(s.technique.selects, [true]);
+        // The selection ended the session, so the next touch finds nothing
+        // to choose and does not start one.
+        assert!(!s.active());
+        assert_eq!(s.touch((5.0, 0.0)), None);
+        assert!(!s.active());
+        assert_eq!(s.technique.touches, (1, 1));
+        // A switch Select after a touch is not handled as one.
+        s.action(Action::Select);
+        assert_eq!(s.action(Action::Select), Some("one"));
+        assert_eq!(s.technique.selects, [true, false]);
+    }
+    #[test]
+    fn a_touch_starts_the_time_to_hide_again_and_cannot_reach_a_hidden_panel() {
+        struct Sticky(Items);
+        impl Technique for Sticky {
+            type Selection = &'static str;
+            type Phase = usize;
+            fn start(&mut self) -> Option<Self::Selection> {
+                self.0.start()
+            }
+            fn advance(&mut self, _: u64) {}
+            fn touch(&mut self, at: (f64, f64)) -> bool {
+                self.0.touch(at)
+            }
+            fn touch_ended(&mut self) {
+                self.0.touch_ended()
+            }
+            // Choosing an item keeps the panel open, as a keyboard does.
+            fn handle(&mut self, action: Action) -> Option<Self::Selection> {
+                self.0.handle(action)
+            }
+            fn complete_on_selection(&self) -> bool {
+                false
+            }
+            fn reset(&mut self) {
+                self.0.reset()
+            }
+            fn frame(&self) -> Frame {
+                self.0.frame()
+            }
+            fn phase(&self) -> usize {
+                self.0.phase()
+            }
+            fn panel_hidden(&self) -> bool {
+                self.0.panel_hidden()
+            }
+            fn hides_unused_after_ms(&self) -> Option<u64> {
+                self.0.hides_unused_after_ms()
+            }
+            fn hide_unused_panel(&mut self) {
+                self.0.hide_unused_panel()
+            }
+        }
+        let mut s = Session::new(
+            Sticky(Items {
+                hides_after: Some(1000),
+                ..Items::default()
+            }),
+            false,
+        );
+        s.action(Action::Select);
+        let wait = |s: &mut Session<Sticky>, ms: u64| {
+            for _ in 0..ms / 50 {
+                s.tick(50, false);
+            }
+        };
+        wait(&mut s, 950);
+        assert_eq!(s.touch((15.0, 0.0)), Some("two"));
+        assert!(s.active());
+        // The whole time again from the touch.
+        wait(&mut s, 950);
+        assert!(!s.technique.panel_hidden());
+        // A miss does not start it again.
+        assert_eq!(s.touch((35.0, 0.0)), None);
+        wait(&mut s, 50);
+        assert!(s.technique.panel_hidden());
+        // Nothing is drawn, so nothing can be touched, and the panel stays hidden.
+        assert_eq!(s.touch((15.0, 0.0)), None);
+        assert!(s.technique.panel_hidden());
+        assert_eq!(s.technique.0.touches, (1, 1));
     }
     #[test]
     fn item_technique_uses_shared_timing_pause_and_selection() {

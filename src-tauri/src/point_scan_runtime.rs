@@ -145,11 +145,13 @@ pub fn interrupt(app: &AppHandle) {
 }
 /// Whether the panels stay on screen while `request` runs. The panels are
 /// click-through, so a mouse panel click reaches the window under them. The
-/// menu bar is the exception: it takes clicks, so a click over it hides the
-/// panels first and reaches the window underneath, as it did before.
-fn keeps_visuals(request: &Request, over_menu_bar: bool) -> bool {
+/// parts that take clicks are the exception: the menu bar, and all of a
+/// panel whose tiles are chosen by touch. A click over one of those hides the
+/// panels first and reaches the window underneath, so Switchify's own click
+/// never chooses a tile.
+fn keeps_visuals(request: &Request, over_click_area: bool) -> bool {
     match request {
-        Request::MouseClick { .. } | Request::PointerClick => !over_menu_bar,
+        Request::MouseClick { .. } | Request::PointerClick => !over_click_area,
         // Volume steps again and again while it repeats; nothing needs the
         // panels out of the way for it.
         Request::Command { command, .. } if command.repeats() => true,
@@ -673,11 +675,11 @@ impl Adapter for PointScan {
     }
     fn preserve_visuals(app: &AppHandle, technique: &Workflow, request: &Request) -> bool {
         // A click lands wherever the pointer is. An unreadable pointer counts
-        // as over the menu bar, so the panel hides as it always has.
-        let over_menu_bar = matches!(request, Request::MouseClick { .. } | Request::PointerClick)
+        // as over a part that takes clicks, so the panel hides as it always has.
+        let over_click_area = matches!(request, Request::MouseClick { .. } | Request::PointerClick)
             && display_navigation::pointer(app)
-                .map_or(true, |pointer| technique.menu_bar_contains(pointer));
-        keeps_visuals(request, over_menu_bar)
+                .map_or(true, |pointer| technique.takes_clicks_at(pointer));
+        keeps_visuals(request, over_click_area)
     }
     fn deferred(request: &Request) -> bool {
         matches!(request, Request::Prediction { .. })

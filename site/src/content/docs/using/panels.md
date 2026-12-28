@@ -184,6 +184,8 @@ If your phone connects or disconnects while a panel is hidden, the panel stays h
 
 To have panels hide by themselves when you stop using your switches, set [Hide panels after inactivity](/using/scanning-settings/#hide-panels-after-inactivity). A panel that hides that way comes back when you press any switch. A switch set to open a panel or to **Stop scanning** does that instead.
 
+A hidden panel can't be touched. [Choose tiles by touch](/using/scanning-settings/#choose-tiles-by-touch) works again once a switch brings the panel back.
+
 ## Open a panel
 
 Press Select to open Home. Once you have made a panel, Home has a **My panels** item beside Scanning. Choose it to see your panels by name, then choose one to open it. The same item sits beside Close menu on the page that opens after you choose a point. From the mouse panel, choose **Home**, then **My panels**.

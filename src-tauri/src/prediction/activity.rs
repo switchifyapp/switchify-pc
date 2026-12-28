@@ -18,6 +18,15 @@ fn observe_input(marker: i64, key: Option<u32>) {
         changed();
     }
 }
+/// A mouse press or scroll at `at`, in screen coordinates. One on a panel
+/// that takes touches is taken by Switchify, like a switch press, and never
+/// reaches the application being typed into, so it is not outside input.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+fn observe_pointer(marker: i64, at: (f64, f64)) {
+    if !crate::panel_clicks::touches_panel(at) {
+        observe_input(marker, None);
+    }
+}
 pub fn set_ignored(mut keys: Vec<u32>) {
     keys.sort_unstable();
     keys.dedup();
@@ -96,7 +105,10 @@ pub fn start() -> bool {
             // SAFETY: for a WH_MOUSE_LL hook with code >= 0, `lp` points to an
             // MSLLHOOKSTRUCT that stays valid until this callback returns.
             let event = unsafe { &*(lp as *const MSLLHOOKSTRUCT) };
-            observe_input(event.dwExtraInfo as i64, None);
+            observe_pointer(
+                event.dwExtraInfo as i64,
+                (f64::from(event.pt.x), f64::from(event.pt.y)),
+            );
         }
         // SAFETY: passes the hook arguments through unchanged; the hook handle
         // is ignored by CallNextHookEx, so null is allowed.
@@ -185,9 +197,15 @@ pub fn start() -> bool {
                     core_foundation::runloop::CFRunLoop::get_current().stop();
                     return CallbackResult::Keep;
                 }
-                let key = matches!(kind, CGEventType::KeyDown)
-                    .then(|| event.get_integer_value_field(9) as u32);
-                observe_input(event.get_integer_value_field(42), key);
+                let marker = event.get_integer_value_field(42);
+                if matches!(kind, CGEventType::KeyDown) {
+                    observe_input(marker, Some(event.get_integer_value_field(9) as u32));
+                } else {
+                    // Quartz measures down from the top of the primary
+                    // display, as the scan engine does.
+                    let at = event.location();
+                    observe_pointer(marker, (at.x, at.y));
+                }
                 CallbackResult::Keep
             },
             || {

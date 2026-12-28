@@ -147,6 +147,27 @@ impl<T: Clone> Navigator<T> {
 }
 
 impl<T: Clone + PartialEq> Navigator<T> {
+    /// Puts the highlight on `leaf`, which is at `index` inside the groups
+    /// `path` leads through, as stepping to it and entering them would.
+    /// Returns false, leaving the highlight where it was, when that leaf is
+    /// not there.
+    pub fn go_to(&mut self, path: &[usize], index: usize, leaf: &T) -> bool {
+        let mut nodes = self.roots.as_slice();
+        for &step in path {
+            let Some(Node::Branch(children) | Node::Group { children, .. }) = nodes.get(step)
+            else {
+                return false;
+            };
+            nodes = children;
+        }
+        if !matches!(nodes.get(index), Some(Node::Leaf(value)) if value == leaf) {
+            return false;
+        }
+        self.path = path.to_vec();
+        self.index = index;
+        self.escaping = false;
+        true
+    }
     pub fn replace(&mut self, roots: Vec<Node<T>>) -> Option<bool> {
         let roots: Vec<_> = roots.into_iter().filter_map(Node::normalized).collect();
         if roots == self.roots {
@@ -266,5 +287,38 @@ mod tests {
         let mut empty = Navigator::<i32>::new(vec![Node::Branch(vec![])]);
         assert_eq!(empty.select(), Selection::None);
         assert!(!empty.step(true));
+    }
+    #[test]
+    fn going_to_a_leaf_lands_on_it_from_anywhere_and_refuses_anything_else() {
+        let mut nav = tree();
+        // From the escape slot of the inner branch, the furthest place from it.
+        nav.step(true);
+        nav.select();
+        nav.step(true);
+        nav.select();
+        nav.step(true);
+        nav.step(true);
+        assert!(nav.escaping());
+        assert!(nav.go_to(&[], 0, &"outside"));
+        assert!(!nav.escaping());
+        assert_eq!((nav.path(), nav.index()), (&[][..], 0));
+        assert_eq!(nav.select(), Selection::Leaf("outside"));
+        assert!(nav.go_to(&[1, 1], 1, &"c"));
+        assert_eq!((nav.path(), nav.index()), (&[1, 1][..], 1));
+        assert_eq!(nav.select(), Selection::Leaf("c"));
+        // Each of these leaves the highlight on "c".
+        for (path, index, leaf) in [
+            (&[1, 1][..], 0, "c"), // another leaf is there
+            (&[1][..], 1, "b"),    // a branch is there
+            (&[1, 1][..], 2, "c"), // past the end
+            (&[0][..], 0, "a"),    // the path runs through a leaf
+            (&[5][..], 0, "a"),    // the path leaves the tree
+            (&[1, 1, 0][..], 0, "b"),
+        ] {
+            assert!(!nav.go_to(path, index, &leaf), "{path:?} {index} {leaf}");
+            assert_eq!((nav.path(), nav.index()), (&[1, 1][..], 1));
+        }
+        assert!(nav.go_to(&[1], 0, &"a"));
+        assert_eq!(nav.select(), Selection::Leaf("a"));
     }
 }

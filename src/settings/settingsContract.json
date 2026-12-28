@@ -146,7 +146,8 @@
     "scanProgress": false,
     "scanSound": false,
     "startFrom": "standard",
-    "thickness": "standard"
+    "thickness": "standard",
+    "touchPanels": false
   },
   "switches": {
     "bindings": [],

@@ -5,7 +5,7 @@ import { ChevronRight } from 'lucide-react';
 import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { PatternOptions } from './PatternOptions';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, hidePanelAfterRange, scanRateRange } from './timing';
@@ -254,7 +254,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     </>}
     {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup section="position" setting="panel-position" title={sectionLabel("keyboard", "position")} description="Set with the Position tile on the keyboard or mouse panel.">
       <Toggle label="Move away from the pointer" checked={config.panelAvoidsPointer} disabled={disabled} onChange={value => update('panelAvoidsPointer', value)}
-        note={{ about: 'moving away from the pointer', summary: 'Moves a panel or menu away while the pointer is over it.', detail: 'It moves to the other side of the screen, and returns when the pointer moves away.' }} />
+        note={{ about: 'moving away from the pointer', summary: 'Moves a panel or menu away while the pointer is over it.', detail: `It moves to the other side of the screen, and returns when the pointer moves away. Menus and the keyboard stay put while ${touchPanelsLabel} is on.` }} />
     </SettingGroup>}
     {area === 'keyboard' && <SettingGroup section="suggestions" setting="word-prediction" title={sectionLabel("keyboard", "suggestions")} description="Word suggestions on the scanning keyboard.">
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
@@ -318,6 +318,10 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
       onChange={hidePanelAfterMs => update('scanPreferences', { ...settings, hidePanelAfterMs })}
       note={{ about: 'hiding panels after inactivity', summary: 'Hides an open panel when no switch is used for this long.', detail: 'Press any switch to bring the panel back where it was. That press does nothing else, unless the switch opens a panel or stops scanning.' }}
     />}
+    {area === 'shared' && <div className="scanner-preference" data-setting="touch-panels">
+      <Toggle label={touchPanelsLabel} checked={resolved.touchPanels} disabled={disabled} onChange={touchPanels => update('scanPreferences', { ...settings, touchPanels })}
+        note={{ about: 'choosing tiles by touch', summary: 'A touch or mouse click on a tile chooses it.', detail: 'For eye gaze, a touchscreen or a mouse, alongside your switches. It works on menus, your panels and the keyboard. Those panels then stop passing clicks to the window behind them, and stay put under the pointer. The mouse panel does not change.' }} />
+    </div>}
 
     </div>
     <SettingGroup section="appearance" title="Appearance" description="Choose a highlight that is easy to see.">

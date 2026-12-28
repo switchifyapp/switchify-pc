@@ -150,10 +150,7 @@ impl Dock {
         moved: Option<Dock>,
         menu_bar: Option<Rect>,
     ) -> Option<Dock> {
-        let (x, y) = pointer;
-        let within = |rect: Rect| {
-            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
-        };
+        let within = |rect: Rect| rect.contains(pointer);
         let covers = |dock: Dock| within(dock.rect(screen, size));
         let home = self.rect(screen, size);
         let menu_bar_at = |dock: Dock| {
@@ -284,6 +281,15 @@ pub fn menu_bar(frame: &Frame) -> Option<Rect> {
             height: (MENU_BAR_HEIGHT * background.scale).min(background.rect.height),
             ..background.rect
         })
+}
+
+/// The part of a panel frame that takes mouse clicks, in the frame's
+/// coordinates: its menu bar, or the whole panel while it takes touches.
+pub fn click_area(frame: &Frame) -> Option<Rect> {
+    match frame.clicks {
+        crate::scanning::ClickArea::MenuBar => menu_bar(frame),
+        crate::scanning::ClickArea::Panel => frame.clicks.rect(&frame.tiles),
+    }
 }
 
 /// Shifts a panel frame drawn at `from` so it is drawn at `to` instead.
@@ -460,6 +466,35 @@ impl Panel {
 
     pub fn frame(&self, screen: Rect, units: f64) -> Frame {
         self.frame_with_left_column(screen, units, false)
+    }
+
+    /// The key drawn at `point` in `frame`, a frame of this panel, as the
+    /// scanner knows it: its row, and its column among the keys the scanner
+    /// counts. `None` between keys, on the band, and on a key that cannot be
+    /// chosen: an empty slot or the current page.
+    pub fn cell_at(&self, frame: &Frame, point: (f64, f64)) -> Option<(usize, usize)> {
+        // The frame draws its keys in this order, after the background and
+        // the two tiles on the band, leaving out blank cells.
+        let mut tiles = frame.tiles.iter().filter(|tile| {
+            !matches!(
+                tile.style.map(|style| style.role),
+                Some(TileRole::Panel | TileRole::Title | TileRole::MenuBar)
+            )
+        });
+        for (row, keys) in self.rows.iter().enumerate() {
+            let mut column = 0;
+            for key in keys.iter().filter(|key| !key.blank) {
+                let tile = tiles.next()?;
+                let scanned = key.role != TileRole::CurrentPage;
+                if tile.rect.contains(point) {
+                    return (scanned && !key.hidden).then_some((row, column));
+                }
+                if scanned {
+                    column += 1;
+                }
+            }
+        }
+        None
     }
 
     /// Keep the first column aligned while the remaining keys stretch to fill each row.
@@ -1051,6 +1086,109 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_point_finds_the_key_the_scanner_knows_and_nothing_else() {
+        let page = |text: &str, role| PanelKey {
+            role,
+            ..key(text, 1.0)
+        };
+        let panel = Panel {
+            key_width: 100.0,
+            size: PanelSize::Medium,
+            rows: vec![
+                // The scanner counts a, the empty slot and d: the blank cell
+                // and the current page are not columns.
+                vec![
+                    key("left", 1.0),
+                    key("a", 1.0),
+                    PanelKey::blank(),
+                    hidden_key(),
+                    page("here", TileRole::CurrentPage),
+                    page("there", TileRole::Page),
+                ],
+                vec![PanelKey::blank(), key("e", 2.0), key("f", 1.0)],
+            ],
+            message: None,
+            dock: Dock::default(),
+            selected: None,
+            row_scan: false,
+            thickness: Thickness::Standard,
+            appearance: Appearance::Dark,
+            title: MENU_BAR_TITLE.into(),
+            accent: None,
+            color: ScannerColor::default(),
+        };
+        let screen = Rect {
+            x: -1920.0,
+            y: -200.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        for left_column in [false, true] {
+            let mut frame = panel.frame_with_left_column(screen, 1.0, left_column);
+            for moved in [false, true] {
+                if moved {
+                    move_frame(&mut frame, Dock { column: 0, row: 0 }, screen);
+                }
+                let rect = |text: &str| {
+                    frame
+                        .tiles
+                        .iter()
+                        .find(|tile| tile.text == text)
+                        .unwrap_or_else(|| panic!("no tile {text}"))
+                        .rect
+                };
+                let centre = |rect: Rect| (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+                let at = |text: &str| panel.cell_at(&frame, centre(rect(text)));
+                assert_eq!(at("left"), Some((0, 0)));
+                assert_eq!(at("a"), Some((0, 1)));
+                assert_eq!(at("there"), Some((0, 3)), "after the empty slot");
+                assert_eq!(at("e"), Some((1, 0)), "after a blank cell");
+                assert_eq!(at("f"), Some((1, 1)));
+                assert_eq!(at("here"), None, "the current page");
+                let slot = frame
+                    .tiles
+                    .iter()
+                    .find(|tile| tile.style.is_some_and(|s| s.role == TileRole::Placeholder))
+                    .unwrap()
+                    .rect;
+                assert_eq!(panel.cell_at(&frame, centre(slot)), None, "an empty slot");
+                // Edges: a key holds its left and top edge, not its right or bottom.
+                let a = rect("a");
+                assert_eq!(panel.cell_at(&frame, (a.x, a.y)), Some((0, 1)));
+                assert_eq!(panel.cell_at(&frame, (a.x + a.width, a.y)), None);
+                assert_eq!(panel.cell_at(&frame, (a.x, a.y + a.height)), None);
+                assert_eq!(panel.cell_at(&frame, (a.x - 0.5, a.y)), None, "the gap");
+                // The band, the background and anywhere off the panel.
+                for tile in &frame.tiles[..3] {
+                    assert_eq!(
+                        panel.cell_at(&frame, (tile.rect.x + 1.0, tile.rect.y + 1.0)),
+                        None
+                    );
+                }
+                let background = frame.tiles[0].rect;
+                assert_eq!(
+                    panel.cell_at(
+                        &frame,
+                        (background.x + 1.0, background.y + background.height - 1.0)
+                    ),
+                    None
+                );
+                assert_eq!(
+                    panel.cell_at(&frame, (background.x - 5.0, background.y)),
+                    None
+                );
+            }
+        }
+        // A panel of one key.
+        let small = Panel {
+            rows: vec![vec![key("x", 1.0)]],
+            ..panel
+        };
+        let frame = small.frame(screen, 1.0);
+        let x = frame.tiles[3].rect;
+        assert_eq!(small.cell_at(&frame, (x.x + 1.0, x.y + 1.0)), Some((0, 0)));
+    }
     #[test]
     fn rows_fill_the_padded_width_with_even_gaps_below_the_menu_bar() {
         let panel = Panel {

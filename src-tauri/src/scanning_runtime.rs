@@ -119,6 +119,8 @@ thread_local! {
 struct TileCache {
     tiles: Vec<crate::scanning::FrameTile>,
     opacity: u8,
+    /// The part of the panel that was told to take clicks.
+    clicks: crate::scanning::ClickArea,
     #[cfg(target_os = "windows")]
     pixels: Vec<tiny_skia::Pixmap>,
 }
@@ -863,6 +865,56 @@ fn reset_after_failure<A: Adapter>(app: &AppHandle, error: &str) {
     }
 }
 fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, remote: bool) {
+    press::<A>(app, action, None, input_generation, remote);
+}
+/// A mouse click or touch on a tile of the panel. It acts as a press of
+/// Select on that tile, from whichever source is driving the scan, so it is
+/// refused wherever a switch press would be.
+fn touch<A: Adapter>(app: &AppHandle, at: (f64, f64)) {
+    let c = app.state::<Controller<A>>();
+    let (input_generation, remote, switch_held) = {
+        let d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+        (
+            d.input_generation,
+            d.remote,
+            d.pressed.held() || d.repeat_stop.held(),
+        )
+    };
+    if !takes_touch(
+        remote,
+        crate::remote_scan::active(app),
+        phone_connected(app),
+        switch_held,
+    ) {
+        return;
+    }
+    press::<A>(app, Action::Select, Some(at), input_generation, remote);
+}
+/// Whether a touch may act now. A phone that has connected takes over from
+/// the local switches, and until its session is running nothing drives the
+/// scan. A switch that is held down has yet to act, and what it does on
+/// release was meant for the panel as it is, not one a touch opens.
+fn takes_touch(
+    remote: bool,
+    phone_session: bool,
+    phone_connected: bool,
+    switch_held: bool,
+) -> bool {
+    remote == phone_session && (remote || !phone_connected) && !switch_held
+}
+/// Handles a switch action, or, with `touched`, a touch at that point that
+/// stands for Select.
+fn press<A: Adapter>(
+    app: &AppHandle,
+    action: Action,
+    touched: Option<(f64, f64)>,
+    input_generation: u64,
+    remote: bool,
+) {
+    if touched.is_none() {
+        // A switch may put another panel under a press that is still held.
+        crate::panel_clicks::forget();
+    }
     if !crate::licensing::allowed(app) {
         return;
     }
@@ -871,6 +923,11 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
         return;
     }
     if !input_active(app, input_generation, remote) {
+        // Capture that stopped is dealt with by its own event. A touch only
+        // goes unanswered.
+        if touched.is_some() {
+            return;
+        }
         if remote {
             phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
         } else {
@@ -880,11 +937,16 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
     }
     // The gestures keep a press action whose switch also has a panel on
     // hold, so a click arriving now still yields to the countdown.
-    let (action, counting_down) = c
-        .data
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .switch_arrived(action);
+    // A touch is not a switch. It counts as use only once it has chosen a
+    // tile, which the session sees to.
+    let (action, counting_down) = if touched.is_some() {
+        (action, false)
+    } else {
+        c.data
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .switch_arrived(action)
+    };
     let runs_now = A::immediate_selection(&action).is_some();
     let action = during_countdown(action, runs_now, counting_down);
     if action == Action::ToggleMouseBlocks {
@@ -951,15 +1013,20 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
     if acts_unseen {
         return;
     }
-    hide_prompt();
+    if touched.is_none() {
+        hide_prompt();
+    }
     let result = (|| -> Result<(), String> {
         let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
         let steps_back = d
             .engine
             .as_ref()
             .is_some_and(|e| e.technique.steps_back(action.clone()));
+        // A touch never starts a scan: it only chooses from a panel on screen.
         if (action.opens_panel() && !steps_back)
-            || (d.engine.as_ref().is_none_or(|e| !e.active()) && action == Action::Select)
+            || (d.engine.as_ref().is_none_or(|e| !e.active())
+                && action == Action::Select
+                && touched.is_none())
         {
             if matches!(action, Action::OpenMenu(_) | Action::OpenCustomPanel(_)) {
                 crate::prediction::close();
@@ -983,7 +1050,33 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
             return Ok(());
         }
         A::validate_environment(app, d.display.as_ref())?;
-        let point = d.engine.as_mut().and_then(|e| e.action(action));
+        let point = match touched {
+            // The touch chose from the panel as it was drawn. If settling
+            // or anything since has changed the panel, it chose nothing.
+            Some(at) => {
+                let open = d.engine.as_ref().map(|e| e.technique.open_panel());
+                let taken = d.engine.as_mut().and_then(|e| {
+                    TILES
+                        .with(|slot| slot.borrow().1.tiles == e.frame().tiles)
+                        .then(|| e.touched(at))
+                        .flatten()
+                });
+                // A touch that took nothing leaves the scan, its timing
+                // and what is on screen as they were.
+                let Some(chosen) = taken else {
+                    return Ok(());
+                };
+                // If it opened another panel, a second press that began
+                // before this one was read was not made on that panel, even
+                // if the two look alike. On the same panel the press stands,
+                // so quick taps on a keyboard are all typed.
+                if d.engine.as_ref().map(|e| e.technique.open_panel()) != open {
+                    crate::panel_clicks::cancelled();
+                }
+                chosen
+            }
+            None => d.engine.as_mut().and_then(|e| e.action(action)),
+        };
         if let Some(engine) = d.engine.as_mut() {
             A::remember(app, &mut engine.technique);
         }
@@ -1014,6 +1107,22 @@ fn switch<A: Adapter>(app: &AppHandle, action: Action, input_generation: u64, re
     } else {
         publish::<A>(app);
     }
+}
+/// Whether a local or phone switch was pressed down among what one tick read.
+fn switch_went_down(local: &[Event], phone: Option<&[crate::remote_scan::Edge]>) -> bool {
+    local.iter().any(|event| {
+        matches!(
+            event,
+            Event::Switch {
+                action: crate::switch_input::Action::Pressed,
+                ..
+            }
+        )
+    }) || phone.is_some_and(|edges| {
+        edges
+            .iter()
+            .any(|edge| matches!(edge, crate::remote_scan::Edge::Down(_)))
+    })
 }
 /// During an Auto select countdown every switch opens the action menu, so a
 /// click that would run outside the scan becomes Select there.
@@ -1304,6 +1413,7 @@ fn clear_cached_visual<H, C: Default>(state: &mut (H, C), hide: impl FnOnce(&mut
 }
 
 fn hide_tiles(state: &mut (TileHosts, TileCache)) {
+    crate::panel_clicks::shown(None);
     clear_cached_visual(state, |hosts| {
         for host in hosts.iter_mut() {
             host.hide();
@@ -1323,9 +1433,12 @@ fn idle_tiles(technique: &impl Technique) -> Vec<crate::scanning::FrameTile> {
 }
 fn render_retained_panel<A: Adapter>(data: &Data<A>) -> Result<(), String> {
     if let Some(engine) = &data.engine {
+        // Nothing can be chosen while scanning is off, so only Settings
+        // takes clicks.
         let result = render_tiles(
             &idle_tiles(&engine.technique),
             A::panel_opacity(&data.config),
+            crate::scanning::ClickArea::MenuBar,
         );
         if result.is_err() {
             TILES.with(|slot| hide_tiles(&mut slot.borrow_mut()));
@@ -1375,10 +1488,16 @@ fn update_tiles(
     }
     Ok(())
 }
-fn render_tiles(tiles: &[crate::scanning::FrameTile], opacity: u8) -> Result<(), String> {
+fn render_tiles(
+    tiles: &[crate::scanning::FrameTile],
+    opacity: u8,
+    clicks: crate::scanning::ClickArea,
+) -> Result<(), String> {
     TILES.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if slot.1.tiles == tiles && (tiles.is_empty() || slot.1.opacity == opacity) {
+        if slot.1.tiles == tiles
+            && (tiles.is_empty() || (slot.1.opacity == opacity && slot.1.clicks == clicks))
+        {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
@@ -1387,22 +1506,26 @@ fn render_tiles(tiles: &[crate::scanning::FrameTile], opacity: u8) -> Result<(),
                 slot.0 = Some(crate::scan_host::TilePanel::new()?);
             }
             if let Some(panel) = &mut slot.0 {
-                panel.present(tiles, opacity)?;
+                panel.present(tiles, opacity, clicks)?;
             }
         }
         #[cfg(not(target_os = "macos"))]
         {
-            if slot.1.opacity != opacity {
+            // Unchanged tiles are not presented again, so a change that
+            // reaches every tile starts from nothing.
+            if slot.1.opacity != opacity || slot.1.clicks != clicks {
                 hide_tiles(&mut slot);
             }
             let (hosts, previous) = &mut *slot;
-            if let Err(error) = present_tiles(hosts, previous, tiles, opacity) {
+            if let Err(error) = present_tiles(hosts, previous, tiles, opacity, clicks) {
                 hide_tiles(&mut slot);
                 return Err(error);
             }
         }
         slot.1.tiles = tiles.to_vec();
         slot.1.opacity = opacity;
+        slot.1.clicks = clicks;
+        crate::panel_clicks::shown(Some((tiles, clicks)));
         Ok(())
     })
 }
@@ -1412,6 +1535,7 @@ fn present_tiles(
     previous: &mut TileCache,
     tiles: &[crate::scanning::FrameTile],
     _opacity: u8,
+    clicks: crate::scanning::ClickArea,
 ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     if _opacity < 100 && !tiles.is_empty() {
@@ -1422,6 +1546,7 @@ fn present_tiles(
             hosts,
             tiles,
             _opacity,
+            clicks,
             &previous.tiles,
             &mut previous.pixels,
         );
@@ -1433,7 +1558,7 @@ fn present_tiles(
     }
     update_tiles(&previous.tiles, tiles, hosts.len(), |index, tile| {
         if let Some(tile) = tile {
-            hosts[index].tile(tile)
+            hosts[index].tile(tile, clicks)
         } else {
             hosts[index].hide();
             Ok(())
@@ -1511,7 +1636,7 @@ fn render<A: Adapter>(
             Ok(())
         }
     })?;
-    render_tiles(&frame.tiles, A::panel_opacity(&d.config))?;
+    render_tiles(&frame.tiles, A::panel_opacity(&d.config), frame.clicks)?;
     render_sketch(frame.sketch.as_ref(), &rectangles)?;
     FOREGROUND.with(|slot| {
         render_picture(slot, frame.foreground.as_ref(), |host, foreground| {
@@ -1598,8 +1723,16 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         return;
     }
     crate::licensing::recovery_tick(app);
-    if crate::scan_menu_bar::take_click() {
-        crate::show_main_window(app, Some(crate::scan_menu_bar::DESTINATION));
+    // What a click chose is read from the panel as it was drawn, before
+    // anything below can change it.
+    let clicked = crate::panel_clicks::take_click().and_then(|click| {
+        TILES.with(|slot| {
+            let (_, shown) = &*slot.borrow();
+            crate::panel_clicks::target(&shown.tiles, shown.clicks, click)
+        })
+    });
+    if clicked == Some(crate::panel_clicks::Target::Settings) {
+        crate::show_main_window(app, Some(crate::panel_clicks::DESTINATION));
     }
     if crate::switch_practice::tick(app) {
         return;
@@ -1620,6 +1753,17 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
     if remote.is_none() && was_remote {
         phone_session_changed::<A>(app, crate::remote_scan::REMOTE_STOPPED);
         return;
+    }
+    // A switch going down ends a press held on a tile, and a click that
+    // arrived with it: the switch is about to act on the panel.
+    let switch_down = switch_went_down(&events, remote.as_ref().map(|remote| remote.2.as_slice()));
+    if switch_down {
+        crate::panel_clicks::forget();
+    }
+    // After the phone session was polled, so a touch never acts for a
+    // session that this tick has just ended.
+    if let Some(crate::panel_clicks::Target::Tile(at)) = clicked.filter(|_| !switch_down) {
+        touch::<A>(app, at);
     }
     if let Some((generation, settings, edges, _)) = remote {
         let needs_start = {
@@ -2135,6 +2279,9 @@ pub fn refresh_custom_panels(app: &AppHandle) {
     let Some(engine) = data.engine.as_mut() else {
         return;
     };
+    // A tile may now do something else while looking as it did, so a press
+    // held on the panel as it was is not a touch on it as it is.
+    crate::panel_clicks::forget();
     engine.technique.set_panels(crate::custom_panels::list(app));
     engine
         .technique
@@ -2640,6 +2787,46 @@ mod arming_tests {
                 reason: StopReason::Escape,
             },
         ];
+        // A touch acts for whichever source drives the scan, and never
+        // while a switch is held.
+        assert!(super::takes_touch(false, false, false, false));
+        assert!(super::takes_touch(true, true, true, false));
+        assert!(!super::takes_touch(false, false, false, true));
+        assert!(!super::takes_touch(true, true, true, true));
+        assert!(
+            !super::takes_touch(false, true, true, false),
+            "session starting"
+        );
+        assert!(
+            !super::takes_touch(true, false, true, false),
+            "session ended"
+        );
+        assert!(
+            !super::takes_touch(false, false, true, false),
+            "phone connected"
+        );
+        // A release and a stop are not a switch going down.
+        assert!(!super::switch_went_down(&events, None));
+        {
+            use crate::remote_scan::Edge;
+            assert!(!super::switch_went_down(
+                &events,
+                Some(&[Edge::Up(2), Edge::Reset])
+            ));
+            assert!(super::switch_went_down(
+                &events,
+                Some(&[Edge::Up(2), Edge::Down(3)])
+            ));
+            assert!(!super::switch_went_down(&[], Some(&[])));
+            let pressed = [Event::Switch {
+                generation: 1,
+                switch_id: "next".into(),
+                action: Action::Pressed,
+                monotonic_ms: 11,
+            }];
+            assert!(super::switch_went_down(&pressed, None));
+            assert!(super::switch_went_down(&pressed, Some(&[Edge::Up(2)])));
+        }
         super::pending_local_events(&mut events, true);
         assert!(matches!(
             events.as_slice(),

@@ -794,6 +794,7 @@ fn synced_scan_preferences_are_deliberate() {
             "scanSound",
             "startFrom",
             "thickness",
+            "touchPanels",
         ]
     );
     for area in ["point", "menu", "keyboard", "mouse"] {
@@ -1817,6 +1818,68 @@ fn hiding_an_unused_panel_is_opt_in_for_version_42_settings() {
     let mut expected = receiving.point_scan.clone();
     expected.scan_preferences.hide_panel_after_ms = 30_000;
     assert_eq!(expected.point().hide_panel_after_ms, Some(30_000));
+    assert_eq!(
+        plan(&receiving, document).unwrap(),
+        Plan {
+            point_scan: Some(expected),
+            ..Plan::default()
+        }
+    );
+}
+
+#[test]
+fn choosing_tiles_by_touch_is_opt_in_for_version_43_settings() {
+    let mut sending = local();
+    sending.point_scan.scan_preferences.touch_panels = true;
+    let document = sending.document();
+    let current = serde_json::to_value(&document).unwrap();
+    assert_eq!(
+        current["pointScan"]["scanPreferences"]["touchPanels"],
+        json!(true)
+    );
+    assert_eq!(parse(current.clone(), SCHEMA_VERSION).unwrap(), document);
+    // Version 43 had no touch, so its panels keep passing clicks through.
+    let mut old = written_by(current.clone(), 43);
+    assert!(old
+        .pointer("/pointScan/scanPreferences/touchPanels")
+        .is_none());
+    let upgraded = parse(old.clone(), 43).unwrap();
+    assert_eq!(upgraded.schema_version, SCHEMA_VERSION);
+    assert!(!upgraded.point_scan.scan_preferences.touch_panels);
+    // The time to hide, which version 43 did write, survives the upgrade.
+    let mut hiding = local();
+    hiding.point_scan.scan_preferences.hide_panel_after_ms = 30_000;
+    let hiding = written_by(serde_json::to_value(hiding.document()).unwrap(), 43);
+    assert_eq!(
+        parse(hiding, 43)
+            .unwrap()
+            .point_scan
+            .scan_preferences
+            .hide_panel_after_ms,
+        30_000
+    );
+    // A version 43 document cannot carry the choice, and a current one
+    // cannot leave it out or give it another type.
+    old["pointScan"]["scanPreferences"]["touchPanels"] = json!(true);
+    assert!(matches!(parse(old, 43), Err(ParseError::Invalid(_))));
+    let mut missing = written_by(current.clone(), 43);
+    missing["schemaVersion"] = json!(SCHEMA_VERSION);
+    assert!(matches!(
+        parse(missing, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    let mut wrong = current;
+    wrong["pointScan"]["scanPreferences"]["touchPanels"] = json!("on");
+    assert!(matches!(
+        parse(wrong, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    // Another computer takes the choice and changes nothing else.
+    let receiving = local();
+    assert!(!receiving.point_scan.point().touch_panels);
+    let mut expected = receiving.point_scan.clone();
+    expected.scan_preferences.touch_panels = true;
+    assert!(expected.point().touch_panels);
     assert_eq!(
         plan(&receiving, document).unwrap(),
         Plan {

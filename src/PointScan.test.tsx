@@ -908,6 +908,16 @@ it("saves a time to hide panels after inactivity, which starts off and belongs t
   for (let i = 0; i < 3; i++) fireEvent.click(within(hide).getByRole("button", { name: "Decrease hide panels after inactivity by 5 seconds" }));
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.hidePanelAfterMs).toBe(0));
   expect(within(hide).getByRole("status", { name: "Hide panels after inactivity" })).toHaveTextContent("Off");
+  // Choosing tiles by touch is off until it is asked for, and saved with the shared choices.
+  const touch = screen.getByRole("checkbox", { name: "Choose tiles by touch" });
+  expect(touch).not.toBeChecked();
+  expect(touch).toHaveAccessibleDescription("A touch or mouse click on a tile chooses it.");
+  expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.touchPanels).not.toBe(true);
+  fireEvent.click(touch);
+  await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.touchPanels).toBe(true));
+  await waitFor(() => expect(touch).toBeChecked());
+  fireEvent.click(touch);
+  await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.touchPanels).toBe(false));
   // A single scanner has no time of its own.
   fireEvent.click(screen.getByRole("button", { name: "Customise menus" }));
   await screen.findByRole("button", { name: "Back to scanning settings" });
