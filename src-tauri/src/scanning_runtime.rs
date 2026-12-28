@@ -913,7 +913,7 @@ fn press<A: Adapter>(
 ) {
     if touched.is_none() {
         // A switch may put another panel under a press that is still held.
-        crate::panel_clicks::switch_used();
+        crate::panel_clicks::forget();
     }
     if !crate::licensing::allowed(app) {
         return;
@@ -1758,7 +1758,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
     // arrived with it: the switch is about to act on the panel.
     let switch_down = switch_went_down(&events, remote.as_ref().map(|remote| remote.2.as_slice()));
     if switch_down {
-        crate::panel_clicks::switch_used();
+        crate::panel_clicks::forget();
     }
     // After the phone session was polled, so a touch never acts for a
     // session that this tick has just ended.
@@ -2279,6 +2279,9 @@ pub fn refresh_custom_panels(app: &AppHandle) {
     let Some(engine) = data.engine.as_mut() else {
         return;
     };
+    // A tile may now do something else while looking as it did, so a press
+    // held on the panel as it was is not a touch on it as it is.
+    crate::panel_clicks::forget();
     engine.technique.set_panels(crate::custom_panels::list(app));
     engine
         .technique

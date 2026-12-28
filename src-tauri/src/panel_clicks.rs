@@ -135,10 +135,10 @@ pub fn cancelled() {
     state().pressed = None;
 }
 
-/// A switch was used. It may open another panel or page whose tiles look
-/// just like the ones a press is held on and do something else, so a press
-/// or click not yet acted on is dropped.
-pub fn switch_used() {
+/// Drops a press or click not yet acted on. A switch was used, or the
+/// user's panels were saved again: either can put tiles under a held press
+/// that look just like the ones it was made on and do something else.
+pub fn forget() {
     let mut state = state();
     state.pressed = None;
     state.click = None;
@@ -403,12 +403,12 @@ mod tests {
         // A switch used while a press is held ends it, whatever the panel
         // then shows: two panels can look alike and do different things.
         pressed(KEY);
-        switch_used();
+        forget();
         released(KEY);
         assert_eq!(take_click(), None, "a switch was used under the press");
         pressed(KEY);
         released(KEY);
-        switch_used();
+        forget();
         assert_eq!(take_click(), None, "a switch was used before the click");
         pressed(KEY);
         released(KEY);
