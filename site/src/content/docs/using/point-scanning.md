@@ -19,7 +19,9 @@ Narrow the search first:
 2. Cells in that row highlight in turn. Press Select to choose a cell. Choose **Back to rows** to go up a level.
 3. The lines then run only inside that cell, as above.
 
-The grid can be anything from 2 × 2 to 10 × 10. Switch between the two methods under **Point scanning** on the Scanning page, or from **Scanning** in Home.
+The grid can be anything from 2 × 2 to 10 × 10. Switch between the two methods under **Point scanning** on the Scanning page, or from **Scanning** in Home. From Home, the next point scan uses the method you chose.
+
+A **Line only** or **Grid then line** tile anywhere else, such as on the mouse panel or a panel of your own, starts a point scan with that method straight away. From then on you are in Point scanning, as you are after choosing **Point**: a keyboard opened from the point you choose closes back to point scanning. Point scanning also becomes the mode you used last, so with *Select starts* set to *Last mode used*, Select starts a point scan next time. With [Keep a panel on screen](/using/scanning-settings/#keep-a-panel-on-screen) turned on, the mode you used last stays as it was.
 
 ## Speed and passes
 

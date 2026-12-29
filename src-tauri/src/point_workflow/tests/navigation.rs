@@ -537,6 +537,62 @@ fn a_point_scan_restarted_from_a_keyboard_fails_to_its_action_menu() {
     assert_eq!(place(&workflow), Place::Menu(Kind::Actions));
 }
 
+/// Line only or Grid then line, chosen anywhere but Home, starts a point
+/// scan. That scan is in Point scanning whichever mode the tile was chosen
+/// in, as one started with the Point scanning tile is.
+#[test]
+fn a_point_scan_restarted_from_a_panel_is_in_point_scanning() {
+    use crate::scan_keyboard::CloseTo;
+    for from in [From::MousePanel, From::MorePage, From::KeyboardFromMouse] {
+        let mut workflow = scanning_in(ControlMode::Mouse, StartWith::LastMode);
+        reach(&mut workflow, from);
+        assert_eq!(workflow.control_mode(), ControlMode::Mouse, "{from:?}");
+        let config = workflow.point.config.clone();
+        workflow.apply_config(config, true);
+        assert_eq!(place(&workflow), Place::Point, "{from:?}");
+        assert_eq!(workflow.control_mode(), ControlMode::Point, "{from:?}");
+        // A keyboard opened from the point that was chosen closes back to
+        // point scanning, not to the mouse panel.
+        workflow.open(Kind::Actions);
+        workflow.selected(Item::Keyboard);
+        workflow.execution_succeeded();
+        assert_eq!(
+            workflow.keyboard_close_to(),
+            CloseTo::PointScanning,
+            "{from:?}"
+        );
+        happen(&mut workflow, Event::KeyboardClosed);
+        assert_eq!(place(&workflow), Place::Point, "{from:?}");
+    }
+}
+
+/// With a panel kept on screen the settings name the mode every scan starts
+/// in, and the restarted scan is still in Point scanning.
+#[test]
+fn a_point_scan_restarted_from_a_kept_panel_is_in_point_scanning() {
+    let config = keeping(crate::point_scan::StartPanel::Mouse);
+    let mut session = resting(&config, None);
+    assert_eq!(session.technique.control_mode(), ControlMode::Mouse);
+    session.technique.apply_config(config.point(), true);
+    assert_eq!(place(&session.technique), Place::Point);
+    assert_eq!(session.technique.control_mode(), ControlMode::Point);
+}
+
+/// Chosen from Home, or from a page opened from it, the setting is saved for
+/// the next point scan. No scan starts, so the mode stays as it was.
+#[test]
+fn line_or_grid_chosen_from_home_leaves_the_mode_as_it_was() {
+    for from in [From::Home, From::HomeMenu, From::HomePanel] {
+        let mut workflow = scanning_in(ControlMode::Mouse, StartWith::Home);
+        reach(&mut workflow, from);
+        let before = place(&workflow);
+        let config = workflow.point.config.clone();
+        workflow.apply_config(config, true);
+        assert_eq!(place(&workflow), before, "{from:?}");
+        assert_eq!(workflow.control_mode(), ControlMode::Mouse, "{from:?}");
+    }
+}
+
 #[test]
 fn a_start_page_needs_back_or_home_not_only_open_switchify() {
     use crate::point_scan::StartPanel;

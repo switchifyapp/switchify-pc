@@ -641,6 +641,10 @@ impl Workflow {
             self.radar = None;
             self.key_repeat = None;
             self.parent_menu.clear();
+            // The scan is in Point scanning from here, as one started with
+            // the Point scanning tile is: a keyboard closes back to it, and
+            // it is the mode used last.
+            self.point.config.control_mode = crate::point_scan::ControlMode::Point;
             self.begin_point();
         }
     }
