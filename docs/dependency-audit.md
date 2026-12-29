@@ -24,6 +24,6 @@ and removed in [#1524](https://github.com/switchifyapp/switchify-pc/issues/1524)
 
 There are no Rust exceptions at the moment. RUSTSEC-2026-0724 (zbus), excepted
 under [#2002](https://github.com/switchifyapp/switchify-pc/issues/2002) for the zbus 5.19.0 that
-`src-tauri/Cargo.lock` holds for other Unix platforms, is fixed in zbus 5.19.1.
+`src-tauri/Cargo.lock` held for other Unix platforms, is fixed in zbus 5.19.1.
 The exception and its checks were removed in
 [#2010](https://github.com/switchifyapp/switchify-pc/issues/2010).
