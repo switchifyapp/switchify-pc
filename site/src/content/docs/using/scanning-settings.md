@@ -50,7 +50,7 @@ When it is on, the panel chosen under **Panel scanning starts on** is on screen 
 - In automatic scanning the panel waits with no highlight. Press Select and scanning starts from the beginning. That press chooses nothing.
 - In manual scanning the first item is highlighted, and Next and Previous move from there.
 - After you choose a tile, [After a selection](#after-a-selection) and **Pass limit** work as they do on any panel.
-- When a scan ends, the panel comes back and waits again. A scan ends with a click at a point you chose, **Close menu**, **Close** on the mouse panel, **Stop scanning** or Escape.
+- When a scan ends, the panel comes back and waits again. A scan ends with **Close menu**, **Close** on the mouse panel, **Stop scanning** or Escape. A click at a point you chose ends it too, unless point scanning's **After a selection** is set to keep scanning. Then the next point scan starts by itself.
 - **Select starts** is not used while this is on, so the page greys it out. Turn this off and Select starts what it did before.
 - You reach Home, the other menus, the keyboard and point scanning from the panel, for example with **Home** on the mouse panel or a **Back** tile on a panel of yours. A switch set to open a panel, such as the keyboard, still opens it.
 - If the panel you chose has been deleted, or has no **Back** or **Home** tile, Home is kept on screen in its place.

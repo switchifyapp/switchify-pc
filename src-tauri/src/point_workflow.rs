@@ -2720,7 +2720,11 @@ impl Technique for Workflow {
     }
     fn handle(&mut self, action: Action) -> Option<Request> {
         let rested_on = self.resting.then(|| self.open_panel());
-        let hidden = self.panel_hidden;
+        // Hiding the panel, or bringing it back with a switch that opens
+        // nothing, is not use of it. A switch that opens the hidden panel
+        // again is: scanned automatically, it starts the scan.
+        let only_hides_or_shows =
+            action == Action::HidePanel || (self.panel_hidden && !action.opens_panel());
         let request = self.act(action);
         // A switch the waiting panel took no notice of, such as Next, or one
         // that only hid it or brought it back, leaves it resting. A touch
@@ -2729,7 +2733,7 @@ impl Technique for Workflow {
         self.resting = !self.touched
             && request.is_none()
             && rested_on == Some(self.open_panel())
-            && (self.waits_for_select() || self.panel_hidden != hidden);
+            && (self.waits_for_select() || only_hides_or_shows);
         request
     }
     fn advance(&mut self, ms: u64) {

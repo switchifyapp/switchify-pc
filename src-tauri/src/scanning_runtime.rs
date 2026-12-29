@@ -530,6 +530,9 @@ impl<A: Adapter> Data<A> {
         self.remote = false;
         self.remote_hold_started = None;
         self.remote_starting = None;
+        // Scanning armed again, as after a settings change, shows the kept
+        // panel at once. It does not wait out a failure from before the stop.
+        self.rest_retry = None;
     }
     /// A switch action arrived. Whatever it goes on to do, it is use of the
     /// open panel, including the actions `switch` runs without the scan.
@@ -587,6 +590,11 @@ impl<A: Adapter> Data<A> {
     fn rest_failed(&mut self, error: &str, now: Instant) {
         self.message = format!("{KEPT_PANEL_FAILED} {error}");
         self.rest_retry = Some(now + std::time::Duration::from_millis(RETRY_MS));
+    }
+    /// The panel kept on screen could not be made last time and is being
+    /// tried again.
+    fn rest_retrying(&self) -> bool {
+        self.rest_retry.is_some()
     }
     /// Rests on a session made for the panel kept on screen, in place of the
     /// scan that ended. Returns whether its technique keeps anything there.
@@ -1170,26 +1178,40 @@ fn rest_between_scans<A: Adapter>(app: &AppHandle) -> Result<(), String> {
     // what it did can have stopped scanning, and the reset that follows
     // would take the panel away again.
     let due = |d: &Data<A>| d.rest_due(c.enabled.load(Ordering::SeqCst), now);
-    let made = {
+    // The session, or none with the failure noted for Home and the retry.
+    let make = |d: &mut Data<A>| {
+        next_session(app, d)
+            .map_err(|error| d.rest_failed(&error, now))
+            .ok()
+    };
+    {
         let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
         if !due(&d) {
             return Ok(());
         }
-        let made = next_session(app, &d);
-        if let Err(error) = &made {
-            d.rest_failed(error, now);
+        // A panel that could not be made last time is tried before input is
+        // released, so a failure that lasts releases nothing on each retry.
+        if d.rest_retrying() && make(&mut d).is_none() {
+            drop(d);
+            publish::<A>(app);
+            return Ok(());
         }
-        made
-    };
-    let Ok((session, environment)) = made else {
-        publish::<A>(app);
-        return Ok(());
-    };
+    }
     // Releasing input is a call into the platform, so no lock is held for
     // it, and whether the panel is still due is asked again after it.
     A::prepare(app)?;
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-    if !due(&d) || !d.rest_on(session) {
+    if !due(&d) {
+        return Ok(());
+    }
+    // Made in the lock scope that installs it, so it has any panels and
+    // settings saved while input was released.
+    let Some((session, environment)) = make(&mut d) else {
+        drop(d);
+        publish::<A>(app);
+        return Ok(());
+    };
+    if !d.rest_on(session) {
         return Ok(());
     }
     d.display = Some(environment);
@@ -2858,7 +2880,9 @@ mod arming_tests {
 
     #[test]
     fn a_kept_panel_that_cannot_be_made_says_why_and_is_tried_again() {
-        use super::{Controller, Instant, Session, KEPT_PANEL_FAILED, READY_MESSAGE, RETRY_MS};
+        use super::{
+            Controller, Instant, Reset, Session, KEPT_PANEL_FAILED, READY_MESSAGE, RETRY_MS,
+        };
         use crate::{
             point_scan::Config, point_scan_runtime::PointScan, point_workflow::Phase,
             scanning::Technique,
@@ -2875,7 +2899,9 @@ mod arming_tests {
         data.engine = Some(ended);
         data.message = READY_MESSAGE.into();
 
+        assert!(!data.rest_retrying());
         data.rest_failed("No display.", now);
+        assert!(data.rest_retrying());
         assert_eq!(data.message, format!("{KEPT_PANEL_FAILED} No display."));
         assert!(!data.engine.as_ref().unwrap().active());
         let retry = now + Duration::from_millis(RETRY_MS);
@@ -2893,7 +2919,7 @@ mod arming_tests {
             Phase::Workflow(crate::point_workflow::WorkflowPhase::MouseSuspended)
         ));
         assert_eq!(data.message, READY_MESSAGE);
-        assert!(data.rest_retry.is_none());
+        assert!(!data.rest_retrying());
         assert!(!data.rest_due(true, retry));
 
         // A panel made with no failure before it leaves the message alone,
@@ -2908,6 +2934,18 @@ mod arming_tests {
             assert!(data.rest_on(made));
             assert_eq!(data.message, "Local scanning resumed.");
             assert!(data.rest_retry.is_none());
+        }
+
+        // Scanning that stops, for a settings change or a phone, forgets the
+        // failure: armed again, it shows the panel without waiting.
+        for reset in [Reset::Stop, Reset::Recover, Reset::Phone] {
+            data.engine.as_mut().unwrap().reset();
+            data.rest_failed("No display.", now);
+            assert!(!data.rest_due(true, now));
+            data.reset_capture(reset);
+            assert!(data.rest_due(true, now));
+            let made = Session::new(super::test_workflow(&data.config), true);
+            assert!(data.rest_on(made));
         }
     }
 

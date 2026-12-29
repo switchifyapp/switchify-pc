@@ -1042,7 +1042,6 @@ fn a_touch_chooses_from_a_resting_panel() {
     let mut session = resting(&config, None);
     let letters = labels(&session);
     assert_eq!(touch_tile(&mut session, "Symbols"), None);
-    session.technique.touch_ended();
     let symbols = labels(&session);
     assert_ne!(symbols, letters);
     assert_eq!(
@@ -1222,6 +1221,54 @@ fn a_switch_a_waiting_panel_ignores_leaves_it_resting() {
     session.action(Action::Select);
     assert!(session.technique.resting);
     assert!(!session.technique.frame().tiles.is_empty());
+    // A switch that opens the hidden panel again is use of it.
+    let mut config = keeping(StartPanel::Menu(Kind::Media));
+    config.automatic = false;
+    let mut session = resting(&config, None);
+    session.action(Action::HidePanel);
+    assert!(session.technique.resting);
+    session.action(Action::OpenMenu(Kind::Media));
+    assert_eq!(place(&session.technique), Place::Menu(Kind::Media));
+    assert!(!session.technique.resting);
+}
+
+#[test]
+fn a_switch_that_opens_the_hidden_resting_panel_starts_its_scan() {
+    use crate::point_scan::StartPanel;
+    const HIDE_AFTER_MS: u64 = 5000;
+    let scanning = Phase::Workflow(WorkflowPhase::Menu);
+    for (kind, expected) in [
+        (Kind::Home, Place::Home),
+        (Kind::Media, Place::Menu(Kind::Media)),
+    ] {
+        for by_inactivity in [false, true] {
+            let name = format!("{kind:?} inactivity {by_inactivity}");
+            let mut config = keeping(StartPanel::Menu(kind));
+            config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
+            let mut session = resting(&config, None);
+            if by_inactivity {
+                for _ in 0..HIDE_AFTER_MS / 250 {
+                    session.tick(250, false);
+                }
+            } else {
+                assert_eq!(session.action(Action::HidePanel), None, "{name}");
+            }
+            assert!(session.technique.frame().tiles.is_empty(), "{name}");
+            assert!(session.technique.resting, "{name}");
+            // The panel's own switch brings it back scanning, as it does
+            // when the panel is showing.
+            assert_eq!(session.action(Action::OpenMenu(kind)), None, "{name}");
+            assert_eq!(place(&session.technique), expected, "{name}");
+            assert_eq!(session.technique.phase(), scanning, "{name}");
+            assert!(!session.technique.resting, "{name}");
+            // So a phone joining leaves it scanning, and so does an edit.
+            phone_joins(&mut session.technique);
+            assert_eq!(place(&session.technique), expected, "{name}");
+            assert_eq!(session.technique.phase(), scanning, "{name}");
+            session.technique.set_panels(Vec::new());
+            assert_eq!(session.technique.phase(), scanning, "{name}");
+        }
+    }
 }
 
 #[test]
