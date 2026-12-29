@@ -2529,7 +2529,7 @@ pub fn try_panel(
     let d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     // Opened once before input is released, so a page that cannot be tried
     // leaves a scan under way exactly as it is, with what it holds down.
-    let opened = trial_session(app, &d, &target)?;
+    trial_session(app, &d, &target)?;
     let (input_generation, remote) = (d.input_generation, d.remote);
     // While input is released, scanning can stop or a phone can take over.
     // Whatever did that has seen to the scanner, so the trial is refused and
@@ -2549,14 +2549,26 @@ pub fn try_panel(
             return Err(error);
         }
     };
-    // Input is released, so from here a failure resets the scanner as a
-    // switch action's failure would, rather than leaving it half started.
+    // Made again in the lock scope that installs it, so it has any panels
+    // and settings saved while input was released.
+    let (session, display, request) = match trial_session(app, &d, &target) {
+        Ok(made) => made,
+        Err(error) => {
+            // The page opened a moment ago and cannot be now. Nothing is
+            // installed, so with no scan under way nothing has changed. A
+            // scan under way has had what it held down released, so it is
+            // reset, as it is for any failure from here.
+            let scanning = d.engine.as_ref().is_some_and(Session::active);
+            drop(d);
+            if scanning {
+                disable::<PointScan>(app, &error);
+            }
+            return Err(error);
+        }
+    };
+    // From here a failure resets the scanner as a switch action's failure
+    // would, rather than leaving it half started.
     let result = (|| -> Result<(), String> {
-        // Made again in the lock scope that installs it, so it has any
-        // panels and settings saved while input was released. A page that
-        // cannot be opened again is tried as it opened a moment ago: nothing
-        // is installed yet, so that is no reason to reset a scan under way.
-        let (session, display, request) = trial_session(app, &d, &target).unwrap_or(opened);
         d.install(session);
         d.display = Some(display);
         let Data {
