@@ -596,6 +596,19 @@ impl<A: Adapter> Data<A> {
     fn driven_by(&self, armed: bool, input_generation: u64, remote: bool) -> bool {
         armed && self.input_generation == input_generation && self.remote == remote
     }
+    /// Whether a press that was to start a scan still starts one, asked once
+    /// input has been released for it: its switches still drive the scanner,
+    /// and `action` still starts a scan in place of whatever is there now.
+    fn still_starts_scan(
+        &self,
+        armed: bool,
+        input_generation: u64,
+        remote: bool,
+        action: &Action,
+        touched: bool,
+    ) -> bool {
+        self.driven_by(armed, input_generation, remote) && self.starts_scan(action, touched)
+    }
     /// Whether the panel kept on screen should be shown now: scanning is
     /// armed, the user keeps one, no scan is running, and a panel that could
     /// not be made a moment ago is not tried again every tick.
@@ -1106,19 +1119,24 @@ fn press<A: Adapter>(
             // sees to the scanner, so the press then does nothing. Nothing
             // today changes what the action would start while input is
             // released: asking that again guards against a change that does.
-            let Some(released) = released(
+            let Some(admitted) = released(
                 &c,
                 d,
                 || release_input::<A>(app, input_generation, remote),
                 |d| {
-                    d.driven_by(c.enabled.load(Ordering::SeqCst), input_generation, remote)
-                        && d.starts_scan(&action, touched.is_some())
+                    d.still_starts_scan(
+                        c.enabled.load(Ordering::SeqCst),
+                        input_generation,
+                        remote,
+                        &action,
+                        touched.is_some(),
+                    )
                 },
             )?
             else {
                 return Ok(());
             };
-            d = released;
+            d = admitted;
             // Made in the lock scope that installs it, so it has any panels
             // and settings saved while input was released.
             let (session, display) = match next_session(app, &d) {
@@ -2531,9 +2549,9 @@ pub fn try_panel(
     // leaves a scan under way exactly as it is, with what it holds down.
     trial_session(app, &d, &target)?;
     let (input_generation, remote) = (d.input_generation, d.remote);
-    // While input is released, scanning can stop or a phone can take over.
-    // Whatever did that has seen to the scanner, so the trial is refused and
-    // nothing is reset.
+    // While input is released, scanning can stop or change hands. Whatever
+    // did that sees to the scanner, so the trial is refused and nothing is
+    // reset.
     let still_wanted = |d: &Data<PointScan>| {
         ready().is_ok() && d.driven_by(c.enabled.load(Ordering::SeqCst), input_generation, remote)
     };
@@ -3033,8 +3051,13 @@ mod arming_tests {
                 data,
                 || meanwhile(&controller),
                 |data| {
-                    data.driven_by(controller.enabled.load(Ordering::SeqCst), 3, false)
-                        && data.starts_scan(&Action::Select, false)
+                    data.still_starts_scan(
+                        controller.enabled.load(Ordering::SeqCst),
+                        3,
+                        false,
+                        &Action::Select,
+                        false,
+                    )
                 },
             )
             .map(|admitted| admitted.is_some());
@@ -3046,7 +3069,14 @@ mod arming_tests {
             controller: &Scanner,
             change: fn(&mut super::Data<PointScan>),
         ) -> Result<bool, String> {
-            change(&mut controller.data.lock().unwrap());
+            // Fails at once, where a lock would wait for ever, if the scanner
+            // were still locked.
+            change(
+                &mut controller
+                    .data
+                    .try_lock()
+                    .expect("the scanner is unlocked while input is released"),
+            );
             Ok(true)
         }
         assert_eq!(starts(|_| Ok(true)), Ok(true));
