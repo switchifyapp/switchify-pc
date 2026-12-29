@@ -356,6 +356,10 @@ impl MousePanel {
         self.notice = None;
         self.scan.open();
     }
+    /// Waits for Select before scanning from the beginning.
+    pub fn wait(&mut self) {
+        self.scan.wait();
+    }
     pub fn block_actions(&mut self, message: &'static str) {
         self.notice = Some(message);
         self.scan.continue_after_selection();

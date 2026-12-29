@@ -278,6 +278,9 @@ pub struct Workflow {
     error: Option<String>,
     /// A point scan in which no switch has moved or chosen anything yet.
     following: bool,
+    /// The start panel is on screen between scans and no switch has acted
+    /// on it yet.
+    resting: bool,
     /// The Select being handled is a touch on the highlighted tile.
     touched: bool,
 }
@@ -335,6 +338,7 @@ impl Workflow {
             pending: None,
             error: None,
             following: false,
+            resting: false,
             touched: false,
         })
     }
@@ -1121,10 +1125,16 @@ impl Workflow {
     }
 
     fn retain_open_panel(&mut self) -> bool {
+        self.disconnect_label = None;
+        if self.resting {
+            // No scan was under way, so none starts for the next source:
+            // the start panel goes on waiting for a switch.
+            self.rest_on_start_panel();
+            return true;
+        }
         let stage = self.stage;
         let parents = std::mem::take(&mut self.parent_menu);
         let returns_to = self.returns_to;
-        self.disconnect_label = None;
         let mut keyboard = self.new_keyboard();
         if self.keyboard_open() {
             keyboard.resume_typing_from(&self.keyboard);
@@ -2008,6 +2018,28 @@ impl Workflow {
             }
         }
     }
+    /// Shows the panel Panel scanning starts on with nothing highlighted, to
+    /// stay on screen between scans. Select then scans it from the beginning.
+    /// A panel scanned by hand opens as it always does: its highlight only
+    /// moves on Next or Previous, and waiting would ignore them.
+    fn rest_on_start_panel(&mut self) {
+        self.reset();
+        // Only a keyboard asks the runtime for anything, to release input,
+        // and a scan that has ended holds none.
+        if self.open_start_panel(false).is_some() {
+            self.execution_succeeded();
+        }
+        self.resting = true;
+        if !self.active_preferences().automatic {
+            return;
+        }
+        match self.stage {
+            Stage::Mouse => self.mouse.wait(),
+            Stage::Keyboard => self.keyboard.wait(),
+            Stage::Menu => self.menu.wait(),
+            _ => {}
+        }
+    }
     /// The menu or panel of the user's that Panel scanning starts on, when it is not
     /// Home, the mouse panel or the keyboard.
     fn start_page(&self) -> Option<PageRef> {
@@ -2262,6 +2294,7 @@ impl Workflow {
         self.pending = None;
         self.error = None;
         self.following = false;
+        self.resting = false;
         self.elapsed = 0;
         self.source = (0, 0);
         self.destination = (0, 0);
@@ -2387,6 +2420,10 @@ impl Technique for Workflow {
             self.scan_menu_at_once();
             None
         }
+    }
+    fn rest(&mut self) -> bool {
+        self.rest_on_start_panel();
+        true
     }
     fn reset(&mut self) {
         self.reset_with_keyboard(self.new_keyboard());
@@ -2519,6 +2556,8 @@ impl Technique for Workflow {
             self.hide_panel();
             return None;
         }
+        // Hiding the panel leaves it resting. Any other switch acts on it.
+        self.resting = false;
         self.key_repeat = None;
         let target = match &action {
             Action::OpenMenu(menu) => Some(TrialTarget::Menu { menu: *menu }),

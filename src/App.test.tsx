@@ -84,6 +84,10 @@ describe("Switchify PC shell", () => {
     await screen.findByRole("heading", { name: "Ready" });
     expect(screen.getByText("1 saved. Select assigned")).toBeInTheDocument();
     expect(screen.getByText("Select opens Home. Manual")).toBeInTheDocument();
+    // The kept panel is where scans start, so it is named with how it scans: the keyboard, automatically.
+    scanning.config = { ...scanning.config, startPanel: "keyboard", scanPreferences: { ...scanning.config.scanPreferences!, keepPanelOnScreen: true } };
+    act(() => receive(structuredClone(browserState)));
+    expect(screen.getByText("The keyboard stays on screen. Automatic")).toBeInTheDocument();
     scanning.state = { ...scanning.state!, paused: true };
     act(() => receive({ ...structuredClone(browserState), bluetooth: "connected" }));
     expect(screen.getByText("Local scanning is paused while a mobile device is connected.")).toBeInTheDocument();

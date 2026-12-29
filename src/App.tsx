@@ -23,7 +23,7 @@ import { PanelsView } from "./panels/PanelsView";
 import { usePanels } from "./panels/usePanels";
 import { PanelFiles } from "./panels/PanelFiles";
 import { hasLocalInput, useSwitches, type SwitchController } from "./scanning/useSwitches";
-import { lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
+import { keptPanelName, lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
 import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
 import { homeStatus } from "./homeStatus";
 import { resumeSwitchesLabel, TypingPauseProvider, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
@@ -105,7 +105,9 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
   const hasSelect = saved.some((binding) => binding.pressAction === "select" || binding.holdActions.includes("select"));
   // The hero names the state in words, so its colour is never the only cue.
   const pausedForTyping = useTypingPauseLeftOver(!!switches.state?.keyboardEntry);
-  const { title, tone, message, action } = homeStatus({ accessibility: state.accessibility, bluetooth: state.bluetooth, switchesLoaded: !!switches.state, hasSelect, error: switches.error ?? scanning.error, scanning: scanning.state, switchKeysReleased: state.switchKeysReleased, switchesPausedForTyping: pausedForTyping, startSources: { panels: ctx.panels, builtins: ctx.builtins } });
+  const startSources = { panels: ctx.panels, builtins: ctx.builtins };
+  const keptPanel = keptPanelName(scanning.config, startSources);
+  const { title, tone, message, action } = homeStatus({ accessibility: state.accessibility, bluetooth: state.bluetooth, switchesLoaded: !!switches.state, hasSelect, error: switches.error ?? scanning.error, scanning: scanning.state, switchKeysReleased: state.switchKeysReleased, switchesPausedForTyping: pausedForTyping, startSources });
   const ready = tone === "ready";
   const mobileConnected = state.bluetooth === "connected";
   const released = state.switchKeysReleased;
@@ -138,7 +140,7 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
           ? <Button className="text-button" onClick={() => onReleaseSwitchKeys(false)}>{resumeListeningLabel}</Button>
           : saved.length > 0 && <PauseListening onPause={(seconds) => onReleaseSwitchKeys(true, seconds)} />}
       </article>
-      <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{selectOpensHome(scanning.config) ? "Select opens Home" : `Select ${lastModeStart(scanning.config, { panels: ctx.panels, builtins: ctx.builtins })}`}. {areaOptions(scanning.config, startArea(scanning.config)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
+      <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{keptPanel ? `${keptPanel} stays on screen` : selectOpensHome(scanning.config) ? "Select opens Home" : `Select ${lastModeStart(scanning.config, startSources)}`}. {areaOptions(scanning.config, startArea(scanning.config)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
       {/* Remote control can pause local switches, so the way to end it stays on Home while a device is connected. */}
       {mobileConnected && <article><StatusIcon ok><PageIcon page="mobile" size={19} /></StatusIcon><div><h3>Mobile device</h3><p>{state.connectedDeviceName ?? bluetoothLabels.connected}</p></div><Button className="secondary" onClick={onDisconnect}>Disconnect</Button></article>}
     </section>

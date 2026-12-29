@@ -28,6 +28,11 @@ pub trait Adapter: Send + Sync + 'static {
         false
     }
     fn retain_panel(technique: &mut Self::Technique) -> bool;
+    /// Whether the user keeps a panel on screen between scans, which the
+    /// technique then shows with `Technique::rest`.
+    fn rests(_config: &Self::Config) -> bool {
+        false
+    }
     fn set_remote_scanning(app: &AppHandle, technique: &mut Self::Technique);
     /// Carries what a finished scan leaves behind into the scan Select starts next.
     fn carry_over(_previous: &Self::Technique, _next: &mut Self::Technique) {}
@@ -225,6 +230,8 @@ struct Data<A: Adapter> {
     sound: crate::scan_sound::Follower,
     message: String,
     next_attempt: Option<Instant>,
+    /// When to try again to show a panel kept on screen that could not be made.
+    rest_retry: Option<Instant>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -270,6 +277,7 @@ impl<A: Adapter> Controller<A> {
                 sound: Default::default(),
                 message: "Starting switch scanning...".into(),
                 next_attempt: None,
+                rest_retry: None,
             }),
         }
     }
@@ -563,6 +571,14 @@ impl<A: Adapter> Data<A> {
         self.engine
             .as_mut()
             .is_some_and(|engine| engine.wait_unused(elapsed_ms))
+    }
+    /// Whether the panel kept on screen should be shown now: the user keeps
+    /// one, no scan is running, and a panel that could not be made a moment
+    /// ago is not tried again every tick.
+    fn rest_due(&self, now: Instant) -> bool {
+        A::rests(&self.config)
+            && !self.engine.as_ref().is_some_and(Session::active)
+            && self.rest_retry.is_none_or(|at| now >= at)
     }
     fn update_prediction_capture(&self) {
         crate::prediction::set_captured_keys(&prediction_captured_keys(
@@ -1031,11 +1047,8 @@ fn press<A: Adapter>(
             if matches!(action, Action::OpenMenu(_) | Action::OpenCustomPanel(_)) {
                 crate::prediction::close();
             }
-            let (mut engine, display) = A::create(app, d.config.clone())?;
-            if let Some(previous) = d.engine.as_ref() {
-                A::carry_over(&previous.technique, &mut engine);
-            }
-            d.engine = Some(Session::new(engine, A::switches(&d.config).automatic));
+            let (session, display) = next_session(app, &d)?;
+            d.engine = Some(session);
             d.display = Some(display);
             A::prepare(app)?;
         }
@@ -1100,6 +1113,9 @@ fn press<A: Adapter>(
         if let Some(point) = point {
             dispatch::<A>(app, point, display.as_ref(), input_generation, remote)?;
         }
+        // Before drawing, so a panel kept on screen never leaves it when
+        // the action ended the scan.
+        rest_between_scans::<A>(app)?;
         render::<A>(app, None)
     })();
     if let Err(error) = result {
@@ -1107,6 +1123,66 @@ fn press<A: Adapter>(
     } else {
         publish::<A>(app);
     }
+}
+/// A session for the scan that follows the one before, with what that one
+/// left behind, and the environment it starts in.
+fn next_session<A: Adapter>(
+    app: &AppHandle,
+    data: &Data<A>,
+) -> Result<(Session<A::Technique>, A::Environment), String> {
+    let (mut technique, environment) = A::create(app, data.config.clone())?;
+    if let Some(previous) = data.engine.as_ref() {
+        A::carry_over(&previous.technique, &mut technique);
+    }
+    Ok((
+        Session::new(technique, A::switches(&data.config).automatic),
+        environment,
+    ))
+}
+/// With a panel kept on screen, shows it whenever scanning is on and no scan
+/// is running: once scanning is ready, and as soon as a scan ends. It is a
+/// new session, as the one Select starts is. Main thread only.
+///
+/// A panel that cannot be made is tried again shortly. Stopping scanning for
+/// it would only arm scanning again to fail the same way.
+fn rest_between_scans<A: Adapter>(app: &AppHandle) -> Result<(), String> {
+    let c = app.state::<Controller<A>>();
+    // What the scan just did can have stopped scanning, and the reset that
+    // follows would only take the panel away again.
+    if !c.enabled.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+    let now = Instant::now();
+    if !d.rest_due(now) {
+        return Ok(());
+    }
+    let (mut session, environment) = match next_session(app, &d) {
+        Ok(next) => next,
+        Err(error) => {
+            eprintln!("Switchify could not show the panel kept on screen: {error}");
+            d.rest_retry = Some(now + std::time::Duration::from_millis(RETRY_MS));
+            return Ok(());
+        }
+    };
+    d.rest_retry = None;
+    if !session.rest() {
+        return Ok(());
+    }
+    d.engine = Some(session);
+    d.display = Some(environment);
+    A::prepare(app)?;
+    let Data {
+        display, engine, ..
+    } = &mut *d;
+    if A::settle_environment(
+        app,
+        display.as_mut(),
+        engine.as_mut().map(|e| &mut e.technique),
+    )? {
+        A::validate_environment(app, d.display.as_ref())?;
+    }
+    Ok(())
 }
 /// Whether a local or phone switch was pressed down among what one tick read.
 fn switch_went_down(local: &[Event], phone: Option<&[crate::remote_scan::Edge]>) -> bool {
@@ -2099,6 +2175,7 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         if let Some(request) = request {
             dispatch::<A>(app, request, environment.as_ref(), input_generation, remote)?;
         }
+        rest_between_scans::<A>(app)?;
         let after = c
             .data
             .lock()
@@ -2325,11 +2402,7 @@ pub fn try_panel(
     }
     hide_prompt();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-    let (mut technique, display) = PointScan::create(app, d.config.clone())?;
-    if let Some(previous) = d.engine.as_ref() {
-        PointScan::carry_over(&previous.technique, &mut technique);
-    }
-    let mut session = Session::new(technique, PointScan::switches(&d.config).automatic);
+    let (mut session, display) = next_session(app, &d)?;
     let request = session.begin_with(|workflow| workflow.open_for_trial(&target))?;
     d.engine = Some(session);
     d.display = Some(display);
@@ -2729,6 +2802,35 @@ mod arming_tests {
         crate::prediction::assert_ends_prediction(|| {
             controller.reset_capture(Reset::Stop, "Stopped")
         });
+    }
+
+    #[test]
+    fn a_kept_panel_is_shown_only_between_scans_and_not_before_its_retry() {
+        use super::{Controller, Instant, Session, RETRY_MS};
+        use crate::{point_scan::Config, point_scan_runtime::PointScan};
+        use std::time::Duration;
+        let now = Instant::now();
+        let controller = Controller::<PointScan>::with_config(Config::default());
+        let mut data = controller.data.lock().unwrap();
+        assert!(!data.rest_due(now));
+        data.config.scan_preferences.keep_panel_on_screen = true;
+        assert!(data.rest_due(now));
+
+        // A panel that could not be made waits for its retry, to the millisecond.
+        let retry = now + Duration::from_millis(RETRY_MS);
+        data.rest_retry = Some(retry);
+        assert!(!data.rest_due(retry - Duration::from_millis(1)));
+        assert!(data.rest_due(retry));
+        data.rest_retry = None;
+
+        let mut session = Session::new(super::test_workflow(&data.config), true);
+        assert!(session.rest());
+        data.engine = Some(session);
+        assert!(!data.rest_due(now));
+        data.engine.as_mut().unwrap().reset();
+        assert!(data.rest_due(now));
+        data.config.scan_preferences.keep_panel_on_screen = false;
+        assert!(!data.rest_due(now));
     }
 
     #[test]

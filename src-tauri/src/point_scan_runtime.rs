@@ -200,6 +200,11 @@ impl Adapter for PointScan {
         config.scan_preferences.scan_sound
     }
     fn sync_mode(config: &mut Config, technique: &Workflow) -> bool {
+        // Every scan starts from the panel kept on screen, so the mode used
+        // last is left as it was for when the panel is no longer kept there.
+        if config.keeps_panel_on_screen() {
+            return false;
+        }
         let next = technique.control_mode();
         if config.control_mode == next {
             return false;
@@ -241,6 +246,9 @@ impl Adapter for PointScan {
     }
     fn retain_panel(technique: &mut Workflow) -> bool {
         technique.retain_panel()
+    }
+    fn rests(config: &Config) -> bool {
+        config.keeps_panel_on_screen()
     }
     fn set_remote_scanning(app: &AppHandle, technique: &mut Workflow) {
         if let Some(device_id) = crate::remote_scan::active_device_id(app) {
@@ -790,6 +798,30 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
         assert_eq!(restored.control_mode, crate::point_scan::ControlMode::Mouse);
         assert_eq!(restored.speed, 4);
+    }
+
+    #[test]
+    fn a_kept_panel_leaves_the_saved_mode_as_it_was() {
+        use crate::point_scan::ControlMode;
+        let mut config = Config::default();
+        config.scan_preferences.keep_panel_on_screen = true;
+        assert!(PointScan::rests(&config));
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+        };
+        let mut workflow = Workflow::new(config.point(), screen, 1.0).unwrap();
+        workflow.handle(crate::scanning::Action::OpenMouse);
+        assert_eq!(workflow.control_mode(), ControlMode::Mouse);
+        assert!(!PointScan::sync_mode(&mut config, &workflow));
+        assert_eq!(config.control_mode, ControlMode::Point);
+
+        config.scan_preferences.keep_panel_on_screen = false;
+        assert!(!PointScan::rests(&config));
+        assert!(PointScan::sync_mode(&mut config, &workflow));
+        assert_eq!(config.control_mode, ControlMode::Mouse);
     }
 
     #[test]

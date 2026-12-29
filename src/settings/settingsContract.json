@@ -135,6 +135,7 @@
     "firstItemMs": 0,
     "groupRatePercent": 100,
     "hidePanelAfterMs": 0,
+    "keepPanelOnScreen": false,
     "nextScan": "standard",
     "panelColors": true,
     "panelOpacity": 100,

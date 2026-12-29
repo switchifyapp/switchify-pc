@@ -34,12 +34,16 @@ fn place(workflow: &Workflow) -> Place {
 /// A workflow in `mode`, starting scans as `start_with` says, with two
 /// panels of the user's, one with Back and one without, and a known pointer.
 fn scanning_in(mode: ControlMode, start_with: StartWith) -> Workflow {
-    let config = Config {
+    scanning(&Config {
         control_mode: mode,
         start_with,
         ..Config::default()
-    };
-    let mut workflow = workflow_on(&config, SCREEN);
+    })
+}
+
+/// A workflow for `config` with those two panels and a known pointer.
+fn scanning(config: &Config) -> Workflow {
+    let mut workflow = workflow_on(config, SCREEN);
     let copy = || {
         (
             "Copy",
@@ -696,4 +700,334 @@ fn a_page_opened_from_the_start_pages_keyboard_leads_back_to_the_start_page() {
     workflow.panel_action(editing, TileOrigin::Added(ExtraTarget::Keyboard));
     happen(&mut workflow, Event::Acts);
     assert_eq!(place(&workflow), Place::Home);
+}
+
+// A panel kept on screen between scans.
+
+/// Settings that keep `panel` on screen, scanning four steps a second.
+fn keeping(panel: crate::point_scan::StartPanel) -> Config {
+    let mut config = Config {
+        start_panel: panel,
+        block_interval_ms: 250,
+        ..Config::default()
+    };
+    config.scan_preferences.keep_panel_on_screen = true;
+    config
+}
+
+/// The session the runtime makes when no scan is running and a panel is
+/// kept on screen: a new one, with what the one before left behind, resting.
+fn resting(config: &Config, previous: Option<&Session<Workflow>>) -> Session<Workflow> {
+    let mut session = Session::new(scanning(config), config.automatic);
+    if let Some(previous) = previous {
+        assert!(!previous.active());
+        session.technique.resume_from(&previous.technique);
+    }
+    assert!(session.rest());
+    session
+}
+
+/// Whether anything on the panel is highlighted for Select.
+fn highlighted_anywhere(workflow: &Workflow) -> bool {
+    workflow
+        .frame()
+        .tiles
+        .iter()
+        .any(|tile| tile.selected || tile.style.is_some_and(|style| style.row_scan.is_some()))
+}
+
+#[test]
+fn a_kept_panel_rests_on_the_start_panel_without_a_highlight_until_select() {
+    use crate::point_scan::StartPanel;
+    use WorkflowPhase::{KeyboardSuspended, MenuSuspended, MouseSuspended};
+    for (panel, expected, waiting) in [
+        (StartPanel::Mouse, Place::MousePanel, MouseSuspended),
+        (StartPanel::Keyboard, Place::Keyboard, KeyboardSuspended),
+        (StartPanel::Menu(Kind::Home), Place::Home, MenuSuspended),
+        (
+            StartPanel::Menu(Kind::Media),
+            Place::Menu(Kind::Media),
+            MenuSuspended,
+        ),
+        (
+            StartPanel::Custom("mine".into()),
+            Place::Panel,
+            MenuSuspended,
+        ),
+        // A panel that is gone, or has no way back to Home, gives way to Home.
+        (
+            StartPanel::Custom("gone".into()),
+            Place::Home,
+            MenuSuspended,
+        ),
+        (
+            StartPanel::Custom("stuck".into()),
+            Place::Home,
+            MenuSuspended,
+        ),
+    ] {
+        let waiting = Phase::Workflow(waiting);
+        let mut session = resting(&keeping(panel.clone()), None);
+        assert!(session.active(), "{panel:?}");
+        let workflow = &mut session.technique;
+        assert_eq!(place(workflow), expected, "{panel:?}");
+        assert_eq!(workflow.phase(), waiting, "{panel:?}");
+        assert_eq!(workflow.error, None, "{panel:?}");
+        let shown = workflow.frame().tiles;
+        assert!(!shown.is_empty(), "{panel:?}");
+        assert!(!highlighted_anywhere(workflow), "{panel:?}");
+        // Nothing moves while it rests, however long that is.
+        for _ in 0..40 {
+            session.tick(250, false);
+        }
+        assert_eq!(session.technique.frame().tiles, shown, "{panel:?}");
+        // Select starts the scan from the beginning and chooses nothing.
+        assert_eq!(session.action(Action::Select), None, "{panel:?}");
+        let workflow = &mut session.technique;
+        assert_eq!(place(workflow), expected, "{panel:?}");
+        assert_ne!(workflow.phase(), waiting, "{panel:?}");
+        assert!(highlighted_anywhere(workflow), "{panel:?}");
+    }
+    // The scan Select started moves by itself.
+    let mut session = resting(&keeping(StartPanel::Menu(Kind::Media)), None);
+    session.action(Action::Select);
+    let first = session.technique.frame().tiles;
+    session.tick(250, false);
+    assert_ne!(session.technique.frame().tiles, first);
+}
+
+#[test]
+fn a_kept_panel_scanned_by_hand_opens_with_its_highlight() {
+    use crate::point_scan::StartPanel;
+    for panel in [
+        StartPanel::Mouse,
+        StartPanel::Keyboard,
+        StartPanel::Menu(Kind::Media),
+    ] {
+        let mut config = keeping(panel.clone());
+        config.automatic = false;
+        let mut session = resting(&config, None);
+        // Waiting for Select would ignore Next and Previous.
+        assert!(highlighted_anywhere(&session.technique), "{panel:?}");
+        let first = session.technique.frame().tiles;
+        assert_eq!(session.action(Action::Next), None, "{panel:?}");
+        assert_ne!(session.technique.frame().tiles, first, "{panel:?}");
+    }
+}
+
+#[test]
+fn a_scan_that_ends_goes_back_to_the_kept_panel() {
+    use crate::point_scan::StartPanel;
+    let config = keeping(StartPanel::Menu(Kind::Media));
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    type End = fn(&mut Session<Workflow>);
+    let ends: [(&str, End); 4] = [
+        ("Close menu", |session| {
+            session.action(Action::Select);
+            happen(&mut session.technique, Event::Close);
+        }),
+        ("a click at a chosen point", |session| {
+            session.action(Action::OpenPoint);
+            session.technique.open(Kind::Actions);
+            assert!(session.technique.selected(Item::LeftClick).is_some());
+        }),
+        ("a point scan left alone", |session| {
+            session.action(Action::OpenPoint);
+            for _ in 0..4000 {
+                session.tick(250, false);
+                if session.technique.finished() {
+                    break;
+                }
+            }
+        }),
+        ("Open Switchify", |session| {
+            session.action(Action::Select);
+            assert_eq!(
+                session.technique.selected(Item::Switchify),
+                Some(Request::OpenSwitchify)
+            );
+        }),
+    ];
+    for (name, end) in ends {
+        let mut session = resting(&config, None);
+        end(&mut session);
+        // The runtime asks for what is left to run, which ends the session.
+        session.take_selection();
+        assert!(!session.active(), "{name}");
+        assert_eq!(place(&session.technique), Place::Idle, "{name}");
+        let next = resting(&config, Some(&session));
+        assert!(next.active(), "{name}");
+        assert_eq!(place(&next.technique), Place::Menu(Kind::Media), "{name}");
+        assert_eq!(next.technique.phase(), waiting, "{name}");
+        // A point that was used asks for no point scan by itself.
+        assert!(!next.technique.resume, "{name}");
+    }
+}
+
+#[test]
+fn keeping_a_panel_starts_every_scan_on_it_whatever_was_saved() {
+    use crate::point_scan::StartPanel;
+    for (mode, start_with) in [
+        (ControlMode::Point, StartWith::Home),
+        (ControlMode::Point, StartWith::LastMode),
+        (ControlMode::Mouse, StartWith::Home),
+    ] {
+        let mut config = keeping(StartPanel::Menu(Kind::Media));
+        config.control_mode = mode;
+        config.start_with = start_with;
+        assert_eq!(config.point().control_mode, ControlMode::Mouse);
+        assert_eq!(config.point().start_with, StartWith::LastMode);
+        // What was saved is kept for when the panel is no longer kept on screen.
+        assert_eq!((config.control_mode, config.start_with), (mode, start_with));
+        // A Select that finds no scan running, as when the panel could not
+        // be shown, scans the start panel at once.
+        let mut session = Session::new(scanning(&config), true);
+        assert_eq!(session.action(Action::Select), None);
+        assert_eq!(place(&session.technique), Place::Menu(Kind::Media));
+        assert_eq!(
+            session.technique.phase(),
+            Phase::Workflow(WorkflowPhase::Menu)
+        );
+        // A keyboard a switch opens with nothing else open closes to Home,
+        // not to a point scan.
+        let mut session = Session::new(scanning(&config), true);
+        assert_eq!(
+            session.action(Action::OpenKeyboard),
+            Some(Request::OpenKeyboard)
+        );
+        session.technique.execution_succeeded();
+        happen(&mut session.technique, Event::KeyboardClosed);
+        assert_eq!(place(&session.technique), Place::Home);
+        config.scan_preferences.keep_panel_on_screen = false;
+        assert_eq!(config.point().control_mode, mode);
+        assert_eq!(config.point().start_with, start_with);
+    }
+}
+
+#[test]
+fn a_phone_joining_or_leaving_starts_no_scan_on_a_resting_panel() {
+    use crate::point_scan::StartPanel;
+    for (panel, expected) in [
+        (StartPanel::Mouse, Place::MousePanel),
+        (StartPanel::Keyboard, Place::Keyboard),
+        (StartPanel::Menu(Kind::Media), Place::Menu(Kind::Media)),
+    ] {
+        let mut session = resting(&keeping(panel.clone()), None);
+        let waiting = session.technique.phase();
+        assert!(session.technique.retain_panel(), "{panel:?}");
+        assert_eq!(place(&session.technique), expected, "{panel:?}");
+        assert_eq!(session.technique.phase(), waiting, "{panel:?}");
+        // A panel that hid while resting stays hidden and still rests.
+        session.action(Action::HidePanel);
+        assert!(session.technique.retain_panel(), "{panel:?}");
+        assert!(session.technique.frame().tiles.is_empty(), "{panel:?}");
+        assert_eq!(session.action(Action::Select), None, "{panel:?}");
+        assert_eq!(session.technique.phase(), waiting, "{panel:?}");
+        // Once a switch has started the scan it is kept as any open panel
+        // is, scanning for the next source.
+        assert_eq!(session.action(Action::Select), None, "{panel:?}");
+        assert_ne!(session.technique.phase(), waiting, "{panel:?}");
+        assert!(session.technique.retain_panel(), "{panel:?}");
+        assert_eq!(place(&session.technique), expected, "{panel:?}");
+        assert_ne!(session.technique.phase(), waiting, "{panel:?}");
+    }
+}
+
+#[test]
+fn a_resting_panel_hides_unused_and_comes_back_resting() {
+    use crate::point_scan::StartPanel;
+    const HIDE_AFTER_MS: u64 = 5000;
+    let mut config = keeping(StartPanel::Menu(Kind::Media));
+    config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    let mut session = resting(&config, None);
+    for _ in 0..HIDE_AFTER_MS / 250 - 1 {
+        session.tick(250, false);
+    }
+    assert!(!session.technique.frame().tiles.is_empty());
+    session.tick(250, false);
+    assert!(session.technique.frame().tiles.is_empty());
+    // The switch that brings it back starts no scan.
+    assert_eq!(session.action(Action::Select), None);
+    assert!(!session.technique.frame().tiles.is_empty());
+    assert_eq!(session.technique.phase(), waiting);
+    assert!(!highlighted_anywhere(&session.technique));
+    // The next one does.
+    assert_eq!(session.action(Action::Select), None);
+    assert_eq!(
+        session.technique.phase(),
+        Phase::Workflow(WorkflowPhase::Menu)
+    );
+}
+
+#[test]
+fn a_touch_chooses_from_a_resting_panel() {
+    use crate::point_scan::StartPanel;
+    let mut config = keeping(StartPanel::Custom("mine".into()));
+    let save = || {
+        let keys = PanelAction::Key {
+            keys: vec!["Ctrl".into(), "S".into()],
+            repeat: false,
+            hold: false,
+        };
+        board(
+            "mine",
+            "Mine",
+            vec![vec![("Save", keys), ("Back", PanelAction::Back)]],
+        )
+    };
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    let mut session = resting(&config, None);
+    session.technique.set_panels(vec![save()]);
+    // Without the setting the resting panel passes touches through.
+    assert_eq!(touch_tile(&mut session, "Save"), None);
+    assert_eq!(session.technique.phase(), waiting);
+    config.scan_preferences.touch_panels = true;
+    let mut session = resting(&config, None);
+    session.technique.set_panels(vec![save()]);
+    assert_eq!(session.technique.phase(), waiting);
+    assert_eq!(
+        touch_tile(&mut session, "Save"),
+        Some(Request::Press(press(&["Ctrl", "S"])))
+    );
+    // The panel stays open after its action, as it does for a switch.
+    assert!(session.active());
+    assert_eq!(place(&session.technique), Place::Panel);
+    // The scan it started is kept through a change of switch source.
+    assert!(session.technique.retain_panel());
+    assert_eq!(
+        session.technique.phase(),
+        Phase::Workflow(WorkflowPhase::Menu)
+    );
+}
+
+#[test]
+fn a_resting_panel_follows_edits_and_a_deleted_one_gives_way_to_home() {
+    use crate::point_scan::StartPanel;
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    let mut session = resting(&keeping(StartPanel::Custom("mine".into())), None);
+    let renamed = board(
+        "mine",
+        "Mine",
+        vec![vec![
+            ("Paste", PanelAction::Back),
+            ("Back", PanelAction::Back),
+        ]],
+    );
+    session.technique.set_panels(vec![renamed]);
+    assert_eq!(place(&session.technique), Place::Panel);
+    assert!(session
+        .technique
+        .frame()
+        .tiles
+        .iter()
+        .any(|tile| tile.text == "Paste"));
+    assert_eq!(session.technique.phase(), waiting);
+    session.technique.set_panels(vec![]);
+    assert_eq!(place(&session.technique), Place::Home);
+    assert_eq!(session.technique.phase(), waiting);
+    assert!(!highlighted_anywhere(&session.technique));
+    // Still resting, so a phone joining starts no scan on Home either.
+    assert!(session.technique.retain_panel());
+    assert_eq!(session.technique.phase(), waiting);
 }

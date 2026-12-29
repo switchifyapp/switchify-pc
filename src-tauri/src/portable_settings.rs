@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 44;
+pub const SCHEMA_VERSION: u32 = 45;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -350,6 +350,13 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 version,
                 "/pointScan/scanPreferences",
                 "touchPanels",
+                Value::Bool(false),
+            )?,
+            44 => add_setting(
+                value,
+                version,
+                "/pointScan/scanPreferences",
+                "keepPanelOnScreen",
                 Value::Bool(false),
             )?,
             _ => add_setting(
@@ -1101,6 +1108,12 @@ pub fn apply(
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 45 {
+        value["pointScan"]["scanPreferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove("keepPanelOnScreen");
+    }
     if version < 44 {
         value["pointScan"]["scanPreferences"]
             .as_object_mut()

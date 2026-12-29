@@ -5,8 +5,8 @@
 import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
-import { afterSelectionLabels, lastModeName, scannerAreas, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
-import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, scanProgressLabel, sharedOptions } from "../scanning/preferences";
+import { afterSelectionLabels, keepsPanelOnScreen, lastModeName, scannerAreas, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
+import { itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, scanProgressLabel, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
 import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from "../settings/updateChannel";
@@ -153,9 +153,11 @@ const catalogue = [
     value: () => "Try your saved switches safely", related: ["switch-list", "not-recognised"] },
   // Scanning
   { id: "select-starts", label: selectStartsLabels.legend, words: ["home menu", "first press", "start", "last mode", "what select opens", "panels mode", "panel scanning", "point scanning"], page: "scanning", section: "starting",
-    value: (c) => c.config ? (selectOpensHome(c.config) ? selectStartsLabels.home : `${selectStartsLabels.lastMode}, ${lastModeName(c.config)}`) : null, related: ["movement", "builtin-menus"] },
+    value: (c) => c.config ? (keepsPanelOnScreen(c.config) ? `Not used while ${keepPanelLabel} is on` : selectOpensHome(c.config) ? selectStartsLabels.home : `${selectStartsLabels.lastMode}, ${lastModeName(c.config)}`) : null, related: ["movement", "builtin-menus"] },
   { id: "start-panel", label: startPanelLabel, words: ["start panel", "first panel", "starts on", "open first", "keyboard first", "my panel", "begin on"], page: "scanning", section: "starting",
     value: (c) => c.config ? startPanelTitle(c.config.startPanel, c.panels) : null, related: ["select-starts", "builtin-menus"] },
+  { id: "keep-panel", label: keepPanelLabel, words: ["always show", "always on screen", "always visible", "stay on screen", "stays open", "pinned", "permanent panel", "computer control", "panel between scans"], page: "scanning", section: "starting",
+    value: (c) => c.config ? (keepsPanelOnScreen(c.config) ? "On" : "Off") : null, related: ["start-panel", "hide-panels"] },
   { id: "advanced", label: scannerCardsLabel, words: ["menus", "keyboard speed", "mouse panel", "point scanning", "own settings", "override", "different speed", "customise", "advanced"], page: "scanning", section: "areas",
     value: (c) => {
       const config = c.config;

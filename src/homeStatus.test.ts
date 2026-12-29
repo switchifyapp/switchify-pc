@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { homeStatus, type HomeStatusInput } from "./homeStatus";
+import { defaultScanPreferences } from "./scanning/preferences";
 import { defaultPointScanConfig } from "./scanning/useScanning";
 import type { CustomPanel, PointScanState, StartPanel } from "./types";
 
@@ -67,5 +68,20 @@ describe("homeStatus", () => {
     // A deleted panel starts on Home.
     expect(homeStatus({ ...panels({ custom: "mine" }), startSources: { panels: [] } }).message).toBe("Press and release your Select switch: it opens Home.");
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
+  });
+
+  it("names the panel kept on screen, whatever Select would otherwise start", () => {
+    const stays = (name: string) => `${name} stays on screen between scans. Use your switches to scan it.`;
+    const kept = (startPanel: StartPanel, keepPanelOnScreen = true) => ({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startPanel, scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen } } } });
+    // Home and Point scanning are saved, and neither is where a scan starts.
+    expect(homeStatus(kept("mouse")).message).toBe(stays("The Mouse panel"));
+    expect(homeStatus(kept("keyboard")).message).toBe(stays("The keyboard"));
+    expect(homeStatus(kept({ menu: "media" })).message).toBe(stays("Media"));
+    // A deleted panel gives way to Home there too.
+    expect(homeStatus({ ...kept({ custom: "mine" }), startSources: { panels: [] } }).message).toBe(stays("Home"));
+    expect(homeStatus(kept("keyboard", false)).message).toContain("open Home");
+    // The kept panel hides after inactivity like any other.
+    const hidden = kept("keyboard");
+    expect(homeStatus({ ...hidden, scanning: { ...hidden.scanning, phase: "panelHidden" } }).title).toBe("Panel hidden");
   });
 });
