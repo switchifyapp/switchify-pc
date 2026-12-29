@@ -9,22 +9,24 @@ const sha = "75c49b6ed30ce59336e9252425796cfcfac155f8";
 const pinned = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # \S+$/;
 // Where a mapping key can stand: after the indent and a list dash, or inside
 // braces or brackets that open there or straight after another key, as in
-// `steps: [{ uses: … }]`. Text further along a line, as in a script or a
-// value, is not a key.
+// `steps: [{ uses: … }]`. Text further along a line, as in a script, a value
+// or a comment, is not a key.
 const keyStart = String.raw`^\s*(?:-\s+)*(?:(?:[\w-]+\s*:\s*)?[[{](?:.*[{,])?\s*)?`;
 // The key however YAML lets it be written: quoted, or with a space before the colon.
 const usesKey = new RegExp(`${keyStart}["']?uses["']?\\s*:`);
 // Keys that cannot be read as text: one after a question mark, with its value
 // on the next line, and a quoted one with an escape in it, such as "u\u0073es".
-const unreadableKey = new RegExp(`${keyStart}(?:\\?\\s|"[^"]*\\\\[^"]*"\\s*:)`);
+// A question mark that opens something else, as in a script, is left alone.
+const unreadableKey = new RegExp(
+  `${keyStart}(?:\\?\\s*(?:$|["']?uses\\b|"[^"]*\\\\)|"[^"]*\\\\[^"]*"\\s*:)`,
+);
 // The one spelling that is checked. Any other is reported, so a new one cannot slip past unread.
 const plainUses = /^\s*(?:-\s+)?uses:\s*(\S.*?)\s*$/;
 
 /** Every action a workflow uses that is not pinned to a commit, as "line: reference". */
 function unpinnedActions(text) {
   return text.split(/\r?\n/).flatMap((line, index) => {
-    if (/^\s*#/.test(line) || !(usesKey.test(line) || unreadableKey.test(line)))
-      return [];
+    if (!(usesKey.test(line) || unreadableKey.test(line))) return [];
     const reference = plainUses.exec(line)?.[1];
     // An action in this repository is reviewed with the workflow that uses it.
     return reference && (reference.startsWith("./") || pinned.test(reference))
@@ -33,11 +35,19 @@ function unpinnedActions(text) {
   });
 }
 
+/** What `unpinnedActions` reports for a workflow with these lines. */
+const reported = (...lines) => unpinnedActions(lines.join("\n"));
+
 describe("workflow actions", () => {
   it("accepts an action pinned to a commit with its version beside it", () => {
     assert.deepEqual(
-      unpinnedActions(
-        `steps:\n  - uses: owner/action@${sha} # v1.8.3\n  - name: Scan\n    uses: owner/repo/path@${sha} # v4\n  - uses: ./.github/actions/local\n  # uses: owner/action@v1\n`,
+      reported(
+        "steps:",
+        `  - uses: owner/action@${sha} # v1.8.3`,
+        "  - name: Scan",
+        `    uses: owner/repo/path@${sha} # v4`,
+        "  - uses: ./.github/actions/local",
+        "  # uses: owner/action@v1",
       ),
       [],
     );
@@ -45,8 +55,20 @@ describe("workflow actions", () => {
 
   it("leaves alone text that only mentions the key", () => {
     assert.deepEqual(
-      unpinnedActions(
-        `steps:\n  - run: |\n      echo "This uses: owner/action@v1"\n  - run: echo ok # uses: owner/action@v1\n    with:\n      text: "This uses: owner/action@v1"\n      note: { text: "uses: owner/action@v1" }\n`,
+      reported(
+        "steps:",
+        "  - run: |",
+        '      echo "This uses: owner/action@v1"',
+        "  - run: echo ok # uses: owner/action@v1",
+        "    with:",
+        '      text: "This uses: owner/action@v1"',
+        '      note: { text: "uses: owner/action@v1" }',
+        "      script: |",
+        "        const label = ok",
+        '          ? "good"',
+        '          : "bad";',
+        "        Get-ChildItem |",
+        "          ? { $_.Name }",
       ),
       [],
     );
@@ -54,8 +76,24 @@ describe("workflow actions", () => {
 
   it("reports an action written any other way, because it is not checked", () => {
     assert.deepEqual(
-      unpinnedActions(
-        `steps:\n  - { uses: owner/action@v1 }\n  - "uses": owner/action@v2\n  - 'uses': owner/action@v3\n  - uses : owner/action@v4\n  - uses:\n      owner/action@v5\n  - { name: Build, uses: owner/action@${sha} }\n  - uses: "owner/action@${sha}" # v1.8.3\n  - "u\\u0073es": owner/action@v6\n  - ? uses\n    : owner/action@v7\nsteps: [{ uses: owner/action@v8 }]\nsteps: [{ run: ok }, { uses: owner/action@v9 }]\n`,
+      reported(
+        "steps:",
+        "  - { uses: owner/action@v1 }",
+        '  - "uses": owner/action@v2',
+        "  - 'uses': owner/action@v3",
+        "  - uses : owner/action@v4",
+        "  - uses:",
+        "      owner/action@v5",
+        `  - { name: Build, uses: owner/action@${sha} }`,
+        `  - uses: "owner/action@${sha}" # v1.8.3`,
+        '  - "u\\u0073es": owner/action@v6',
+        "  - ? uses",
+        "    : owner/action@v7",
+        "  - ?",
+        "      uses",
+        "    : owner/action@v8",
+        "steps: [{ uses: owner/action@v9 }]",
+        "steps: [{ run: ok }, { uses: owner/action@v10 }]",
       ),
       [
         "2: - { uses: owner/action@v1 }",
@@ -67,23 +105,38 @@ describe("workflow actions", () => {
         `9: "owner/action@${sha}" # v1.8.3`,
         '10: - "u\\u0073es": owner/action@v6',
         "11: - ? uses",
-        "13: steps: [{ uses: owner/action@v8 }]",
-        "14: steps: [{ run: ok }, { uses: owner/action@v9 }]",
+        "13: - ?",
+        "16: steps: [{ uses: owner/action@v9 }]",
+        "17: steps: [{ run: ok }, { uses: owner/action@v10 }]",
       ],
     );
   });
 
-  it("reports a tag, a branch, a short SHA and a commit with no version", () => {
+  it("reports anything but a full commit with its version, one space before the comment", () => {
     assert.deepEqual(
-      unpinnedActions(
-        `steps:\n  - uses: owner/action@v1 # v7.0.1\n  - name: Build\n    uses: owner/action@main\n  - uses: owner/action@75c49b6 # v1.8.3\n  - uses: owner/action@${sha}\njobs:\n  reuse:\n    uses: owner/repo/.github/workflows/build.yml@main\n`,
+      reported(
+        "steps:",
+        "  - uses: owner/action@v1 # v7.0.1",
+        "  - name: Build",
+        "    uses: owner/action@main",
+        "  - uses: owner/action@75c49b6 # v1.8.3",
+        `  - uses: owner/action@${sha}`,
+        `  - uses: owner/action@${sha.toUpperCase()} # v1.8.3`,
+        `  - uses: owner/action@${sha}  # v1.8.3`,
+        "  - uses: docker://alpine:3.8",
+        "jobs:",
+        "  reuse:",
+        "    uses: owner/repo/.github/workflows/build.yml@main",
       ),
       [
         "2: owner/action@v1 # v7.0.1",
         "4: owner/action@main",
         "5: owner/action@75c49b6 # v1.8.3",
         `6: owner/action@${sha}`,
-        "9: owner/repo/.github/workflows/build.yml@main",
+        `7: owner/action@${sha.toUpperCase()} # v1.8.3`,
+        `8: owner/action@${sha}  # v1.8.3`,
+        "9: docker://alpine:3.8",
+        "12: owner/repo/.github/workflows/build.yml@main",
       ],
     );
   });
@@ -98,6 +151,10 @@ describe("workflow actions", () => {
         (entry) => `${name}:${entry}`,
       ),
     );
-    assert.deepEqual(found, []);
+    assert.deepEqual(
+      found,
+      [],
+      "Write each action on one line as `uses: owner/action@<40-character commit> # <version>`.",
+    );
   });
 });
