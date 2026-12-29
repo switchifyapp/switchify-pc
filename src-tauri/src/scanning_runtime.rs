@@ -587,7 +587,11 @@ impl<A: Adapter> Data<A> {
     /// The panel kept on screen could not be made. It is tried again
     /// shortly, with scanning still armed: stopping scanning for it would
     /// only arm scanning again to fail the same way. Home says why meanwhile.
+    /// The scan that ended has nothing on screen, so its environment goes:
+    /// checking its display and window every tick would stop scanning for a
+    /// change that no longer matters to anything.
     fn rest_failed(&mut self, error: &str, now: Instant) {
+        self.display = None;
         self.message = format!("{KEPT_PANEL_FAILED} {error}");
         self.rest_retry = Some(now + std::time::Duration::from_millis(RETRY_MS));
     }
@@ -2904,11 +2908,14 @@ mod arming_tests {
         let mut ended = Session::new(super::test_workflow(&data.config), true);
         ended.reset();
         data.engine = Some(ended);
+        data.display = Some(crate::point_scan_runtime::Environment::for_test());
         data.message = READY_MESSAGE.into();
 
         assert!(!data.rest_retrying());
         data.rest_failed("No display.", now);
         assert!(data.rest_retrying());
+        // Nothing of the ended scan is left to be checked while it waits.
+        assert!(data.display.is_none());
         assert_eq!(data.message, format!("{KEPT_PANEL_FAILED} No display."));
         assert!(!data.engine.as_ref().unwrap().active());
         let retry = now + Duration::from_millis(RETRY_MS);

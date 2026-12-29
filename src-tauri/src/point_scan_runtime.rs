@@ -33,6 +33,28 @@ pub struct Environment {
     keyboard_open: bool,
 }
 impl Environment {
+    /// An environment on one display, for tests of the runtime that holds it.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        let display = Display {
+            name: "one".into(),
+            scale_factor: 1.0,
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        Self {
+            keyboard_area: bounds(&display),
+            display,
+            foreground: None,
+            panel: false,
+            following: false,
+            space: 0,
+            keyboard_placed: false,
+            keyboard_open: false,
+        }
+    }
     /// Whether the keyboard opened since the last tick, which it then counts
     /// as open.
     fn keyboard_opening(&mut self) -> bool {
@@ -1002,14 +1024,10 @@ mod tests {
     #[test]
     fn only_a_chosen_point_is_held_to_its_window() {
         let environment = |panel, following, foreground| Environment {
-            display: display("one", 0, 1920),
             foreground,
             panel,
             following,
-            keyboard_area: bounds(&display("one", 0, 1920)),
-            space: 0,
-            keyboard_placed: false,
-            keyboard_open: false,
+            ..Environment::for_test()
         };
         for now in [None, Some(1), Some(2)] {
             for held in [None, Some(1)] {
@@ -1024,16 +1042,7 @@ mod tests {
     }
     #[test]
     fn only_the_first_keyboard_tick_counts_as_opening() {
-        let mut environment = Environment {
-            display: display("one", 0, 1920),
-            foreground: None,
-            panel: false,
-            following: false,
-            keyboard_area: bounds(&display("one", 0, 1920)),
-            space: 0,
-            keyboard_placed: false,
-            keyboard_open: false,
-        };
+        let mut environment = Environment::for_test();
         assert!(environment.keyboard_opening());
         assert!(!environment.keyboard_opening());
         environment.keyboard_open = false;
