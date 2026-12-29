@@ -615,7 +615,7 @@ export function App() {
       panelEditorDirty.current = false;
       setDiscard(null); proceed();
     }} />}
-    {setupOpen && <SetupGuide state={state} switches={switches} scanning={scanning} suspended={state.pendingPairings.length > 0} busy={busy} error={error} skip={skipSetup} finish={finishSetup} close={closeSetup} accessibility={() => perform(() => api.checkAccessibility(true))} />}
+    {setupOpen && <SetupGuide state={state} switches={switches} scanning={scanning} startSources={{ panels: customPanels.panels, builtins: customPanels.builtins }} suspended={state.pendingPairings.length > 0} busy={busy} error={error} skip={skipSetup} finish={finishSetup} close={closeSetup} accessibility={() => perform(() => api.checkAccessibility(true))} />}
     {state.pendingPairings.length > 0 && <PairingDialog error={error} requests={state.pendingPairings} connectedDeviceName={state.connectedDeviceName} busy={busy} reject={(requestId) => perform(() => api.rejectPairing(requestId))} approve={(requestId) => perform(() => api.approvePairing(requestId))} />}
   </div></DemonstrationProvider></TypingPauseProvider>;
 }

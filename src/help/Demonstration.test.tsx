@@ -114,6 +114,14 @@ describe("teaching demonstrations", () => {
     expect(screen.getByRole("list")).toHaveTextContent("return to the app");
   });
 
+  // Select opens Home only with some scanning settings, so a point scan is shown starting from Home, however Home was reached.
+  it.each(["grid", "line"] as DemonstrationKind[])("starts %s scanning from Home without saying that Select opens it", kind => {
+    const { steps, captions } = demonstration(kind, "windows");
+    expect(steps[0]).toMatch(/^Choose Point in Home to start automatic scanning\./);
+    expect(captions[0]).toBe("Choose Point in Home.");
+    for (const text of [...steps, ...captions]) expect(text).not.toMatch(/Select to (open Home|start)/);
+  });
+
   it.each(["jack", "usb", "interface", "learn", "select", "grid", "line", "hold", "access", "pair", "startup"] as DemonstrationKind[])("renders every illustrated step for %s", kind => {
     reduced = true;
     render(<DemonstrationProvider platform="macos" suspended={false}><Demonstration kind={kind} /></DemonstrationProvider>);

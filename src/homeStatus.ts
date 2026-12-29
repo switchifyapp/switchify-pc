@@ -1,4 +1,4 @@
-import type { AppState, PointScanState } from "./types";
+import type { AppState, PointScanConfig, PointScanState } from "./types";
 import { keptPanelName, lastModeStart, selectOpensHome, type StartPanelSources } from "./scanning/useScanning";
 import { resumeSwitchesLabel } from "./scanning/usePauseSwitchesForTyping";
 
@@ -23,6 +23,17 @@ export type HomeStatusInput = {
   startSources?: StartPanelSources;
 };
 
+/**
+ * How a scan starts with the saved scanning settings: what Select does, or the
+ * panel kept on screen in its place. Home's Ready status and the setup guide's
+ * last screen both say it in these words.
+ */
+export function scanStartGuidance(config: PointScanConfig, startSources?: StartPanelSources): string {
+  const keptPanel = keptPanelName(config, startSources);
+  if (keptPanel) return `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.`;
+  return selectOpensHome(config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(config, startSources)}.`;
+}
+
 // One ordered list of cases, so the title, tone and message always describe
 // the same state. Amber ("attention") is only for something a person can fix
 // here; states outside their control, or still loading, stay neutral.
@@ -46,7 +57,6 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: "Press Select to bring the panel back." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
   if (keptPanelMissing) return { title: "Switch control", tone: "neutral", message: scanning.message };
-  if (scanning.enabled && keptPanel) return { title: "Ready", tone: "ready", message: `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.` };
-  if (scanning.enabled) return { title: "Ready", tone: "ready", message: selectOpensHome(scanning.config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
+  if (scanning.enabled) return { title: "Ready", tone: "ready", message: scanStartGuidance(scanning.config, startSources) };
   return { title: "Switch control", tone: "neutral", message: scanning.message };
 }
