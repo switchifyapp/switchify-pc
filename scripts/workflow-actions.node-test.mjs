@@ -16,9 +16,11 @@ const keyStart = String.raw`^\s*(?:-\s+)*(?:(?:[\w-]+\s*:\s*)?[[{](?:.*[{,])?\s*
 const usesKey = new RegExp(`${keyStart}["']?uses["']?\\s*:`);
 // Keys that cannot be read as text: one after a question mark, with its value
 // on the next line, and a quoted one with an escape in it, such as "u\u0073es".
-// A question mark that opens something else, as in a script, is left alone.
+// After the question mark the key may be on the next line, behind a comment or
+// a block marker. A question mark that opens something else, as in a script,
+// is left alone.
 const unreadableKey = new RegExp(
-  `${keyStart}(?:\\?\\s*(?:$|["']?uses\\b|"[^"]*\\\\)|"[^"]*\\\\[^"]*"\\s*:)`,
+  `${keyStart}(?:\\?\\s*(?:$|[#|>]|["']?uses\\b|"[^"]*\\\\)|"[^"]*\\\\[^"]*"\\s*:)`,
 );
 // The one spelling that is checked. Any other is reported, so a new one cannot slip past unread.
 const plainUses = /^\s*(?:-\s+)?uses:\s*(\S.*?)\s*$/;
@@ -94,6 +96,18 @@ describe("workflow actions", () => {
         "    : owner/action@v8",
         "steps: [{ uses: owner/action@v9 }]",
         "steps: [{ run: ok }, { uses: owner/action@v10 }]",
+        "steps:",
+        "  - ? # checkout",
+        "      uses",
+        "    : owner/action@v11",
+        "  - ? |-",
+        "      uses",
+        "    : owner/action@v12",
+        "  - ? >",
+        "      uses",
+        "    : owner/action@v13",
+        '  - ? "u\\u0073es"',
+        "    : owner/action@v14",
       ),
       [
         "2: - { uses: owner/action@v1 }",
@@ -108,6 +122,10 @@ describe("workflow actions", () => {
         "13: - ?",
         "16: steps: [{ uses: owner/action@v9 }]",
         "17: steps: [{ run: ok }, { uses: owner/action@v10 }]",
+        "19: - ? # checkout",
+        "22: - ? |-",
+        "25: - ? >",
+        '28: - ? "u\\u0073es"',
       ],
     );
   });
