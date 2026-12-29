@@ -70,11 +70,9 @@ export function startPanelName(panel: StartPanel | undefined, sources: StartPane
   if (panel === "keyboard") return "the keyboard";
   return startPanelOpens(panel, sources) ? startPanelTitle(panel, sources.panels) : menuName("home");
 }
-/** The panel kept on screen between scans, as a sentence begins with it: "The Mouse panel", "The keyboard", its title, or Home in its place. Null when no panel is kept there. */
+/** The panel kept on screen between scans, as a sentence names it: "the Mouse panel", "the keyboard", its title, or Home in its place. Null when no panel is kept there. */
 export function keptPanelName(config: PointScanConfig, sources?: StartPanelSources): string | null {
-  if (!keepsPanelOnScreen(config)) return null;
-  const name = startPanelName(config.startPanel, sources);
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  return keepsPanelOnScreen(config) ? startPanelName(config.startPanel, sources) : null;
 }
 /** The After a selection setting and its options, named the same in the control, Find and help. */
 export const afterSelectionLabels = { legend: "After a selection", automatic: "Keep scanning", wait: "Wait for Select" } as const;

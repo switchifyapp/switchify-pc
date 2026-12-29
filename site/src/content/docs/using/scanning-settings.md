@@ -64,7 +64,9 @@ You can still clear the screen for a while:
 
 Either way the panel comes back waiting, and the press that brings it back starts no scan.
 
-If your phone connects or disconnects while the panel waits, it carries on waiting.
+If your phone connects or disconnects while the panel waits for Select, it carries on waiting. That includes a panel that stopped at its pass limit.
+
+With [Choose tiles by touch](#choose-tiles-by-touch) on, you can touch a tile on the waiting panel without pressing Select first. The mouse panel can't be touched.
 
 If Switchify PC can't show the panel, for example while no display can be read, Home says so and the panel appears as soon as it can.
 
@@ -164,7 +166,7 @@ It works on [Home](/using/home-menu/) and the other menus, [your own panels](/us
 - A touch on the gap between tiles, or on the panel's name, does nothing. The **Settings** button on the bar opens Settings as usual.
 - While you can choose their tiles, these panels do not pass clicks to the window behind them. Move or hide the panel to reach what it covers. A panel left on screen while scanning is off passes clicks through again, apart from its **Settings** button.
 - These panels stay where they are while the pointer is over them, even with **Move away from the pointer** turned on.
-- Open a panel with a switch first. A touch does not start scanning, and it does not bring back a hidden panel.
+- Open a panel with a switch first. A touch does not start scanning, and it does not bring back a hidden panel. A panel [kept on screen](#keep-a-panel-on-screen) is already open, so you can touch it straight away.
 - A touch counts as using the panel, so it starts the **Hide panels after inactivity** time again.
 - While a key is repeating, a touch on a tile you could choose stops it and chooses nothing. While a message is waiting for Select, such a touch clears it and chooses nothing. An empty slot or the tab of the page already open does neither.
 - A tile that acts at the pointer, such as **Left click** on one of your panels, in More clicks or added to the keyboard, can't be chosen by touch, because the pointer is on the tile. A short message says so, and the next touch or Select clears it. After you choose a point with point scanning, the clicks offered there can be touched, and they act at the point you chose.

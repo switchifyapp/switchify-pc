@@ -140,7 +140,7 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
           ? <Button className="text-button" onClick={() => onReleaseSwitchKeys(false)}>{resumeListeningLabel}</Button>
           : saved.length > 0 && <PauseListening onPause={(seconds) => onReleaseSwitchKeys(true, seconds)} />}
       </article>
-      <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{keptPanel ? `${keptPanel} stays on screen` : selectOpensHome(scanning.config) ? "Select opens Home" : `Select ${lastModeStart(scanning.config, startSources)}`}. {areaOptions(scanning.config, startArea(scanning.config)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
+      <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{keptPanel ? `Keeps ${keptPanel} on screen` : selectOpensHome(scanning.config) ? "Select opens Home" : `Select ${lastModeStart(scanning.config, startSources)}`}. {areaOptions(scanning.config, startArea(scanning.config)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
       {/* Remote control can pause local switches, so the way to end it stays on Home while a device is connected. */}
       {mobileConnected && <article><StatusIcon ok><PageIcon page="mobile" size={19} /></StatusIcon><div><h3>Mobile device</h3><p>{state.connectedDeviceName ?? bluetoothLabels.connected}</p></div><Button className="secondary" onClick={onDisconnect}>Disconnect</Button></article>}
     </section>

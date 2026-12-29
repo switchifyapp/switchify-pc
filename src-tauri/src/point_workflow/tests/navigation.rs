@@ -999,6 +999,40 @@ fn a_touch_chooses_from_a_resting_panel() {
         session.technique.phase(),
         Phase::Workflow(WorkflowPhase::Menu)
     );
+    // A touch is use even where the panel waits again after it: one that
+    // sent a key, and one that opened another page.
+    config.scan_preferences.next_scan = crate::scan_preferences::NextScan::Wait;
+    let media = PanelAction::OpenPanel {
+        panel: crate::panel_actions::BuiltInPanel::Menu(Kind::Media),
+    };
+    let linked = || {
+        let keys = PanelAction::Key {
+            keys: vec!["Ctrl".into(), "S".into()],
+            repeat: false,
+            hold: false,
+        };
+        let cells = vec![("Save", keys), ("Media", media.clone())];
+        board(
+            "mine",
+            "Mine",
+            vec![cells, vec![("Back", PanelAction::Back)]],
+        )
+    };
+    let mut session = resting(&config, None);
+    session.technique.set_panels(vec![linked()]);
+    assert!(touch_tile(&mut session, "Save").is_some());
+    session.technique.execution_succeeded();
+    assert_eq!(session.technique.phase(), waiting);
+    assert!(!session.technique.resting);
+    let mut session = resting(&config, None);
+    session.technique.set_panels(vec![linked()]);
+    assert_eq!(touch_tile(&mut session, "Media"), None);
+    assert_eq!(place(&session.technique), Place::Menu(Kind::Media));
+    assert_eq!(session.technique.phase(), waiting);
+    assert!(!session.technique.resting);
+    // The page it opened is the one a new switch source finds.
+    assert!(session.technique.retain_panel());
+    assert_eq!(place(&session.technique), Place::Menu(Kind::Media));
 }
 
 #[test]
@@ -1169,4 +1203,68 @@ fn a_switch_a_waiting_panel_ignores_leaves_it_resting() {
     session.action(Action::Select);
     assert!(session.technique.resting);
     assert!(!session.technique.frame().tiles.is_empty());
+}
+
+#[test]
+fn a_kept_panel_whose_scan_stopped_again_goes_on_waiting_for_a_phone() {
+    use crate::point_scan::StartPanel;
+    /// Starts the scan and chooses nothing, so it stops at its pass limit.
+    fn scan_to_the_pass_limit(session: &mut Session<Workflow>, waiting: &Phase) {
+        assert_eq!(session.action(Action::Select), None);
+        assert_ne!(&session.technique.phase(), waiting);
+        for _ in 0..4000 {
+            session.tick(250, false);
+            if &session.technique.phase() == waiting {
+                return;
+            }
+        }
+        panic!("the scan never stopped");
+    }
+    for (panel, expected) in [
+        (StartPanel::Mouse, Place::MousePanel),
+        (StartPanel::Keyboard, Place::Keyboard),
+        (StartPanel::Menu(Kind::Home), Place::Home),
+        (StartPanel::Menu(Kind::Media), Place::Menu(Kind::Media)),
+    ] {
+        let mut session = resting(&keeping(panel.clone()), None);
+        let waiting = session.technique.phase();
+        scan_to_the_pass_limit(&mut session, &waiting);
+        // It has been used, so it is not resting, but it waits all the same.
+        assert!(!session.technique.resting, "{panel:?}");
+        for _ in 0..2 {
+            phone_joins(&mut session.technique);
+            assert_eq!(place(&session.technique), expected, "{panel:?}");
+            assert_eq!(session.technique.phase(), waiting, "{panel:?}");
+            assert!(!highlighted_anywhere(&session.technique), "{panel:?}");
+            let shown = session.technique.frame().tiles;
+            for _ in 0..40 {
+                session.tick(250, false);
+            }
+            assert_eq!(session.technique.frame().tiles, shown, "{panel:?}");
+            // The phone leaving starts no scan either, nor does it joining again.
+            assert!(session.technique.retain_panel(), "{panel:?}");
+            assert_eq!(session.technique.phase(), waiting, "{panel:?}");
+        }
+        assert_eq!(session.action(Action::Select), None, "{panel:?}");
+        assert_ne!(session.technique.phase(), waiting, "{panel:?}");
+    }
+    // Another page waiting at its pass limit is not the kept panel. It scans
+    // again for the next source, as it does with no panel kept on screen.
+    let mut session = resting(&keeping(StartPanel::Menu(Kind::Home)), None);
+    session.action(Action::Select);
+    session.technique.open(Kind::Media);
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    for _ in 0..4000 {
+        session.tick(250, false);
+        if session.technique.phase() == waiting {
+            break;
+        }
+    }
+    assert_eq!(session.technique.phase(), waiting);
+    phone_joins(&mut session.technique);
+    assert_eq!(place(&session.technique), Place::Menu(Kind::Media));
+    assert_eq!(
+        session.technique.phase(),
+        Phase::Workflow(WorkflowPhase::Menu)
+    );
 }

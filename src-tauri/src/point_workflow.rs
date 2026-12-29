@@ -281,6 +281,9 @@ pub struct Workflow {
     /// The start panel is on screen between scans and no switch has acted
     /// on it yet.
     resting: bool,
+    /// The panel this scan keeps on screen between scans, as `open_panel`
+    /// names it. None when no panel is kept there.
+    kept_panel: Option<u64>,
     /// The Select being handled is a touch on the highlighted tile.
     touched: bool,
 }
@@ -339,6 +342,7 @@ impl Workflow {
             error: None,
             following: false,
             resting: false,
+            kept_panel: None,
             touched: false,
         })
     }
@@ -1118,10 +1122,11 @@ impl Workflow {
             ),
         });
         if self.menu_open() && self.menu.kind == Kind::Home {
+            // Home is rebuilt for its Disconnect tile. Kept on screen and
+            // waiting for Select, it goes on waiting.
+            let waits = self.kept_panel_waits();
             self.open_home();
-            // Home was rebuilt for its Disconnect tile. Kept on screen
-            // between scans, it goes on waiting for Select.
-            if self.resting {
+            if waits {
                 self.wait_for_select();
             }
         }
@@ -1146,6 +1151,22 @@ impl Workflow {
             self.rest_on_start_panel();
             return true;
         }
+        // A kept panel that has been used can be waiting again, at its pass
+        // limit or after a selection. A new source starts no scan on it
+        // either.
+        let (kept, waits) = (self.kept_panel, self.kept_panel_waits());
+        let retained = self.reopen_panel();
+        if retained {
+            self.kept_panel = kept;
+            if waits {
+                self.wait_for_select();
+            }
+        }
+        retained
+    }
+    /// Opens the open panel again for the next switch source, scanning from
+    /// the beginning. False if it belongs to the source that left.
+    fn reopen_panel(&mut self) -> bool {
         let stage = self.stage;
         let parents = std::mem::take(&mut self.parent_menu);
         let returns_to = self.returns_to;
@@ -2044,6 +2065,7 @@ impl Workflow {
             self.execution_succeeded();
         }
         self.resting = true;
+        self.kept_panel = Some(self.open_panel());
         self.wait_for_select();
     }
     /// Makes the open panel wait for Select before it scans, unless it is
@@ -2058,6 +2080,12 @@ impl Workflow {
             Stage::Menu => self.menu.wait(),
             _ => {}
         }
+    }
+    /// The panel kept on screen is open and waits for Select: no switch has
+    /// used it yet, or its scan has stopped again, at its pass limit or
+    /// after a selection.
+    fn kept_panel_waits(&self) -> bool {
+        self.kept_panel == Some(self.open_panel()) && self.waits_for_select()
     }
     /// The open panel scans only once Select is pressed.
     fn waits_for_select(&self) -> bool {
@@ -2323,6 +2351,7 @@ impl Workflow {
         self.error = None;
         self.following = false;
         self.resting = false;
+        self.kept_panel = None;
         self.elapsed = 0;
         self.source = (0, 0);
         self.destination = (0, 0);

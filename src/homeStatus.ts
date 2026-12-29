@@ -35,18 +35,18 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (accessibility === "unavailable") return { title: "Input access unavailable", tone: "neutral", message: "Input access is unavailable on this system." };
   if (!scanning) return { title: "Switch control", tone: "neutral", message: "Loading switch control..." };
   if (!scanning.supported) return { title: "Switch control unavailable", tone: "neutral", message: scanning.message };
-  if (scanning.remote) return { title: "Remote in control", tone: "neutral", message: "Remote controls scanning. Use the switches in Remote; PC Escape stops the session." };
+  const keptPanel = keptPanelName(scanning.config, startSources);
+  // With no scan under way the kept panel is not on screen: it could not be shown, and the scanner's message says why.
+  const keptPanelMissing = scanning.enabled && !!keptPanel && scanning.phase === "idle";
+  if (scanning.remote) return { title: "Remote in control", tone: "neutral", message: `${keptPanelMissing ? `${scanning.message} ` : ""}Remote controls scanning. Use the switches in Remote; PC Escape stops the session.` };
   if (bluetooth === "connected") return { title: "Paused for mobile", tone: "neutral", message: "Local scanning is paused while a mobile device is connected." };
   if (switchKeysReleased) return { title: "Listening paused", tone: "neutral", message: "Your switch keys work as normal keys in other apps. Choose Resume listening to scan again." };
   if (!switchesLoaded) return { title: "Switch control", tone: "neutral", message: "Loading switch control..." };
   if (!hasSelect) return { title: "Finish setting up", tone: "attention", message: "Add a switch with the Select action to begin scanning." };
   if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: "Press Select to bring the panel back." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
-  const keptPanel = keptPanelName(scanning.config, startSources);
-  // With no scan under way the kept panel is not on screen: it could not be shown, and the scanner's message says why.
-  if (scanning.enabled && keptPanel) return scanning.phase === "idle"
-    ? { title: "Switch control", tone: "neutral", message: scanning.message }
-    : { title: "Ready", tone: "ready", message: `${keptPanel} stays on screen between scans. Use your switches to scan it.` };
+  if (keptPanelMissing) return { title: "Switch control", tone: "neutral", message: scanning.message };
+  if (scanning.enabled && keptPanel) return { title: "Ready", tone: "ready", message: `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.` };
   if (scanning.enabled) return { title: "Ready", tone: "ready", message: selectOpensHome(scanning.config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
   return { title: "Switch control", tone: "neutral", message: scanning.message };
 }

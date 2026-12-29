@@ -1165,11 +1165,19 @@ fn next_session<A: Adapter>(
 /// new session, as the one Select starts is. Main thread only.
 fn rest_between_scans<A: Adapter>(app: &AppHandle) -> Result<(), String> {
     let c = app.state::<Controller<A>>();
-    let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     let now = Instant::now();
-    // Read here, not before the scan acted: what it did can have stopped
-    // scanning, and the reset that follows would take the panel away again.
-    if !d.rest_due(c.enabled.load(Ordering::SeqCst), now) {
+    // Whether scanning is armed is read here, not before the scan acted:
+    // what it did can have stopped scanning, and the reset that follows
+    // would take the panel away again.
+    let due = |d: &Data<A>| d.rest_due(c.enabled.load(Ordering::SeqCst), now);
+    if !due(&c.data.lock().unwrap_or_else(|p| p.into_inner())) {
+        return Ok(());
+    }
+    // Releasing input is a call into the platform, so no lock is held for
+    // it, and whether the panel is still due is asked again after it.
+    A::prepare(app)?;
+    let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+    if !due(&d) {
         return Ok(());
     }
     match next_session(app, &d) {
@@ -1186,7 +1194,6 @@ fn rest_between_scans<A: Adapter>(app: &AppHandle) -> Result<(), String> {
             return Ok(());
         }
     }
-    A::prepare(app)?;
     let Data {
         display, engine, ..
     } = &mut *d;
