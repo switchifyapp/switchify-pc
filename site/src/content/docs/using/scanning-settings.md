@@ -62,7 +62,7 @@ You can still clear the screen for a while:
 - [**Hide panel**](/using/panels/#hide-a-panel) hides the panel until you press Select or a switch set to **Hide / show panel**.
 - [Hide panels after inactivity](#hide-panels-after-inactivity) hides it after the time you set, and any switch brings it back. A switch set to open a panel or to **Stop scanning** does that instead.
 
-Either way the panel comes back waiting, and the press that brings it back starts no scan.
+Either way the panel comes back as it was. If it was waiting for Select it still waits, and the press that brings it back starts no scan.
 
 If your phone connects or disconnects while the panel waits for Select, it carries on waiting. That includes a panel that stopped at its pass limit.
 
@@ -70,7 +70,7 @@ With [Choose tiles by touch](#choose-tiles-by-touch) on, you can touch a tile on
 
 If Switchify PC can't show the panel, for example while no display can be read, Home says so and the panel appears as soon as it can.
 
-The panel leaves the screen while scanning is off, such as when listening is paused or no switch is set to Select, and returns when scanning is ready again. It is one setting for every panel, and it follows you to other computers when you sign in.
+The panel leaves the screen while scanning is off, such as when listening is paused or no switch is set to Select, and returns when scanning is ready again. A phone disconnecting is different: as with any open panel, the panel it leaves stays on screen. It is one setting for every panel, and it follows you to other computers when you sign in.
 
 ## Settings for each part
 

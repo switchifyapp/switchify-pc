@@ -281,9 +281,6 @@ pub struct Workflow {
     /// The start panel is on screen between scans and no switch has acted
     /// on it yet.
     resting: bool,
-    /// The panel this scan keeps on screen between scans, as `open_panel`
-    /// names it. None when no panel is kept there.
-    kept_panel: Option<u64>,
     /// The Select being handled is a touch on the highlighted tile.
     touched: bool,
 }
@@ -342,7 +339,6 @@ impl Workflow {
             error: None,
             following: false,
             resting: false,
-            kept_panel: None,
             touched: false,
         })
     }
@@ -1154,13 +1150,10 @@ impl Workflow {
         // A kept panel that has been used can be waiting again, at its pass
         // limit or after a selection. A new source starts no scan on it
         // either.
-        let (kept, waits) = (self.kept_panel, self.kept_panel_waits());
+        let waits = self.kept_panel_waits();
         let retained = self.reopen_panel();
-        if retained {
-            self.kept_panel = kept;
-            if waits {
-                self.wait_for_select();
-            }
+        if retained && waits {
+            self.wait_for_select();
         }
         retained
     }
@@ -2065,7 +2058,6 @@ impl Workflow {
             self.execution_succeeded();
         }
         self.resting = true;
-        self.kept_panel = Some(self.open_panel());
         self.wait_for_select();
     }
     /// Makes the open panel wait for Select before it scans, unless it is
@@ -2085,7 +2077,23 @@ impl Workflow {
     /// used it yet, or its scan has stopped again, at its pass limit or
     /// after a selection.
     fn kept_panel_waits(&self) -> bool {
-        self.kept_panel == Some(self.open_panel()) && self.waits_for_select()
+        self.point.config.keeps_panel && self.on_start_panel() && self.waits_for_select()
+    }
+    /// The panel on screen is the one Panel scanning starts on, however it
+    /// was reached: the mouse panel, the keyboard, or the start page, with
+    /// Home in its place when it cannot open.
+    fn on_start_panel(&self) -> bool {
+        use crate::point_scan::StartPanel;
+        match self.point.config.start_panel {
+            StartPanel::Mouse => self.stage == Stage::Mouse,
+            StartPanel::Keyboard => self.stage == Stage::Keyboard,
+            StartPanel::Menu(_) | StartPanel::Custom(_) => {
+                let page = self
+                    .start_page_menu()
+                    .map_or(PageRef::Kind(Kind::Home), |menu| menu.page_ref());
+                self.stage == Stage::Menu && self.menu.page_ref() == page
+            }
+        }
     }
     /// The open panel scans only once Select is pressed.
     fn waits_for_select(&self) -> bool {
@@ -2351,7 +2359,6 @@ impl Workflow {
         self.error = None;
         self.following = false;
         self.resting = false;
-        self.kept_panel = None;
         self.elapsed = 0;
         self.source = (0, 0);
         self.destination = (0, 0);
@@ -2716,8 +2723,11 @@ impl Technique for Workflow {
         let hidden = self.panel_hidden;
         let request = self.act(action);
         // A switch the waiting panel took no notice of, such as Next, or one
-        // that only hid it or brought it back, leaves it resting.
-        self.resting = request.is_none()
+        // that only hid it or brought it back, leaves it resting. A touch
+        // never does: it chose a tile, even one that changed the panel in
+        // place and left it waiting.
+        self.resting = !self.touched
+            && request.is_none()
             && rested_on == Some(self.open_panel())
             && (self.waits_for_select() || self.panel_hidden != hidden);
         request

@@ -218,6 +218,7 @@ impl Config {
         PointSettings {
             control_mode,
             start_with,
+            keeps_panel: self.keeps_panel_on_screen(),
             start_panel: self.start_panel.clone(),
             mouse_repeat_stop_edge: self.mouse_repeat_stop_edge,
             scan: self.resolved(crate::scan_preferences::Area::Point),
@@ -254,6 +255,8 @@ impl Config {
 pub struct PointSettings {
     pub control_mode: ControlMode,
     pub start_with: StartWith,
+    /// The start panel stays on screen between scans.
+    pub keeps_panel: bool,
     pub start_panel: StartPanel,
     pub mouse_repeat_stop_edge: MouseRepeatStopEdge,
     pub scan: crate::scan_preferences::Resolved,

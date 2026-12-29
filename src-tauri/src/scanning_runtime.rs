@@ -1170,30 +1170,29 @@ fn rest_between_scans<A: Adapter>(app: &AppHandle) -> Result<(), String> {
     // what it did can have stopped scanning, and the reset that follows
     // would take the panel away again.
     let due = |d: &Data<A>| d.rest_due(c.enabled.load(Ordering::SeqCst), now);
-    if !due(&c.data.lock().unwrap_or_else(|p| p.into_inner())) {
+    let made = {
+        let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+        if !due(&d) {
+            return Ok(());
+        }
+        let made = next_session(app, &d);
+        if let Err(error) = &made {
+            d.rest_failed(error, now);
+        }
+        made
+    };
+    let Ok((session, environment)) = made else {
+        publish::<A>(app);
         return Ok(());
-    }
+    };
     // Releasing input is a call into the platform, so no lock is held for
     // it, and whether the panel is still due is asked again after it.
     A::prepare(app)?;
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
-    if !due(&d) {
+    if !due(&d) || !d.rest_on(session) {
         return Ok(());
     }
-    match next_session(app, &d) {
-        Ok((session, environment)) => {
-            if !d.rest_on(session) {
-                return Ok(());
-            }
-            d.display = Some(environment);
-        }
-        Err(error) => {
-            d.rest_failed(&error, now);
-            drop(d);
-            publish::<A>(app);
-            return Ok(());
-        }
-    }
+    d.display = Some(environment);
     let Data {
         display, engine, ..
     } = &mut *d;
