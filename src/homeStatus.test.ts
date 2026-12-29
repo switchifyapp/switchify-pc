@@ -52,6 +52,8 @@ describe("homeStatus", () => {
     expect(homeStatus(ready).message).toBe("Press and release your Select switch to open Home, then choose what to control.");
     // Select only on a hold: a short press of that switch does something else.
     expect(homeStatus({ ...ready, selectBy: "hold" }).message).toBe("Hold your Select switch until Select is offered, then release it to open Home, then choose what to control.");
+    expect(homeStatus({ ...ready, selectBy: "hold", scanning: { ...scanning, phase: "panelHidden" } }).message).toBe("Hold your Select switch until Select is offered, then release it to bring the panel back.");
+    expect(homeStatus({ ...ready, scanning: { ...scanning, phase: "panelHidden" } }).message).toBe("Press Select to bring the panel back.");
     expect(homeStatus({ ...ready, selectBy: "hold", scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Hold your Select switch until Select is offered, then release it: it starts Point scanning.");
     const { startWith: _, ...saved } = defaultPointScanConfig;
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: saved } }).message).toContain("open Home");
