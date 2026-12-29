@@ -81,15 +81,21 @@ The first time Switchify PC opens, a guide walks you through the steps below. If
 
    ![The Try it step during practice, with six blocks, Block 2 highlighted, Block 3 marked Goal, and a Stop practice button.](../../../assets/screenshots/setup-try.png)
 
-7. **You’re ready.** Once **Finish** or **Set up switches later** saves your choices, the guide says what to do next, such as pressing Select to open Home. When at least one switch is saved on this computer, whichever way you chose to connect, it also says how to stop scanning: press **Escape**, or hold any switch for the time shown. It also offers shortcuts to **Scanning**, **Panels** and **Help**. Choose **Start using Switchify PC**, or press **Escape**, to close the guide, or choose a shortcut to close it and open that page. Your choices are already saved. If you reopen the guide later and choose **Set up switches later** without changing your last choices, they are not saved again.
+7. **You’re ready.** Once **Finish** or **Set up switches later** saves your choices, the guide says what to do next:
+   - **A switch on this computer, and scanning is ready.** It says how a scan starts with your [scanning settings](/using/scanning-settings/): press Select to open Home, press Select to start the mode you used last, or scan the panel that Switchify PC keeps on screen. If none of your switches has Select on a press, only as a [hold action](/get-started/add-a-switch/#hold-actions), and no panel is kept on screen, it says to hold the switch until Select is offered and then release it. Home says the same.
+   - **A switch on this computer, and scanning is not ready.** It passes on Home’s message after **Home says:**, and changes when Home does. This happens when no switch has the Select action yet, when Switchify PC still needs input access, or while a phone is connected.
+   - **No switch saved yet.** It says to add one in **Switches**.
+   - **A phone.** It says to open PC control in Switchify on the phone, or to pair the phone first.
 
-   ![The You’re ready screen, saying Press and release Select to open Home and how to stop scanning, with Open Scanning, Open Panels and Open Help shortcuts and a Start using Switchify PC button.](../../../assets/screenshots/setup-ready.png)
+   When at least one switch is saved on this computer, whichever way you chose to connect, it also says how to stop scanning: press **Escape**, or hold any switch for the time shown. It also offers shortcuts to **Scanning**, **Panels** and **Help**. Choose **Start using Switchify PC**, or press **Escape**, to close the guide, or choose a shortcut to close it and open that page. Your choices are already saved. If you reopen the guide later and choose **Set up switches later** without changing your last choices, they are not saved again.
+
+   ![The You’re ready screen, saying Press and release your Select switch to open Home, then choose what to control, and how to stop scanning, with Open Scanning, Open Panels and Open Help shortcuts and a Start using Switchify PC button.](../../../assets/screenshots/setup-ready.png)
 
 On any step, you can leave the guide with **Skip setup for now** and reopen it later from Help. It is unavailable only while a switch is being added, edited or saved.
 
 ## When setup is done
 
-Home shows **Ready** when Switchify PC is waiting for your switches. Press and release your Select switch to open the Home menu.
+Home shows **Ready** when Switchify PC is waiting for your switches, and says how a scan starts. Unless you changed how scanning starts, press and release your Select switch to open the Home menu. [Starting](/using/scanning-settings/#starting) has the other choices.
 
 The sidebar on the left opens Home, Switches, Scanning, Mouse, Keyboard, Panels, Settings, Account and Help. Connecting a phone or tablet is optional, so it is in **Settings**, under **Mobile**. The current page stands out as a raised tile with an edge, a short red marker beside it and a red icon. The sidebar and search bar stay available while you scroll. In a very narrow window, the page buttons move above the workspace. Scanning choices keep your chosen scanner colour and thickness.
 

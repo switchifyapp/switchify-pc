@@ -1,6 +1,7 @@
 import type { AppState, PointScanState } from "./types";
-import { keptPanelName, lastModeStart, selectOpensHome, type StartPanelSources } from "./scanning/useScanning";
-import { resumeSwitchesLabel } from "./scanning/usePauseSwitchesForTyping";
+import { keptPanelName, lastModeStart, selectOpensHome, type ScanningController, type StartPanelSources } from "./scanning/useScanning";
+import { actionLabel, hasLocalInput, type SwitchController } from "./scanning/useSwitches";
+import { resumeSwitchesLabel, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 
 export type HomeTone = "ready" | "attention" | "neutral";
 /** The action the hero offers for its state, when it has one of its own. */
@@ -13,6 +14,8 @@ export type HomeStatusInput = {
   /** False until the switch settings have loaded. */
   switchesLoaded: boolean;
   hasSelect: boolean;
+  /** How a saved switch reaches Select: on a press, or only by holding until Select is offered. A press unless said. */
+  selectBy?: "press" | "hold";
   error: string | null;
   scanning: PointScanState | null;
   /** The switch keys were handed back to other applications from the tray or Home. */
@@ -26,7 +29,7 @@ export type HomeStatusInput = {
 // One ordered list of cases, so the title, tone and message always describe
 // the same state. Amber ("attention") is only for something a person can fix
 // here; states outside their control, or still loading, stay neutral.
-export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect, error, scanning, switchKeysReleased = false, switchesPausedForTyping = false, startSources }: HomeStatusInput): HomeStatus {
+export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect, selectBy = "press", error, scanning, switchKeysReleased = false, switchesPausedForTyping = false, startSources }: HomeStatusInput): HomeStatus {
   // A pause left behind stops every switch, and only its own action ends it,
   // so it comes first; an error is still named with it.
   if (switchesPausedForTyping) return { title: "Paused for typing", tone: "attention", message: `${error ? `${error} ` : ""}Your switches are paused for typing in Switchify PC. Choose ${resumeSwitchesLabel} to use them again.`, action: "resumeSwitches" };
@@ -43,10 +46,27 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (switchKeysReleased) return { title: "Listening paused", tone: "neutral", message: "Your switch keys work as normal keys in other apps. Choose Resume listening to scan again." };
   if (!switchesLoaded) return { title: "Switch control", tone: "neutral", message: "Loading switch control..." };
   if (!hasSelect) return { title: "Finish setting up", tone: "attention", message: "Add a switch with the Select action to begin scanning." };
-  if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: "Press Select to bring the panel back." };
+  // A short press of a switch that has Select only on a hold runs its press action, so the hold is what reaches Select.
+  const holdSelect = selectBy === "hold";
+  // A panel that hid unused offers Hide / show panel in the hold message where Select would be.
+  if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: holdSelect ? `Hold your Select switch until Select or ${actionLabel("hidePanel")} is offered, then release it to bring the panel back.` : "Press Select to bring the panel back." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
   if (keptPanelMissing) return { title: "Switch control", tone: "neutral", message: scanning.message };
   if (scanning.enabled && keptPanel) return { title: "Ready", tone: "ready", message: `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.` };
+  if (scanning.enabled && holdSelect) return { title: "Ready", tone: "ready", message: `Hold your Select switch until Select is offered, then release it. Select ${selectOpensHome(scanning.config) ? "opens Home, where you choose what to control" : lastModeStart(scanning.config, startSources)}.` };
   if (scanning.enabled) return { title: "Ready", tone: "ready", message: selectOpensHome(scanning.config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
   return { title: "Switch control", tone: "neutral", message: scanning.message };
+}
+
+/**
+ * Home's status for the app as it is now, with the saved switches it was
+ * worked out from. Home shows it, and the setup guide's last screen passes on
+ * its message, so the two cannot disagree.
+ */
+export function useHomeStatus(state: AppState, switches: SwitchController, scanning: ScanningController, startSources: StartPanelSources) {
+  const saved = switches.state?.settings.bindings.filter(hasLocalInput) ?? [];
+  const selectOnPress = saved.some((binding) => binding.pressAction === "select");
+  const hasSelect = selectOnPress || saved.some((binding) => binding.holdActions.includes("select"));
+  const switchesPausedForTyping = useTypingPauseLeftOver(!!switches.state?.keyboardEntry);
+  return { saved, hasSelect, ...homeStatus({ accessibility: state.accessibility, bluetooth: state.bluetooth, switchesLoaded: !!switches.state, hasSelect, selectBy: selectOnPress ? "press" : "hold", error: switches.error ?? scanning.error, scanning: scanning.state, switchKeysReleased: state.switchKeysReleased, switchesPausedForTyping, startSources }) };
 }

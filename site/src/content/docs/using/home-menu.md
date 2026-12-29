@@ -3,7 +3,7 @@ title: Home menu
 description: Press Select to open Home, the one scanning menu that leads to everything Switchify PC can do, including windows, editing, browser, media, zoom, display and scanning actions.
 ---
 
-Press and release **Select** to open Home. Home is the one menu that leads to every action: the other panels have a **Home** key that brings you back here. It scans through these items; press Select on the one you want. Home opens whether or not another app is in front, and it never takes focus away from your work. It opens on the display the pointer is on, and moves with the pointer if something moves it to another display while Home is open.
+Press and release **Select** to open Home, unless you changed how scanning [starts](/using/scanning-settings/#starting). Home is the one menu that leads to every action: the other panels have a **Home** key that brings you back here. It scans through these items; press Select on the one you want. Home opens whether or not another app is in front, and it never takes focus away from your work. It opens on the display the pointer is on, and moves with the pointer if something moves it to another display while Home is open.
 
 | Item | What it does |
 | --- | --- |

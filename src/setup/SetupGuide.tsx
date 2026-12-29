@@ -8,8 +8,9 @@ import { PageIcon } from "../ui/PageIcon";
 import { needsInputAccess } from "../inputAccess";
 import { Demonstration } from "../help/Demonstration";
 import { SwitchesSection } from "../settings/SwitchesSection";
-import { hasLocalInput, type SwitchController } from "../scanning/useSwitches";
-import type { ScanningController } from "../scanning/useScanning";
+import type { SwitchController } from "../scanning/useSwitches";
+import type { ScanningController, StartPanelSources } from "../scanning/useScanning";
+import { useHomeStatus } from "../homeStatus";
 import { SettingNote } from "../settings/controls";
 import { diagnosticsDescription } from "../settings/privacy";
 import { inSeconds } from "../settings/timing";
@@ -59,7 +60,7 @@ function missingChoice(step: Step, { connected, hasSwitch, paired, startup, diag
   }
 }
 
-export function SetupGuide({ state, switches, scanning, suspended, busy, error, skip, finish, close, accessibility }: {
+export function SetupGuide({ state, switches, scanning, startSources, suspended, busy, error, skip, finish, close, accessibility }: {
   state: AppState;
   busy: boolean;
   error: string | null;
@@ -71,12 +72,15 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
   accessibility: () => Promise<void>;
   switches: SwitchController;
   scanning: ScanningController;
+  /** The user's panels and the built-in menus, so the last screen names the panel a scan starts on. */
+  startSources: StartPanelSources;
   suspended: boolean;
 }) {
   const inputAccessRequired = needsInputAccess(state);
   const phoneUnavailable = bluetoothUnavailable(state.bluetooth);
   // Reopened after setup, the guide starts from what is already there.
-  const hasSwitch = !!switches.state?.settings.bindings.some(hasLocalInput);
+  const home = useHomeStatus(state, switches, scanning, startSources);
+  const hasSwitch = home.saved.length > 0;
   const [chosen, setConnection] = useState<Connection | null>(() =>
     hasSwitch ? "computer" : state.pairedDevices.length && !phoneUnavailable ? "phone" : null);
   // A phone choice no longer counts once Bluetooth cannot be used.
@@ -144,13 +148,21 @@ export function SetupGuide({ state, switches, scanning, suspended, busy, error, 
 
   useEffect(() => { if (!suspended && !capturing) dialogRef.current?.focus(); }, [step, ready, suspended]);
 
+  // Switches that have not loaded, or could not be, are not an empty list: only Home's status says which.
+  const switchesKnown = !!switches.state;
+  // With a switch on this computer the last screen passes on Home's status. Until that is Ready, something is left to do or to wait for.
+  const homeWaits = connection !== "phone" && (hasSwitch || !switchesKnown) && home.tone !== "ready";
   if (ready) return <Dialog dialogRef={dialogRef} className="setup-dialog" backdropClassName="setup-backdrop" suspended={suspended} onEscape={() => close()} aria-labelledby="setup-title" aria-describedby={hasSwitch ? `${guidanceId}-ready ${guidanceId}-stop` : `${guidanceId}-ready`}>
     <header><div><span>Setup guide</span><h2 id="setup-title">You’re ready</h2></div></header>
     <div className="setup-progress" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }}>{steps.map(id => <span key={id} data-active />)}</div>
     <div className="setup-content setup-ready">
-      <div className="setup-ready-intro"><p className="setup-ready-lead" id={`${guidanceId}-ready`}><CircleCheck size={28} aria-hidden="true" />{connection === "phone"
+      {/* Home's status can change while this screen is open, such as when switch capture starts, so a change is announced. */}
+      <div className="setup-ready-intro"><p className="setup-ready-lead" id={`${guidanceId}-ready`} aria-live="polite">{!homeWaits && <CircleCheck size={28} aria-hidden="true" />}{connection === "phone"
         ? paired ? "Open PC control in Switchify on your phone to start." : "Pair your phone in Settings under Mobile when you are ready, then open PC control in Switchify."
-        : hasSwitch ? "Press and release Select to open Home." : "Add a switch in Switches when you are ready, then press Select to open Home."}</p>
+        // What Select will do depends on the scanning settings saved when a switch is added, so Home says it then.
+        : switchesKnown && !hasSwitch ? "Add a switch in Switches when you are ready. Home then says how to start scanning."
+        // Anything but Ready may name a control that is on Home, so the guide says whose words these are.
+        : homeWaits ? `Home says: ${home.message}` : home.message}</p>
       {hasSwitch && <p id={`${guidanceId}-stop`}>To stop scanning, press <strong>Escape</strong> or hold any switch for {escapeSeconds} seconds.</p>}</div>
       <h3 id={`${guidanceId}-next`}>Next steps</h3>
       <div className="task-list" role="group" aria-labelledby={`${guidanceId}-next`}>
