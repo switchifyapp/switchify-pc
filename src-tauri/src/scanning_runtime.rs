@@ -2766,6 +2766,16 @@ mod arming_tests {
     /// The time the panels in these scans go unused before they hide.
     const HIDE_AFTER_MS: u64 = 5000;
 
+    /// Puts a scan under way, as Select does on a scanner that waits.
+    fn scan_under_way(
+        data: &mut super::Data<crate::point_scan_runtime::PointScan>,
+        automatic: bool,
+    ) {
+        let mut session = super::Session::new(super::test_workflow(&data.config), automatic);
+        session.action(crate::scanning::Action::Select);
+        data.engine = Some(session);
+    }
+
     #[test]
     fn only_a_phone_reset_keeps_an_active_panel_and_resumes_it_locally() {
         use super::{Controller, Reset, Session, Settings};
@@ -2850,7 +2860,7 @@ mod arming_tests {
 
     #[test]
     fn a_switch_arriving_is_use_of_the_open_panel_whatever_its_action_does() {
-        use super::{Controller, Session};
+        use super::Controller;
         use crate::{
             point_scan::Config,
             point_scan_runtime::PointScan,
@@ -2867,9 +2877,7 @@ mod arming_tests {
         let click = Action::ClickAtPointer;
         // No scan yet, as when the first switch arrives.
         assert_eq!(data.switch_arrived(click.clone()), (click.clone(), false));
-        let mut session = Session::new(super::test_workflow(&data.config), false);
-        session.action(Action::Select);
-        data.engine = Some(session);
+        scan_under_way(&mut data, false);
         let hidden = Phase::Workflow(WorkflowPhase::PanelHidden);
         let unused_for = |data: &mut super::Data<PointScan>, ms: u64| {
             let engine = data.engine.as_mut().unwrap();
@@ -3034,7 +3042,7 @@ mod arming_tests {
 
     #[test]
     fn a_scan_is_not_started_once_the_scanner_changed_while_input_was_released() {
-        use super::{released, Controller, Ordering, Session, Settings};
+        use super::{released, Controller, Ordering, Settings};
         use crate::{point_scan_runtime::PointScan, scanning::Action};
         type Scanner = Controller<PointScan>;
         // A local Select from capture 3 starts a scan, as `press` asks it:
@@ -3100,9 +3108,7 @@ mod arming_tests {
         // A scan started meanwhile takes Select itself.
         assert_eq!(
             starts(|c| change(c, |data| {
-                let mut session = Session::new(super::test_workflow(&data.config), true);
-                session.action(Action::Select);
-                data.engine = Some(session);
+                scan_under_way(data, true);
             })),
             Ok(false)
         );
@@ -3130,7 +3136,7 @@ mod arming_tests {
 
     #[test]
     fn what_starts_a_scan_is_a_switch_that_opens_a_panel_or_select_with_no_scan() {
-        use super::{Controller, Session};
+        use super::Controller;
         use crate::{
             point_scan_runtime::PointScan,
             scanning::{Action, Technique},
@@ -3145,9 +3151,7 @@ mod arming_tests {
 
         // A scan under way takes Select itself. A switch that opens a panel
         // still starts afresh on that panel.
-        let mut session = Session::new(super::test_workflow(&data.config), true);
-        session.action(Action::Select);
-        data.engine = Some(session);
+        scan_under_way(&mut data, true);
         assert!(!data.starts_scan(&Action::Select, false));
         assert!(!data.starts_scan(&Action::Next, false));
         assert!(data.starts_scan(&Action::OpenKeyboard, false));
@@ -3174,7 +3178,7 @@ mod arming_tests {
 
     #[test]
     fn a_scan_is_not_started_for_switches_that_stopped_driving_the_scanner() {
-        use super::{Controller, Reset, Session, Settings};
+        use super::{Controller, Reset, Settings};
         use crate::{point_scan_runtime::PointScan, scanning::Action};
         let controller = Controller::<PointScan>::with_config(Default::default());
         let mut data = controller.data.lock().unwrap();
@@ -3203,9 +3207,7 @@ mod arming_tests {
         // was to start one starts nothing.
         data.arm_local(Settings::default(), 6);
         assert!(data.driven_by(true, 6, false));
-        let mut session = Session::new(super::test_workflow(&data.config), true);
-        session.action(Action::Select);
-        data.engine = Some(session);
+        scan_under_way(&mut data, true);
         assert!(!data.starts_scan(&Action::Select, false));
     }
 
