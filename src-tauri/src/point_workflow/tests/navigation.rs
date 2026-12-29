@@ -1221,6 +1221,20 @@ fn a_switch_a_waiting_panel_ignores_leaves_it_resting() {
     session.action(Action::Select);
     assert!(session.technique.resting);
     assert!(!session.technique.frame().tiles.is_empty());
+    // A switch that opens another panel is use, even where that panel
+    // waits too: a phone joining leaves it open.
+    let mut config = keeping(StartPanel::Mouse);
+    config.scan_preferences.next_scan = crate::scan_preferences::NextScan::Wait;
+    let mut session = resting(&config, None);
+    session.action(Action::OpenMenu(Kind::Home));
+    assert_eq!(place(&session.technique), Place::Home);
+    assert_eq!(
+        session.technique.phase(),
+        Phase::Workflow(WorkflowPhase::MenuSuspended)
+    );
+    assert!(!session.technique.resting);
+    phone_joins(&mut session.technique);
+    assert_eq!(place(&session.technique), Place::Home);
     // A switch that opens the hidden panel again is use of it.
     let mut config = keeping(StartPanel::Menu(Kind::Media));
     config.automatic = false;

@@ -2731,7 +2731,6 @@ impl Technique for Workflow {
         // never does: it chose a tile, even one that changed the panel in
         // place and left it waiting.
         self.resting = !self.touched
-            && request.is_none()
             && rested_on == Some(self.open_panel())
             && (self.waits_for_select() || only_hides_or_shows);
         request

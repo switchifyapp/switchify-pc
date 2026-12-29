@@ -602,13 +602,19 @@ impl<A: Adapter> Data<A> {
         if !session.rest() {
             return false;
         }
-        // The failure is over. Anything said since it, such as why scanning
-        // stopped and started again, stands.
+        self.install(session);
+        true
+    }
+    /// Puts a session that was just made in place of the one before. A
+    /// session could be made, so the panel kept on screen can be too: a
+    /// failure to make it is over, whichever of Select, trying a panel or the
+    /// retry made this one. Anything said since the failure, such as why
+    /// scanning stopped and started again, stands.
+    fn install(&mut self, session: Session<A::Technique>) {
         if self.rest_retry.take().is_some() && self.message.starts_with(KEPT_PANEL_FAILED) {
             self.message = READY_MESSAGE.into();
         }
         self.engine = Some(session);
-        true
     }
     fn update_prediction_capture(&self) {
         crate::prediction::set_captured_keys(&prediction_captured_keys(
@@ -1077,7 +1083,7 @@ fn press<A: Adapter>(
                 crate::prediction::close();
             }
             let (session, display) = next_session(app, &d)?;
-            d.engine = Some(session);
+            d.install(session);
             d.display = Some(display);
             A::prepare(app)?;
         }
@@ -2447,7 +2453,7 @@ pub fn try_panel(
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     let (mut session, display) = next_session(app, &d)?;
     let request = session.begin_with(|workflow| workflow.open_for_trial(&target))?;
-    d.engine = Some(session);
+    d.install(session);
     d.display = Some(display);
     // From here the engine is in place, so a failure resets the scanner as
     // a switch action's failure would, rather than leaving it half started.
@@ -2515,7 +2521,8 @@ pub fn restart_point_on_display(app: &AppHandle, next: bool) -> Result<(), Strin
     let controller = app.state::<Controller<PointScan>>();
     let mut data = controller.data.lock().unwrap_or_else(|p| p.into_inner());
     let (technique, environment) = PointScan::create(app, data.config.clone())?;
-    data.engine = Some(point_session(technique, data.config.automatic));
+    let session = point_session(technique, data.config.automatic);
+    data.install(session);
     data.display = Some(environment);
     data.last_tick = Instant::now();
     Ok(())
@@ -2935,6 +2942,22 @@ mod arming_tests {
             assert_eq!(data.message, "Local scanning resumed.");
             assert!(data.rest_retry.is_none());
         }
+
+        // A scan that Select starts while the retry is pending shows the
+        // panel could be made. Closed before the retry was due, it leaves
+        // the panel to come back at once, and Home no longer reports the failure.
+        data.engine.as_mut().unwrap().reset();
+        data.rest_failed("No display.", now);
+        let mut started = Session::new(super::test_workflow(&data.config), true);
+        started.begin_with(|_| ());
+        data.install(started);
+        assert!(!data.rest_retrying());
+        assert_eq!(data.message, READY_MESSAGE);
+        assert!(!data.rest_due(true, now));
+        data.engine.as_mut().unwrap().reset();
+        assert!(data.rest_due(true, now));
+        let made = Session::new(super::test_workflow(&data.config), true);
+        assert!(data.rest_on(made));
 
         // Scanning that stops, for a settings change or a phone, forgets the
         // failure: armed again, it shows the panel without waiting.
