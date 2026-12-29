@@ -707,31 +707,6 @@ describe("Switchify PC shell", () => {
     expect(screen.getByText("Add a switch with the Select action to begin scanning.")).toBeInTheDocument();
   });
 
-  it("opens a page from the ready screen", async () => {
-    browserState.accessibility = "granted";
-    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
-    vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanningController(scanHooks.defaultPointScanConfig, { enabled: true }));
-    vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Help" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
-    await continueThrough([...toSwitchStep, "Add your switch"]);
-    expect(await screen.findByRole("dialog", { name: "Try it" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Step 5 of 5")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
-    await screen.findByRole("dialog", { name: "You’re ready" });
-    // The next steps are labelled by their heading.
-    // The instruction and how to stop scanning both describe the dialog.
-    expect(screen.getByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Press and release your Select switch to open Home, then choose what to control. To stop scanning, press Escape or hold any switch for 4 seconds.");
-    expect(screen.getByRole("group", { name: "Next steps" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Make a panel", level: 4 })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Open Panels" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByRole("heading", { name: "Panels", level: 1 })).toBeInTheDocument();
-    // Focus lands on the new page's place in the sidebar, not on the page body.
-    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Panels" })).toHaveFocus());
-  });
-
   /** Opens the app with these switches and this scanner, with input access granted and setup able to finish. */
   const openApp = (switches: switchHooks.SwitchController, scanning: scanHooks.ScanningController) => {
     browserState.accessibility = "granted";
@@ -757,6 +732,27 @@ describe("Switchify PC shell", () => {
     return switches;
   };
   const readyScanner = (config = scanHooks.defaultPointScanConfig) => scanningController(config, { enabled: true });
+
+  it("opens a page from the ready screen", async () => {
+    openApp(localSwitches(), readyScanner());
+    fireEvent.click(await screen.findByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
+    await continueThrough([...toSwitchStep, "Add your switch"]);
+    expect(await screen.findByRole("dialog", { name: "Try it" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Step 5 of 5")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    await screen.findByRole("dialog", { name: "You’re ready" });
+    // The next steps are labelled by their heading.
+    // The instruction and how to stop scanning both describe the dialog.
+    expect(screen.getByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Press and release your Select switch to open Home, then choose what to control. To stop scanning, press Escape or hold any switch for 4 seconds.");
+    expect(screen.getByRole("group", { name: "Next steps" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Make a panel", level: 4 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Panels" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Panels", level: 1 })).toBeInTheDocument();
+    // Focus lands on the new page's place in the sidebar, not on the page body.
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Panels" })).toHaveFocus());
+  });
 
   // Home and the guide take the sentence from one place, so each case is checked in both.
   it.each<[string, scanHooks.ScanningController["config"], string]>([
