@@ -42,9 +42,9 @@ export function showNoteDetail(about: string, container: Pick<typeof screen, "ge
 }
 
 /** Opens one Settings category by its menu label, the way a person would: Settings in the sidebar, then the category. */
-export async function openSettingsCategory(label: string) {
-  fireEvent.click(within(await screen.findByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Settings" }));
-  fireEvent.click(within(screen.getByRole("navigation", { name: "Settings categories" })).getByRole("button", { name: label }));
+export async function openSettingsCategory(label: string, container: Pick<typeof screen, "findByRole" | "getByRole"> = screen) {
+  fireEvent.click(within(await container.findByRole("navigation", { name: "Pages" })).getByRole("button", { name: "Settings" }));
+  fireEvent.click(within(container.getByRole("navigation", { name: "Settings categories" })).getByRole("button", { name: label }));
 }
 
 /** Saved switches with one switch on Space, a key that types. */
