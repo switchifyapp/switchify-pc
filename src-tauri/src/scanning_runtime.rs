@@ -579,10 +579,13 @@ impl<A: Adapter> Data<A> {
     /// armed, the user keeps one, no scan is running, and a panel that could
     /// not be made a moment ago is not tried again every tick.
     fn rest_due(&self, armed: bool, now: Instant) -> bool {
-        armed
-            && A::rests(&self.config)
-            && !self.engine.as_ref().is_some_and(Session::active)
-            && self.rest_retry.is_none_or(|at| now >= at)
+        armed && self.rest_wanted() && self.rest_retry.is_none_or(|at| now >= at)
+    }
+    /// The user keeps a panel on screen and no scan is running, so the panel
+    /// is what belongs there. A session that cannot be made now is that
+    /// panel's failure, whether its retry or a switch asked for the session.
+    fn rest_wanted(&self) -> bool {
+        A::rests(&self.config) && !self.engine.as_ref().is_some_and(Session::active)
     }
     /// The panel kept on screen could not be made. It is tried again
     /// shortly, with scanning still armed: stopping scanning for it would
@@ -1086,7 +1089,17 @@ fn press<A: Adapter>(
             if matches!(action, Action::OpenMenu(_) | Action::OpenCustomPanel(_)) {
                 crate::prediction::close();
             }
-            let (session, display) = next_session(app, &d)?;
+            let (session, display) = match next_session(app, &d) {
+                Ok(made) => made,
+                // With a panel kept on screen and none showing, this is the
+                // failure its retry already deals with. Scanning stays armed
+                // for it: stopping would end a phone's session as well.
+                Err(error) if d.rest_wanted() => {
+                    d.rest_failed(&error, Instant::now());
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             d.install(session);
             d.display = Some(display);
             A::prepare(app)?;
@@ -2867,26 +2880,34 @@ mod arming_tests {
         let controller = Controller::<PointScan>::with_config(Config::default());
         let mut data = controller.data.lock().unwrap();
         assert!(!data.rest_due(true, now));
+        assert!(!data.rest_wanted());
         data.config.scan_preferences.keep_panel_on_screen = true;
         assert!(data.rest_due(true, now));
         // Scanning that is not armed shows nothing.
         assert!(!data.rest_due(false, now));
+        assert!(data.rest_wanted());
 
         // A panel that could not be made waits for its retry, to the millisecond.
         let retry = now + Duration::from_millis(RETRY_MS);
         data.rest_retry = Some(retry);
         assert!(!data.rest_due(true, retry - Duration::from_millis(1)));
         assert!(data.rest_due(true, retry));
+        // The panel is wanted all the while, so a switch that finds no
+        // session can be made before the retry leaves scanning armed for it.
+        assert!(data.rest_wanted());
         data.rest_retry = None;
 
         let mut session = Session::new(super::test_workflow(&data.config), true);
         assert!(session.rest());
         data.engine = Some(session);
         assert!(!data.rest_due(true, now));
+        assert!(!data.rest_wanted());
         data.engine.as_mut().unwrap().reset();
         assert!(data.rest_due(true, now));
+        assert!(data.rest_wanted());
         data.config.scan_preferences.keep_panel_on_screen = false;
         assert!(!data.rest_due(true, now));
+        assert!(!data.rest_wanted());
     }
 
     #[test]
