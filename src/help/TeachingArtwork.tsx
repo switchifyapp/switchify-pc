@@ -34,6 +34,6 @@ export function TeachingArtwork({ kind, step, progress }: { kind: DemonstrationK
     {phase >= 5 && <circle cx={lineX} cy={lineY} r="8" fill="var(--brand)" />}
     {phase === 5 && <g><rect x="490" y="105" width="210" height="150" rx="10" fill="var(--brand-container)" /><text x="505" y="138">Auto select on</text><text x="505" y="173">Countdown → click</text><text x="505" y="208">Switch → menu</text></g>}
     {phase === 6 && <g><rect x="490" y="80" width="210" height="205" rx="10" fill="var(--surface)" stroke="var(--brand)" />{["Action menu", "Left click", "Right click", "Scroll"].map((label, i) => <text key={label} x="505" y={112 + i * 45}>{label}</text>)}</g>}
-    <text x="40" y="380">{["Select starts scanning", "Choose a row", "Choose a cell", "Choose horizontal position", "Choose vertical position", "Auto select enabled", "Auto select disabled"][phase]}</text>
+    <text x="40" y="380">{["Choose Point in Home", "Choose a row", "Choose a cell", "Choose horizontal position", "Choose vertical position", "Auto select enabled", "Auto select disabled"][phase]}</text>
   </svg>;
 }

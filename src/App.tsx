@@ -25,8 +25,8 @@ import { PanelFiles } from "./panels/PanelFiles";
 import { hasLocalInput, useSwitches, type SwitchController } from "./scanning/useSwitches";
 import { keptPanelName, lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
 import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
-import { homeStatus } from "./homeStatus";
-import { resumeSwitchesLabel, TypingPauseProvider, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
+import { useHomeStatus } from "./homeStatus";
+import { resumeSwitchesLabel, TypingPauseProvider } from "./scanning/usePauseSwitchesForTyping";
 import { BuyLicence } from "./licensing/BuyLicence";
 import { switchInterfaceAdvice } from "./help/keyAvailability";
 import { SwitchesSection } from "./settings/SwitchesSection";
@@ -101,13 +101,10 @@ function PauseListening({ onPause }: { onPause: (seconds?: number) => void }) {
 }
 
 function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDisconnect, onAccessibility, onReleaseSwitchKeys }: { state: AppState; switches: SwitchController; scanning: ScanningController; navigate: (view: View) => void; ctx: FindContext; jump: Jump; recent: string[]; onDisconnect: () => void; onAccessibility: () => void; onReleaseSwitchKeys: (released: boolean, seconds?: number) => void }) {
-  const saved = switches.state?.settings.bindings.filter(hasLocalInput) ?? [];
-  const hasSelect = saved.some((binding) => binding.pressAction === "select" || binding.holdActions.includes("select"));
-  // The hero names the state in words, so its colour is never the only cue.
-  const pausedForTyping = useTypingPauseLeftOver(!!switches.state?.keyboardEntry);
   const startSources = { panels: ctx.panels, builtins: ctx.builtins };
   const keptPanel = keptPanelName(scanning.config, startSources);
-  const { title, tone, message, action } = homeStatus({ accessibility: state.accessibility, bluetooth: state.bluetooth, switchesLoaded: !!switches.state, hasSelect, error: switches.error ?? scanning.error, scanning: scanning.state, switchKeysReleased: state.switchKeysReleased, switchesPausedForTyping: pausedForTyping, startSources });
+  // The hero names the state in words, so its colour is never the only cue.
+  const { saved, hasSelect, title, tone, message, action } = useHomeStatus(state, switches, scanning, startSources);
   const ready = tone === "ready";
   const mobileConnected = state.bluetooth === "connected";
   const released = state.switchKeysReleased;

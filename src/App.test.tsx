@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { api, browserState, resetBrowserPanels } from "./api";
 import { externalUrls } from "./externalUrls";
-import type { AccountView, BluetoothState, SwitchSettings } from "./types";
+import type { AccountView, BluetoothState, CustomPanel, SwitchSettings } from "./types";
 
 import * as switchHooks from "./scanning/useSwitches";
 import * as scanHooks from "./scanning/useScanning";
@@ -708,7 +708,9 @@ describe("Switchify PC shell", () => {
   });
 
   it("opens a page from the ready screen", async () => {
+    browserState.accessibility = "granted";
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
+    vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanningController(scanHooks.defaultPointScanConfig, { enabled: true }));
     vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Help" }));
@@ -735,9 +737,13 @@ describe("Switchify PC shell", () => {
     ["Select opens Home", scanHooks.defaultPointScanConfig, "Press and release your Select switch to open Home, then choose what to control."],
     ["Select starts Point scanning, the mode used last", { ...scanHooks.defaultPointScanConfig, startWith: "lastMode", controlMode: "point" }, "Press and release your Select switch: it starts Point scanning."],
     ["Select opens a panel of the user's", { ...scanHooks.defaultPointScanConfig, startWith: "lastMode", controlMode: "mouse", startPanel: { custom: "mine" } }, "Press and release your Select switch: it opens Morning."],
+    ["Select opens Home in place of a menu with no way back", { ...scanHooks.defaultPointScanConfig, startWith: "lastMode", controlMode: "mouse", startPanel: { menu: "media" } }, "Press and release your Select switch: it opens Home."],
     ["a panel is kept on screen", { ...scanHooks.defaultPointScanConfig, startPanel: "keyboard", scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen: true } }, "Switchify PC keeps the keyboard on screen between scans. Use your switches to scan it."],
   ])("says on the ready screen how a scan starts when %s", async (_, config, guidance) => {
     browserState.accessibility = "granted";
+    // Media was rearranged and lost its way back to Home, so Select opens Home in its place.
+    const media = (action: CustomPanel["rows"][number][number]["action"]): CustomPanel => ({ id: "media", version: 1, name: "Media", description: "", rows: [[{ label: "Tile", action, span: 1 }]] });
+    vi.spyOn(api, "listBuiltinPanels").mockResolvedValue([{ kind: "media", name: "Media", default: media({ type: "back" }), override: media({ type: "close" }) }]);
     vi.spyOn(api, "listPanels").mockResolvedValue([{ id: "mine", version: 1, name: "Morning", description: "", rows: [[{ label: "Back", action: { type: "back" }, span: 1 }]] }]);
     vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
@@ -750,7 +756,51 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
     await continueThrough([...toSwitchStep, "Add your switch"]);
     fireEvent.click(await screen.findByRole("button", { name: "Finish" }));
-    expect(await screen.findByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription(`${guidance} To stop scanning, press Escape or hold any switch for 4 seconds.`);
+    const dialog = await screen.findByRole("dialog", { name: "You’re ready" });
+    expect(dialog).toHaveAccessibleDescription(`${guidance} To stop scanning, press Escape or hold any switch for 4 seconds.`);
+    expect(dialog.querySelector(".setup-ready-lead svg")).not.toBeNull();
+  });
+
+  // The guide does not promise a scan that Home says cannot start yet.
+  it.each<[string, switchHooks.SwitchController["settings"]["bindings"][number]["pressAction"], scanHooks.ScanningController, string]>([
+    ["no switch has the Select action", "next", scanningController(scanHooks.defaultPointScanConfig, { enabled: true }), "Add a switch with the Select action to begin scanning."],
+    ["the panel kept on screen could not be shown", "select", scanningController({ ...scanHooks.defaultPointScanConfig, startPanel: "keyboard", scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen: true } }, { enabled: true, phase: "idle", message: "The keyboard could not be shown." }), "The keyboard could not be shown."],
+    ["switch capture has not started", "select", scanningController(scanHooks.defaultPointScanConfig, { enabled: false, message: "Starting switch capture." }), "Starting switch capture."],
+  ])("passes on what Home says on the ready screen when %s", async (_, pressAction, scanning, message) => {
+    browserState.accessibility = "granted";
+    vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
+    const switches = localSwitches();
+    switches.settings.bindings[0].pressAction = pressAction;
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
+    vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
+    render(<App />);
+    expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("heading", { name: "Ready" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
+    await continueThrough([...toSwitchStep, "Add your switch"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Finish" }));
+    const dialog = await screen.findByRole("dialog", { name: "You’re ready" });
+    expect(dialog).toHaveAccessibleDescription(`Home says: ${message} To stop scanning, press Escape or hold any switch for 4 seconds.`);
+    // No tick beside something that is left to do, and a change in Home's status is announced.
+    const lead = within(dialog).getByText(`Home says: ${message}`);
+    expect(lead.querySelector("svg")).toBeNull();
+    expect(lead).toHaveAttribute("aria-live", "polite");
+  });
+
+  it("describes the saved scanning settings on the ready screen, not changes still in the form", async () => {
+    browserState.accessibility = "granted";
+    vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
+    const scanning = scanningController({ ...scanHooks.defaultPointScanConfig, startWith: "lastMode", controlMode: "point" }, { enabled: true });
+    // Saved: Select starts Point scanning. In the form, not saved: Select opens Home.
+    vi.spyOn(scanHooks, "useScanning").mockReturnValue({ ...scanning, config: scanHooks.defaultPointScanConfig, unsaved: true });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
+    await continueThrough([...toSwitchStep, "Add your switch"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Finish" }));
+    expect(await screen.findByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Press and release your Select switch: it starts Point scanning. To stop scanning, press Escape or hold any switch for 4 seconds.");
   });
 
   it("says how to stop scanning on the ready screen whenever local switches are saved, even for a phone", async () => {

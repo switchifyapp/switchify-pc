@@ -120,6 +120,11 @@ describe("teaching demonstrations", () => {
     expect(steps[0]).toMatch(/^Choose Point in Home to start automatic scanning\./);
     expect(captions[0]).toBe("Choose Point in Home.");
     for (const text of [...steps, ...captions]) expect(text).not.toMatch(/Select to (open Home|start)/);
+    // The first picture's own label says the same as its caption.
+    render(<DemonstrationProvider platform="windows" suspended={false}><Demonstration kind={kind} /></DemonstrationProvider>);
+    open(demonstration(kind, "windows").title);
+    expect(document.querySelector("svg")).toHaveTextContent("Choose Point in Home");
+    expect(document.querySelector("svg")).not.toHaveTextContent("Select starts scanning");
   });
 
   it.each(["jack", "usb", "interface", "learn", "select", "grid", "line", "hold", "access", "pair", "startup"] as DemonstrationKind[])("renders every illustrated step for %s", kind => {

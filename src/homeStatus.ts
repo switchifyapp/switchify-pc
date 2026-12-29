@@ -1,6 +1,7 @@
-import type { AppState, PointScanConfig, PointScanState } from "./types";
-import { keptPanelName, lastModeStart, selectOpensHome, type StartPanelSources } from "./scanning/useScanning";
-import { resumeSwitchesLabel } from "./scanning/usePauseSwitchesForTyping";
+import type { AppState, PointScanState } from "./types";
+import { keptPanelName, lastModeStart, selectOpensHome, type ScanningController, type StartPanelSources } from "./scanning/useScanning";
+import { hasLocalInput, type SwitchController } from "./scanning/useSwitches";
+import { resumeSwitchesLabel, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 
 export type HomeTone = "ready" | "attention" | "neutral";
 /** The action the hero offers for its state, when it has one of its own. */
@@ -22,17 +23,6 @@ export type HomeStatusInput = {
   /** The user's panels and the built-in menus, so the start panel is named, or Home when Home opens in its place. */
   startSources?: StartPanelSources;
 };
-
-/**
- * How a scan starts with the saved scanning settings: what Select does, or the
- * panel kept on screen in its place. Home's Ready status and the setup guide's
- * last screen both say it in these words.
- */
-export function scanStartGuidance(config: PointScanConfig, startSources?: StartPanelSources): string {
-  const keptPanel = keptPanelName(config, startSources);
-  if (keptPanel) return `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.`;
-  return selectOpensHome(config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(config, startSources)}.`;
-}
 
 // One ordered list of cases, so the title, tone and message always describe
 // the same state. Amber ("attention") is only for something a person can fix
@@ -57,6 +47,19 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: "Press Select to bring the panel back." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
   if (keptPanelMissing) return { title: "Switch control", tone: "neutral", message: scanning.message };
-  if (scanning.enabled) return { title: "Ready", tone: "ready", message: scanStartGuidance(scanning.config, startSources) };
+  if (scanning.enabled && keptPanel) return { title: "Ready", tone: "ready", message: `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.` };
+  if (scanning.enabled) return { title: "Ready", tone: "ready", message: selectOpensHome(scanning.config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
   return { title: "Switch control", tone: "neutral", message: scanning.message };
+}
+
+/**
+ * Home's status for the app as it is now, with the saved switches it was
+ * worked out from. Home shows it, and the setup guide's last screen passes on
+ * its message, so the two cannot disagree.
+ */
+export function useHomeStatus(state: AppState, switches: SwitchController, scanning: ScanningController, startSources: StartPanelSources) {
+  const saved = switches.state?.settings.bindings.filter(hasLocalInput) ?? [];
+  const hasSelect = saved.some((binding) => binding.pressAction === "select" || binding.holdActions.includes("select"));
+  const switchesPausedForTyping = useTypingPauseLeftOver(!!switches.state?.keyboardEntry);
+  return { saved, hasSelect, ...homeStatus({ accessibility: state.accessibility, bluetooth: state.bluetooth, switchesLoaded: !!switches.state, hasSelect, error: switches.error ?? scanning.error, scanning: scanning.state, switchKeysReleased: state.switchKeysReleased, switchesPausedForTyping, startSources }) };
 }
