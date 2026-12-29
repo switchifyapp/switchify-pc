@@ -8,7 +8,7 @@ import { PageIcon } from "../ui/PageIcon";
 import { needsInputAccess } from "../inputAccess";
 import { Demonstration } from "../help/Demonstration";
 import { SwitchesSection } from "../settings/SwitchesSection";
-import { hasLocalInput, type SwitchController } from "../scanning/useSwitches";
+import type { SwitchController } from "../scanning/useSwitches";
 import type { ScanningController, StartPanelSources } from "../scanning/useScanning";
 import { useHomeStatus } from "../homeStatus";
 import { SettingNote } from "../settings/controls";
@@ -79,8 +79,8 @@ export function SetupGuide({ state, switches, scanning, startSources, suspended,
   const inputAccessRequired = needsInputAccess(state);
   const phoneUnavailable = bluetoothUnavailable(state.bluetooth);
   // Reopened after setup, the guide starts from what is already there.
-  const hasSwitch = !!switches.state?.settings.bindings.some(hasLocalInput);
   const home = useHomeStatus(state, switches, scanning, startSources);
+  const hasSwitch = home.saved.length > 0;
   const [chosen, setConnection] = useState<Connection | null>(() =>
     hasSwitch ? "computer" : state.pairedDevices.length && !phoneUnavailable ? "phone" : null);
   // A phone choice no longer counts once Bluetooth cannot be used.

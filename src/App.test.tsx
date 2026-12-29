@@ -784,7 +784,7 @@ describe("Switchify PC shell", () => {
     ["no switch has the Select action", switchesWith({ pressAction: "next", holdActions: [] }), readyScanner(), "Add a switch with the Select action to begin scanning."],
     ["the panel kept on screen could not be shown", localSwitches(), scanningController({ ...scanHooks.defaultPointScanConfig, startPanel: "keyboard", scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen: true } }, { enabled: true, phase: "idle", message: "The keyboard could not be shown." }), "The keyboard could not be shown."],
     ["switch capture has not started", localSwitches(), scanningController(scanHooks.defaultPointScanConfig, { enabled: false, message: "Starting switch capture." }), "Starting switch capture."],
-    ["the panel is hidden and Select is only a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] }), scanningController(scanHooks.defaultPointScanConfig, { enabled: true, phase: "panelHidden" }), "Hold your Select switch until Select is offered, then release it to bring the panel back."],
+    ["the panel is hidden and Select is only a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] }), scanningController(scanHooks.defaultPointScanConfig, { enabled: true, phase: "panelHidden" }), "Hold your Select switch until Select or Hide / show panel is offered, then release it to bring the panel back."],
   ])("passes on what Home says on the ready screen when %s", async (_, switches, scanning, message) => {
     openApp(switches, scanning);
     expect(await screen.findByText(message)).toHaveAttribute("role", "status");
@@ -812,7 +812,7 @@ describe("Switchify PC shell", () => {
   });
 
   it.each<[string, switchHooks.SwitchController, string]>([
-    ["hold the switch when Select is only a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] }), "Hold your Select switch until Select is offered, then release it to open Home, then choose what to control."],
+    ["hold the switch when Select is only a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] }), "Hold your Select switch until Select is offered, then release it. Select opens Home, where you choose what to control."],
     // One switch reaches Select on a press, whatever another holds.
     ["press the switch when another switch has Select on a press", switchesWith({ pressAction: "next", holdActions: ["select"] }, { pressAction: "select", holdActions: [] }), "Press and release your Select switch to open Home, then choose what to control."],
   ])("says, on Home and on the ready screen, to %s", async (_, switches, guidance) => {
@@ -831,6 +831,8 @@ describe("Switchify PC shell", () => {
     const switches = localSwitches();
     // A hold time that is not a whole number of seconds shows without floating-point noise.
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue({ ...switches, state: switches.state && { ...switches.state, escapeHoldMs: 6400 } });
+    // Home is not Ready, and that is no concern of the phone's next step.
+    vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanningController(scanHooks.defaultPointScanConfig, { enabled: false, message: "Starting switch capture." }));
     vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
     browserState.bluetooth = "advertising";
     browserState.pairedDevices = [{ deviceId: "phone", deviceName: "Pixel", pairedAt: 1, lastSeenAt: 1 }];
@@ -842,7 +844,10 @@ describe("Switchify PC shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start manually" }));
     fireEvent.click(screen.getByRole("button", { name: "Don’t share" }));
     fireEvent.click(screen.getByRole("button", { name: "Finish" }));
-    expect(await screen.findByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription("Open PC control in Switchify on your phone to start. To stop scanning, press Escape or hold any switch for 6.4 seconds.");
+    const dialog = await screen.findByRole("dialog", { name: "You’re ready" });
+    expect(dialog).toHaveAccessibleDescription("Open PC control in Switchify on your phone to start. To stop scanning, press Escape or hold any switch for 6.4 seconds.");
+    expect(dialog.querySelector(".setup-ready-lead svg")).not.toBeNull();
+    expect(within(dialog).queryByText(/Home says/)).not.toBeInTheDocument();
   });
 
   it("closes the ready screen with Escape, keeping setup saved", async () => {
