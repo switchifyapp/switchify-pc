@@ -788,6 +788,23 @@ describe("Switchify PC shell", () => {
     expect(lead).toHaveAttribute("aria-live", "polite");
   });
 
+  it("says to hold the switch, on Home and on the ready screen, when Select is only a hold action", async () => {
+    browserState.accessibility = "granted";
+    vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
+    const switches = localSwitches();
+    Object.assign(switches.settings.bindings[0], { pressAction: "next", holdActions: ["select"] });
+    vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
+    vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanningController(scanHooks.defaultPointScanConfig, { enabled: true }));
+    render(<App />);
+    const guidance = "Hold your Select switch until Select is offered, then release it to open Home, then choose what to control.";
+    expect(await screen.findByText(guidance)).toHaveAttribute("role", "status");
+    fireEvent.click(screen.getByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open setup guide" }));
+    await continueThrough([...toSwitchStep, "Add your switch"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Finish" }));
+    expect(await screen.findByRole("dialog", { name: "You’re ready" })).toHaveAccessibleDescription(`${guidance} To stop scanning, press Escape or hold any switch for 4 seconds.`);
+  });
+
   it("describes the saved scanning settings on the ready screen, not changes still in the form", async () => {
     browserState.accessibility = "granted";
     vi.spyOn(api, "completeSetup").mockImplementation(async () => ({ ...structuredClone(browserState), setup: { shown: true, completed: true, autoOpenEligible: false } }));
