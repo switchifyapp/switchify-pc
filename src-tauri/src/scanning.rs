@@ -582,6 +582,11 @@ pub trait Technique {
     /// Starts a scan when Select is pressed, with anything the runtime must do
     /// to show it.
     fn start(&mut self) -> Option<Self::Selection>;
+    /// Shows what the technique keeps on screen between scans, waiting for
+    /// a switch. Returns whether it keeps anything there.
+    fn rest(&mut self) -> bool {
+        false
+    }
     fn advance(&mut self, elapsed_ms: u64);
     fn handle(&mut self, action: Action) -> Option<Self::Selection>;
     fn reset(&mut self);
@@ -691,6 +696,17 @@ impl<T: Technique> Session<T> {
         self.paused = false;
         self.switch_used();
         open(&mut self.technique)
+    }
+    /// Begins the session on what the technique keeps on screen between
+    /// scans. Nothing was chosen to get there, so nothing is returned to run.
+    /// Returns whether the technique keeps anything on screen; if it does
+    /// not, the session is left as it was.
+    pub fn rest(&mut self) -> bool {
+        if !self.technique.rest() {
+            return false;
+        }
+        self.begin_with(|_| ());
+        true
     }
     /// A mouse click or touch at `point` on a panel that takes touches. On a
     /// tile it acts as Select does there, and it counts as using a switch.
@@ -902,6 +918,8 @@ mod tests {
         touches: (u32, u32),
         /// Whether each Select was handled for a touch.
         selects: Vec<bool>,
+        /// Whether the items stay on screen between scans.
+        rests: bool,
     }
     const ITEMS: [&str; 3] = ["one", "two", "three"];
     impl Default for Items {
@@ -919,6 +937,7 @@ mod tests {
                 hidden: false,
                 touches: (0, 0),
                 selects: vec![],
+                rests: false,
             }
         }
     }
@@ -945,6 +964,12 @@ mod tests {
         fn start(&mut self) -> Option<Self::Selection> {
             self.reset();
             None
+        }
+        fn rest(&mut self) -> bool {
+            if self.rests {
+                self.reset();
+            }
+            self.rests
         }
         fn advance(&mut self, ms: u64) {
             self.elapsed += ms;
@@ -1186,6 +1211,29 @@ mod tests {
             s.tick(50, false);
             assert!(s.technique.hidden);
         }
+    }
+    #[test]
+    fn a_session_rests_only_on_what_its_technique_keeps_on_screen() {
+        // Nothing is kept on screen, so an ended session stays ended.
+        let mut ended = Session::new(Items::default(), true);
+        assert!(!ended.rest());
+        assert!(!ended.active());
+        // Kept on screen, the items come back when the selection ends the
+        // scan, from the first one, unpaused and with their whole time to hide.
+        let mut s = hiding_after(1000, true);
+        s.technique.rests = true;
+        tick_for(&mut s, 800);
+        assert_eq!(s.technique.phase(), 2);
+        assert_eq!(s.action(Action::Select), Some("three"));
+        assert!(!s.active());
+        assert!(s.rest());
+        assert!(s.active());
+        assert!(!s.paused());
+        assert_eq!(s.technique.phase(), 0);
+        tick_for(&mut s, 950);
+        assert!(!s.technique.hidden);
+        s.tick(50, false);
+        assert!(s.technique.hidden);
     }
     #[test]
     fn a_highlight_due_to_move_as_its_panel_hides_stays_where_it_was_seen() {

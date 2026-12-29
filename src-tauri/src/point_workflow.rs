@@ -278,6 +278,9 @@ pub struct Workflow {
     error: Option<String>,
     /// A point scan in which no switch has moved or chosen anything yet.
     following: bool,
+    /// The start panel is on screen between scans and no switch has acted
+    /// on it yet.
+    resting: bool,
     /// The Select being handled is a touch on the highlighted tile.
     touched: bool,
 }
@@ -335,6 +338,7 @@ impl Workflow {
             pending: None,
             error: None,
             following: false,
+            resting: false,
             touched: false,
         })
     }
@@ -385,6 +389,15 @@ impl Workflow {
     /// opened. Saving something else leaves the open page alone, so the
     /// scan keeps its place.
     fn refresh_page(&mut self, saved: Saved) {
+        if self.resting && self.stage == Stage::Menu && saved != Saved::Extras {
+            // The panel kept on screen is the start panel as it now stands.
+            // An edit can take away its way back to Home, which puts Home
+            // in its place, or give it back.
+            let hidden = self.panel_hidden;
+            self.rest_on_start_panel();
+            self.panel_hidden = hidden;
+            return;
+        }
         match self.stage {
             Stage::Menu if saved != Saved::Extras => {
                 let (suspended, waiting) = (self.menu.suspended(), self.menu.waiting());
@@ -572,7 +585,17 @@ impl Workflow {
         }
         let colors_changed =
             self.point.config.menu_scan.panel_colors != config.menu_scan.panel_colors;
-        self.point.config = config;
+        // With a panel kept on screen the settings name the mode every scan
+        // starts in, not the one this scan is in, which only it knows.
+        let control_mode = if config.keeps_panel {
+            self.point.config.control_mode
+        } else {
+            config.control_mode
+        };
+        self.point.config = PointSettings {
+            control_mode,
+            ..config
+        };
         self.keyboard
             .set_panel_size(self.point.config.keyboard_scan.panel_size);
         self.mouse
@@ -1105,7 +1128,13 @@ impl Workflow {
             ),
         });
         if self.menu_open() && self.menu.kind == Kind::Home {
+            // Home is rebuilt for its Disconnect tile. Kept on screen and
+            // waiting for Select, it goes on waiting.
+            let waits = self.kept_panel_waits();
             self.open_home();
+            if waits {
+                self.wait_for_select();
+            }
         }
     }
 
@@ -1121,10 +1150,29 @@ impl Workflow {
     }
 
     fn retain_open_panel(&mut self) -> bool {
+        self.disconnect_label = None;
+        if self.resting {
+            // No scan was under way, so none starts for the next source:
+            // the start panel goes on waiting for a switch.
+            self.rest_on_start_panel();
+            return true;
+        }
+        // A kept panel that has been used can be waiting again, at its pass
+        // limit or after a selection. A new source starts no scan on it
+        // either.
+        let waits = self.kept_panel_waits();
+        let retained = self.reopen_panel();
+        if retained && waits {
+            self.wait_for_select();
+        }
+        retained
+    }
+    /// Opens the open panel again for the next switch source, scanning from
+    /// the beginning. False if it belongs to the source that left.
+    fn reopen_panel(&mut self) -> bool {
         let stage = self.stage;
         let parents = std::mem::take(&mut self.parent_menu);
         let returns_to = self.returns_to;
-        self.disconnect_label = None;
         let mut keyboard = self.new_keyboard();
         if self.keyboard_open() {
             keyboard.resume_typing_from(&self.keyboard);
@@ -2008,6 +2056,64 @@ impl Workflow {
             }
         }
     }
+    /// Shows the panel Panel scanning starts on with nothing highlighted, to
+    /// stay on screen between scans. Select then scans it from the beginning.
+    /// A panel scanned by hand opens as it always does: its highlight only
+    /// moves on Next or Previous, and waiting would ignore them.
+    fn rest_on_start_panel(&mut self) {
+        self.reset();
+        // Only a keyboard asks the runtime for anything, to release input,
+        // and a scan that has ended holds none.
+        if self.open_start_panel(false).is_some() {
+            self.execution_succeeded();
+        }
+        self.resting = true;
+        self.wait_for_select();
+    }
+    /// Makes the open panel wait for Select before it scans, unless it is
+    /// scanned by hand.
+    fn wait_for_select(&mut self) {
+        if !self.active_preferences().automatic {
+            return;
+        }
+        match self.stage {
+            Stage::Mouse => self.mouse.wait(),
+            Stage::Keyboard => self.keyboard.wait(),
+            Stage::Menu => self.menu.wait(),
+            _ => {}
+        }
+    }
+    /// The panel kept on screen is open and waits for Select: no switch has
+    /// used it yet, or its scan has stopped again, at its pass limit or
+    /// after a selection.
+    fn kept_panel_waits(&self) -> bool {
+        self.point.config.keeps_panel && self.on_start_panel() && self.waits_for_select()
+    }
+    /// The panel on screen is the one Panel scanning starts on, however it
+    /// was reached: the mouse panel, the keyboard, or the start page, with
+    /// Home in its place when it cannot open.
+    fn on_start_panel(&self) -> bool {
+        use crate::point_scan::StartPanel;
+        match self.point.config.start_panel {
+            StartPanel::Mouse => self.stage == Stage::Mouse,
+            StartPanel::Keyboard => self.stage == Stage::Keyboard,
+            StartPanel::Menu(_) | StartPanel::Custom(_) => {
+                let page = self
+                    .start_page_menu()
+                    .map_or(PageRef::Kind(Kind::Home), |menu| menu.page_ref());
+                self.stage == Stage::Menu && self.menu.page_ref() == page
+            }
+        }
+    }
+    /// The open panel scans only once Select is pressed.
+    fn waits_for_select(&self) -> bool {
+        match self.stage {
+            Stage::Mouse => self.mouse.suspended(),
+            Stage::Keyboard => self.keyboard.suspended(),
+            Stage::Menu => self.menu.suspended(),
+            _ => false,
+        }
+    }
     /// The menu or panel of the user's that Panel scanning starts on, when it is not
     /// Home, the mouse panel or the keyboard.
     fn start_page(&self) -> Option<PageRef> {
@@ -2262,233 +2368,15 @@ impl Workflow {
         self.pending = None;
         self.error = None;
         self.following = false;
+        self.resting = false;
         self.elapsed = 0;
         self.source = (0, 0);
         self.destination = (0, 0);
         self.point.reset();
     }
-}
-impl Technique for Workflow {
-    type Selection = Request;
-    type Phase = Phase;
-    fn execution_failed(&mut self, message: String) {
-        self.key_repeat = None;
-        if self.prediction_panel_open() && self.keyboard.prediction_pending() {
-            self.panel_prediction_failed(message);
-            return;
-        }
-        if self.stage == Stage::Keyboard {
-            self.pending = None;
-            if self.keyboard_layout_pending {
-                self.keyboard_layout_pending = false;
-                self.keyboard.layout_change_failed();
-            } else {
-                self.keyboard.failed_because(message);
-            }
-            return;
-        }
-        // The keyboard did not open from the mouse panel, which is still there.
-        let returning =
-            self.stage == Stage::KeyboardOpening && self.returns_to == Some(ReturnTo::MousePanel);
-        if self.mouse_open() || returning {
-            // A page opened from the panel, such as More clicks, gives way to
-            // the Movement page; a failure on the panel's own pages stays put.
-            if self.mouse_page_open() {
-                self.mouse.show_movement();
-            }
-            self.stage = Stage::Mouse;
-            self.returns_to = None;
-            self.parent_menu.clear();
-            self.move_repeat = None;
-            self.block_hop = None;
-            self.scroll_repeat = None;
-            self.radar = None;
-            self.mouse.dragging = false;
-            self.mouse.failed();
-            self.error = None;
-            let _ = message;
-            return;
-        }
-        // Move window stays open after each move, so a window that can't be
-        // moved leaves the user there, Back included, to try another place.
-        if self.menu.kind == Kind::MoveWindow && self.stage == Stage::Menu {
-            self.pending = None;
-            self.menu.suspend();
-            self.error = Some(message);
-            return;
-        }
-        // A failure on the start page, or in a keyboard opened from it,
-        // returns to it. One in Home, or in a keyboard opened from it,
-        // returns to Home.
-        let start = self.returns_to == Some(ReturnTo::StartPage);
-        let home = self.home_open() || self.returns_to == Some(ReturnTo::Home) || self.leaving_home;
-        self.returns_to = None;
-        self.leaving_home = false;
-        self.pending = None;
-        self.following = false;
-        if start {
-            self.back_to_start_page();
-        } else {
-            self.open(if home { Kind::Home } else { Kind::Actions });
-            self.parent_menu.clear();
-        }
-        self.menu.suspend();
-        self.error = Some(message);
-    }
-    fn steps_back(&self, action: Action) -> bool {
-        action == Action::OpenMouse
-            && self.stage == Stage::MouseRadar
-            && self
-                .radar
-                .as_ref()
-                .is_some_and(crate::scan_radar::Radar::can_go_back)
-    }
-    fn execution_succeeded(&mut self) {
-        self.leaving_home = false;
-        if self.stage == Stage::KeyboardOpening {
-            self.stage = Stage::Keyboard;
-            let close_to = self.keyboard_close_to();
-            self.keyboard.set_close_to(close_to);
-            self.keyboard.opened();
-        } else if self.stage == Stage::Keyboard {
-            self.keyboard_layout_pending = false;
-            let typed = self
-                .keyboard
-                .succeeded_with_context(crate::prediction::keyboard_input_context());
-            // The chosen key repeats only once it has been typed.
-            if self
-                .key_repeat
-                .as_ref()
-                .is_some_and(|repeat| !repeat.running)
-            {
-                match self.key_repeat.as_mut() {
-                    Some(repeat) if typed => repeat.running = true,
-                    _ => self.key_repeat = None,
-                }
-            }
-        } else if let Some(repeat) = self.key_repeat.as_mut() {
-            // A tile's key repeats once it has been pressed, while its page
-            // is still open.
-            if repeat.stage == self.stage {
-                repeat.running = true;
-            } else {
-                self.key_repeat = None;
-            }
-        }
-    }
-    fn start(&mut self) -> Option<Request> {
-        if self.resume || self.point.config.start_with == crate::point_scan::StartWith::LastMode {
-            let request = self.resume_mode(false);
-            self.scan_menu_at_once();
-            request
-        } else {
-            self.reset();
-            self.open_home();
-            self.scan_menu_at_once();
-            None
-        }
-    }
-    fn reset(&mut self) {
-        self.reset_with_keyboard(self.new_keyboard());
-    }
-    fn session_ended(&mut self) {
-        crate::prediction::stop();
-    }
-    fn finished(&self) -> bool {
-        self.stage == Stage::Idle
-    }
-    fn complete_on_selection(&self) -> bool {
-        false
-    }
-    fn automatic(&self, _fallback: bool) -> bool {
-        self.active_preferences().automatic
-    }
-    fn mouse_repeating(&self) -> bool {
-        matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling) || self.key_repeating()
-    }
-    fn mouse_repeat_stop_edge(&self) -> crate::point_scan::MouseRepeatStopEdge {
-        self.point.config.mouse_repeat_stop_edge
-    }
-    fn stop_mouse_repeat(&mut self) -> bool {
-        if self.end_key_repeat() {
-            return true;
-        }
-        if !matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling) {
-            return false;
-        }
-        self.stage = Stage::Mouse;
-        self.move_repeat = None;
-        self.block_hop = None;
-        self.scroll_repeat = None;
-        self.pending = None;
-        self.mouse.repeat_stopped();
-        true
-    }
-    fn auto_selecting(&self) -> bool {
-        self.stage == Stage::Countdown
-    }
-    fn panel_hidden(&self) -> bool {
-        self.panel_hidden
-    }
-    fn hides_unused_after_ms(&self) -> Option<u64> {
-        // A repeating key runs until a switch stops it, so its panel stays
-        // to show what is repeating.
-        self.point
-            .config
-            .hide_panel_after_ms
-            .filter(|_| self.panel_can_hide() && !self.key_repeating())
-    }
-    fn hide_unused_panel(&mut self) {
-        self.hide_panel();
-    }
-    fn pausable(&self) -> bool {
-        self.stage != Stage::Executing
-    }
-    fn touch(&mut self, point: (f64, f64)) -> bool {
-        if !self.touchable() {
-            return false;
-        }
-        let frame = self.frame();
-        let cell = match self.stage {
-            Stage::Menu => self.menu.cell_at(&frame, point),
-            Stage::Keyboard => self.keyboard.cell_at(&frame, point),
-            _ => None,
-        };
-        let Some((row, column)) = cell else {
-            return false;
-        };
-        // A repeating key, or a failure that waits for Select, takes the
-        // touch as that Select: it stops or dismisses, and chooses nothing.
-        let failed = match self.stage {
-            Stage::Menu => self.error.is_some(),
-            _ => self.keyboard.error,
-        };
-        if failed || self.key_repeating() {
-            return true;
-        }
-        // Select does nothing while a suggestion is typed, so the highlight
-        // stays where it is.
-        if self.prediction_panel_open() && crate::prediction::inserting() {
-            return false;
-        }
-        self.touched = match self.stage {
-            Stage::Menu => self.menu.go_to(row, column),
-            _ => self.keyboard.go_to(row, column),
-        };
-        self.touched
-    }
-    fn touch_ended(&mut self) {
-        self.touched = false;
-    }
-    fn open_panel(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        std::mem::discriminant(&self.stage).hash(&mut hasher);
-        std::mem::discriminant(&self.menu.kind).hash(&mut hasher);
-        self.menu.custom_id.hash(&mut hasher);
-        hasher.finish()
-    }
-    fn handle(&mut self, action: Action) -> Option<Request> {
+    /// What a switch does to the scan, and anything the runtime must run
+    /// for it.
+    fn act(&mut self, action: Action) -> Option<Request> {
         if self.panel_hidden {
             self.panel_hidden = false;
             if !action.opens_panel() {
@@ -2614,6 +2502,248 @@ impl Technique for Workflow {
             Stage::Idle | Stage::Executing => {}
         }
         None
+    }
+}
+impl Technique for Workflow {
+    type Selection = Request;
+    type Phase = Phase;
+    fn execution_failed(&mut self, message: String) {
+        self.key_repeat = None;
+        if self.prediction_panel_open() && self.keyboard.prediction_pending() {
+            self.panel_prediction_failed(message);
+            return;
+        }
+        if self.stage == Stage::Keyboard {
+            self.pending = None;
+            if self.keyboard_layout_pending {
+                self.keyboard_layout_pending = false;
+                self.keyboard.layout_change_failed();
+            } else {
+                self.keyboard.failed_because(message);
+            }
+            return;
+        }
+        // The keyboard did not open from the mouse panel, which is still there.
+        let returning =
+            self.stage == Stage::KeyboardOpening && self.returns_to == Some(ReturnTo::MousePanel);
+        if self.mouse_open() || returning {
+            // A page opened from the panel, such as More clicks, gives way to
+            // the Movement page; a failure on the panel's own pages stays put.
+            if self.mouse_page_open() {
+                self.mouse.show_movement();
+            }
+            self.stage = Stage::Mouse;
+            self.returns_to = None;
+            self.parent_menu.clear();
+            self.move_repeat = None;
+            self.block_hop = None;
+            self.scroll_repeat = None;
+            self.radar = None;
+            self.mouse.dragging = false;
+            self.mouse.failed();
+            self.error = None;
+            let _ = message;
+            return;
+        }
+        // Move window stays open after each move, so a window that can't be
+        // moved leaves the user there, Back included, to try another place.
+        if self.menu.kind == Kind::MoveWindow && self.stage == Stage::Menu {
+            self.pending = None;
+            self.menu.suspend();
+            self.error = Some(message);
+            return;
+        }
+        // A failure on the start page, or in a keyboard opened from it,
+        // returns to it. One in Home, or in a keyboard opened from it,
+        // returns to Home.
+        let start = self.returns_to == Some(ReturnTo::StartPage);
+        let home = self.home_open() || self.returns_to == Some(ReturnTo::Home) || self.leaving_home;
+        self.returns_to = None;
+        self.leaving_home = false;
+        self.pending = None;
+        self.following = false;
+        if start {
+            self.back_to_start_page();
+        } else {
+            self.open(if home { Kind::Home } else { Kind::Actions });
+            self.parent_menu.clear();
+        }
+        self.menu.suspend();
+        self.error = Some(message);
+    }
+    fn steps_back(&self, action: Action) -> bool {
+        action == Action::OpenMouse
+            && self.stage == Stage::MouseRadar
+            && self
+                .radar
+                .as_ref()
+                .is_some_and(crate::scan_radar::Radar::can_go_back)
+    }
+    fn execution_succeeded(&mut self) {
+        self.leaving_home = false;
+        if self.stage == Stage::KeyboardOpening {
+            self.stage = Stage::Keyboard;
+            let close_to = self.keyboard_close_to();
+            self.keyboard.set_close_to(close_to);
+            self.keyboard.opened();
+        } else if self.stage == Stage::Keyboard {
+            self.keyboard_layout_pending = false;
+            let typed = self
+                .keyboard
+                .succeeded_with_context(crate::prediction::keyboard_input_context());
+            // The chosen key repeats only once it has been typed.
+            if self
+                .key_repeat
+                .as_ref()
+                .is_some_and(|repeat| !repeat.running)
+            {
+                match self.key_repeat.as_mut() {
+                    Some(repeat) if typed => repeat.running = true,
+                    _ => self.key_repeat = None,
+                }
+            }
+        } else if let Some(repeat) = self.key_repeat.as_mut() {
+            // A tile's key repeats once it has been pressed, while its page
+            // is still open.
+            if repeat.stage == self.stage {
+                repeat.running = true;
+            } else {
+                self.key_repeat = None;
+            }
+        }
+    }
+    fn start(&mut self) -> Option<Request> {
+        if self.resume || self.point.config.start_with == crate::point_scan::StartWith::LastMode {
+            let request = self.resume_mode(false);
+            self.scan_menu_at_once();
+            request
+        } else {
+            self.reset();
+            self.open_home();
+            self.scan_menu_at_once();
+            None
+        }
+    }
+    fn rest(&mut self) -> bool {
+        self.rest_on_start_panel();
+        true
+    }
+    fn reset(&mut self) {
+        self.reset_with_keyboard(self.new_keyboard());
+    }
+    fn session_ended(&mut self) {
+        crate::prediction::stop();
+    }
+    fn finished(&self) -> bool {
+        self.stage == Stage::Idle
+    }
+    fn complete_on_selection(&self) -> bool {
+        false
+    }
+    fn automatic(&self, _fallback: bool) -> bool {
+        self.active_preferences().automatic
+    }
+    fn mouse_repeating(&self) -> bool {
+        matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling) || self.key_repeating()
+    }
+    fn mouse_repeat_stop_edge(&self) -> crate::point_scan::MouseRepeatStopEdge {
+        self.point.config.mouse_repeat_stop_edge
+    }
+    fn stop_mouse_repeat(&mut self) -> bool {
+        if self.end_key_repeat() {
+            return true;
+        }
+        if !matches!(self.stage, Stage::MouseMoving | Stage::MouseScrolling) {
+            return false;
+        }
+        self.stage = Stage::Mouse;
+        self.move_repeat = None;
+        self.block_hop = None;
+        self.scroll_repeat = None;
+        self.pending = None;
+        self.mouse.repeat_stopped();
+        true
+    }
+    fn auto_selecting(&self) -> bool {
+        self.stage == Stage::Countdown
+    }
+    fn panel_hidden(&self) -> bool {
+        self.panel_hidden
+    }
+    fn hides_unused_after_ms(&self) -> Option<u64> {
+        // A repeating key runs until a switch stops it, so its panel stays
+        // to show what is repeating.
+        self.point
+            .config
+            .hide_panel_after_ms
+            .filter(|_| self.panel_can_hide() && !self.key_repeating())
+    }
+    fn hide_unused_panel(&mut self) {
+        self.hide_panel();
+    }
+    fn pausable(&self) -> bool {
+        self.stage != Stage::Executing
+    }
+    fn touch(&mut self, point: (f64, f64)) -> bool {
+        if !self.touchable() {
+            return false;
+        }
+        let frame = self.frame();
+        let cell = match self.stage {
+            Stage::Menu => self.menu.cell_at(&frame, point),
+            Stage::Keyboard => self.keyboard.cell_at(&frame, point),
+            _ => None,
+        };
+        let Some((row, column)) = cell else {
+            return false;
+        };
+        // A repeating key, or a failure that waits for Select, takes the
+        // touch as that Select: it stops or dismisses, and chooses nothing.
+        let failed = match self.stage {
+            Stage::Menu => self.error.is_some(),
+            _ => self.keyboard.error,
+        };
+        if failed || self.key_repeating() {
+            return true;
+        }
+        // Select does nothing while a suggestion is typed, so the highlight
+        // stays where it is.
+        if self.prediction_panel_open() && crate::prediction::inserting() {
+            return false;
+        }
+        self.touched = match self.stage {
+            Stage::Menu => self.menu.go_to(row, column),
+            _ => self.keyboard.go_to(row, column),
+        };
+        self.touched
+    }
+    fn touch_ended(&mut self) {
+        self.touched = false;
+    }
+    fn open_panel(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(&self.stage).hash(&mut hasher);
+        std::mem::discriminant(&self.menu.kind).hash(&mut hasher);
+        self.menu.custom_id.hash(&mut hasher);
+        hasher.finish()
+    }
+    fn handle(&mut self, action: Action) -> Option<Request> {
+        let rested_on = self.resting.then(|| self.open_panel());
+        // Hiding the panel, or bringing it back with a switch that opens
+        // nothing, is not use of it. A switch that opens the hidden panel
+        // again is: scanned automatically, it starts the scan.
+        let only_hides_or_shows =
+            action == Action::HidePanel || (self.panel_hidden && !action.opens_panel());
+        let request = self.act(action);
+        // A switch the waiting panel took no notice of, such as Next, or one
+        // that only hid it or brought it back, leaves it resting. A touch
+        // never does: it chose a tile, even one that changed the panel in
+        // place and left it waiting.
+        self.resting = !self.touched
+            && rested_on == Some(self.open_panel())
+            && (self.waits_for_select() || only_hides_or_shows);
+        request
     }
     fn advance(&mut self, ms: u64) {
         match self.stage {

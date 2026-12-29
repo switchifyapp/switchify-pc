@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { defaultScanPreferences } from "./preferences";
 import { defaultPointScanConfig, startArea, useScanning } from "./useScanning";
 import type { PointScanState } from "../types";
 
@@ -43,4 +44,9 @@ it("names the area the start panel scans with, so Home reports its Automatic or 
   expect(starting("mouse", { custom: "mine" })).toBe("menu");
   // Select opens Home, which scans as a menu, whatever the last mode.
   expect(startArea({ ...defaultPointScanConfig, controlMode: "mouse", startPanel: "keyboard" })).toBe("menu");
+  // A panel kept on screen is where every scan starts, whatever Select starts and the last mode say.
+  const kept = (startPanel: NonNullable<typeof defaultPointScanConfig.startPanel>) => startArea({ ...defaultPointScanConfig, startWith: "home", controlMode: "point", startPanel, scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen: true } });
+  expect(kept("keyboard")).toBe("keyboard");
+  expect(kept("mouse")).toBe("mouse");
+  expect(kept({ menu: "media" })).toBe("menu");
 });

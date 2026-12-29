@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { homeStatus, type HomeStatusInput } from "./homeStatus";
+import { defaultScanPreferences } from "./scanning/preferences";
 import { defaultPointScanConfig } from "./scanning/useScanning";
 import type { CustomPanel, PointScanState, StartPanel } from "./types";
 
@@ -67,5 +68,32 @@ describe("homeStatus", () => {
     // A deleted panel starts on Home.
     expect(homeStatus({ ...panels({ custom: "mine" }), startSources: { panels: [] } }).message).toBe("Press and release your Select switch: it opens Home.");
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
+  });
+
+  it("names the panel kept on screen, whatever Select would otherwise start", () => {
+    const stays = (name: string) => `Switchify PC keeps ${name} on screen between scans. Use your switches to scan it.`;
+    const kept = (startPanel: StartPanel, keepPanelOnScreen = true) => ({ ...ready, scanning: { ...scanning, phase: "menuSuspended" as const, config: { ...defaultPointScanConfig, startPanel, scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen } } } });
+    // Home and Point scanning are saved, and neither is where a scan starts.
+    expect(homeStatus(kept("mouse")).message).toBe(stays("the Mouse panel"));
+    expect(homeStatus(kept("keyboard")).message).toBe(stays("the keyboard"));
+    expect(homeStatus(kept({ menu: "media" })).message).toBe(stays("Media"));
+    // A deleted panel gives way to Home there too.
+    expect(homeStatus({ ...kept({ custom: "mine" }), startSources: { panels: [] } }).message).toBe(stays("Home"));
+    expect(homeStatus(kept("keyboard", false)).message).toContain("open Home");
+    // A kept panel that could not be shown is not claimed to be there: the scanner says why.
+    const failed = kept("keyboard");
+    expect(homeStatus({ ...failed, scanning: { ...failed.scanning, phase: "idle", message: "The panel kept on screen could not be shown. No display." } }))
+      .toEqual({ title: "Switch control", tone: "neutral", message: "The panel kept on screen could not be shown. No display." });
+    // A phone in control still hears of it, and of nothing else the scanner says.
+    const remote = "Remote controls scanning. Use the switches in Remote; PC Escape stops the session.";
+    expect(homeStatus({ ...failed, scanning: { ...failed.scanning, remote: true, phase: "idle", message: "The panel kept on screen could not be shown. No display." } }).message)
+      .toBe(`The panel kept on screen could not be shown. No display. ${remote}`);
+    expect(homeStatus({ ...failed, scanning: { ...failed.scanning, remote: true, message: "Remote scanning started." } }).message).toBe(remote);
+    // A panel of the user's keeps the name they gave it.
+    const named = { ...kept({ custom: "mine" }), startSources: { panels: [{ id: "mine", version: 1, name: "iPad shortcuts", description: "", rows: [[{ label: "Back", action: { type: "back" as const }, span: 1 }]] }] } };
+    expect(homeStatus(named).message).toBe(stays("iPad shortcuts"));
+    // The kept panel hides after inactivity like any other.
+    const hidden = kept("keyboard");
+    expect(homeStatus({ ...hidden, scanning: { ...hidden.scanning, phase: "panelHidden" } }).title).toBe("Panel hidden");
   });
 });

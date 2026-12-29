@@ -1,6 +1,6 @@
 ---
 title: Scanning settings
-description: Automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, hiding panels after inactivity, choosing tiles by touch, and how the highlight looks.
+description: What Select starts, keeping a panel on screen, automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, hiding panels after inactivity, choosing tiles by touch, and how the highlight looks.
 ---
 
 These settings are on the **Scanning** page. They save as you change them and apply straight away. The row of tiles at the top of the page shows what each section is set to; choose one to go to it, or type what you are looking for in **Find a setting**.
@@ -11,8 +11,9 @@ The **How scanning works** link on the Scanning page opens this section.
 
 - **Two modes.** **Point scanning** picks a place on the screen with a moving line, or a grid then a line, and then offers clicks, scrolling and dragging there. In **Panel scanning**, panels such as the [mouse panel](/using/mouse-panel/) or the [keyboard](/using/keyboard/) stay open between actions.
 - **Home.** Select opens [Home](/using/home-menu/) unless you chose **Last mode used**. Home offers Point, Mouse and Keyboard, and menus of commands, such as Apps and windows, that act on the app in front. Home is also a tile in the Point action menu and on the mouse panel.
+- **A panel kept on screen.** With [Keep a panel on screen](#keep-a-panel-on-screen) turned on, the panel chosen under **Panel scanning starts on** is there whenever scanning is ready, and every scan starts from it.
 - **Changing mode.** Choose **Point** or **Mouse** on Home, or give a switch **Point** or **Mouse**, under **Open a panel**.
-- **After an action**, scanning stays in the same mode. **Close menu**, **Stop scanning**, **Close** on the mouse panel, or Escape ends the session, so the next Select opens whatever **Select starts** is set to.
+- **After an action**, scanning stays in the same mode. **Close menu**, **Stop scanning**, **Close** on the mouse panel, or Escape ends the session, so the next Select opens whatever **Select starts** is set to. A panel kept on screen comes back instead.
 - **Switches** run their action when you release them, and holding any switch freezes the highlight. Manual scanning needs Select, Next and Previous; automatic scanning needs only Select. See [Add a switch](/get-started/add-a-switch/).
 - **Repeating** mouse movement, scrolling and keys stop with a switch, on press or on release, as set under [Mouse pointer](#mouse-pointer). Stopping does not run the switch's own action.
 - **A phone** connected to control the computer pauses scanning on the computer until it disconnects. When you stop PC Switches or disconnect, open panels stay on screen. Point scanning stops. Menus and panels that use a point you chose close too. See [Pairing](/android/pairing/).
@@ -39,6 +40,37 @@ A menu or one of your panels opens as if you chose it from Home. After an action
 A **Last:** label under **Select starts** shows which mode you used last, such as *Last: Panel scanning*. For the two modes and how to change between them, see [How scanning works](#how-scanning-works).
 
 **Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
+
+## Keep a panel on screen
+
+**Keep a panel on screen** is off unless you turn it on. It is in the **Starting** section of the Scanning page, below **Panel scanning starts on**.
+
+When it is on, the panel chosen under **Panel scanning starts on** is on screen whenever scanning is ready. You don't press Select to open something first. Choose the [mouse panel](/using/mouse-panel/) to have movement and clicks always there, the [keyboard](/using/keyboard/) for writing, or one of [your own panels](/using/panels/) with the actions you use most.
+
+- In automatic scanning the panel waits with no highlight. Press Select and scanning starts from the beginning. That press chooses nothing.
+- In manual scanning the first item is highlighted, and Next and Previous move from there.
+- After you choose a tile, [After a selection](#after-a-selection) and **Pass limit** work as they do on any panel.
+- When a scan ends, the panel comes back and waits again. A scan ends with **Close menu**, **Close** on the mouse panel, **Stop scanning**, **Open Switchify** or Escape. A point scan ends when it reaches its **Pass limit** without a selection. It also ends after a click or a drag at a point you chose, unless point scanning's **After a selection** is set to keep scanning. Then the next point scan starts by itself.
+- **Select starts** is not used while this is on, so the page greys it out. Turn this off and Select starts what it did before.
+- You reach Home, the other menus, the keyboard and point scanning from the panel, for example with **Home** on the mouse panel or a **Back** tile on a panel of yours. A switch set to open a panel, such as the keyboard, still opens it.
+- If the panel you chose has been deleted, or has no **Back** or **Home** tile, Home is kept on screen in its place.
+
+The panel covers part of the screen. The windows behind it keep their size and do not move out of its way. Put the panel where it covers least with the **Position** tile on the keyboard or the mouse panel, or lower **Panel opacity** to see through it. **Move away from the pointer** works as it does for any panel.
+
+You can still clear the screen for a while:
+
+- [**Hide panel**](/using/panels/#hide-a-panel) hides the panel until you press Select or a switch set to **Hide / show panel**.
+- [Hide panels after inactivity](#hide-panels-after-inactivity) hides it after the time you set, and any switch brings it back. A switch set to open a panel or to **Stop scanning** does that instead.
+
+Either way the panel comes back as it was. If it was waiting for Select it still waits, and the press that brings it back starts no scan.
+
+If your phone connects or disconnects while the panel waits for Select, it carries on waiting. That includes a panel that stopped at its pass limit.
+
+With [Choose tiles by touch](#choose-tiles-by-touch) on, you can touch a tile on the waiting panel without pressing Select first. The mouse panel can't be touched.
+
+If Switchify PC can't show the panel, for example while no display can be read, Home says so and the panel appears as soon as it can.
+
+The panel leaves the screen while scanning is off, such as when listening is paused or no switch is set to Select, and returns when scanning is ready again. A phone disconnecting is different: as with any open panel, the panel it leaves stays on screen. It is one setting for every panel, and it follows you to other computers when you sign in.
 
 ## Settings for each part
 
@@ -134,7 +166,7 @@ It works on [Home](/using/home-menu/) and the other menus, [your own panels](/us
 - A touch on the gap between tiles, or on the panel's name, does nothing. The **Settings** button on the bar opens Settings as usual.
 - While you can choose their tiles, these panels do not pass clicks to the window behind them. Move or hide the panel to reach what it covers. A panel left on screen while scanning is off passes clicks through again, apart from its **Settings** button.
 - These panels stay where they are while the pointer is over them, even with **Move away from the pointer** turned on.
-- Open a panel with a switch first. A touch does not start scanning, and it does not bring back a hidden panel.
+- Open a panel with a switch first. A touch does not start scanning, and it does not bring back a hidden panel. A panel [kept on screen](#keep-a-panel-on-screen) is already open, so you can touch it straight away.
 - A touch counts as using the panel, so it starts the **Hide panels after inactivity** time again.
 - While a key is repeating, a touch on a tile you could choose stops it and chooses nothing. While a message is waiting for Select, such a touch clears it and chooses nothing. An empty slot or the tab of the page already open does neither.
 - A tile that acts at the pointer, such as **Left click** on one of your panels, in More clicks or added to the keyboard, can't be chosen by touch, because the pointer is on the tile. A short message says so, and the next touch or Select clears it. After you choose a point with point scanning, the clicks offered there can be touched, and they act at the point you chose.

@@ -132,6 +132,10 @@ pub struct Preferences {
     /// it, and the panel no longer passes clicks through. Shared by those
     /// panels; missing means off.
     pub touch_panels: bool,
+    /// The panel Panel scanning starts on shows whenever scanning is ready,
+    /// waiting for Select, and comes back when a scan ends. Shared by every
+    /// panel; missing means off.
+    pub keep_panel_on_screen: bool,
     pub point: Overrides,
     pub menu: Overrides,
     pub keyboard: Overrides,
@@ -160,6 +164,7 @@ impl Default for Preferences {
             scan_progress: false,
             hide_panel_after_ms: 0,
             touch_panels: false,
+            keep_panel_on_screen: false,
             point: Default::default(),
             menu: Default::default(),
             keyboard: Default::default(),
@@ -546,6 +551,7 @@ mod tests {
             scan_progress: true,
             hide_panel_after_ms: 30_000,
             touch_panels: true,
+            keep_panel_on_screen: true,
             point: override_all,
             menu: override_all,
             keyboard: override_all,

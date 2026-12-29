@@ -203,10 +203,22 @@ impl Config {
         }
         resolved
     }
+    /// The panel Panel scanning starts on stays on screen between scans.
+    pub fn keeps_panel_on_screen(&self) -> bool {
+        self.scan_preferences.keep_panel_on_screen
+    }
     pub fn point(&self) -> PointSettings {
+        // A panel kept on screen is what every scan starts on, whichever
+        // mode was used last and whatever Select would otherwise open.
+        let (control_mode, start_with) = if self.keeps_panel_on_screen() {
+            (ControlMode::Mouse, StartWith::LastMode)
+        } else {
+            (self.control_mode, self.start_with)
+        };
         PointSettings {
-            control_mode: self.control_mode,
-            start_with: self.start_with,
+            control_mode,
+            start_with,
+            keeps_panel: self.keeps_panel_on_screen(),
             start_panel: self.start_panel.clone(),
             mouse_repeat_stop_edge: self.mouse_repeat_stop_edge,
             scan: self.resolved(crate::scan_preferences::Area::Point),
@@ -243,6 +255,8 @@ impl Config {
 pub struct PointSettings {
     pub control_mode: ControlMode,
     pub start_with: StartWith,
+    /// The start panel stays on screen between scans.
+    pub keeps_panel: bool,
     pub start_panel: StartPanel,
     pub mouse_repeat_stop_edge: MouseRepeatStopEdge,
     pub scan: crate::scan_preferences::Resolved,

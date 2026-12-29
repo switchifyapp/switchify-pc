@@ -5,7 +5,7 @@ import { ChevronRight } from 'lucide-react';
 import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { PatternOptions } from './PatternOptions';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, hidePanelAfterRange, scanRateRange } from './timing';
@@ -66,6 +66,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
   const opensHome = selectOpensHome(config);
   const settings = config.scanPreferences ?? defaultScanPreferences;
   const resolved = resolveScanPreferences(config);
+  const kept = resolved.keepPanelOnScreen;
   const shared = sharedOptions(config);
   const effective = area === 'shared' ? shared : areaOptions(config, area);
   // A scanner shows what it will do, so its usual behaviour stands in for "standard".
@@ -119,16 +120,22 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     {area === 'shared' && <SettingGroup section="starting" setting="select-starts" title="Starting">
       <OptionGroup<NonNullable<PointScanConfig['startWith']>>
         legend={selectStartsLabels.legend}
-        disabled={disabled}
+        disabled={disabled || kept}
         value={config.startWith ?? 'home'}
         onChange={value => update('startWith', value)}
         options={[{ value: 'home', label: selectStartsLabels.home }, { value: 'lastMode', label: selectStartsLabels.lastMode }]}
-        note={opensHome
-          ? { summary: 'Home offers Point, Mouse, Keyboard and command menus.' }
-          : { summary: 'Select goes straight back to the last mode.' }}
+        note={kept
+          ? { summary: `Not used while ${keepPanelLabel} is on.` }
+          : opensHome
+            ? { summary: 'Home offers Point, Mouse, Keyboard and command menus.' }
+            : { summary: 'Select goes straight back to the last mode.' }}
         status={<span className="scanner-chip"><span aria-hidden="true">Last:</span><span className="sr-only">{selectStartsLabels.lastMode}:</span>{" "}{lastModeName(config)}</span>}
       />
-      <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} builtins={builtins} disabled={disabled} onChange={value => update('startPanel', value)} />
+      <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} builtins={builtins} kept={kept} disabled={disabled} onChange={value => update('startPanel', value)} />
+      <div className="scanner-preference" data-setting="keep-panel">
+        <Toggle label={keepPanelLabel} checked={kept} disabled={disabled} onChange={keepPanelOnScreen => update('scanPreferences', { ...settings, keepPanelOnScreen })}
+          note={{ about: 'keeping a panel on screen', summary: 'The panel chosen above stays on screen between scans.', detail: `It shows whenever scanning is ready, and comes back when a scan ends. With automatic scanning it waits without a highlight until you press Select. ${selectStartsLabels.legend} is not used while this is on. The panel covers part of the screen, and the windows behind it keep their size. ${hidePanelAfterLabel} still hides it.` }} />
+      </div>
     </SettingGroup>}
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
       <header><h2 id="scanner-areas-title">{scannerCardsLabel}</h2><p>Each follows the shared settings unless you change it.</p></header>
@@ -392,7 +399,7 @@ function isStartMenu(menu: string): menu is StartMenu {
 }
 
 
-function StartPanelPicker({ value, panels, builtins, disabled, onChange }: { value: StartPanel; panels: CustomPanel[] | null; builtins: BuiltinPanelView[]; disabled: boolean; onChange: (value: StartPanel) => void }) {
+function StartPanelPicker({ value, panels, builtins, kept, disabled, onChange }: { value: StartPanel; panels: CustomPanel[] | null; builtins: BuiltinPanelView[]; /** The panel stays on screen between scans. */ kept: boolean; disabled: boolean; onChange: (value: StartPanel) => void }) {
   const noteId = useId();
   const chosen = typeof value === 'object' && 'custom' in value ? value.custom : null;
   // Until the panels load, a chosen panel is named but not yet called unavailable.
@@ -408,8 +415,8 @@ function StartPanelPicker({ value, panels, builtins, disabled, onChange }: { val
         <MyPanelOptions panels={panels ?? []} encode={custom => `custom:${custom}`} missing={missing ? { value: encodeStartPanel(value), label: panels ? undefined : 'Your panel' } : undefined} />
       </Select>
     </label>
-    <SettingNote id={noteId} about="the start panel" summary={`With ${selectStartsLabels.lastMode}, Select opens this after ${modeNames.mouse}.`}
-      detail={`${selectStartsLabels.lastMode} is a choice under ${selectStartsLabels.legend}. Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.`} />
+    <SettingNote id={noteId} about="the start panel" summary={kept ? `With ${keepPanelLabel}, this panel stays on screen.` : `With ${selectStartsLabels.lastMode}, Select opens this after ${modeNames.mouse}.`}
+      detail={`${kept ? '' : `${selectStartsLabels.lastMode} is a choice under ${selectStartsLabels.legend}. `}Back leads to Home, which has Pause and Open Switchify. If your panel is deleted, Home opens instead.`} />
     {stuck && <p role="status" className="setting-note">{startPanelTitle(value, panels)} has no Back or Home tile, so Home opens instead. Add a Back tile on the Panels page to start on it.</p>}
   </div>;
 }

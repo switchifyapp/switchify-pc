@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, hasBackend } from "../api";
-import { defaultScanPreferences } from "./preferences";
+import { defaultScanPreferences, resolveScanPreferences } from "./preferences";
 import { menuName } from "./useSwitches";
 import type { BuiltinPanelView, CustomPanel, KeyboardLayout, PointScanConfig, PointScanState, ScanArea, ScannerColor, StartPanel } from "../types";
 const scannerColorList = ["red", "green", "blue", "yellow"] as const satisfies readonly ScannerColor[];
@@ -28,10 +28,16 @@ export function leadsHome(panel: Pick<CustomPanel, "rows">) {
 export function hasAWayOut(panel: Pick<CustomPanel, "rows">) {
   return leadsHome(panel) || panel.rows.flat().some(({ action }) => action.type === "close");
 }
-/** The scanning area Select starts in: Home's menus, the point scan, or the start panel's. */
+/** The start panel stays on screen between scans, so every scan starts on it whatever Select starts says. Matches `Config::keeps_panel_on_screen`. */
+export function keepsPanelOnScreen(config: PointScanConfig) {
+  return resolveScanPreferences(config).keepPanelOnScreen;
+}
+/** The scanning area a scan starts in: Home's menus, the point scan, or the start panel's. */
 export function startArea(config: PointScanConfig): ScanArea {
-  if (selectOpensHome(config)) return "menu";
-  if (config.controlMode === "point") return "point";
+  if (!keepsPanelOnScreen(config)) {
+    if (selectOpensHome(config)) return "menu";
+    if (config.controlMode === "point") return "point";
+  }
   const panel = config.startPanel ?? "mouse";
   return panel === "mouse" || panel === "keyboard" ? panel : "menu";
 }
@@ -63,6 +69,10 @@ export function startPanelName(panel: StartPanel | undefined, sources: StartPane
   if (panel === undefined || panel === "mouse") return `the ${modeCardNames.mouse}`;
   if (panel === "keyboard") return "the keyboard";
   return startPanelOpens(panel, sources) ? startPanelTitle(panel, sources.panels) : menuName("home");
+}
+/** The panel kept on screen between scans, as a sentence names it: "the Mouse panel", "the keyboard", its title, or Home in its place. Null when no panel is kept there. */
+export function keptPanelName(config: PointScanConfig, sources?: StartPanelSources): string | null {
+  return keepsPanelOnScreen(config) ? startPanelName(config.startPanel, sources) : null;
 }
 /** The After a selection setting and its options, named the same in the control, Find and help. */
 export const afterSelectionLabels = { legend: "After a selection", automatic: "Keep scanning", wait: "Wait for Select" } as const;

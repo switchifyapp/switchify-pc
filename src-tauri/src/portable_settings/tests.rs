@@ -778,6 +778,7 @@ fn synced_scan_preferences_are_deliberate() {
             "firstItemMs",
             "groupRatePercent",
             "hidePanelAfterMs",
+            "keepPanelOnScreen",
             "keyboard",
             "menu",
             "mouse",
@@ -1880,6 +1881,70 @@ fn choosing_tiles_by_touch_is_opt_in_for_version_43_settings() {
     let mut expected = receiving.point_scan.clone();
     expected.scan_preferences.touch_panels = true;
     assert!(expected.point().touch_panels);
+    assert_eq!(
+        plan(&receiving, document).unwrap(),
+        Plan {
+            point_scan: Some(expected),
+            ..Plan::default()
+        }
+    );
+}
+
+#[test]
+fn keeping_a_panel_on_screen_is_opt_in_for_version_44_settings() {
+    let mut sending = local();
+    sending.point_scan.scan_preferences.keep_panel_on_screen = true;
+    let document = sending.document();
+    let current = serde_json::to_value(&document).unwrap();
+    assert_eq!(
+        current["pointScan"]["scanPreferences"]["keepPanelOnScreen"],
+        json!(true)
+    );
+    assert_eq!(parse(current.clone(), SCHEMA_VERSION).unwrap(), document);
+    // Version 44 kept no panel on screen, so its panels still wait for Select.
+    let mut old = written_by(current.clone(), 44);
+    assert!(old
+        .pointer("/pointScan/scanPreferences/keepPanelOnScreen")
+        .is_none());
+    let upgraded = parse(old.clone(), 44).unwrap();
+    assert_eq!(upgraded.schema_version, SCHEMA_VERSION);
+    assert!(!upgraded.point_scan.scan_preferences.keep_panel_on_screen);
+    // Touch, which version 44 did write, survives the upgrade.
+    let mut touching = local();
+    touching.point_scan.scan_preferences.touch_panels = true;
+    let touching = written_by(serde_json::to_value(touching.document()).unwrap(), 44);
+    assert!(
+        parse(touching, 44)
+            .unwrap()
+            .point_scan
+            .scan_preferences
+            .touch_panels
+    );
+    // A version 44 document cannot carry the choice, and a current one
+    // cannot leave it out or give it another type.
+    old["pointScan"]["scanPreferences"]["keepPanelOnScreen"] = json!(true);
+    assert!(matches!(parse(old, 44), Err(ParseError::Invalid(_))));
+    let mut missing = written_by(current.clone(), 44);
+    missing["schemaVersion"] = json!(SCHEMA_VERSION);
+    assert!(matches!(
+        parse(missing, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    let mut wrong = current;
+    wrong["pointScan"]["scanPreferences"]["keepPanelOnScreen"] = json!("on");
+    assert!(matches!(
+        parse(wrong, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
+    // Another computer takes the choice and changes nothing else, the mode
+    // it used last and what its Select starts included.
+    let mut receiving = local();
+    receiving.point_scan.control_mode = crate::point_scan::ControlMode::Point;
+    assert!(!receiving.point_scan.keeps_panel_on_screen());
+    let mut expected = receiving.point_scan.clone();
+    expected.scan_preferences.keep_panel_on_screen = true;
+    assert!(expected.keeps_panel_on_screen());
+    assert_eq!(expected.control_mode, crate::point_scan::ControlMode::Point);
     assert_eq!(
         plan(&receiving, document).unwrap(),
         Plan {

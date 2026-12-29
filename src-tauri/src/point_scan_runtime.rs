@@ -32,7 +32,34 @@ pub struct Environment {
     /// The keyboard was open on the last tick.
     keyboard_open: bool,
 }
+/// A display `width` wide with its left edge at `x`, for tests.
+#[cfg(test)]
+fn display(name: &str, x: i32, width: u32) -> Display {
+    Display {
+        name: name.into(),
+        scale_factor: 1.0,
+        x,
+        y: 0,
+        width,
+        height: 1080,
+    }
+}
 impl Environment {
+    /// An environment on one display, for tests of the runtime that holds it.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        let display = display("one", 0, 1920);
+        Self {
+            keyboard_area: bounds(&display),
+            display,
+            foreground: None,
+            panel: false,
+            following: false,
+            space: 0,
+            keyboard_placed: false,
+            keyboard_open: false,
+        }
+    }
     /// Whether the keyboard opened since the last tick, which it then counts
     /// as open.
     fn keyboard_opening(&mut self) -> bool {
@@ -200,6 +227,11 @@ impl Adapter for PointScan {
         config.scan_preferences.scan_sound
     }
     fn sync_mode(config: &mut Config, technique: &Workflow) -> bool {
+        // Every scan starts from the panel kept on screen, so the mode used
+        // last is left as it was for when the panel is no longer kept there.
+        if config.keeps_panel_on_screen() {
+            return false;
+        }
         let next = technique.control_mode();
         if config.control_mode == next {
             return false;
@@ -241,6 +273,9 @@ impl Adapter for PointScan {
     }
     fn retain_panel(technique: &mut Workflow) -> bool {
         technique.retain_panel()
+    }
+    fn rests(config: &Config) -> bool {
+        config.keeps_panel_on_screen()
     }
     fn set_remote_scanning(app: &AppHandle, technique: &mut Workflow) {
         if let Some(device_id) = crate::remote_scan::active_device_id(app) {
@@ -793,6 +828,30 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_panel_leaves_the_saved_mode_as_it_was() {
+        use crate::point_scan::ControlMode;
+        let mut config = Config::default();
+        config.scan_preferences.keep_panel_on_screen = true;
+        assert!(PointScan::rests(&config));
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+        };
+        let mut workflow = Workflow::new(config.point(), screen, 1.0).unwrap();
+        workflow.handle(crate::scanning::Action::OpenMouse);
+        assert_eq!(workflow.control_mode(), ControlMode::Mouse);
+        assert!(!PointScan::sync_mode(&mut config, &workflow));
+        assert_eq!(config.control_mode, ControlMode::Point);
+
+        config.scan_preferences.keep_panel_on_screen = false;
+        assert!(!PointScan::rests(&config));
+        assert!(PointScan::sync_mode(&mut config, &workflow));
+        assert_eq!(config.control_mode, ControlMode::Mouse);
+    }
+
+    #[test]
     fn the_auto_select_action_flips_only_that_setting() {
         use crate::scanning::Action;
         let before = Config {
@@ -957,27 +1016,13 @@ mod tests {
         assert!(!keeps(Request::OpenKeyboard));
         assert!(!keeps(Request::DragStart((10, 20))));
     }
-    fn display(name: &str, x: i32, width: u32) -> Display {
-        Display {
-            name: name.into(),
-            scale_factor: 1.0,
-            x,
-            y: 0,
-            width,
-            height: 1080,
-        }
-    }
     #[test]
     fn only_a_chosen_point_is_held_to_its_window() {
         let environment = |panel, following, foreground| Environment {
-            display: display("one", 0, 1920),
             foreground,
             panel,
             following,
-            keyboard_area: bounds(&display("one", 0, 1920)),
-            space: 0,
-            keyboard_placed: false,
-            keyboard_open: false,
+            ..Environment::for_test()
         };
         for now in [None, Some(1), Some(2)] {
             for held in [None, Some(1)] {
@@ -992,16 +1037,7 @@ mod tests {
     }
     #[test]
     fn only_the_first_keyboard_tick_counts_as_opening() {
-        let mut environment = Environment {
-            display: display("one", 0, 1920),
-            foreground: None,
-            panel: false,
-            following: false,
-            keyboard_area: bounds(&display("one", 0, 1920)),
-            space: 0,
-            keyboard_placed: false,
-            keyboard_open: false,
-        };
+        let mut environment = Environment::for_test();
         assert!(environment.keyboard_opening());
         assert!(!environment.keyboard_opening());
         environment.keyboard_open = false;

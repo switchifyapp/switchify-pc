@@ -336,7 +336,9 @@ export type ScanPreferences = Pick<ScanOptions, "direction" | "passLimit" | "pat
     /** How long an open panel goes without a switch before it hides, in milliseconds. Shared by every panel; missing or 0 means off. */
     hidePanelAfterMs?: number;
     /** A touch or mouse click on a tile of a menu or the keyboard chooses it. Shared by those panels; missing means off. */
-    touchPanels?: boolean } & Partial<Pick<ScanOptions, "nextScan" | "startFrom" | "rowGroups">> & Record<ScanArea, Partial<ScanOptions>>;
+    touchPanels?: boolean;
+    /** The panel Panel scanning starts on shows whenever scanning is ready, waiting for Select, and comes back when a scan ends. Missing means off. */
+    keepPanelOnScreen?: boolean } & Partial<Pick<ScanOptions, "nextScan" | "startFrom" | "rowGroups">> & Record<ScanArea, Partial<ScanOptions>>;
 
 export type KeyboardLayout = "qwerty" | "simpleQwerty" | "commonLetters";
 

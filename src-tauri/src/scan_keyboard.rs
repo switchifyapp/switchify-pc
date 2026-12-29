@@ -1303,6 +1303,10 @@ impl Keyboard {
             self.scan.wait();
         }
     }
+    /// Waits for Select before scanning from the beginning.
+    pub fn wait(&mut self) {
+        self.scan.wait();
+    }
     /// A repeating key was stopped by a switch. Scanning carries on as it
     /// does after typing.
     pub fn repeat_stopped(&mut self) {

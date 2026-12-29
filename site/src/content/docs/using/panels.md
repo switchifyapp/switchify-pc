@@ -190,6 +190,8 @@ A hidden panel can't be touched. [Choose tiles by touch](/using/scanning-setting
 
 Press Select to open Home. Once you have made a panel, Home has a **My panels** item beside Scanning. Choose it to see your panels by name, then choose one to open it. The same item sits beside Close menu on the page that opens after you choose a point. From the mouse panel, choose **Home**, then **My panels**.
 
+To have one of your panels on screen whenever scanning is ready, choose it under **Panel scanning starts on** and turn on [Keep a panel on screen](/using/scanning-settings/#keep-a-panel-on-screen). The panel needs a **Back** or **Home** tile.
+
 On a panel, **Back** returns to the list, and from the list Back returns to the page you came from: Home or the point's page. **Close** ends scanning, as Close menu does on Home.
 
 A panel with no **Back**, **Home** or **Close** tile would leave someone with only a Select switch no way off it. Switchify PC adds a **Back** tile to it while scanning, in a row of its own at the bottom, and the editor says so.

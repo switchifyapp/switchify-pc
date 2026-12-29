@@ -249,6 +249,35 @@ it("saves the panel Panel scanning starts on, from the built-in panels, menus an
   expect(screen.getByText("Morning has no Back or Home tile, so Home opens instead. Add a Back tile on the Panels page to start on it.")).toBeInTheDocument();
 });
 
+it("keeps a panel on screen when asked, and says Select starts is then not used", async () => {
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  const keep = screen.getByRole("checkbox", { name: "Keep a panel on screen" });
+  const starts = screen.getByRole("group", { name: "Select starts" });
+  const picker = screen.getByRole("combobox", { name: "Panel scanning starts on" });
+  expect(keep).not.toBeChecked();
+  expect(keep).toHaveAccessibleDescription("The panel chosen above stays on screen between scans.");
+  expect(mocks.invoke.mock.lastCall?.[1]?.config?.scanPreferences?.keepPanelOnScreen).not.toBe(true);
+  fireEvent.click(keep);
+  await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.keepPanelOnScreen).toBe(true));
+  await waitFor(() => expect(keep).toBeChecked());
+  // The saved choice is shown but cannot be changed to no effect.
+  expect(starts).toHaveAccessibleDescription("Not used while Keep a panel on screen is on. Last mode used: Point scanning");
+  expect(within(starts).getByRole("button", { name: "Home menu" })).toBeDisabled();
+  expect(within(starts).getByRole("button", { name: "Home menu" })).toHaveAttribute("aria-pressed", "true");
+  expect(picker).toBeEnabled();
+  expect(picker).toHaveAccessibleDescription("With Keep a panel on screen, this panel stays on screen.");
+  showNoteDetail("the start panel");
+  expect(screen.queryByText(/is a choice under Select starts/)).toBeNull();
+  showNoteDetail("keeping a panel on screen");
+  expect(screen.getByText(/Select starts is not used while this is on\. The panel covers part of the screen, and the windows behind it keep their size\. Hide panels after inactivity still hides it\./)).toBeInTheDocument();
+  fireEvent.click(keep);
+  await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.keepPanelOnScreen).toBe(false));
+  await waitFor(() => expect(within(starts).getByRole("button", { name: "Home menu" })).toBeEnabled());
+  expect(starts).toHaveAccessibleDescription("Home offers Point, Mouse, Keyboard and command menus. Last mode used: Point scanning");
+  expect(picker).toHaveAccessibleDescription("With Last mode used, Select opens this after Panel scanning.");
+});
+
 it("names a start panel of the user's as loading until the panels load, then as unavailable once deleted", async () => {
   mocks.invoke.mockResolvedValue({ ...initial, config: { ...defaultPointScanConfig, startPanel: { custom: "gone" } } });
   const { rerender } = render(<PointScan panels={null} />);
