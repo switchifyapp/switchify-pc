@@ -1101,16 +1101,24 @@ fn press<A: Adapter>(
             if matches!(action, Action::OpenMenu(_) | Action::OpenCustomPanel(_)) {
                 crate::prediction::close();
             }
-            d = prepare_unlocked::<A>(app, &c, d)?;
-            // Asked again under this lock. While input was released the
-            // scanner can have stopped or changed hands, and what the action
-            // was to start can have changed. The press then does nothing:
-            // whatever changed the scanner sees to it.
-            if !d.driven_by(c.enabled.load(Ordering::SeqCst), input_generation, remote)
-                || !d.starts_scan(&action, touched.is_some())
-            {
+            // While input is released the scanner can stop or change hands,
+            // or the capture this press came from can end. Whatever did that
+            // sees to the scanner, so the press then does nothing. Nothing
+            // today changes what the action would start while input is
+            // released: asking that again guards against a change that does.
+            let Some(released) = released(
+                &c,
+                d,
+                || release_input::<A>(app, input_generation, remote),
+                |d| {
+                    d.driven_by(c.enabled.load(Ordering::SeqCst), input_generation, remote)
+                        && d.starts_scan(&action, touched.is_some())
+                },
+            )?
+            else {
                 return Ok(());
-            }
+            };
+            d = released;
             // Made in the lock scope that installs it, so it has any panels
             // and settings saved while input was released.
             let (session, display) = match next_session(app, &d) {
@@ -1199,31 +1207,33 @@ fn press<A: Adapter>(
         publish::<A>(app);
     }
 }
-/// Runs `call` with the scanner unlocked, and hands the lock back with what
-/// the call returned. Another thread can change the scanner meanwhile, so
-/// whatever was decided under the lock given up is asked again under the one
-/// handed back.
-fn unlocked<'c, A: Adapter, R>(
+/// Gives up the scanner's lock for `release`, a call into the platform, and
+/// takes it again. Another thread can change the scanner meanwhile, so what
+/// was decided under the lock given up is asked again. The lock is handed
+/// back only if `release` says to go on and `still_wanted` holds under the
+/// new lock. Otherwise, and on an error, the scanner is left unlocked.
+fn released<'c, A: Adapter>(
     controller: &'c Controller<A>,
     data: std::sync::MutexGuard<'c, Data<A>>,
-    call: impl FnOnce() -> R,
-) -> (std::sync::MutexGuard<'c, Data<A>>, R) {
+    release: impl FnOnce() -> Result<bool, String>,
+    still_wanted: impl FnOnce(&Data<A>) -> bool,
+) -> Result<Option<std::sync::MutexGuard<'c, Data<A>>>, String> {
     drop(data);
-    let returned = call();
-    (
-        controller.data.lock().unwrap_or_else(|p| p.into_inner()),
-        returned,
-    )
+    if !release()? {
+        return Ok(None);
+    }
+    let data = controller.data.lock().unwrap_or_else(|p| p.into_inner());
+    Ok(still_wanted(&data).then_some(data))
 }
-/// Releases input for a scan that is about to start. That is a call into the
-/// platform, so the scanner is unlocked for it: see `unlocked`.
-fn prepare_unlocked<'c, A: Adapter>(
+/// Releases input for a scan that a switch asked for, and says whether the
+/// capture that switch came from is still the one running.
+fn release_input<A: Adapter>(
     app: &AppHandle,
-    controller: &'c Controller<A>,
-    data: std::sync::MutexGuard<'c, Data<A>>,
-) -> Result<std::sync::MutexGuard<'c, Data<A>>, String> {
-    let (data, prepared) = unlocked(controller, data, || A::prepare(app));
-    prepared.map(|()| data)
+    input_generation: u64,
+    remote: bool,
+) -> Result<bool, String> {
+    A::prepare(app)?;
+    Ok(input_active(app, input_generation, remote))
 }
 /// A session for the scan that follows the one before, with what that one
 /// left behind, and the environment it starts in.
@@ -1268,10 +1278,9 @@ fn rest_between_scans<A: Adapter>(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     // Whether the panel is still due is asked again once input is released.
-    let mut d = prepare_unlocked::<A>(app, &c, d)?;
-    if !due(&d) {
+    let Some(mut d) = released(&c, d, || A::prepare(app).map(|()| true), due)? else {
         return Ok(());
-    }
+    };
     // Made in the lock scope that installs it, so it has any panels and
     // settings saved while input was released.
     let Some((session, environment)) = make(&mut d) else {
@@ -2520,28 +2529,34 @@ pub fn try_panel(
     let d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     // Opened once before input is released, so a page that cannot be tried
     // leaves a scan under way exactly as it is, with what it holds down.
-    trial_session(app, &d, &target)?;
+    let opened = trial_session(app, &d, &target)?;
     let (input_generation, remote) = (d.input_generation, d.remote);
-    let mut d = match prepare_unlocked::<PointScan>(app, &c, d) {
-        Ok(d) => d,
+    // While input is released, scanning can stop or a phone can take over.
+    // Whatever did that has seen to the scanner, so the trial is refused and
+    // nothing is reset.
+    let still_wanted = |d: &Data<PointScan>| {
+        ready().is_ok() && d.driven_by(c.enabled.load(Ordering::SeqCst), input_generation, remote)
+    };
+    let prepare = || PointScan::prepare(app).map(|()| true);
+    let mut d = match released(&c, d, prepare, still_wanted) {
+        Ok(Some(d)) => d,
+        Ok(None) => {
+            ready()?;
+            return Err(NOT_READY.into());
+        }
         Err(error) => {
             disable::<PointScan>(app, &error);
             return Err(error);
         }
     };
-    // Asked again under this lock: while input was released, scanning can
-    // have stopped or a phone can have taken over. Whatever did that has
-    // seen to the scanner, so the trial is refused and nothing is reset.
-    ready()?;
-    if !d.driven_by(c.enabled.load(Ordering::SeqCst), input_generation, remote) {
-        return Err(NOT_READY.into());
-    }
-    // From here a failure resets the scanner as a switch action's failure
-    // would, rather than leaving it half started.
+    // Input is released, so from here a failure resets the scanner as a
+    // switch action's failure would, rather than leaving it half started.
     let result = (|| -> Result<(), String> {
-        // Made in the lock scope that installs it, so it has any panels and
-        // settings saved while input was released.
-        let (session, display, request) = trial_session(app, &d, &target)?;
+        // Made again in the lock scope that installs it, so it has any
+        // panels and settings saved while input was released. A page that
+        // cannot be opened again is tried as it opened a moment ago: nothing
+        // is installed yet, so that is no reason to reset a scan under way.
+        let (session, display, request) = trial_session(app, &d, &target).unwrap_or(opened);
         d.install(session);
         d.display = Some(display);
         let Data {
@@ -2958,28 +2973,117 @@ mod arming_tests {
     }
 
     #[test]
-    fn a_call_into_the_platform_runs_with_the_scanner_unlocked() {
-        use super::{unlocked, Controller};
+    fn input_is_released_with_the_scanner_unlocked() {
+        use super::{released, Controller};
         use crate::point_scan_runtime::PointScan;
         let controller = Controller::<PointScan>::with_config(Default::default());
         let data = controller.data.lock().unwrap();
         assert!(controller.data.try_lock().is_err());
         // Anything else can take the lock during the call, and change what
         // was decided before it.
-        let (data, returned) = unlocked(&controller, data, || {
+        let release = || {
             let mut other = controller
                 .data
                 .try_lock()
                 .expect("the scanner is unlocked during the call");
             other.input_generation = 7;
             other.message = "Changed meanwhile.".into();
-            "returned"
-        });
-        assert_eq!(returned, "returned");
-        // The lock handed back is held, and sees what changed.
+            Ok(true)
+        };
+        // What is asked afterwards sees the change, under the lock handed back.
+        let still_wanted = |data: &super::Data<PointScan>| {
+            assert!(controller.data.try_lock().is_err());
+            data.input_generation == 7
+        };
+        let data = released(&controller, data, release, still_wanted)
+            .expect("released")
+            .expect("still wanted");
         assert!(controller.data.try_lock().is_err());
-        assert_eq!(data.input_generation, 7);
         assert_eq!(data.message, "Changed meanwhile.");
+    }
+
+    #[test]
+    fn a_scan_is_not_started_once_the_scanner_changed_while_input_was_released() {
+        use super::{released, Controller, Ordering, Session, Settings};
+        use crate::{point_scan_runtime::PointScan, scanning::Action};
+        type Scanner = Controller<PointScan>;
+        // A local Select from capture 3 starts a scan, as `press` asks it:
+        // `meanwhile` runs while input is released, and says whether that
+        // capture is still running.
+        let starts = |meanwhile: fn(&Scanner) -> Result<bool, String>| {
+            let controller = Scanner::with_config(Default::default());
+            controller.enabled.store(true, Ordering::SeqCst);
+            let mut data = controller.data.lock().unwrap();
+            data.arm_local(Settings::default(), 3);
+            assert!(data.starts_scan(&Action::Select, false));
+            let started = released(
+                &controller,
+                data,
+                || meanwhile(&controller),
+                |data| {
+                    data.driven_by(controller.enabled.load(Ordering::SeqCst), 3, false)
+                        && data.starts_scan(&Action::Select, false)
+                },
+            )
+            .map(|admitted| admitted.is_some());
+            // Refused or not, nothing is left holding the scanner.
+            assert!(controller.data.try_lock().is_ok());
+            started
+        };
+        fn change(
+            controller: &Scanner,
+            change: fn(&mut super::Data<PointScan>),
+        ) -> Result<bool, String> {
+            change(&mut controller.data.lock().unwrap());
+            Ok(true)
+        }
+        assert_eq!(starts(|_| Ok(true)), Ok(true));
+        // The capture the press came from ended.
+        assert_eq!(starts(|_| Ok(false)), Ok(false));
+        // Scanning stopped.
+        assert_eq!(
+            starts(|controller| {
+                controller.enabled.store(false, Ordering::SeqCst);
+                Ok(true)
+            }),
+            Ok(false)
+        );
+        // Local capture started again: the press was made under the old one.
+        assert_eq!(
+            starts(|c| change(c, |data| data.arm_local(Settings::default(), 4))),
+            Ok(false)
+        );
+        // A phone took over, with a session numbered as the capture was.
+        assert_eq!(starts(|c| change(c, |data| data.remote = true)), Ok(false));
+        // A scan started meanwhile takes Select itself.
+        assert_eq!(
+            starts(|c| change(c, |data| {
+                let mut session = Session::new(super::test_workflow(&data.config), true);
+                session.action(Action::Select);
+                data.engine = Some(session);
+            })),
+            Ok(false)
+        );
+        // Input that could not be released is an error, and starts nothing.
+        assert_eq!(
+            starts(|_| Err("Input could not be released.".into())),
+            Err("Input could not be released.".into())
+        );
+    }
+
+    #[test]
+    fn what_is_asked_again_is_not_asked_of_a_scanner_whose_capture_ended() {
+        use super::{released, Controller};
+        use crate::point_scan_runtime::PointScan;
+        let controller = Controller::<PointScan>::with_config(Default::default());
+        let data = controller.data.lock().unwrap();
+        let admitted = released(
+            &controller,
+            data,
+            || Ok(false),
+            |_| panic!("asked of a scanner the press no longer drives"),
+        );
+        assert!(admitted.is_ok_and(|admitted| admitted.is_none()));
     }
 
     #[test]
