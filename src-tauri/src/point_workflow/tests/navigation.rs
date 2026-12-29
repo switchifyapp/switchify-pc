@@ -865,6 +865,49 @@ fn a_scan_that_ends_goes_back_to_the_kept_panel() {
 }
 
 #[test]
+fn a_setting_changed_in_a_point_scan_leaves_it_one_with_a_panel_kept() {
+    use crate::{point_scan::StartPanel, scan_keyboard::CloseTo};
+    for panel in [StartPanel::Mouse, StartPanel::Menu(Kind::Media)] {
+        let mut config = keeping(panel.clone());
+        let mut session = resting(&config, None);
+        session.action(Action::OpenPoint);
+        // A keyboard opened from a chosen point closes back to point scanning.
+        session.technique.open(Kind::Actions);
+        session.technique.selected(Item::Keyboard);
+        session.technique.execution_succeeded();
+        assert_eq!(place(&session.technique), Place::Keyboard, "{panel:?}");
+        assert_eq!(
+            session.technique.keyboard_close_to(),
+            CloseTo::PointScanning,
+            "{panel:?}"
+        );
+        // A setting chosen there, such as Show numbers, is applied to the
+        // scan with the settings every scan starts from.
+        config.keyboard_number_line = !config.keyboard_number_line;
+        session.technique.apply_config(config.point(), false);
+        assert_eq!(
+            session.technique.control_mode(),
+            ControlMode::Point,
+            "{panel:?}"
+        );
+        assert_eq!(
+            session.technique.keyboard_close_to(),
+            CloseTo::PointScanning,
+            "{panel:?}"
+        );
+        happen(&mut session.technique, Event::KeyboardClosed);
+        assert_eq!(place(&session.technique), Place::Point, "{panel:?}");
+    }
+    // Without a panel kept, the mode saved with the settings is the scan's.
+    let mut config = Config::default();
+    let mut workflow = scanning(&config);
+    assert_eq!(workflow.control_mode(), ControlMode::Point);
+    config.control_mode = ControlMode::Mouse;
+    workflow.apply_config(config.point(), false);
+    assert_eq!(workflow.control_mode(), ControlMode::Mouse);
+}
+
+#[test]
 fn keeping_a_panel_starts_every_scan_on_it_whatever_was_saved() {
     use crate::point_scan::StartPanel;
     for (mode, start_with) in [

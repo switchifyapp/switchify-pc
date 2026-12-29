@@ -585,7 +585,17 @@ impl Workflow {
         }
         let colors_changed =
             self.point.config.menu_scan.panel_colors != config.menu_scan.panel_colors;
-        self.point.config = config;
+        // With a panel kept on screen the settings name the mode every scan
+        // starts in, not the one this scan is in, which only it knows.
+        let control_mode = if config.keeps_panel {
+            self.point.config.control_mode
+        } else {
+            config.control_mode
+        };
+        self.point.config = PointSettings {
+            control_mode,
+            ..config
+        };
         self.keyboard
             .set_panel_size(self.point.config.keyboard_scan.panel_size);
         self.mouse

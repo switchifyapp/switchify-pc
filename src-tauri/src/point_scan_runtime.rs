@@ -32,18 +32,23 @@ pub struct Environment {
     /// The keyboard was open on the last tick.
     keyboard_open: bool,
 }
+/// A display `width` wide with its left edge at `x`, for tests.
+#[cfg(test)]
+fn display(name: &str, x: i32, width: u32) -> Display {
+    Display {
+        name: name.into(),
+        scale_factor: 1.0,
+        x,
+        y: 0,
+        width,
+        height: 1080,
+    }
+}
 impl Environment {
     /// An environment on one display, for tests of the runtime that holds it.
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
-        let display = Display {
-            name: "one".into(),
-            scale_factor: 1.0,
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1080,
-        };
+        let display = display("one", 0, 1920);
         Self {
             keyboard_area: bounds(&display),
             display,
@@ -1010,16 +1015,6 @@ mod tests {
         assert!(!keeps(crate::point_workflow::default_click((10, 20))));
         assert!(!keeps(Request::OpenKeyboard));
         assert!(!keeps(Request::DragStart((10, 20))));
-    }
-    fn display(name: &str, x: i32, width: u32) -> Display {
-        Display {
-            name: name.into(),
-            scale_factor: 1.0,
-            x,
-            y: 0,
-            width,
-            height: 1080,
-        }
     }
     #[test]
     fn only_a_chosen_point_is_held_to_its_window() {
