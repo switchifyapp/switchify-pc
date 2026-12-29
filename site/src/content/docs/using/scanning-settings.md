@@ -60,11 +60,13 @@ The panel covers part of the screen. The windows behind it keep their size and d
 You can still clear the screen for a while:
 
 - [**Hide panel**](/using/panels/#hide-a-panel) hides the panel until you press Select or a switch set to **Hide / show panel**.
-- [Hide panels after inactivity](#hide-panels-after-inactivity) hides it after the time you set, and any switch brings it back.
+- [Hide panels after inactivity](#hide-panels-after-inactivity) hides it after the time you set, and any switch brings it back. A switch set to open a panel or to **Stop scanning** does that instead.
 
 Either way the panel comes back waiting, and the press that brings it back starts no scan.
 
 If your phone connects or disconnects while the panel waits, it carries on waiting.
+
+If Switchify PC can't show the panel, for example while no display can be read, Home says so and the panel appears as soon as it can.
 
 The panel leaves the screen while scanning is off, such as when listening is paused or no switch is set to Select, and returns when scanning is ready again. It is one setting for every panel, and it follows you to other computers when you sign in.
 

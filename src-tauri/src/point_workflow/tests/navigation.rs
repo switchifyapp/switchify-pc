@@ -1030,4 +1030,143 @@ fn a_resting_panel_follows_edits_and_a_deleted_one_gives_way_to_home() {
     // Still resting, so a phone joining starts no scan on Home either.
     assert!(session.technique.retain_panel());
     assert_eq!(session.technique.phase(), waiting);
+    // A panel with no way back to Home gives way to it too, and takes its
+    // place again once it has one. A hidden panel stays hidden through both.
+    let stuck = || board("mine", "Mine", vec![vec![("Paste", PanelAction::Close)]]);
+    let fixed = || board("mine", "Mine", vec![vec![("Back", PanelAction::Back)]]);
+    for hidden in [false, true] {
+        let mut session = resting(&keeping(StartPanel::Custom("mine".into())), None);
+        if hidden {
+            session.action(Action::HidePanel);
+        }
+        for (panel, expected) in [(stuck(), Place::Home), (fixed(), Place::Panel)] {
+            session.technique.set_panels(vec![panel]);
+            assert_eq!(place(&session.technique), expected, "{hidden}");
+            assert_eq!(session.technique.frame().tiles.is_empty(), hidden);
+        }
+        // Brought back, it is still waiting for Select.
+        if hidden {
+            assert_eq!(session.action(Action::Select), None);
+        }
+        assert_eq!(session.technique.phase(), waiting, "{hidden}");
+        assert!(!highlighted_anywhere(&session.technique), "{hidden}");
+    }
+    // Once a switch has started the scan, an edit leaves Home where the
+    // user is, as it does for any open page.
+    let mut session = resting(&keeping(StartPanel::Custom("mine".into())), None);
+    session.technique.set_panels(vec![stuck()]);
+    session.action(Action::Select);
+    session.technique.set_panels(vec![fixed()]);
+    assert_eq!(place(&session.technique), Place::Home);
+    assert_eq!(
+        session.technique.phase(),
+        Phase::Workflow(WorkflowPhase::Menu)
+    );
+}
+
+/// A phone taking over the switches, as the runtime does it: the panel is
+/// kept, then told which phone can be disconnected.
+fn phone_joins(workflow: &mut Workflow) {
+    assert!(workflow.retain_panel());
+    workflow.set_remote_scanning("phone", &[]);
+}
+
+#[test]
+fn a_phone_taking_over_leaves_a_resting_home_waiting_with_its_disconnect_tile() {
+    use crate::point_scan::StartPanel;
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    let disconnects = |workflow: &Workflow| {
+        workflow
+            .frame()
+            .tiles
+            .iter()
+            .any(|tile| tile.text == Item::Disconnect.label())
+    };
+    // Home is kept on screen when it is chosen, and in place of a panel
+    // that is gone or has no way back to it.
+    for panel in [
+        StartPanel::Menu(Kind::Home),
+        StartPanel::Custom("gone".into()),
+        StartPanel::Custom("stuck".into()),
+    ] {
+        let mut session = resting(&keeping(panel.clone()), None);
+        assert!(!disconnects(&session.technique), "{panel:?}");
+        phone_joins(&mut session.technique);
+        let workflow = &mut session.technique;
+        assert_eq!(place(workflow), Place::Home, "{panel:?}");
+        assert!(disconnects(workflow), "{panel:?}");
+        assert_eq!(workflow.phase(), waiting, "{panel:?}");
+        assert!(!highlighted_anywhere(workflow), "{panel:?}");
+        let shown = workflow.frame().tiles;
+        for _ in 0..40 {
+            session.tick(250, false);
+        }
+        assert_eq!(session.technique.frame().tiles, shown, "{panel:?}");
+        // The phone leaving takes the tile away and starts no scan either.
+        assert!(session.technique.retain_panel(), "{panel:?}");
+        assert!(!disconnects(&session.technique), "{panel:?}");
+        assert_eq!(session.technique.phase(), waiting, "{panel:?}");
+        // Select then scans Home for whichever source presses it.
+        phone_joins(&mut session.technique);
+        assert_eq!(session.action(Action::Select), None, "{panel:?}");
+        assert_eq!(
+            session.technique.phase(),
+            Phase::Workflow(WorkflowPhase::Menu),
+            "{panel:?}"
+        );
+    }
+    // A Home that hid while resting stays hidden and waiting.
+    let mut session = resting(&keeping(StartPanel::Menu(Kind::Home)), None);
+    session.action(Action::HidePanel);
+    phone_joins(&mut session.technique);
+    assert!(session.technique.frame().tiles.is_empty());
+    assert_eq!(session.action(Action::Select), None);
+    assert_eq!(session.technique.phase(), waiting);
+    // A Home that a switch is scanning starts again for the phone, as ever.
+    let mut session = resting(&keeping(StartPanel::Menu(Kind::Home)), None);
+    session.action(Action::Select);
+    phone_joins(&mut session.technique);
+    assert_eq!(
+        session.technique.phase(),
+        Phase::Workflow(WorkflowPhase::Menu)
+    );
+}
+
+#[test]
+fn a_switch_a_waiting_panel_ignores_leaves_it_resting() {
+    use crate::point_scan::StartPanel;
+    for (panel, expected) in [
+        (StartPanel::Mouse, Place::MousePanel),
+        (StartPanel::Keyboard, Place::Keyboard),
+        (StartPanel::Menu(Kind::Home), Place::Home),
+        (StartPanel::Menu(Kind::Media), Place::Menu(Kind::Media)),
+    ] {
+        for ignored in [Action::Next, Action::Back, Action::Reverse] {
+            let name = format!("{panel:?} {ignored:?}");
+            let mut session = resting(&keeping(panel.clone()), None);
+            let waiting = session.technique.phase();
+            let shown = session.technique.frame().tiles;
+            assert_eq!(session.action(ignored), None, "{name}");
+            assert_eq!(session.technique.frame().tiles, shown, "{name}");
+            phone_joins(&mut session.technique);
+            assert_eq!(place(&session.technique), expected, "{name}");
+            assert_eq!(session.technique.phase(), waiting, "{name}");
+            assert!(!highlighted_anywhere(&session.technique), "{name}");
+        }
+    }
+    // Scanned by hand, Next moves the highlight, so the panel is in use and
+    // is kept as any open panel is.
+    let mut config = keeping(StartPanel::Keyboard);
+    config.automatic = false;
+    let mut session = resting(&config, None);
+    assert!(session.technique.resting);
+    session.action(Action::Next);
+    assert!(!session.technique.resting);
+    // Hiding it and bringing it back is not use.
+    let mut session = resting(&config, None);
+    session.action(Action::HidePanel);
+    assert!(session.technique.resting);
+    session.action(Action::Select);
+    assert!(session.technique.resting);
+    assert!(!session.technique.frame().tiles.is_empty());
 }

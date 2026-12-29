@@ -389,6 +389,15 @@ impl Workflow {
     /// opened. Saving something else leaves the open page alone, so the
     /// scan keeps its place.
     fn refresh_page(&mut self, saved: Saved) {
+        if self.resting && self.stage == Stage::Menu && saved != Saved::Extras {
+            // The panel kept on screen is the start panel as it now stands.
+            // An edit can take away its way back to Home, which puts Home
+            // in its place, or give it back.
+            let hidden = self.panel_hidden;
+            self.rest_on_start_panel();
+            self.panel_hidden = hidden;
+            return;
+        }
         match self.stage {
             Stage::Menu if saved != Saved::Extras => {
                 let (suspended, waiting) = (self.menu.suspended(), self.menu.waiting());
@@ -1110,6 +1119,11 @@ impl Workflow {
         });
         if self.menu_open() && self.menu.kind == Kind::Home {
             self.open_home();
+            // Home was rebuilt for its Disconnect tile. Kept on screen
+            // between scans, it goes on waiting for Select.
+            if self.resting {
+                self.wait_for_select();
+            }
         }
     }
 
@@ -2030,6 +2044,11 @@ impl Workflow {
             self.execution_succeeded();
         }
         self.resting = true;
+        self.wait_for_select();
+    }
+    /// Makes the open panel wait for Select before it scans, unless it is
+    /// scanned by hand.
+    fn wait_for_select(&mut self) {
         if !self.active_preferences().automatic {
             return;
         }
@@ -2038,6 +2057,15 @@ impl Workflow {
             Stage::Keyboard => self.keyboard.wait(),
             Stage::Menu => self.menu.wait(),
             _ => {}
+        }
+    }
+    /// The open panel scans only once Select is pressed.
+    fn waits_for_select(&self) -> bool {
+        match self.stage {
+            Stage::Mouse => self.mouse.suspended(),
+            Stage::Keyboard => self.keyboard.suspended(),
+            Stage::Menu => self.menu.suspended(),
+            _ => false,
         }
     }
     /// The menu or panel of the user's that Panel scanning starts on, when it is not
@@ -2300,6 +2328,135 @@ impl Workflow {
         self.destination = (0, 0);
         self.point.reset();
     }
+    /// What a switch does to the scan, and anything the runtime must run
+    /// for it.
+    fn act(&mut self, action: Action) -> Option<Request> {
+        if self.panel_hidden {
+            self.panel_hidden = false;
+            if !action.opens_panel() {
+                // A switch can hide the highlight just before it moves. Give
+                // it a full interval without clearing a wait or changing direction.
+                match self.stage {
+                    Stage::Menu => self.menu.reset_scan_clock(),
+                    Stage::Keyboard => self.keyboard.reset_scan_clock(),
+                    Stage::Mouse => self.mouse.reset_scan_clock(),
+                    _ => {}
+                }
+                return None;
+            }
+        }
+        if self.prediction_panel_open() && crate::prediction::inserting() {
+            return None;
+        }
+        self.following = false;
+        self.leaving_home = false;
+        // Anything that reaches a repeating key stops it, and only an
+        // explicit change of mode goes on to act.
+        if self.end_key_repeat() && !action.opens_panel() {
+            return None;
+        }
+        // During Auto select a short press can still be Hide when a hold
+        // opens a panel. Let the countdown consume it and cancel the click.
+        if action == Action::HidePanel && self.stage != Stage::Countdown {
+            self.hide_panel();
+            return None;
+        }
+        self.key_repeat = None;
+        let target = match &action {
+            Action::OpenMenu(menu) => Some(TrialTarget::Menu { menu: *menu }),
+            Action::OpenCustomPanel(id) => Some(TrialTarget::Panel { id: id.clone() }),
+            _ => None,
+        };
+        if let Some(target) = target {
+            return match self.open_for_switch(&target) {
+                Ok(request) => request,
+                Err(error) => {
+                    self.error = Some(error);
+                    None
+                }
+            };
+        }
+        if action == Action::OpenPoint {
+            return self.open_point();
+        }
+        if action == Action::OpenMouse {
+            if self.stage == Stage::MouseRadar {
+                self.radar_back();
+                return None;
+            }
+            if self.mouse_open() {
+                return None;
+            }
+            return self.open_mouse(true);
+        }
+        if action == Action::OpenKeyboard {
+            if self.keyboard_open() {
+                return None;
+            }
+            return self.selected(Item::Keyboard);
+        }
+        match self.stage {
+            Stage::Keyboard => {
+                let output = self
+                    .keyboard
+                    .handle_with_context(action, crate::prediction::keyboard_input_context());
+                self.set_dock(self.keyboard.dock);
+                return self.keyboard_output(output);
+            }
+            Stage::KeyboardOpening => {}
+            Stage::Mouse => {
+                if let Some(key) = self.mouse.handle(action) {
+                    return self.mouse_key(key);
+                }
+            }
+            Stage::MouseMoving | Stage::MouseScrolling => {}
+            Stage::MouseRadar => {
+                if let Some((x, y)) = self.radar.as_mut().and_then(|radar| radar.handle(action)) {
+                    self.end_radar(true);
+                    return Some(Request::MouseMoveAbsolute { x, y });
+                }
+                return self.radar_follow();
+            }
+            Stage::Point | Stage::Destination => {
+                if let Some(point) = self.point.handle(action) {
+                    if self.stage == Stage::Destination {
+                        self.destination = point;
+                        self.open(Kind::ConfirmDrag);
+                    } else {
+                        let (target, menu) = selection_policy(
+                            point,
+                            self.point.config.menu_scan,
+                            !self.panels.is_empty(),
+                        );
+                        self.source = target;
+                        self.show_menu(menu);
+                        self.elapsed = 0;
+                        if self.point.config.auto_select_enabled {
+                            self.stage = Stage::Countdown;
+                        }
+                    }
+                }
+            }
+            Stage::Menu => {
+                if self.error.is_some() {
+                    if action == Action::Select {
+                        self.error = None;
+                        self.menu.restart_interval();
+                    }
+                    return None;
+                }
+                if let Some(item) = self.menu.handle(action) {
+                    return self.selected(item);
+                }
+            }
+            Stage::Countdown => {
+                self.elapsed = 0;
+                self.open(Kind::Actions);
+            }
+            Stage::Idle | Stage::Executing => {}
+        }
+        None
+    }
 }
 impl Technique for Workflow {
     type Selection = Request;
@@ -2526,133 +2683,15 @@ impl Technique for Workflow {
         hasher.finish()
     }
     fn handle(&mut self, action: Action) -> Option<Request> {
-        if self.panel_hidden {
-            self.panel_hidden = false;
-            if !action.opens_panel() {
-                // A switch can hide the highlight just before it moves. Give
-                // it a full interval without clearing a wait or changing direction.
-                match self.stage {
-                    Stage::Menu => self.menu.reset_scan_clock(),
-                    Stage::Keyboard => self.keyboard.reset_scan_clock(),
-                    Stage::Mouse => self.mouse.reset_scan_clock(),
-                    _ => {}
-                }
-                return None;
-            }
-        }
-        if self.prediction_panel_open() && crate::prediction::inserting() {
-            return None;
-        }
-        self.following = false;
-        self.leaving_home = false;
-        // Anything that reaches a repeating key stops it, and only an
-        // explicit change of mode goes on to act.
-        if self.end_key_repeat() && !action.opens_panel() {
-            return None;
-        }
-        // During Auto select a short press can still be Hide when a hold
-        // opens a panel. Let the countdown consume it and cancel the click.
-        if action == Action::HidePanel && self.stage != Stage::Countdown {
-            self.hide_panel();
-            return None;
-        }
-        // Hiding the panel leaves it resting. Any other switch acts on it.
-        self.resting = false;
-        self.key_repeat = None;
-        let target = match &action {
-            Action::OpenMenu(menu) => Some(TrialTarget::Menu { menu: *menu }),
-            Action::OpenCustomPanel(id) => Some(TrialTarget::Panel { id: id.clone() }),
-            _ => None,
-        };
-        if let Some(target) = target {
-            return match self.open_for_switch(&target) {
-                Ok(request) => request,
-                Err(error) => {
-                    self.error = Some(error);
-                    None
-                }
-            };
-        }
-        if action == Action::OpenPoint {
-            return self.open_point();
-        }
-        if action == Action::OpenMouse {
-            if self.stage == Stage::MouseRadar {
-                self.radar_back();
-                return None;
-            }
-            if self.mouse_open() {
-                return None;
-            }
-            return self.open_mouse(true);
-        }
-        if action == Action::OpenKeyboard {
-            if self.keyboard_open() {
-                return None;
-            }
-            return self.selected(Item::Keyboard);
-        }
-        match self.stage {
-            Stage::Keyboard => {
-                let output = self
-                    .keyboard
-                    .handle_with_context(action, crate::prediction::keyboard_input_context());
-                self.set_dock(self.keyboard.dock);
-                return self.keyboard_output(output);
-            }
-            Stage::KeyboardOpening => {}
-            Stage::Mouse => {
-                if let Some(key) = self.mouse.handle(action) {
-                    return self.mouse_key(key);
-                }
-            }
-            Stage::MouseMoving | Stage::MouseScrolling => {}
-            Stage::MouseRadar => {
-                if let Some((x, y)) = self.radar.as_mut().and_then(|radar| radar.handle(action)) {
-                    self.end_radar(true);
-                    return Some(Request::MouseMoveAbsolute { x, y });
-                }
-                return self.radar_follow();
-            }
-            Stage::Point | Stage::Destination => {
-                if let Some(point) = self.point.handle(action) {
-                    if self.stage == Stage::Destination {
-                        self.destination = point;
-                        self.open(Kind::ConfirmDrag);
-                    } else {
-                        let (target, menu) = selection_policy(
-                            point,
-                            self.point.config.menu_scan,
-                            !self.panels.is_empty(),
-                        );
-                        self.source = target;
-                        self.show_menu(menu);
-                        self.elapsed = 0;
-                        if self.point.config.auto_select_enabled {
-                            self.stage = Stage::Countdown;
-                        }
-                    }
-                }
-            }
-            Stage::Menu => {
-                if self.error.is_some() {
-                    if action == Action::Select {
-                        self.error = None;
-                        self.menu.restart_interval();
-                    }
-                    return None;
-                }
-                if let Some(item) = self.menu.handle(action) {
-                    return self.selected(item);
-                }
-            }
-            Stage::Countdown => {
-                self.elapsed = 0;
-                self.open(Kind::Actions);
-            }
-            Stage::Idle | Stage::Executing => {}
-        }
-        None
+        let rested_on = self.resting.then(|| self.open_panel());
+        let hidden = self.panel_hidden;
+        let request = self.act(action);
+        // A switch the waiting panel took no notice of, such as Next, or one
+        // that only hid it or brought it back, leaves it resting.
+        self.resting = request.is_none()
+            && rested_on == Some(self.open_panel())
+            && (self.waits_for_select() || self.panel_hidden != hidden);
+        request
     }
     fn advance(&mut self, ms: u64) {
         match self.stage {

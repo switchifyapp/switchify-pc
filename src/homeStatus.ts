@@ -43,7 +43,10 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: "Press Select to bring the panel back." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
   const keptPanel = keptPanelName(scanning.config, startSources);
-  if (scanning.enabled && keptPanel) return { title: "Ready", tone: "ready", message: `${keptPanel} stays on screen between scans. Use your switches to scan it.` };
+  // With no scan under way the kept panel is not on screen: it could not be shown, and the scanner's message says why.
+  if (scanning.enabled && keptPanel) return scanning.phase === "idle"
+    ? { title: "Switch control", tone: "neutral", message: scanning.message }
+    : { title: "Ready", tone: "ready", message: `${keptPanel} stays on screen between scans. Use your switches to scan it.` };
   if (scanning.enabled) return { title: "Ready", tone: "ready", message: selectOpensHome(scanning.config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
   return { title: "Switch control", tone: "neutral", message: scanning.message };
 }

@@ -572,13 +572,35 @@ impl<A: Adapter> Data<A> {
             .as_mut()
             .is_some_and(|engine| engine.wait_unused(elapsed_ms))
     }
-    /// Whether the panel kept on screen should be shown now: the user keeps
-    /// one, no scan is running, and a panel that could not be made a moment
-    /// ago is not tried again every tick.
-    fn rest_due(&self, now: Instant) -> bool {
-        A::rests(&self.config)
+    /// Whether the panel kept on screen should be shown now: scanning is
+    /// armed, the user keeps one, no scan is running, and a panel that could
+    /// not be made a moment ago is not tried again every tick.
+    fn rest_due(&self, armed: bool, now: Instant) -> bool {
+        armed
+            && A::rests(&self.config)
             && !self.engine.as_ref().is_some_and(Session::active)
             && self.rest_retry.is_none_or(|at| now >= at)
+    }
+    /// The panel kept on screen could not be made. It is tried again
+    /// shortly, with scanning still armed: stopping scanning for it would
+    /// only arm scanning again to fail the same way. Home says why meanwhile.
+    fn rest_failed(&mut self, error: &str, now: Instant) {
+        self.message = format!("{KEPT_PANEL_FAILED} {error}");
+        self.rest_retry = Some(now + std::time::Duration::from_millis(RETRY_MS));
+    }
+    /// Rests on a session made for the panel kept on screen, in place of the
+    /// scan that ended. Returns whether its technique keeps anything there.
+    fn rest_on(&mut self, mut session: Session<A::Technique>) -> bool {
+        if !session.rest() {
+            return false;
+        }
+        // The failure is over. Anything said since it, such as why scanning
+        // stopped and started again, stands.
+        if self.rest_retry.take().is_some() && self.message.starts_with(KEPT_PANEL_FAILED) {
+            self.message = READY_MESSAGE.into();
+        }
+        self.engine = Some(session);
+        true
     }
     fn update_prediction_capture(&self) {
         crate::prediction::set_captured_keys(&prediction_captured_keys(
@@ -757,15 +779,14 @@ fn remote_start_outcome(start: Result<Armed, String>, current: bool) -> RemoteSt
     }
 }
 const STARTING_MESSAGE: &str = "Starting switch capture...";
+const READY_MESSAGE: &str = "Ready. Press the select switch to begin.";
+/// Leads the reason a panel kept on screen could not be shown.
+const KEPT_PANEL_FAILED: &str = "The panel kept on screen could not be shown.";
 /// What `ensure` does with an attempt's outcome: the message to show,
 /// whether to wait before the next attempt, and whether scanning is on.
 fn settle_attempt(outcome: Result<Armed, (String, bool)>) -> (String, bool, bool) {
     match outcome {
-        Ok(Armed::Ready) => (
-            "Ready. Press the select switch to begin.".into(),
-            false,
-            true,
-        ),
+        Ok(Armed::Ready) => (READY_MESSAGE.into(), false, true),
         Ok(Armed::Starting) => (STARTING_MESSAGE.into(), false, false),
         Err((message, failed)) => (message, failed, false),
     }
@@ -1142,35 +1163,29 @@ fn next_session<A: Adapter>(
 /// With a panel kept on screen, shows it whenever scanning is on and no scan
 /// is running: once scanning is ready, and as soon as a scan ends. It is a
 /// new session, as the one Select starts is. Main thread only.
-///
-/// A panel that cannot be made is tried again shortly. Stopping scanning for
-/// it would only arm scanning again to fail the same way.
 fn rest_between_scans<A: Adapter>(app: &AppHandle) -> Result<(), String> {
     let c = app.state::<Controller<A>>();
-    // What the scan just did can have stopped scanning, and the reset that
-    // follows would only take the panel away again.
-    if !c.enabled.load(Ordering::SeqCst) {
-        return Ok(());
-    }
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
     let now = Instant::now();
-    if !d.rest_due(now) {
+    // Read here, not before the scan acted: what it did can have stopped
+    // scanning, and the reset that follows would take the panel away again.
+    if !d.rest_due(c.enabled.load(Ordering::SeqCst), now) {
         return Ok(());
     }
-    let (mut session, environment) = match next_session(app, &d) {
-        Ok(next) => next,
+    match next_session(app, &d) {
+        Ok((session, environment)) => {
+            if !d.rest_on(session) {
+                return Ok(());
+            }
+            d.display = Some(environment);
+        }
         Err(error) => {
-            eprintln!("Switchify could not show the panel kept on screen: {error}");
-            d.rest_retry = Some(now + std::time::Duration::from_millis(RETRY_MS));
+            d.rest_failed(&error, now);
+            drop(d);
+            publish::<A>(app);
             return Ok(());
         }
-    };
-    d.rest_retry = None;
-    if !session.rest() {
-        return Ok(());
     }
-    d.engine = Some(session);
-    d.display = Some(environment);
     A::prepare(app)?;
     let Data {
         display, engine, ..
@@ -2812,25 +2827,82 @@ mod arming_tests {
         let now = Instant::now();
         let controller = Controller::<PointScan>::with_config(Config::default());
         let mut data = controller.data.lock().unwrap();
-        assert!(!data.rest_due(now));
+        assert!(!data.rest_due(true, now));
         data.config.scan_preferences.keep_panel_on_screen = true;
-        assert!(data.rest_due(now));
+        assert!(data.rest_due(true, now));
+        // Scanning that is not armed shows nothing.
+        assert!(!data.rest_due(false, now));
 
         // A panel that could not be made waits for its retry, to the millisecond.
         let retry = now + Duration::from_millis(RETRY_MS);
         data.rest_retry = Some(retry);
-        assert!(!data.rest_due(retry - Duration::from_millis(1)));
-        assert!(data.rest_due(retry));
+        assert!(!data.rest_due(true, retry - Duration::from_millis(1)));
+        assert!(data.rest_due(true, retry));
         data.rest_retry = None;
 
         let mut session = Session::new(super::test_workflow(&data.config), true);
         assert!(session.rest());
         data.engine = Some(session);
-        assert!(!data.rest_due(now));
+        assert!(!data.rest_due(true, now));
         data.engine.as_mut().unwrap().reset();
-        assert!(data.rest_due(now));
+        assert!(data.rest_due(true, now));
         data.config.scan_preferences.keep_panel_on_screen = false;
-        assert!(!data.rest_due(now));
+        assert!(!data.rest_due(true, now));
+    }
+
+    #[test]
+    fn a_kept_panel_that_cannot_be_made_says_why_and_is_tried_again() {
+        use super::{Controller, Instant, Session, KEPT_PANEL_FAILED, READY_MESSAGE, RETRY_MS};
+        use crate::{
+            point_scan::Config, point_scan_runtime::PointScan, point_workflow::Phase,
+            scanning::Technique,
+        };
+        use std::time::Duration;
+        let now = Instant::now();
+        let mut config = Config::default();
+        config.scan_preferences.keep_panel_on_screen = true;
+        let controller = Controller::<PointScan>::with_config(config);
+        let mut data = controller.data.lock().unwrap();
+        // The scan that ended is still there, and stays until a panel is made.
+        let mut ended = Session::new(super::test_workflow(&data.config), true);
+        ended.reset();
+        data.engine = Some(ended);
+        data.message = READY_MESSAGE.into();
+
+        data.rest_failed("No display.", now);
+        assert_eq!(data.message, format!("{KEPT_PANEL_FAILED} No display."));
+        assert!(!data.engine.as_ref().unwrap().active());
+        let retry = now + Duration::from_millis(RETRY_MS);
+        assert!(!data.rest_due(true, retry - Duration::from_millis(1)));
+        assert!(data.rest_due(true, retry));
+
+        // Made at the retry, the panel takes the ended scan's place, waiting,
+        // and the failure is no longer reported.
+        let made = Session::new(super::test_workflow(&data.config), true);
+        assert!(data.rest_on(made));
+        let engine = data.engine.as_ref().unwrap();
+        assert!(engine.active());
+        assert!(matches!(
+            engine.technique.phase(),
+            Phase::Workflow(crate::point_workflow::WorkflowPhase::MouseSuspended)
+        ));
+        assert_eq!(data.message, READY_MESSAGE);
+        assert!(data.rest_retry.is_none());
+        assert!(!data.rest_due(true, retry));
+
+        // A panel made with no failure before it leaves the message alone,
+        // and so does one made after something else has been said.
+        for failed_first in [false, true] {
+            data.engine.as_mut().unwrap().reset();
+            if failed_first {
+                data.rest_failed("No display.", now);
+            }
+            data.message = "Local scanning resumed.".into();
+            let made = Session::new(super::test_workflow(&data.config), true);
+            assert!(data.rest_on(made));
+            assert_eq!(data.message, "Local scanning resumed.");
+            assert!(data.rest_retry.is_none());
+        }
     }
 
     #[test]
