@@ -57,7 +57,7 @@ Greptile has scored most pull requests here 5/5. The ones that scored lower shar
   - Focus must move to a control that is on screen.
   - A listener registered asynchronously must still be removed when the component unmounts first.
   - Check the layout at each breakpoint width, and text contrast in light and dark.
-- **Workflows and scripts.** Pass workflow inputs to the shell through `env`, never by writing them into the script. Pin third-party actions to a commit SHA; #2020 tracks the one existing action that is not. Check a release artifact's content, not only its file name.
+- **Workflows and scripts.** Pass workflow inputs to the shell through `env`, never by writing them into the script. Pin third-party actions to a commit SHA, with the version in a trailing comment; `scripts/workflow-actions.node-test.mjs` checks this. Check a release artifact's content, not only its file name.
 
 ## Validation
 
