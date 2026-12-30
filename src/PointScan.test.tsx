@@ -512,6 +512,8 @@ it.each([
   { name: "a press and a hold cover both", switches: [binding("Space", "select", ["back"]), binding("KeyN", "next")], config: {}, note: "" },
   { name: "there is only Select and the keyboard is manual", switches: [selectSwitch], config: keyboardManual, note: cannotScan },
   { name: "there is only Select and every part is manual", switches: [selectSwitch], config: { automatic: false }, note: cannotScan },
+  // The shared setting is off, but each part has its own automatic choice, so nothing scans manually.
+  { name: "only the shared setting is manual", switches: [selectSwitch], config: { automatic: false, scanPreferences: { ...defaultScanPreferences, point: { automatic: true }, mouse: { automatic: true }, menu: { automatic: true }, keyboard: { automatic: true } } }, note: needsBoth },
   { name: "both are covered and the keyboard is manual", switches: [selectSwitch, binding("KeyN", "next"), binding("KeyP", "back")], config: keyboardManual, note: "" },
 ])("says beside Automatic scanning what manual scanning needs when $name", async ({ switches, config, note }) => {
   mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config: { ...defaultPointScanConfig, ...config } } : initial);
@@ -532,7 +534,7 @@ it("explains the missing switches by whether a part already scans manually", asy
   render(<PointScan switches={[selectSwitch]} />);
   await screen.findByText(initial.message);
   showNoteDetail("manual scanning");
-  expect(screen.getByText(/Add them on the Switches page first\./)).toBeInTheDocument();
+  expect(screen.getByText(/Add them on the Switches page first\. If any part scans manually without them, this computer's switches stop scanning every part\.$/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: "Automatic scanning" }));
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Automatic scanning" })).toHaveAccessibleDescription(cannotScan));
   // The same note, still open, now says how to get scanning back.

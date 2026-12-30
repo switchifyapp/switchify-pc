@@ -96,7 +96,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
   const manualScanningNote: NoteProps | undefined = !switches || coversManualScanning(switches) ? undefined
     : scannerAreas.some(scanner => !areaOptions(config, scanner).automatic)
       ? { about: 'manual scanning', summary: "This computer's switches cannot scan until they cover Next and Previous.", detail: "A part is set to manual scanning, which needs Select, Next and Previous. Until this computer's switches cover all three, they scan no part, automatic ones included. Add them on the Switches page, or turn Automatic scanning on for every part, which needs only Select." }
-      : { about: 'manual scanning', summary: 'Manual scanning needs switches set to Next and Previous.', detail: "This computer's switches do not cover both. Add them on the Switches page first. Turn this off for any part without them, and this computer's switches stop scanning every part." };
+      : { about: 'manual scanning', summary: 'Manual scanning needs switches set to Next and Previous.', detail: "This computer's switches do not cover both. Add them on the Switches page first. If any part scans manually without them, this computer's switches stop scanning every part." };
   const usualOption = area === 'shared' ? [{ value: 'standard' as const, label: 'Usual for each scanner' }] : [];
   const change = <K extends keyof ScanOptions>(key: K, value: ScanOptions[K] | undefined) => {
     if (area !== 'shared') {
