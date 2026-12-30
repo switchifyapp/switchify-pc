@@ -719,13 +719,13 @@ impl Workflow {
         self.set_dock(previous.dock);
         self.saved_dock = previous.saved_dock;
     }
-    /// Home, or a menu opened from it, is showing. Nothing in it acts at a point.
     /// Whether choosing Line only or Grid then line starts a point scan at
     /// once. From Home, or a page opened from it, the choice is saved for
     /// the next point scan and Home stays open.
     pub fn restarts_point_scan(&self) -> bool {
         !self.home_open()
     }
+    /// Home, or a menu opened from it, is showing. Nothing in it acts at a point.
     pub fn home_open(&self) -> bool {
         self.stage == Stage::Menu
             && (self.menu.kind == Kind::Home
