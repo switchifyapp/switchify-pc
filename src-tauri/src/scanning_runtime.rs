@@ -4102,8 +4102,7 @@ mod switch_cover_tests {
     const NEEDS_SELECT: &str =
         "Scanning starts once a switch has the Select action. Add one in Settings → Switches.";
     const KEYBOARD_IS_MANUAL: &str = "Manual scanning is on for the mouse panel and the keyboard. Scanning starts once switches cover Select, Next and Previous.";
-    const ALL_MANUAL: &str =
-        "Manual scanning starts once switches cover Select, Next and Previous.";
+    const ALL_MANUAL: &str = "Manual scanning is on for every part. Scanning starts once switches cover Select, Next and Previous.";
 
     /// This computer's switches, keeping only those whose press does one of
     /// `actions`.
@@ -4180,7 +4179,7 @@ mod switch_cover_tests {
     }
 
     #[test]
-    fn every_scanner_manual_keeps_the_message_that_names_none() {
+    fn every_scanner_manual_is_said_in_the_message() {
         assert_eq!(
             switches_cover::<PointScan>(&switches(&[Action::Select]), &all_manual()),
             Err(ALL_MANUAL.into())

@@ -174,17 +174,15 @@ impl Config {
             .map(|(_, name)| name)
             .collect()
     }
-    /// Why scanning stays off while the switches lack Next or Previous, when
-    /// only some scanners are manual: every scanner stops, so the message
-    /// names the ones that need those switches. `None` when all of them are
-    /// manual, or none is.
+    /// Why scanning stays off while the switches lack Next or Previous. One
+    /// manual scanner stops every scanner, so the message says which ones
+    /// need those switches. `None` when no scanner is manual.
     pub fn manual_scanning_blocked(&self) -> Option<String> {
         let manual = self.manual_scanners();
         let (last, rest) = manual.split_last()?;
-        if manual.len() == SCANNERS.len() {
-            return None;
-        }
-        let named = if rest.is_empty() {
+        let named = if manual.len() == SCANNERS.len() {
+            "every part".to_owned()
+        } else if rest.is_empty() {
             (*last).to_owned()
         } else {
             format!("{} and {last}", rest.join(", "))
@@ -845,15 +843,16 @@ mod tests {
         );
 
         // With every scanner manual there is no part to single out.
+        let every_part = Some(format!("Manual scanning is on for every part. {STARTS}"));
         config.scan_preferences.menu.automatic = Some(false);
         assert!(!config.switches().automatic);
-        assert_eq!(config.manual_scanning_blocked(), None);
+        assert_eq!(config.manual_scanning_blocked(), every_part);
         let mut shared = Config {
             automatic: false,
             ..Config::default()
         };
         assert!(!shared.switches().automatic);
-        assert_eq!(shared.manual_scanning_blocked(), None);
+        assert_eq!(shared.manual_scanning_blocked(), every_part);
 
         // A scanner set back to automatic is the one left out.
         shared.scan_preferences.menu.automatic = Some(true);

@@ -16,7 +16,7 @@ import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
 export type PanelPage = "mouse" | "keyboard";
 
-/** `switches` are this computer's saved switches, or null until they have loaded. */
+/** `switches` are the saved switches, or null while they are unknown. */
 export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels = null, builtins = [], requestedArea, onAreaOpened, pointer, switches = null }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode; switches?: Binding[] | null }) {
   const { config, state, update, chooseKeyboardLayout, pending } = controller;
   const [area, setArea] = useState<'shared' | ScanArea>(panelPage ?? 'shared');
@@ -91,12 +91,12 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
       ? 'Usually, menus stay where you selected, and the keyboard and mouse panel start from the beginning.'
       : 'Opening another page or menu starts from its beginning.' };
   // One part scanning manually is enough to need Next and Previous, and
-  // without them no part scans. Switches that have not loaded are unknown,
-  // not missing, so nothing is said until they have.
+  // without them this computer's switches scan no part. Switches that are
+  // unknown are not missing, so nothing is said about them.
   const manualScanningNote: NoteProps | undefined = !switches || coversManualScanning(switches) ? undefined
     : scannerAreas.some(scanner => !areaOptions(config, scanner).automatic)
-      ? { about: 'manual scanning', summary: 'Your switches cannot scan until they cover Next and Previous.', detail: "A part is set to manual scanning, which needs both. Until this computer's switches cover them, they scan no part, automatic ones included. Add them on the Switches page, or turn Automatic scanning on for every part." }
-      : { about: 'manual scanning', summary: 'Manual scanning needs switches set to Next and Previous.', detail: "This computer's switches do not cover both. Add them on the Switches page first. Turn this off for any part without them, and your switches stop scanning every part." };
+      ? { about: 'manual scanning', summary: "This computer's switches cannot scan until they cover Next and Previous.", detail: "A part is set to manual scanning, which needs Select, Next and Previous. Until this computer's switches cover all three, they scan no part, automatic ones included. Add them on the Switches page, or turn Automatic scanning on for every part, which needs only Select." }
+      : { about: 'manual scanning', summary: 'Manual scanning needs switches set to Next and Previous.', detail: "This computer's switches do not cover both. Add them on the Switches page first. Turn this off for any part without them, and this computer's switches stop scanning every part." };
   const usualOption = area === 'shared' ? [{ value: 'standard' as const, label: 'Usual for each scanner' }] : [];
   const change = <K extends keyof ScanOptions>(key: K, value: ScanOptions[K] | undefined) => {
     if (area !== 'shared') {

@@ -501,10 +501,10 @@ it("names the auto scan rate stepper and describes toggles by their notes", asyn
 const binding = (key: string, pressAction: SwitchAction, holdActions: SwitchAction[] = []): Binding => ({ id: `${pressAction}-${key}`, name: "Switch", key, pressAction, holdActions });
 const selectSwitch = binding("Space", "select");
 const needsBoth = "Manual scanning needs switches set to Next and Previous.";
-const cannotScan = "Your switches cannot scan until they cover Next and Previous.";
+const cannotScan = "This computer's switches cannot scan until they cover Next and Previous.";
 const keyboardManual = { scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false } } };
 it.each([
-  { name: "the switches have not loaded", switches: null, config: keyboardManual, note: "" },
+  { name: "the switches are unknown", switches: null, config: keyboardManual, note: "" },
   { name: "there is only Select", switches: [selectSwitch], config: {}, note: needsBoth },
   { name: "Previous is missing", switches: [selectSwitch, binding("KeyN", "next")], config: {}, note: needsBoth },
   { name: "Next is missing", switches: [selectSwitch, binding("KeyP", "back")], config: {}, note: needsBoth },
@@ -536,7 +536,7 @@ it("explains the missing switches by whether a part already scans manually", asy
   fireEvent.click(screen.getByRole("checkbox", { name: "Automatic scanning" }));
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Automatic scanning" })).toHaveAccessibleDescription(cannotScan));
   // The same note, still open, now says how to get scanning back.
-  expect(screen.getByText(/or turn Automatic scanning on for every part\./)).toBeInTheDocument();
+  expect(screen.getByText(/or turn Automatic scanning on for every part, which needs only Select\.$/)).toBeInTheDocument();
 });
 
 it("keeps rate values in manual mode and preserves keyboard settings when resetting overrides", async () => {
