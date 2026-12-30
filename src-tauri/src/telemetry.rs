@@ -1415,6 +1415,8 @@ mod tests {
         assert_eq!(disk.queue.len(), MAX_QUEUED_REPORTS);
         assert_eq!(disk.queue.first().unwrap().message, "failure 2");
         assert!(disk.queue.iter().all(|report| report.dataset == "runtime"));
+        // Nothing would ever deliver the retry that is pending; opting out cancels it.
+        service.set_consent(TelemetryConsent::Disabled);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
