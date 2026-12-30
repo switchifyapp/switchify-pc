@@ -76,6 +76,27 @@ describe("homeStatus", () => {
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
   });
 
+  // Every phase but the two with a status of their own. A phase added to the type has to be added here.
+  const underWay: Record<Exclude<PointScanState["phase"], "idle" | "panelHidden">, true> = {
+    autoSelecting: true, row: true, rowEscape: true, cell: true, x: true, y: true, menu: true, menuSuspended: true, dragDestination: true, dragConfirmation: true, executing: true,
+    keyboard: true, keyboardSuspended: true, keyboardOpening: true, keyboardRepeating: true, mouse: true, mouseSuspended: true, mouseMoving: true, mouseScrolling: true, mouseRadar: true,
+  };
+  const phases = Object.keys(underWay) as (keyof typeof underWay)[];
+
+  it.each(phases)("says a scan is under way, not how to start one, in the %s phase", (phase) => {
+    const scan = { title: "Scan under way", tone: "ready", message: "Switchify PC is scanning. Use your switches to control it." };
+    expect(homeStatus({ ...ready, scanning: { ...scanning, phase } })).toEqual(scan);
+    expect(homeStatus({ ...ready, selectBy: "hold", scanning: { ...scanning, phase } })).toEqual(scan);
+    // Whatever Select would start, it is not said during a scan.
+    expect(homeStatus({ ...ready, scanning: { ...scanning, phase, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } })).toEqual(scan);
+    // A pause and a scanner that is off keep their own status.
+    expect(homeStatus({ ...ready, scanning: { ...scanning, phase, paused: true } }).title).toBe("Paused");
+    expect(homeStatus({ ...ready, scanning: { ...scanning, phase, enabled: false } })).toEqual({ title: "Switch control", tone: "neutral", message: "Scanning is off." });
+    // A panel kept on screen is named in every phase.
+    expect(homeStatus({ ...ready, scanning: { ...scanning, phase, config: { ...defaultPointScanConfig, startPanel: "keyboard", scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen: true } } } }).message)
+      .toBe("Switchify PC keeps the keyboard on screen between scans. Use your switches to scan it.");
+  });
+
   it("names the panel kept on screen, whatever Select would otherwise start", () => {
     const stays = (name: string) => `Switchify PC keeps ${name} on screen between scans. Use your switches to scan it.`;
     const kept = (startPanel: StartPanel, keepPanelOnScreen = true) => ({ ...ready, scanning: { ...scanning, phase: "menuSuspended" as const, config: { ...defaultPointScanConfig, startPanel, scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen } } } });
@@ -85,7 +106,8 @@ describe("homeStatus", () => {
     expect(homeStatus(kept({ menu: "media" })).message).toBe(stays("Media"));
     // A deleted panel gives way to Home there too.
     expect(homeStatus({ ...kept({ custom: "mine" }), startSources: { panels: [] } }).message).toBe(stays("Home"));
-    expect(homeStatus(kept("keyboard", false)).message).toContain("open Home");
+    const notKept = kept("keyboard", false);
+    expect(homeStatus({ ...notKept, scanning: { ...notKept.scanning, phase: "idle" } }).message).toContain("open Home");
     // A kept panel that could not be shown is not claimed to be there: the scanner says why.
     const failed = kept("keyboard");
     expect(homeStatus({ ...failed, scanning: { ...failed.scanning, phase: "idle", message: "The panel kept on screen could not be shown. No display." } }))
