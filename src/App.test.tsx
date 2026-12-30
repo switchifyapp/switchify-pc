@@ -731,7 +731,7 @@ describe("Switchify PC shell", () => {
     switches.settings.bindings = actions.map((binding, index) => ({ ...switches.settings.bindings[0], id: `switch-${index}`, key: `F${13 + index}`, ...binding }));
     return switches;
   };
-  const readyScanner = (config = scanHooks.defaultPointScanConfig) => scanningController(config, { enabled: true });
+  const readyScanner = (config = scanHooks.defaultPointScanConfig, state: Parameters<typeof scanningController>[1] = {}) => scanningController(config, { enabled: true, ...state });
 
   it("opens a page from the ready screen", async () => {
     openApp(localSwitches(), readyScanner());
@@ -815,6 +815,34 @@ describe("Switchify PC shell", () => {
     openApp(switches, readyScanner());
     expect(await screen.findByText(guidance)).toHaveAttribute("role", "status");
     expect(await reachReadyScreen()).toHaveAccessibleDescription(`${guidance} ${howToStop}`);
+  });
+
+  it.each<[string, switchHooks.SwitchController]>([
+    ["Select on a press", localSwitches()],
+    ["Select only as a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] })],
+  ])("says, on Home and on the ready screen, that a scan is under way with %s", async (_, switches) => {
+    const underWay = "Switchify PC is scanning. Use your switches to control it.";
+    openApp(switches, readyScanner(scanHooks.defaultPointScanConfig, { phase: "menu" }));
+    await screen.findByRole("heading", { name: "Scan under way" });
+    expect(screen.getByText(underWay)).toHaveAttribute("role", "status");
+    const dialog = await reachReadyScreen();
+    expect(dialog).toHaveAccessibleDescription(`${underWay} ${howToStop}`);
+    // Scanning works, so the tick stays and the message is not passed on as a thing to fix.
+    expect(dialog.querySelector(".setup-ready-lead svg")).not.toBeNull();
+    expect(within(dialog).queryByText(/Home says/)).not.toBeInTheDocument();
+  });
+
+  it.each<[string, switchHooks.SwitchController, string]>([
+    ["press Select", localSwitches(), "The panel on screen is waiting. Press Select to scan it."],
+    ["hold the switch when Select is only a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] }), "The panel on screen is waiting. Hold your Select switch until Select is offered, then release it to scan the panel."],
+  ])("says, on Home and on the ready screen, to %s for a panel that waits", async (_, switches, waiting) => {
+    openApp(switches, readyScanner(scanHooks.defaultPointScanConfig, { phase: "keyboardSuspended" }));
+    await screen.findByRole("heading", { name: "Waiting for Select" });
+    expect(screen.getByText(waiting)).toHaveAttribute("role", "status");
+    const dialog = await reachReadyScreen();
+    expect(dialog).toHaveAccessibleDescription(`Home says: ${waiting} ${howToStop}`);
+    // The scan does not go on by itself, so the last screen does not tick it off.
+    expect(dialog.querySelector(".setup-ready-lead svg")).toBeNull();
   });
 
   it("describes the saved scanning settings on the ready screen, not changes still in the form", async () => {
