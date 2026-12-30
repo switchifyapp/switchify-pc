@@ -1402,10 +1402,11 @@ mod tests {
             paused: true,
             message: "Ready".to_string(),
             supported: true,
+            resumes_last_mode: true,
         };
         assert_eq!(
             serde_json::to_value(view).unwrap(),
-            serde_json::json!({"config":json,"enabled":true,"phase":"cell","paused":true,"message":"Ready","supported":true,"remote":false})
+            serde_json::json!({"config":json,"enabled":true,"phase":"cell","paused":true,"message":"Ready","supported":true,"remote":false,"resumesLastMode":true})
         );
     }
     #[test]

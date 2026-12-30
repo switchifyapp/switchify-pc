@@ -243,6 +243,9 @@ pub struct View<C, P> {
     pub message: String,
     pub supported: bool,
     pub remote: bool,
+    /// The next Select starts the mode used last whatever the scan is set to
+    /// start with, so Home does not say that it opens Home.
+    pub resumes_last_mode: bool,
 }
 impl<A: Adapter> Controller<A> {
     pub fn new(app: &AppHandle) -> Self {
@@ -294,6 +297,10 @@ impl<A: Adapter> Controller<A> {
             message: d.message.clone(),
             remote: d.remote,
             supported: cfg!(any(target_os = "windows", target_os = "macos")),
+            resumes_last_mode: d
+                .engine
+                .as_ref()
+                .is_some_and(|e| e.technique.resumes_last_mode()),
         }
     }
 }
@@ -2876,6 +2883,29 @@ mod arming_tests {
             (saved.mode, saved.control_mode),
             (Mode::Grid, ControlMode::Mouse)
         );
+    }
+
+    #[test]
+    fn the_window_is_told_when_the_next_select_resumes_the_mode_used_last() {
+        use super::{Controller, Reset, Session};
+        use crate::point_scan_runtime::PointScan;
+        let controller = Controller::<PointScan>::with_config(Default::default());
+        assert!(!controller.view().resumes_last_mode, "no scan yet");
+        let install = |used: bool| {
+            let mut data = controller.data.lock().unwrap();
+            let mut workflow = super::test_workflow(&data.config);
+            if used {
+                workflow.use_point();
+            }
+            data.engine = Some(Session::new(workflow, true));
+        };
+        install(false);
+        assert!(!controller.view().resumes_last_mode, "nothing done");
+        install(true);
+        assert!(controller.view().resumes_last_mode);
+        // A scan that is stopped starts afresh.
+        controller.data.lock().unwrap().reset_capture(Reset::Stop);
+        assert!(!controller.view().resumes_last_mode);
     }
 
     #[test]

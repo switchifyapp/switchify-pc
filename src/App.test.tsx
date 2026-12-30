@@ -845,6 +845,14 @@ describe("Switchify PC shell", () => {
     expect(dialog.querySelector(".setup-ready-lead svg")).toBeNull();
   });
 
+  it("says, on Home and on the ready screen, that Select starts point scanning again after an action", async () => {
+    // Saved: Select opens Home. The scanner says the next Select carries on in the mode used last.
+    const again = "Press and release your Select switch: it starts Point scanning.";
+    openApp(localSwitches(), readyScanner(scanHooks.defaultPointScanConfig, { resumesLastMode: true }));
+    expect(await screen.findByText(again)).toHaveAttribute("role", "status");
+    expect(await reachReadyScreen()).toHaveAccessibleDescription(`${again} ${howToStop}`);
+  });
+
   it("describes the saved scanning settings on the ready screen, not changes still in the form", async () => {
     // Saved: Select starts Point scanning. In the form, not saved: Select opens Home.
     openApp(localSwitches(), { ...readyScanner({ ...scanHooks.defaultPointScanConfig, startWith: "lastMode", controlMode: "point" }), config: scanHooks.defaultPointScanConfig, unsaved: true });

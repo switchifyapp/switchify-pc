@@ -559,6 +559,11 @@ pub trait Technique {
     }
     fn execution_failed(&mut self, _message: String) {}
     fn execution_succeeded(&mut self) {}
+    /// Whether the next scan starts in the mode used last, whatever it is
+    /// set to start with, because the scan before it ended with an action.
+    fn resumes_last_mode(&self) -> bool {
+        false
+    }
     /// Takes a change of mode as a step back within the current scan, which
     /// is kept instead of starting afresh.
     fn steps_back(&self, _action: Action) -> bool {

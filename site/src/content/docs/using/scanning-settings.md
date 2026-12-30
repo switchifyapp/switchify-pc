@@ -39,7 +39,7 @@ A menu or one of your panels opens as if you chose it from Home. After an action
 
 A **Last:** label under **Select starts** shows which mode you used last, such as *Last: Panel scanning*. For the two modes and how to change between them, see [How scanning works](#how-scanning-works).
 
-**Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next.
+**Select starts** only decides how scanning opens when you start it. After an action, scanning stays in the same mode, and [After a selection](#after-a-selection) covers what happens next. For example, after a click at a point the next Select starts Point scanning again, and Home says so, until you stop scanning.
 
 ## Keep a panel on screen
 

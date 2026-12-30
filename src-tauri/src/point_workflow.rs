@@ -1976,6 +1976,11 @@ impl Workflow {
         }
     }
     /// Chooses a key on the open mouse panel without scanning to it.
+    /// A point has been used, as after a click there.
+    #[cfg(test)]
+    pub(crate) fn use_point(&mut self) {
+        self.used();
+    }
     #[cfg(test)]
     pub(crate) fn choose_mouse_key(&mut self, key: crate::scan_mouse::Key) -> Option<Request> {
         self.mouse_key(key)
@@ -2515,6 +2520,9 @@ impl Workflow {
 impl Technique for Workflow {
     type Selection = Request;
     type Phase = Phase;
+    fn resumes_last_mode(&self) -> bool {
+        self.stage == Stage::Idle && self.resume
+    }
     fn execution_failed(&mut self, message: String) {
         self.key_repeat = None;
         if self.prediction_panel_open() && self.keyboard.prediction_pending() {

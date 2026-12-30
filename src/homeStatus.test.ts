@@ -76,6 +76,18 @@ describe("homeStatus", () => {
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
   });
 
+  it("says Select carries on in the mode used last after an action, whatever Select is set to start", () => {
+    // Saved: Select opens Home. The scan before ended with an action.
+    const after = (controlMode: "point" | "mouse", resumesLastMode?: boolean) => ({ ...ready, scanning: { ...scanning, resumesLastMode, config: { ...defaultPointScanConfig, controlMode } } });
+    expect(homeStatus(after("point", true)).message).toBe("Press and release your Select switch: it starts Point scanning.");
+    expect(homeStatus(after("mouse", true)).message).toBe("Press and release your Select switch: it opens the Mouse panel.");
+    expect(homeStatus({ ...after("point", true), selectBy: "hold" }).message).toBe("Hold your Select switch until Select is offered, then release it. Select starts Point scanning.");
+    // Told that it does not, or not told at all, Home goes by the setting.
+    expect(homeStatus(after("point", false)).message).toBe("Press and release your Select switch to open Home, then choose what to control.");
+    expect(homeStatus(after("point")).message).toBe("Press and release your Select switch to open Home, then choose what to control.");
+    expect(homeStatus({ ...after("point", false), selectBy: "hold" }).message).toBe("Hold your Select switch until Select is offered, then release it. Select opens Home, where you choose what to control.");
+  });
+
   // Every phase but the two with a status of their own, and whether the panel in it scans or waits for Select.
   // A phase added to the type has to be added here.
   const open: Record<Exclude<PointScanState["phase"], "idle" | "panelHidden">, "scans" | "waits"> = {

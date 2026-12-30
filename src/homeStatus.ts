@@ -61,8 +61,10 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (scanning.enabled && panelWaits) return { title: "Waiting for Select", tone: "neutral", message: `The panel on screen is waiting. ${holdSelect ? `${holdUntilOffered()} to scan the panel.` : "Press Select to scan it."}` };
   // Select chooses in a scan that is under way, so how to start one is said only to a scanner that waits.
   if (scanning.enabled && scanning.phase !== "idle") return { title: "Scan under way", tone: "ready", message: "Switchify PC is scanning. Use your switches to control it." };
-  if (scanning.enabled && holdSelect) return { title: "Ready", tone: "ready", message: `${holdUntilOffered()}. Select ${selectOpensHome(scanning.config) ? "opens Home, where you choose what to control" : lastModeStart(scanning.config, startSources)}.` };
-  if (scanning.enabled) return { title: "Ready", tone: "ready", message: selectOpensHome(scanning.config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
+  // After an action Select carries on in the mode used last, whatever it is set to start.
+  const opensHome = selectOpensHome(scanning.config) && !scanning.resumesLastMode;
+  if (scanning.enabled && holdSelect) return { title: "Ready", tone: "ready", message: `${holdUntilOffered()}. Select ${opensHome ? "opens Home, where you choose what to control" : lastModeStart(scanning.config, startSources)}.` };
+  if (scanning.enabled) return { title: "Ready", tone: "ready", message: opensHome ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
   return { title: "Switch control", tone: "neutral", message: scanning.message };
 }
 

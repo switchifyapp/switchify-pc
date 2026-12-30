@@ -1501,3 +1501,35 @@ fn a_kept_panel_whose_scan_stopped_again_goes_on_waiting_for_a_phone() {
         Phase::Workflow(WorkflowPhase::Menu)
     );
 }
+
+#[test]
+fn a_used_point_says_the_next_select_resumes_the_mode_used_last() {
+    use crate::scan_preferences::NextScan;
+    // Home is where Select is set to start.
+    let mut workflow = scanning_in(ControlMode::Point, StartWith::Home);
+    assert!(!workflow.resumes_last_mode(), "nothing done");
+    reach(&mut workflow, From::PointActions);
+    assert!(!workflow.resumes_last_mode(), "a scan under way");
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Idle);
+    assert!(workflow.resumes_last_mode());
+    workflow.start();
+    assert_eq!(place(&workflow), Place::Point);
+    assert!(!workflow.resumes_last_mode(), "scanning again");
+    // Closing the scan, with nothing done, starts afresh.
+    reach(&mut workflow, From::PointActions);
+    happen(&mut workflow, Event::Close);
+    assert_eq!(place(&workflow), Place::Idle);
+    assert!(!workflow.resumes_last_mode(), "closed");
+    workflow.start();
+    assert_eq!(place(&workflow), Place::Home);
+
+    // A scan that goes on by itself after an action is not waiting to resume.
+    let mut config = Config::default();
+    config.scan_preferences.point.next_scan = Some(NextScan::Automatic);
+    let mut workflow = scanning(&config);
+    reach(&mut workflow, From::PointActions);
+    happen(&mut workflow, Event::Acts);
+    assert_eq!(place(&workflow), Place::Point);
+    assert!(!workflow.resumes_last_mode());
+}
