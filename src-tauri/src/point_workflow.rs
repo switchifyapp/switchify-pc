@@ -1693,15 +1693,20 @@ impl Workflow {
         use crate::scan_mouse::Key;
         if matches!(key, Key::Extra(..) | Key::Column(..)) {
             let action = self.mouse.cell(key)?.action.clone();
-            // A page opened over a held drag could never end it.
-            let opens_page = matches!(
-                action,
+            // A page opened over a held drag could never end it. Nor could a
+            // point scan, which a scanning method or another display starts
+            // without letting go of the button.
+            let leaves_panel = match action {
                 PanelAction::OpenPanel {
-                    panel: BuiltInPanel::Menu(_)
-                } | PanelAction::OpenCustomPanel { .. }
-                    | PanelAction::MyPanels
-            );
-            if opens_page && self.mouse.dragging {
+                    panel: BuiltInPanel::Menu(_),
+                }
+                | PanelAction::OpenCustomPanel { .. }
+                | PanelAction::MyPanels
+                | PanelAction::Display { .. } => true,
+                PanelAction::Setting { setting } => setting.chooses_method(),
+                _ => false,
+            };
+            if leaves_panel && self.mouse.dragging {
                 self.mouse
                     .block_actions("End drag before leaving the panel");
                 return None;

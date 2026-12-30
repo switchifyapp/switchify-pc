@@ -2477,10 +2477,9 @@ fn with_setting(
     setting: crate::scan_menu::Setting,
     technique: Option<&crate::point_workflow::Workflow>,
 ) -> (crate::point_scan::Config, bool) {
-    use crate::scan_menu::Setting;
     let mut config = config.clone();
     setting.apply(&mut config);
-    let restarts = matches!(setting, Setting::LineMode | Setting::GridMode)
+    let restarts = setting.chooses_method()
         && technique.is_some_and(|technique| technique.restarts_point_scan());
     // A panel kept on screen is where every scan starts, so the mode used
     // last stays as it was, as it does after a switch press.
