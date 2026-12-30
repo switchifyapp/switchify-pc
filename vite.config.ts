@@ -41,7 +41,11 @@ export default defineConfig({
       }
     },
   }],
-  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"] },
+  // A test that renders the whole app takes about 2 seconds on a quiet machine.
+  // With other builds and test runs on the machine it exceeded Vitest's 5-second
+  // limit, and took up to 16.5 seconds with five runs at once (#2042). The limit
+  // is there to end a test that hangs, so it is about twice that.
+  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"], testTimeout: 30_000 },
   clearScreen: false,
   server: {
     port: 1420,
