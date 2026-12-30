@@ -109,7 +109,8 @@ impl Radar {
     pub fn new(options: Resolved, speed: usize, screen: Rect, units: f64) -> Self {
         let mut radar = Self {
             options,
-            speed: [45.0, 75.0, 120.0, 180.0, 270.0][speed.min(4)],
+            speed: crate::point_scan::LINE_SPEEDS
+                [speed.min(crate::point_scan::LINE_SPEEDS.len() - 1)],
             screen,
             units,
             areas: ItemScanner::configured_rows(&AREA_ROWS, Policy::KEYBOARD, options),

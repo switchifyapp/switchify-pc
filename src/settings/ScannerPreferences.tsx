@@ -89,6 +89,13 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     : { about: 'where scanning starts again', summary: 'Where scanning starts after a selection.', detail: area === 'shared'
       ? 'Usually, menus stay where you selected, and the keyboard and mouse panel start from the beginning.'
       : 'Opening another page or menu starts from its beginning.' };
+  // Radar scanned by hand takes fixed steps, so only a beam that moves by itself follows a speed.
+  const radarFollowsLineSpeed = config.radarStart !== 'off' && config.radarSpeed == null && areaOptions(config, 'mouse').automatic;
+  const radarFollowsNote = "The Mouse panel's radar follows this speed until it has its own.";
+  // A line scanned by hand does not sweep, so its speed sets the length of a step.
+  const lineSpeedNote: NoteProps | undefined = !areaOptions(config, 'point').automatic
+    ? { about: 'line speed', summary: 'In manual scanning, sets how far each press moves a line.', detail: `A slower speed takes shorter steps, so a line can stop on a small target. A faster one crosses the screen in fewer presses.${radarFollowsLineSpeed ? ` ${radarFollowsNote}` : ''}` }
+    : radarFollowsLineSpeed ? { summary: radarFollowsNote } : undefined;
   const usualOption = area === 'shared' ? [{ value: 'standard' as const, label: 'Usual for each scanner' }] : [];
   const change = <K extends keyof ScanOptions>(key: K, value: ScanOptions[K] | undefined) => {
     if (area !== 'shared') {
@@ -207,7 +214,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
           value={config.speed}
           onChange={(value) => update("speed", value)}
           options={lineSpeedOptions}
-          note={config.radarStart !== 'off' && config.radarSpeed == null ? { summary: "The Mouse panel's radar follows this speed until it has its own." } : undefined}
+          note={lineSpeedNote}
         />
 
         {config.mode === "grid" && (
