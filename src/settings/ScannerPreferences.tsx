@@ -16,6 +16,9 @@ import { coversManualScanning } from "../scanning/useSwitches";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
 export type PanelPage = "mouse" | "keyboard";
+/** Said of a setting that scanning by hand does not use. */
+const automaticOnlyNote = 'Only used in automatic scanning.';
+const radarAreasNote = 'Areas move at the auto scan rate.';
 
 /** `switches` are the saved switches, or null while they are unknown. */
 export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels = null, builtins = [], requestedArea, onAreaOpened, pointer, switches = null }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode; switches?: Binding[] | null }) {
@@ -80,7 +83,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
   const savedWait = area === 'shared' && savedKeyboardWait(config) ? 'The keyboard waits for Select, as saved earlier.'
     : area === 'keyboard' && savedKeyboardWait(config) ? 'Waits by default, saved earlier as After typing.' : null;
   const afterSelectionNote: NoteProps = area !== 'point' && area !== 'shared' && !effective.automatic
-    ? { summary: 'Only used in automatic scanning.' }
+    ? { summary: automaticOnlyNote }
     : { about: 'scanning after a selection', summary: savedWait ?? 'What scanning does after you choose something.',
       detail: area === 'point' ? 'Applies after a click. Scanning still stops at the pass limit.'
         : area === 'shared' ? 'Usually, scanning waits after a click and keeps going after anything else.'
@@ -99,7 +102,8 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
       ? { about: 'manual scanning', summary: "This computer's switches cannot scan until they cover Next and Previous.", detail: "A part is set to manual scanning, which needs Select, Next and Previous. Until this computer's switches cover all three, they scan no part, automatic ones included. Add them on the Switches page, or turn Automatic scanning on for every part, which needs only Select." }
       : { about: 'manual scanning', summary: 'Manual scanning needs switches set to Next and Previous.', detail: "This computer's switches do not cover both. Add them on the Switches page first. If any part scans manually without them, this computer's switches stop scanning every part." };
   // Radar scanned by hand takes fixed steps, so only a beam that moves by itself follows a speed.
-  const radarFollowsLineSpeed = config.radarStart !== 'off' && config.radarSpeed == null && areaOptions(config, 'mouse').automatic;
+  const radarSweeps = areaOptions(config, 'mouse').automatic;
+  const radarFollowsLineSpeed = config.radarStart !== 'off' && config.radarSpeed == null && radarSweeps;
   const radarFollowsNote = "The Mouse panel's radar follows this speed until it has its own.";
   // A line scanned by hand does not sweep, so its speed sets the length of a step.
   const lineSpeedNote: NoteProps | undefined = !areaOptions(config, 'point').automatic
@@ -189,9 +193,10 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
           value={config.radarSpeed ?? config.speed}
           onChange={value => update('radarSpeed', value)}
           options={lineSpeedOptions}
-          note={config.radarSpeed == null
-            ? { about: 'radar speed', summary: 'Follows Line speed in Point scanning until you choose a speed here.', detail: 'Sets how fast the beam turns and grows. Areas move at the auto scan rate.' }
-            : { about: 'radar speed', summary: 'How fast the beam turns and grows.', detail: 'Areas move at the auto scan rate.' }}
+          note={!radarSweeps
+            ? { about: 'radar speed', summary: automaticOnlyNote, detail: `In manual scanning, Next and Previous turn the beam and move the pointer one fixed step at a time. In automatic scanning the beam ${config.radarSpeed == null ? 'follows Line speed until you choose a speed here' : 'moves at the speed chosen here'}.` }
+            : config.radarSpeed == null ? { about: 'radar speed', summary: 'Follows Line speed in Point scanning until you choose a speed here.', detail: `Sets how fast the beam turns and grows. ${radarAreasNote}` }
+            : { about: 'radar speed', summary: 'How fast the beam turns and grows.', detail: radarAreasNote }}
         />
         {config.radarSpeed != null && <Button type="button" className="text-button" disabled={disabled} onClick={() => {
           update('radarSpeed', null);

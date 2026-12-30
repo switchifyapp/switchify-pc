@@ -86,6 +86,8 @@ Choose **Mouse** in the sidebar, then **Radar**. Under **Start Radar**, choose w
 - **At the pointer** skips the areas. The pointer stays where it is and the beam turns around it. Start at step 2. You can move to the edge of the display.
 - **Off** removes Radar from the panel. Scanning goes straight from the left arrow to the right arrow when moving forwards.
 
+**Radar speed** sets how fast the beam turns and grows while the mouse panel scans automatically. It follows **Line speed** in point scanning until you choose a speed here. With manual scanning, Next and Previous turn the beam and move the pointer one fixed step at a time, and Radar speed is not used.
+
 Select **Radar** between the arrows on the mouse panel.
 
 1. Dashed lines divide the display into quarters, and you choose one, or the whole display, the way you choose a key on the panel. With **Row scanning** or **Row and group scanning**, the top two quarters, the bottom two, then the whole display highlight in turn with a rounded outline. Press Select on a row, then on a quarter in it; the row's own highlight after its last quarter takes you back to the rows. With **Linear scanning**, each quarter and then the whole display highlight in turn. Extra time on the first item, the time inside a row and the direction work as they do on the panel. If the pass limit is reached while you are choosing an area, Radar closes and the panel comes back. Once you choose an area, the pointer moves to its centre.
