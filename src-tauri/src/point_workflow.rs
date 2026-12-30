@@ -2859,9 +2859,9 @@ impl Technique for Workflow {
             return;
         }
         if self.stage == Stage::MouseMoving && self.block_hop.is_some() {
-            // Blocks hop at the chosen block speed, or by default at the pace
-            // the panel scans, so a switch user has as long to stop the
-            // pointer as to choose a tile.
+            // Blocks hop at the chosen block speed, or by default at the
+            // mouse panel's auto scan rate. That rate is kept while the panel
+            // scans manually, so blocks still hop at it then.
             let interval = match self.mouse_block_interval_ms {
                 0 => self.point.config.mouse_scan.interval_ms,
                 ms => u64::from(ms),
