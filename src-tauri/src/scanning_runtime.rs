@@ -532,8 +532,17 @@ impl<A: Adapter> Controller<A> {
     /// scanner unlocked reads it under the lock it gives up and again under
     /// the lock it takes: the same answer means the session it began on is
     /// still here and still wanted.
-    fn standing(&self, data: &Data<A>) -> (u64, u64) {
+    fn standing(&self, data: &Data<A>) -> Standing {
         (data.session, self.generation.load(Ordering::SeqCst))
+    }
+    /// The scanner's standing for work about to be admitted, or none if
+    /// scanning was cancelled and its reset has not run yet. The generation
+    /// is read before `enabled`, and a cancel writes them the other way
+    /// round: one that this misses raises the generation after it was read
+    /// here, and is found when the standing is read again.
+    fn admitted(&self, data: &Data<A>) -> Option<Standing> {
+        let standing = self.standing(data);
+        self.enabled.load(Ordering::SeqCst).then_some(standing)
     }
     fn reset_capture(&self, reset: Reset, message: &str) {
         let retained = {
@@ -1282,6 +1291,9 @@ fn press<A: Adapter>(
 }
 /// The scanner, locked.
 type Locked<'c, A> = std::sync::MutexGuard<'c, Data<A>>;
+/// The session counter and the controller's generation: see
+/// `Controller::standing`.
+type Standing = (u64, u64);
 /// Gives up the scanner's lock for `release`, a call into the platform, and
 /// takes it again. Another thread can change the scanner meanwhile, so what
 /// was decided under the lock given up is asked again. The lock is handed
@@ -1357,16 +1369,16 @@ fn settle_environment<'c, A: Adapter>(
 }
 /// Runs `work`, which a poll left to be done with the scanner unlocked, then
 /// takes the lock again and gives the result to the technique that was
-/// polled. If its session was replaced, reset or stopped meanwhile, or
+/// polled. `standing` is the scanner's when the poll was admitted. If its session was replaced, reset or stopped meanwhile, or
 /// scanning was cancelled, the result is given to no technique. Returns the
 /// lock and whether the session is still the one that was polled, and still
 /// wanted.
 fn unlocked<'c, A: Adapter>(
     controller: &'c Controller<A>,
     data: Locked<'c, A>,
+    standing: Standing,
     work: Unlocked<A::Technique>,
 ) -> (Locked<'c, A>, bool) {
-    let standing = controller.standing(&data);
     drop(data);
     let finish = work();
     let mut data = controller.data.lock().unwrap_or_else(|p| p.into_inner());
@@ -2410,12 +2422,19 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         // accepted suggestion, is not scan time: the next highlight still
         // gets its full interval.
         let started = Instant::now();
+        // Scanning cancelled since this tick began is not polled, so no
+        // suggestion is taken for it: the reset the cancel queued runs when
+        // this tick is over.
+        let Some(standing) = c.admitted(&d) else {
+            d.last_tick = Instant::now();
+            return Ok(());
+        };
         let work = d
             .engine
             .as_mut()
             .and_then(|engine| A::poll(app, &mut engine.technique));
         if let Some(work) = work {
-            let (locked, same_session) = unlocked(&c, d, work);
+            let (locked, same_session) = unlocked(&c, d, standing, work);
             d = locked;
             if !same_session {
                 // The time counted above was for a session that is gone.
@@ -3285,7 +3304,7 @@ mod arming_tests {
 
     #[test]
     fn work_a_poll_leaves_runs_unlocked_and_only_the_session_polled_gets_its_result() {
-        use super::{unlocked, Controller, Reset, Session, Unlocked};
+        use super::{unlocked, Controller, Ordering, Reset, Session, Unlocked};
         use crate::{
             point_scan_runtime::PointScan,
             point_workflow::Workflow,
@@ -3300,15 +3319,19 @@ mod arming_tests {
             session
         }
         // A keyboard is polled and leaves work, as it does for a suggestion
-        // to type. `meanwhile` runs while that work does. Says what the work's
+        // to type. `polling` runs once the poll is admitted, with the
+        // scanner still locked, and `meanwhile` runs while that work does. Says what the work's
         // result was given (whether the keyboard was open on the technique,
         // or none), whether the session counted as the same, and whether a
         // session was there afterwards.
-        let polled = |meanwhile: fn(&Scanner)| {
+        let polled_after = |polling: fn(&Scanner), meanwhile: fn(&Scanner)| {
             let controller = Rc::new(Scanner::with_config(Default::default()));
+            controller.enabled.store(true, Ordering::SeqCst);
             let mut data = controller.data.lock().unwrap();
             let session = keyboard_session(&data);
             data.install(session);
+            let standing = controller.admitted(&data).expect("scanning is on");
+            polling(&controller);
             let given = Rc::new(Cell::new(None));
             let work: Unlocked<Workflow> = {
                 let (controller, given) = (controller.clone(), given.clone());
@@ -3331,7 +3354,7 @@ mod arming_tests {
                     })
                 })
             };
-            let (data, same_session) = unlocked(&controller, data, work);
+            let (data, same_session) = unlocked(&controller, data, standing, work);
             assert!(
                 controller.data.try_lock().is_err(),
                 "the lock is handed back"
@@ -3339,6 +3362,7 @@ mod arming_tests {
             let given = given.get().expect("the result was handed over");
             (given, same_session, data.engine.is_some())
         };
+        let polled = |meanwhile: fn(&Scanner)| polled_after(|_| {}, meanwhile);
         // Left alone, the keyboard that was polled gets the result.
         assert_eq!(polled(|_| {}), (Some(true), true, true));
         // So it does when something else about the scanner changed.
@@ -3379,6 +3403,25 @@ mod arming_tests {
             }),
             (None, false, true)
         );
+        // So it is when the cancel came while the poll itself ran, before
+        // the scanner was unlocked.
+        assert_eq!(
+            polled_after(
+                |controller| {
+                    controller.cancel();
+                },
+                |_| {}
+            ),
+            (None, false, true)
+        );
+        // And nothing is polled for scanning already cancelled.
+        let controller = Scanner::with_config(Default::default());
+        controller.enabled.store(true, Ordering::SeqCst);
+        let data = controller.data.lock().unwrap();
+        assert_eq!(controller.admitted(&data), Some(controller.standing(&data)));
+        controller.cancel();
+        assert_eq!(controller.admitted(&data), None);
+        drop(data);
         crate::prediction::stop();
     }
 
