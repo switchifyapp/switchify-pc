@@ -620,6 +620,25 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
 });
 
+it.each([
+  { touchPanels: false, summary: "Moves a panel or menu away while the pointer is over it." },
+  { touchPanels: true, summary: "Only the mouse panel moves while Choose tiles by touch is on." },
+])("says what moves away from the pointer with choosing tiles by touch $touchPanels", async ({ touchPanels, summary }) => {
+  const config = { ...defaultPointScanConfig, panelAvoidsPointer: true, scanPreferences: { ...defaultScanPreferences, touchPanels } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  for (const card of ["mouse panel", "keyboard", "menus"]) {
+    fireEvent.click(screen.getByRole("button", { name: `Customise ${card}` }));
+    const toggle = screen.getByRole("checkbox", { name: "Move away from the pointer" });
+    // One setting shared with the mouse panel, so it stays usable on every card.
+    expect(toggle).toBeEnabled();
+    expect(toggle).toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(summary);
+    fireEvent.click(screen.getByRole("button", { name: /Back to scanning settings/ }));
+  }
+});
+
 it("shows what each scanner does after a selection and saves a choice for one", async () => {
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? initial : { ...initial, config: args.config });
   render(<PointScan />);
