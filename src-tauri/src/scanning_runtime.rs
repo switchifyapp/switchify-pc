@@ -108,8 +108,10 @@ pub trait Adapter: Send + Sync + 'static {
     /// Brings the environment and the technique up to date with the
     /// desktop. Called with the scanner locked, so it must not call into the
     /// platform's input: it answers `Settled::ReleaseInput` instead, having
-    /// changed nothing, and is called again with `input_released` once the
-    /// runtime has released input with the scanner unlocked.
+    /// changed nothing that being asked again would not change the same way,
+    /// and is called again with `input_released` once the runtime has
+    /// released input with the scanner unlocked. It must not ask for that a
+    /// second time: with `input_released` it settles or fails.
     fn settle_environment(
         app: &AppHandle,
         environment: Option<&mut Self::Environment>,
@@ -532,17 +534,23 @@ impl<A: Adapter> Controller<A> {
     /// scanner unlocked reads it under the lock it gives up and again under
     /// the lock it takes: the same answer means the session it began on is
     /// still here and still wanted.
+    ///
+    /// The generation is read before `enabled`, and a cancel writes them
+    /// the other way round. So a cancel under way shows in one or the other:
+    /// if `enabled` still read as on, the generation is raised after it was
+    /// read here, and the next reading differs.
     fn standing(&self, data: &Data<A>) -> Standing {
-        (data.session, self.generation.load(Ordering::SeqCst))
+        let generation = self.generation.load(Ordering::SeqCst);
+        (
+            data.session,
+            generation,
+            self.enabled.load(Ordering::SeqCst),
+        )
     }
     /// The scanner's standing for work about to be admitted, or none if
-    /// scanning was cancelled and its reset has not run yet. The generation
-    /// is read before `enabled`, and a cancel writes them the other way
-    /// round: one that this misses raises the generation after it was read
-    /// here, and is found when the standing is read again.
+    /// scanning is off: cancelled, with its reset still to run.
     fn admitted(&self, data: &Data<A>) -> Option<Standing> {
-        let standing = self.standing(data);
-        self.enabled.load(Ordering::SeqCst).then_some(standing)
+        Some(self.standing(data)).filter(|(.., enabled)| *enabled)
     }
     fn reset_capture(&self, reset: Reset, message: &str) {
         let retained = {
@@ -1291,9 +1299,9 @@ fn press<A: Adapter>(
 }
 /// The scanner, locked.
 type Locked<'c, A> = std::sync::MutexGuard<'c, Data<A>>;
-/// The session counter and the controller's generation: see
-/// `Controller::standing`.
-type Standing = (u64, u64);
+/// The session counter, the controller's generation and whether scanning is
+/// on: see `Controller::standing`.
+type Standing = (u64, u64, bool);
 /// Gives up the scanner's lock for `release`, a call into the platform, and
 /// takes it again. Another thread can change the scanner meanwhile, so what
 /// was decided under the lock given up is asked again. The lock is handed
@@ -2748,11 +2756,12 @@ pub fn try_panel(
     };
     // From here a failure resets the scanner as a switch action's failure
     // would, rather than leaving it half started.
-    let result = (|| -> Result<(), String> {
+    // It says whether the trial started.
+    let result = (|| -> Result<bool, String> {
         d.install(session);
         d.display = Some(display);
         let Some(mut d) = settle_environment(app, &c, d)? else {
-            return Ok(());
+            return Ok(false);
         };
         PointScan::validate_environment(app, d.display.as_ref())?;
         // Opening the mouse panel is a change of mode, kept as a preference.
@@ -2775,13 +2784,16 @@ pub fn try_panel(
         if let Some(request) = request {
             dispatch::<PointScan>(app, request, display.as_ref(), input_generation, false)?;
         }
-        render::<PointScan>(app, None)
+        render::<PointScan>(app, None).map(|()| true)
     })();
     match result {
-        Ok(()) => {
+        Ok(true) => {
             publish::<PointScan>(app);
             Ok(())
         }
+        // The scanner changed hands while input was released. Whatever
+        // changed it sees to it, and the trial did not start.
+        Ok(false) => Err(NOT_READY.into()),
         Err(error) => {
             disable::<PointScan>(app, &error);
             Err(error)
@@ -3403,6 +3415,12 @@ mod arming_tests {
             }),
             (None, false, true)
         );
+        // So it is when the cancel had only got as far as turning scanning
+        // off, and had not yet raised the generation.
+        assert_eq!(
+            polled(|controller| controller.enabled.store(false, Ordering::SeqCst)),
+            (None, false, true)
+        );
         // So it is when the cancel came while the poll itself ran, before
         // the scanner was unlocked.
         assert_eq!(
@@ -3427,7 +3445,7 @@ mod arming_tests {
 
     #[test]
     fn input_that_settling_asks_to_release_is_released_with_the_scanner_unlocked() {
-        use super::{settled, Controller, Reset, Settled};
+        use super::{settled, Controller, Ordering, Reset, Settled};
         use crate::point_scan_runtime::PointScan;
         let controller = Controller::<PointScan>::with_config(Default::default());
         // Settled at once: nothing is released, and the lock comes back.
@@ -3490,7 +3508,7 @@ mod arming_tests {
         // released: settling is not asked again, and nothing is left holding
         // the scanner.
         type Change = fn(&Controller<PointScan>, &mut super::Data<PointScan>);
-        let changes: [Change; 4] = [
+        let changes: [Change; 5] = [
             |_, data| data.reset_capture(Reset::Stop),
             |_, data| data.reset_capture(Reset::Phone),
             |_, data| {
@@ -3501,8 +3519,11 @@ mod arming_tests {
             |controller, _| {
                 controller.cancel();
             },
+            // A cancel that has so far only turned scanning off.
+            |controller, _| controller.enabled.store(false, Ordering::SeqCst),
         ];
         for change in changes {
+            controller.enabled.store(true, Ordering::SeqCst);
             let data = controller.data.lock().unwrap();
             let mut asked = vec![];
             let settle = |_: &mut super::Data<PointScan>, released: bool| {

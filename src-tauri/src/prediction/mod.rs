@@ -713,7 +713,11 @@ impl Service {
         let now = Instant::now();
         self.last = Some(now);
         self.outstanding = Some(now);
-        if worker::send(&mut self.client.as_mut().unwrap().input, &request).is_err() {
+        let sent = self
+            .client
+            .as_mut()
+            .is_some_and(|client| worker::send(&mut client.input, &request).is_ok());
+        if !sent {
             self.fail(keyboard);
         }
     }
