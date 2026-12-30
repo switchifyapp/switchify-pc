@@ -36,6 +36,7 @@ const initial: PointScanState = {
   phase: "idle",
   paused: false,
   supported: true,
+  resumesLastMode: false,
   message: "Scanning starts once a switch has the Select action.",
 };
 beforeEach(() => {

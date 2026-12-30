@@ -376,6 +376,8 @@ export type PointScanConfig = {
 
 export type PointScanState = {
   remote?: boolean;
+  /** The next Select starts the mode used last whatever Select is set to start, because the scan before it ended with an action. */
+  resumesLastMode: boolean;
   config: PointScanConfig;
   enabled: boolean;
   phase: "panelHidden" | "autoSelecting" | "idle" | "row" | "rowEscape" | "cell" | "x" | "y" | "menu" | "menuSuspended" | "dragDestination" | "dragConfirmation" | "executing" | "keyboard" | "keyboardSuspended" | "keyboardOpening" | "keyboardRepeating" | "mouse" | "mouseSuspended" | "mouseMoving" | "mouseScrolling" | "mouseRadar";

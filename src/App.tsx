@@ -23,7 +23,7 @@ import { PanelsView } from "./panels/PanelsView";
 import { usePanels } from "./panels/usePanels";
 import { PanelFiles } from "./panels/PanelFiles";
 import { hasLocalInput, useSwitches, type SwitchController } from "./scanning/useSwitches";
-import { keptPanelName, lastModeStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
+import { keptPanelName, lastModeStart, nextStart, selectOpensHome, startArea, useScanning, type ScanningController } from "./scanning/useScanning";
 import { areaOptions, resolveScanPreferences } from "./scanning/preferences";
 import { useHomeStatus } from "./homeStatus";
 import { resumeSwitchesLabel, TypingPauseProvider } from "./scanning/usePauseSwitchesForTyping";
@@ -102,7 +102,12 @@ function PauseListening({ onPause }: { onPause: (seconds?: number) => void }) {
 
 function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDisconnect, onAccessibility, onReleaseSwitchKeys }: { state: AppState; switches: SwitchController; scanning: ScanningController; navigate: (view: View) => void; ctx: FindContext; jump: Jump; recent: string[]; onDisconnect: () => void; onAccessibility: () => void; onReleaseSwitchKeys: (released: boolean, seconds?: number) => void }) {
   const startSources = { panels: ctx.panels, builtins: ctx.builtins };
-  const keptPanel = keptPanelName(scanning.config, startSources);
+  // The Scanning card goes by the settings as saved, as the status above it
+  // does, and not by a change in the form that is still being saved or failed.
+  const savedConfig = scanning.state?.config ?? scanning.config;
+  const keptPanel = keptPanelName(savedConfig, startSources);
+  // It says what the next Select does.
+  const next = nextStart(savedConfig, scanning.state?.resumesLastMode);
   // The hero names the state in words, so its colour is never the only cue.
   const { saved, hasSelect, title, tone, message, action } = useHomeStatus(state, switches, scanning, startSources);
   const ready = tone === "ready";
@@ -137,7 +142,7 @@ function HomeView({ state, switches, scanning, navigate, ctx, jump, recent, onDi
           ? <Button className="text-button" onClick={() => onReleaseSwitchKeys(false)}>{resumeListeningLabel}</Button>
           : saved.length > 0 && <PauseListening onPause={(seconds) => onReleaseSwitchKeys(true, seconds)} />}
       </article>
-      <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{keptPanel ? `Keeps ${keptPanel} on screen` : selectOpensHome(scanning.config) ? "Select opens Home" : `Select ${lastModeStart(scanning.config, startSources)}`}. {areaOptions(scanning.config, startArea(scanning.config)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
+      <article><StatusIcon><PageIcon page="scanning" size={19} /></StatusIcon><div><h3>Scanning</h3><p>{keptPanel ? `Keeps ${keptPanel} on screen` : selectOpensHome(next) ? "Select opens Home" : `Select ${lastModeStart(next, startSources)}`}. {areaOptions(next, startArea(next)).automatic ? "Automatic" : "Manual"}</p></div><Button className="text-button" onClick={() => navigate("scanning")}>Change scanning</Button></article>
       {/* Remote control can pause local switches, so the way to end it stays on Home while a device is connected. */}
       {mobileConnected && <article><StatusIcon ok><PageIcon page="mobile" size={19} /></StatusIcon><div><h3>Mobile device</h3><p>{state.connectedDeviceName ?? bluetoothLabels.connected}</p></div><Button className="secondary" onClick={onDisconnect}>Disconnect</Button></article>}
     </section>

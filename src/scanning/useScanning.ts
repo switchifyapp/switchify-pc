@@ -7,9 +7,13 @@ const scannerColorList = ["red", "green", "blue", "yellow"] as const satisfies r
 /** `never` while a `ScannerColor` is missing from the list, so the colour picker cannot silently drop one. */
 type EveryScannerColor = [Exclude<ScannerColor, (typeof scannerColorList)[number]>] extends [never] ? typeof scannerColorList : never;
 export const scannerColors: EveryScannerColor = scannerColorList;
-/** Select opens Home unless it continues after an action or the user chose the last mode. */
+/** Select is set to open Home, not the last mode. After an action it carries on in the mode used last whatever this says: `nextStart` covers that. */
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";
+}
+/** The settings as the next Select reads them. After an action it carries on in the mode used last, whatever Select is set to start, until a scan ends with nothing chosen or scanning stops: the scanner says when. */
+export function nextStart(config: PointScanConfig, resumesLastMode: boolean | undefined): PointScanConfig {
+  return resumesLastMode ? { ...config, startWith: "lastMode" } : config;
 }
 /** Point scanning and the mouse panel, as their settings cards and the start panel picker name them. */
 export const modeCardNames = { point: "Point scanning", mouse: "Mouse panel" } as const satisfies Record<PointScanConfig["controlMode"], string>;
@@ -221,6 +225,7 @@ export function useScanning() {
         phase: "idle",
         paused: false,
         supported: false,
+        resumesLastMode: false,
         message: "Open the desktop app to use point scan.",
       });
       return;
@@ -306,14 +311,19 @@ export function useScanning() {
   const chooseKeyboardLayout = (layout: KeyboardLayout) => {
     enqueue(async () => {
       setError(null);
+      const runtime = runtimeRevision.current;
       const result = await api.setKeyboardLayout(layout);
-      model.current.latestRuntime = result;
+      // An event that arrived while this waited is newer than the response,
+      // so the scanner's state stays as the event left it.
+      if (runtime === runtimeRevision.current) {
+        setState(result);
+        model.current.latestRuntime = result;
+      }
       const next = model.current.revision === model.current.saved
         ? result.config
         : { ...model.current.config, keyboardLayout: result.config.keyboardLayout };
       model.current.config = next;
       setConfig(next);
-      setState(result);
     });
   };
   return {

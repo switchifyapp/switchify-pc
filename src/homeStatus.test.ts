@@ -4,7 +4,7 @@ import { defaultScanPreferences } from "./scanning/preferences";
 import { defaultPointScanConfig } from "./scanning/useScanning";
 import type { CustomPanel, PointScanState, StartPanel } from "./types";
 
-const scanning: PointScanState = { config: defaultPointScanConfig, enabled: true, paused: false, phase: "idle", message: "Scanning is off.", supported: true };
+const scanning: PointScanState = { config: defaultPointScanConfig, enabled: true, paused: false, phase: "idle", message: "Scanning is off.", supported: true, resumesLastMode: false };
 const ready: HomeStatusInput = { accessibility: "granted", bluetooth: "advertising", switchesLoaded: true, hasSelect: true, error: null, scanning };
 
 describe("homeStatus", () => {
@@ -74,6 +74,17 @@ describe("homeStatus", () => {
     // A deleted panel starts on Home.
     expect(homeStatus({ ...panels({ custom: "mine" }), startSources: { panels: [] } }).message).toBe("Press and release your Select switch: it opens Home.");
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
+  });
+
+  it("says Select carries on in the mode used last after an action, whatever Select is set to start", () => {
+    // Saved: Select opens Home. The scan before ended with an action.
+    const after = (controlMode: "point" | "mouse", resumesLastMode: boolean) => ({ ...ready, scanning: { ...scanning, resumesLastMode, config: { ...defaultPointScanConfig, controlMode } } });
+    expect(homeStatus(after("point", true)).message).toBe("Press and release your Select switch: it starts Point scanning.");
+    expect(homeStatus(after("mouse", true)).message).toBe("Press and release your Select switch: it opens the Mouse panel.");
+    expect(homeStatus({ ...after("point", true), selectBy: "hold" }).message).toBe("Hold your Select switch until Select is offered, then release it. Select starts Point scanning.");
+    // Told that it does not, Home goes by the setting.
+    expect(homeStatus(after("point", false)).message).toBe("Press and release your Select switch to open Home, then choose what to control.");
+    expect(homeStatus({ ...after("point", false), selectBy: "hold" }).message).toBe("Hold your Select switch until Select is offered, then release it. Select opens Home, where you choose what to control.");
   });
 
   // Every phase but the two with a status of their own, and whether the panel in it scans or waits for Select.
