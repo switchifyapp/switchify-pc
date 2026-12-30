@@ -89,6 +89,11 @@ pub trait Adapter: Send + Sync + 'static {
     fn cleanup_input() -> Result<(), String>;
     fn validate(config: &Self::Config) -> Result<(), String>;
     fn switches(config: &Self::Config) -> SwitchSettings;
+    /// Why scanning stays off while the switches lack Next or Previous, when
+    /// the config can say more than that manual scanning needs them.
+    fn manual_scanning_blocked(_config: &Self::Config) -> Option<String> {
+        None
+    }
     fn create(
         app: &AppHandle,
         config: Self::Config,
@@ -892,11 +897,21 @@ fn wanted<A: Adapter>(app: &AppHandle, config: &A::Config) -> Result<(), String>
     if switches.capture.active {
         return Err("Learning a switch. Scanning resumes afterwards.".into());
     }
-    switches
-        .settings
-        .into_local()
-        .validate_actions(A::switches(config).automatic)?;
+    switches_cover::<A>(&switches.settings.into_local(), config)?;
     A::ready(app)
+}
+/// Whether `local`, this computer's switches, can drive the scanning
+/// `config` asks for. Manual scanning needs Next and Previous as well as
+/// Select, and one manual scanner is enough to need them.
+fn switches_cover<A: Adapter>(local: &Settings, config: &A::Config) -> Result<(), String> {
+    local.validate_actions(true)?;
+    if A::switches(config).automatic {
+        return Ok(());
+    }
+    // Select is covered, so only Next or Previous can be missing now.
+    local
+        .required_actions(false)
+        .map_err(|error| A::manual_scanning_blocked(config).unwrap_or(error))
 }
 /// Reserves the switch keys and readies the overlay. Leaves nothing behind on
 /// failure: the broker only enables after every key registered. Only failures
@@ -4074,6 +4089,118 @@ mod arming_tests {
         assert_eq!(failed, ("Could not start.".into(), true, false));
         let unwanted = settle_attempt(Err(("Licence locked.".into(), false)));
         assert_eq!(unwanted, ("Licence locked.".into(), false, false));
+    }
+}
+
+#[cfg(test)]
+mod switch_cover_tests {
+    use super::{switches_cover, Settings};
+    use crate::point_scan::Config;
+    use crate::point_scan_runtime::PointScan;
+    use crate::scanning::Action;
+
+    const NEEDS_SELECT: &str =
+        "Scanning starts once a switch has the Select action. Add one in Settings → Switches.";
+    const KEYBOARD_IS_MANUAL: &str = "Manual scanning is on for the mouse panel and the keyboard. Scanning starts once switches cover Select, Next and Previous.";
+    const ALL_MANUAL: &str = "Manual scanning is on for every part. Scanning starts once switches cover Select, Next and Previous.";
+
+    /// This computer's switches, keeping only those whose press does one of
+    /// `actions`.
+    fn switches(actions: &[Action]) -> Settings {
+        let mut settings = Settings::migrate(&Config::default());
+        settings
+            .bindings
+            .retain(|binding| actions.contains(&binding.press_action));
+        settings
+    }
+
+    fn keyboard_manual() -> Config {
+        let mut config = Config::default();
+        config.scan_preferences.keyboard.automatic = Some(false);
+        config
+    }
+
+    fn all_manual() -> Config {
+        Config {
+            automatic: false,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn automatic_scanning_needs_only_select() {
+        let config = Config::default();
+        assert_eq!(
+            switches_cover::<PointScan>(&switches(&[Action::Select]), &config),
+            Ok(())
+        );
+        assert_eq!(
+            switches_cover::<PointScan>(&switches(&[Action::Next, Action::Back]), &config),
+            Err(NEEDS_SELECT.into())
+        );
+    }
+
+    #[test]
+    fn one_manual_scanner_needs_next_and_previous_and_the_message_names_it() {
+        let config = keyboard_manual();
+        for missing in [
+            &[Action::Select][..],
+            &[Action::Select, Action::Next],
+            &[Action::Select, Action::Back],
+        ] {
+            assert_eq!(
+                switches_cover::<PointScan>(&switches(missing), &config),
+                Err(KEYBOARD_IS_MANUAL.into()),
+                "{missing:?}"
+            );
+        }
+        assert_eq!(
+            switches_cover::<PointScan>(
+                &switches(&[Action::Select, Action::Next, Action::Back]),
+                &config
+            ),
+            Ok(())
+        );
+        // Select comes first whatever else is missing.
+        assert_eq!(
+            switches_cover::<PointScan>(&switches(&[Action::Next, Action::Back]), &config),
+            Err(NEEDS_SELECT.into())
+        );
+    }
+
+    #[test]
+    fn a_hold_action_covers_next_or_previous() {
+        let mut held = switches(&[Action::Select]);
+        held.bindings[0].hold_actions = vec![Action::Next, Action::Back];
+        assert_eq!(
+            switches_cover::<PointScan>(&held, &keyboard_manual()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn every_scanner_manual_is_said_in_the_message() {
+        assert_eq!(
+            switches_cover::<PointScan>(&switches(&[Action::Select]), &all_manual()),
+            Err(ALL_MANUAL.into())
+        );
+        assert_eq!(
+            switches_cover::<PointScan>(
+                &switches(&[Action::Select, Action::Next, Action::Back]),
+                &all_manual()
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn switch_settings_that_do_not_validate_are_refused_before_the_actions_are_counted() {
+        let mut twice = switches(&[Action::Select, Action::Next, Action::Back]);
+        twice.bindings[1].key = twice.bindings[0].key.clone();
+        assert_eq!(
+            switches_cover::<PointScan>(&twice, &keyboard_manual()),
+            Err("Each switch needs a different key. Escape is reserved for disable.".into())
+        );
     }
 }
 

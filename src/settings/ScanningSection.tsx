@@ -9,7 +9,7 @@ import { sectionLabel } from "../find/index";
 import { areaOptions } from "../scanning/preferences";
 import { PointerSection } from "./PointerSection";
 import { OptionGroup, type SettingsUpdate } from "./controls";
-import type { AppSettings, BuiltinPanelView, CustomPanel, ScanArea } from "../types";
+import type { AppSettings, Binding, BuiltinPanelView, CustomPanel, ScanArea } from "../types";
 
 /** Where the last scanning change came from, so its save status and any error sit beside it. */
 type SavedFrom = "settings" | "pointer";
@@ -37,7 +37,7 @@ function PointerSettings({ settings, onSettingsChange, scanning, feedback }: { s
   </PointerSection>;
 }
 
-export function ScanningSection({ controller, panelPage, onOpenPanel, panels = null, builtins = [], settings, onSettingsChange, requestedArea, onAreaOpened }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void }) {
+export function ScanningSection({ controller, panelPage, onOpenPanel, panels = null, builtins = [], settings, onSettingsChange, requestedArea, onAreaOpened, switches = null }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; settings?: AppSettings; onSettingsChange?: (next: AppSettings) => void; requestedArea?: ScanArea | "shared" | null; onAreaOpened?: () => void; switches?: Binding[] | null }) {
   const { state, config } = controller;
   const [savedFrom, setSavedFrom] = useState<SavedFrom>("settings");
   // The same controller, noting where each change came from.
@@ -56,7 +56,7 @@ export function ScanningSection({ controller, panelPage, onOpenPanel, panels = n
       {feedbackHere && feedback}
       {conflict && <p role="alert">Each switch action needs a different key. Escape is reserved for cancel.</p>}
     </div>}
-    <ScannerPreferences panelPage={panelPage} onOpenPanel={onOpenPanel} controller={changesFrom("settings")} panels={panels} builtins={builtins} requestedArea={requestedArea} onAreaOpened={onAreaOpened}
+    <ScannerPreferences panelPage={panelPage} onOpenPanel={onOpenPanel} controller={changesFrom("settings")} panels={panels} builtins={builtins} requestedArea={requestedArea} onAreaOpened={onAreaOpened} switches={switches}
       pointer={settings && onSettingsChange ? <PointerSettings settings={settings} onSettingsChange={onSettingsChange} scanning={changesFrom("pointer")} feedback={savedFrom === "pointer" && feedback} /> : null} />
     <p className="setting-note"><WebLink href={externalUrls.scanningGuide}>How scanning works</WebLink></p>
     {!panelPage && <><Demonstration kind="grid" /><Demonstration kind="line" /><Demonstration kind="hold" /></>}

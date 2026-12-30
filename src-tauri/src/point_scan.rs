@@ -157,17 +157,43 @@ impl Default for Config {
         }
     }
 }
+/// Each scanner, as a sentence names it, in the order the Scanning page
+/// shows their cards.
+const SCANNERS: [(crate::scan_preferences::Area, &str); 4] = [
+    (crate::scan_preferences::Area::Point, "point scanning"),
+    (crate::scan_preferences::Area::Mouse, "the mouse panel"),
+    (crate::scan_preferences::Area::Menu, "menus"),
+    (crate::scan_preferences::Area::Keyboard, "the keyboard"),
+];
 impl Config {
+    /// The scanners set to manual, by name.
+    fn manual_scanners(&self) -> Vec<&'static str> {
+        SCANNERS
+            .into_iter()
+            .filter(|(area, _)| !self.resolved(*area).automatic)
+            .map(|(_, name)| name)
+            .collect()
+    }
+    /// Why scanning stays off while the switches lack Next or Previous. One
+    /// manual scanner stops every scanner, so the message says which ones
+    /// need those switches. `None` when no scanner is manual.
+    pub fn manual_scanning_blocked(&self) -> Option<String> {
+        let manual = self.manual_scanners();
+        let (last, rest) = manual.split_last()?;
+        let named = if manual.len() == SCANNERS.len() {
+            "every part".to_owned()
+        } else if rest.is_empty() {
+            (*last).to_owned()
+        } else {
+            format!("{} and {last}", rest.join(", "))
+        };
+        Some(format!(
+            "Manual scanning is on for {named}. Scanning starts once switches cover Select, Next and Previous."
+        ))
+    }
     pub fn switches(&self) -> SwitchSettings {
         SwitchSettings {
-            automatic: [
-                crate::scan_preferences::Area::Point,
-                crate::scan_preferences::Area::Menu,
-                crate::scan_preferences::Area::Keyboard,
-                crate::scan_preferences::Area::Mouse,
-            ]
-            .into_iter()
-            .all(|area| self.resolved(area).automatic),
+            automatic: self.manual_scanners().is_empty(),
             select_key: self.select_key.clone(),
             next_key: self.next_key.clone(),
             back_key: self.back_key.clone(),
@@ -815,6 +841,63 @@ mod tests {
             .validate()
             .is_err());
         }
+    }
+
+    #[test]
+    fn the_message_for_missing_switches_names_only_the_scanners_set_to_manual() {
+        const STARTS: &str = "Scanning starts once switches cover Select, Next and Previous.";
+        let mut config = Config::default();
+        // Nothing is manual, so nothing needs Next or Previous.
+        assert!(config.switches().automatic);
+        assert_eq!(config.manual_scanning_blocked(), None);
+
+        // The mouse panel scans as the keyboard does until it has a choice of
+        // its own, so it is named with the keyboard.
+        config.scan_preferences.keyboard.automatic = Some(false);
+        assert!(!config.switches().automatic);
+        assert_eq!(
+            config.manual_scanning_blocked(),
+            Some(format!(
+                "Manual scanning is on for the mouse panel and the keyboard. {STARTS}"
+            ))
+        );
+
+        config.scan_preferences.mouse.automatic = Some(true);
+        assert!(!config.switches().automatic);
+        assert_eq!(
+            config.manual_scanning_blocked(),
+            Some(format!("Manual scanning is on for the keyboard. {STARTS}"))
+        );
+
+        config.scan_preferences.point.automatic = Some(false);
+        config.scan_preferences.mouse.automatic = Some(false);
+        assert_eq!(
+            config.manual_scanning_blocked(),
+            Some(format!(
+                "Manual scanning is on for point scanning, the mouse panel and the keyboard. {STARTS}"
+            ))
+        );
+
+        // With every scanner manual there is no part to single out.
+        let every_part = Some(format!("Manual scanning is on for every part. {STARTS}"));
+        config.scan_preferences.menu.automatic = Some(false);
+        assert!(!config.switches().automatic);
+        assert_eq!(config.manual_scanning_blocked(), every_part);
+        let mut shared = Config {
+            automatic: false,
+            ..Config::default()
+        };
+        assert!(!shared.switches().automatic);
+        assert_eq!(shared.manual_scanning_blocked(), every_part);
+
+        // A scanner set back to automatic is the one left out.
+        shared.scan_preferences.menu.automatic = Some(true);
+        assert_eq!(
+            shared.manual_scanning_blocked(),
+            Some(format!(
+                "Manual scanning is on for point scanning, the mouse panel and the keyboard. {STARTS}"
+            ))
+        );
     }
 
     use super::*;

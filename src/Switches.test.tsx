@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
-import { actionLabel, actions, useSwitches } from "./scanning/useSwitches";
+import { actionLabel, actions, coversManualScanning, knownSwitches, useSwitches } from "./scanning/useSwitches";
 import type { SwitchState } from "./types";
 import type { DemoPlatform } from "./help/demonstrations";
 import { useScanning, defaultPointScanConfig } from "./scanning/useScanning";
@@ -1770,6 +1770,17 @@ it("assigns panel actions to forwarded switch presses and holds", async () => {
   await waitFor(() => expect(current.settings.bindings[1].holdActions).toHaveLength(1));
   fireEvent.change(screen.getByLabelText("Hold action 1 for Android switch 1"), { target: { value: JSON.stringify({ openCustomPanel: "greetings" }) } });
   await waitFor(() => expect(current.settings.bindings[1].holdActions[0]).toEqual({ openCustomPanel: "greetings" }));
+});
+
+it("treats saved switches that could not be read as unknown, not as none", () => {
+  expect(knownSwitches(null)).toBeNull();
+  expect(knownSwitches(current)).toEqual(current.settings.bindings);
+  // The backend reports a failed read with its error and an empty list.
+  const unread = { ...current, settings: { ...current.settings, bindings: [] }, error: "Could not read switch settings." };
+  expect(knownSwitches(unread)).toBeNull();
+  const none = { ...unread, error: null };
+  expect(knownSwitches(none)).toEqual([]);
+  expect(coversManualScanning(none.settings.bindings)).toBe(false);
 });
 
 it("says under Press timing that it never holds back a press that stops a repeat", async () => {

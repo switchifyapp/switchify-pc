@@ -48,6 +48,22 @@ export const defaultSwitchSettings: SwitchSettings = {
 export function hasLocalInput(binding: Binding) {
   return binding.key !== "";
 }
+/**
+ * The saved switches, or null while they are unknown: before they load, and
+ * when the saved settings could not be read. The backend then reports its
+ * error with an empty list, which is not a computer with no switches.
+ */
+export function knownSwitches(state: SwitchState | null): Binding[] | null {
+  return !state || state.error ? null : state.settings.bindings;
+}
+/** Whether one of this computer's switches does `action`, on a press or after a hold. */
+export function switchesDo(bindings: readonly Binding[], action: NamedSwitchAction) {
+  return bindings.some((binding) => hasLocalInput(binding) && (binding.pressAction === action || binding.holdActions.includes(action)));
+}
+/** Whether this computer's switches can step a manual scan, which takes both Next and Previous. */
+export function coversManualScanning(bindings: readonly Binding[]) {
+  return switchesDo(bindings, "next") && switchesDo(bindings, "back");
+}
 
 export function useSwitches() {
   const [state, setState] = useState<SwitchState | null>(null);
