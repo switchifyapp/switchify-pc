@@ -1006,3 +1006,12 @@ it("shows a failed shared save once, in the status at the top", async () => {
   expect(alert.closest(".scanner-status")).not.toBeNull();
   expect(screen.getAllByRole("button", { name: "Retry save" })).toHaveLength(1);
 });
+
+it("says in the Stop repeating note that press timing does not hold a stop back", async () => {
+  render(<MouseSettings />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "On switch release" })).toBeEnabled());
+  const stop = screen.getByRole("group", { name: "Stop repeating" });
+  expect(stop).toHaveAccessibleDescription("Applies to mouse movement, scrolling, repeating keys and held keys.");
+  showNoteDetail("stopping repeats");
+  expect(screen.getByText(/If you press a second switch while one is held, the first one decides\. Press timing never holds back a stop, so a press too short or too soon to count still stops it\.$/)).toBeInTheDocument();
+});

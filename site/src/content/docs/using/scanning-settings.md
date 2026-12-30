@@ -15,7 +15,7 @@ The **How scanning works** link on the Scanning page opens this section.
 - **Changing mode.** Choose **Point** or **Mouse** on Home, or give a switch **Point** or **Mouse**, under **Open a panel**.
 - **After an action**, scanning stays in the same mode. **Close menu**, **Stop scanning**, **Close** on the mouse panel, or Escape ends the session, so the next Select opens whatever **Select starts** is set to. A panel kept on screen comes back instead.
 - **Switches** run their action when you release them, and holding any switch freezes the highlight. Manual scanning needs Select, Next and Previous; automatic scanning needs only Select. See [Add a switch](/get-started/add-a-switch/).
-- **Repeating** mouse movement, scrolling and keys stop with a switch, on press or on release, as set under [Mouse pointer](#mouse-pointer). Stopping does not run the switch's own action.
+- **Repeating** mouse movement, scrolling and keys stop with a switch, on press or on release, as set under [Mouse pointer](#mouse-pointer). Stopping does not run the switch's own action, and Press timing does not hold it back.
 - **A phone** connected to control the computer pauses scanning on the computer until it disconnects. When you stop PC Switches or disconnect, open panels stay on screen. Point scanning stops. Menus and panels that use a point you chose close too. See [Pairing](/android/pairing/).
 
 ## Chosen options

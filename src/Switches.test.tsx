@@ -1771,3 +1771,13 @@ it("assigns panel actions to forwarded switch presses and holds", async () => {
   fireEvent.change(screen.getByLabelText("Hold action 1 for Android switch 1"), { target: { value: JSON.stringify({ openCustomPanel: "greetings" }) } });
   await waitFor(() => expect(current.settings.bindings[1].holdActions[0]).toEqual({ openCustomPanel: "greetings" }));
 });
+
+it("says under Press timing that it never holds back a press that stops a repeat", async () => {
+  render(<Shell />);
+  await screen.findByRole("heading", { name: "Head switch" });
+  fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);
+  const timing = screen.getByRole("heading", { name: "Press timing" }).closest("section");
+  if (!(timing instanceof HTMLElement)) throw new Error("Press timing has no section.");
+  expect(within(timing).getByText("These never hold back a press that stops something repeating.")).toBeInTheDocument();
+  expect(within(timing).getByText("These apply to switches connected to this computer.")).toBeInTheDocument();
+});

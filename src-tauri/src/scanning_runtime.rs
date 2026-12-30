@@ -239,6 +239,41 @@ impl RepeatStop {
         self.held.clear();
     }
 }
+/// A switch going down, from this computer or forwarded by a phone. While
+/// something repeats, the press belongs to stopping it, and it is taken here
+/// before press timing sees it: a press too short or too soon to count still
+/// stops the repeat. Returns whether the repeat stopped on this press.
+fn switch_pressed<T: Technique>(
+    repeat_stop: &mut RepeatStop,
+    gestures: &mut Gestures,
+    mut technique: Option<&mut T>,
+    id: &str,
+    now_ms: u64,
+    settings: &Settings,
+) -> bool {
+    if let Some(stopped) = repeat_stop.press(id, technique.as_deref_mut()) {
+        gestures.cancel();
+        return stopped;
+    }
+    let countdown = technique.is_some_and(|technique| technique.auto_selecting());
+    gestures.pressed_for_scan(id, now_ms, settings, countdown);
+    false
+}
+/// A switch coming up: the action its press chose, and whether a repeat
+/// stopped on this release. A release that belongs to stopping a repeat runs
+/// no action.
+fn switch_released<T: Technique>(
+    repeat_stop: &mut RepeatStop,
+    gestures: &mut Gestures,
+    technique: Option<&mut T>,
+    id: &str,
+    now_ms: u64,
+) -> (Option<Action>, bool) {
+    match repeat_stop.release(id, technique) {
+        Some(stopped) => (None, stopped),
+        None => (gestures.released(id, now_ms), false),
+    }
+}
 pub struct Controller<A: Adapter> {
     enabled: AtomicBool,
     halted: AtomicBool,
@@ -2225,51 +2260,40 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                         }
                         let Data {
                             repeat_stop,
+                            pressed,
                             engine,
                             ..
                         } = &mut *d;
-                        if let Some(stopped) = repeat_stop.press(
-                            &id.to_string(),
+                        let stopped = switch_pressed(
+                            repeat_stop,
+                            pressed,
                             engine.as_mut().map(|engine| &mut engine.technique),
-                        ) {
-                            d.pressed.cancel();
-                            if stopped {
-                                d.last_tick = Instant::now();
-                            }
-                            (None, stopped)
-                        } else {
-                            let countdown = d
-                                .engine
-                                .as_ref()
-                                .is_some_and(|e| e.technique.auto_selecting());
-                            d.pressed.pressed_for_scan(
-                                &id.to_string(),
-                                now_ms,
-                                &settings,
-                                countdown,
-                            );
-                            (None, false)
+                            &id.to_string(),
+                            now_ms,
+                            &settings,
+                        );
+                        if stopped {
+                            d.last_tick = Instant::now();
                         }
+                        (None, stopped)
                     }
                     crate::remote_scan::Edge::Up(id) => {
-                        let (action, stopped) = if let Some(stopped) = {
-                            let Data {
-                                repeat_stop,
-                                engine,
-                                ..
-                            } = &mut *d;
-                            repeat_stop.release(
-                                &id.to_string(),
-                                engine.as_mut().map(|engine| &mut engine.technique),
-                            )
-                        } {
-                            if stopped {
-                                d.last_tick = Instant::now();
-                            }
-                            (None, stopped)
-                        } else {
-                            (d.pressed.released(&id.to_string(), now_ms), false)
-                        };
+                        let Data {
+                            repeat_stop,
+                            pressed,
+                            engine,
+                            ..
+                        } = &mut *d;
+                        let (action, stopped) = switch_released(
+                            repeat_stop,
+                            pressed,
+                            engine.as_mut().map(|engine| &mut engine.technique),
+                            &id.to_string(),
+                            now_ms,
+                        );
+                        if stopped {
+                            d.last_tick = Instant::now();
+                        }
                         if !d.pressed.held() && !d.repeat_stop.held() {
                             d.remote_hold_started = None;
                         }
@@ -2344,55 +2368,31 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
                     {
                         continue;
                     }
-                    if action == crate::switch_input::Action::Pressed {
-                        let Data {
+                    let Data {
+                        repeat_stop,
+                        pressed,
+                        engine,
+                        switches,
+                        ..
+                    } = &mut *d;
+                    let technique = engine.as_mut().map(|engine| &mut engine.technique);
+                    let (selected, stopped) = if action == crate::switch_input::Action::Pressed {
+                        let stopped = switch_pressed(
                             repeat_stop,
-                            engine,
-                            ..
-                        } = &mut *d;
-                        if let Some(stopped) = repeat_stop.press(
+                            pressed,
+                            technique,
                             &switch_id,
-                            engine.as_mut().map(|engine| &mut engine.technique),
-                        ) {
-                            d.pressed.cancel();
-                            if stopped {
-                                d.last_tick = Instant::now();
-                            }
-                            (None, stopped)
-                        } else {
-                            let settings = d.switches.clone();
-                            let countdown = d
-                                .engine
-                                .as_ref()
-                                .is_some_and(|e| e.technique.auto_selecting());
-                            d.pressed.pressed_for_scan(
-                                &switch_id,
-                                monotonic_ms,
-                                &settings,
-                                countdown,
-                            );
-                            (None, false)
-                        }
+                            monotonic_ms,
+                            switches,
+                        );
+                        (None, stopped)
                     } else {
-                        if let Some(stopped) = {
-                            let Data {
-                                repeat_stop,
-                                engine,
-                                ..
-                            } = &mut *d;
-                            repeat_stop.release(
-                                &switch_id,
-                                engine.as_mut().map(|engine| &mut engine.technique),
-                            )
-                        } {
-                            if stopped {
-                                d.last_tick = Instant::now();
-                            }
-                            (None, stopped)
-                        } else {
-                            (d.pressed.released(&switch_id, monotonic_ms), false)
-                        }
+                        switch_released(repeat_stop, pressed, technique, &switch_id, monotonic_ms)
+                    };
+                    if stopped {
+                        d.last_tick = Instant::now();
                     }
+                    (selected, stopped)
                 };
                 if stopped {
                     publish::<A>(app);
@@ -4081,6 +4081,98 @@ mod arming_tests {
 mod repeat_stop_tests {
     use super::RepeatStop;
     use crate::scanning::Action;
+
+    #[test]
+    fn press_timing_does_not_hold_back_a_press_that_stops_a_repeat() {
+        use super::{switch_pressed, switch_released, Gestures, Settings};
+        use crate::{
+            point_scan::MouseRepeatStopEdge::{Press, Release},
+            scanning::Technique,
+            switches::Binding,
+        };
+        let settings = Settings {
+            accept_ms: 1000,
+            ignore_repeat_ms: 2000,
+            bindings: vec![Binding {
+                id: "one".into(),
+                name: "Head switch".into(),
+                key: "Space".into(),
+                use_with_android: false,
+                press_action: Action::Next,
+                hold_actions: vec![],
+            }],
+            ..Settings::default()
+        };
+        // A press held for the accept time counts and runs the switch's
+        // action. It ends at 1000, so presses before 3000 come too soon.
+        let counted = |gestures: &mut Gestures, stop: &mut RepeatStop| {
+            let none = None::<&mut crate::point_workflow::Workflow>;
+            assert!(!switch_pressed(stop, gestures, none, "one", 0, &settings));
+            let none = None::<&mut crate::point_workflow::Workflow>;
+            assert_eq!(
+                switch_released(stop, gestures, none, "one", 1000),
+                (Some(Action::Next), false)
+            );
+        };
+        for edge in [Press, Release] {
+            // With nothing repeating, a bump 50 ms long that comes 100 ms
+            // after a counted press does nothing: it is both too short and
+            // too soon.
+            let mut gestures = Gestures::default();
+            let mut stop = RepeatStop::default();
+            counted(&mut gestures, &mut stop);
+            let mut idle = repeating(edge, false);
+            assert!(idle.technique.stop_mouse_repeat());
+            assert!(!switch_pressed(
+                &mut stop,
+                &mut gestures,
+                Some(&mut idle.technique),
+                "one",
+                1100,
+                &settings
+            ));
+            assert_eq!(
+                switch_released(
+                    &mut stop,
+                    &mut gestures,
+                    Some(&mut idle.technique),
+                    "one",
+                    1150
+                ),
+                (None, false)
+            );
+
+            // The same bump stops a repeat, on the edge chosen, and runs no
+            // action of its own.
+            let mut gestures = Gestures::default();
+            let mut stop = RepeatStop::default();
+            counted(&mut gestures, &mut stop);
+            let mut session = repeating(edge, false);
+            assert_eq!(
+                switch_pressed(
+                    &mut stop,
+                    &mut gestures,
+                    Some(&mut session.technique),
+                    "one",
+                    1100,
+                    &settings
+                ),
+                edge == Press
+            );
+            assert_eq!(session.technique.mouse_repeating(), edge == Release);
+            assert_eq!(
+                switch_released(
+                    &mut stop,
+                    &mut gestures,
+                    Some(&mut session.technique),
+                    "one",
+                    1150
+                ),
+                (None, edge == Release)
+            );
+            assert!(!session.technique.mouse_repeating());
+        }
+    }
 
     fn repeating(
         edge: crate::point_scan::MouseRepeatStopEdge,
