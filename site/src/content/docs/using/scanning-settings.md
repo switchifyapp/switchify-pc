@@ -15,7 +15,7 @@ The **How scanning works** link on the Scanning page opens this section.
 - **Changing mode.** Choose **Point** or **Mouse** on Home, or give a switch **Point** or **Mouse**, under **Open a panel**.
 - **After an action**, scanning stays in the same mode. **Close menu**, **Stop scanning**, **Close** on the mouse panel, or Escape ends the session, so the next Select opens whatever **Select starts** is set to. A panel kept on screen comes back instead.
 - **Switches** run their action when you release them, and holding any switch freezes the highlight. Manual scanning needs Select, Next and Previous; automatic scanning needs only Select. See [Add a switch](/get-started/add-a-switch/).
-- **Repeating** mouse movement, scrolling and keys stop with a switch, on press or on release, as set under [Mouse pointer](#mouse-pointer). Stopping does not run the switch's own action.
+- **Repeating** mouse movement, scrolling and keys stop with a switch, on press or on release, as set under [Mouse pointer](#mouse-pointer). Stopping does not run the switch's own action, and Press timing does not hold it back.
 - **A phone** connected to control the computer pauses scanning on the computer until it disconnects. When you stop PC Switches or disconnect, open panels stay on screen. Point scanning stops. Menus and panels that use a point you chose close too. See [Pairing](/android/pairing/).
 
 ## Chosen options
@@ -76,7 +76,7 @@ The panel leaves the screen while scanning is off, such as when listening is pau
 
 The **Mouse panel** and **Keyboard** cards open the [Mouse](/using/mouse-panel/) and [Keyboard](/using/keyboard/) pages. You can also open either page from the sidebar.
 
-Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus** and **Keyboard**. Each follows the shared scan settings on the rest of the page, such as the scan rate and colour. The mouse panel is the exception: until you choose automatic or manual scanning for it, it does what the keyboard does, and its card says so when that differs from the shared setting. Choose a card to change those for just that one, such as a slower scan rate for the keyboard. A card also holds settings of its own, like the point scanning method or the keyboard layout. The card shows how many shared scan settings you have changed for it; its own settings are not counted. Inside a card, **Reset scanning overrides** puts the changed scan settings back.
+Below **Starting** are four cards: **Point scanning**, **Mouse panel**, **Menus** and **Keyboard**. Each follows the shared scan settings on the rest of the page, such as the scan rate and colour. The mouse panel is the exception: until you choose automatic or manual scanning for it, it does what the keyboard does, and its card says so when the keyboard has its own choice. On the Mouse page, while the keyboard has its own choice and the mouse panel has none, **Automatic scanning** is marked **Follows the keyboard** where other settings say **Default**. If the mouse panel has its own choice as well, it is marked **Custom**, and **Follow the keyboard** drops that choice. Choose a card to change those for just that one, such as a slower scan rate for the keyboard. A card also holds settings of its own, like the point scanning method or the keyboard layout. The card shows how many shared scan settings you have changed for it; its own settings are not counted. Inside a card, **Reset scanning overrides** puts the changed scan settings back.
 
 ## Scanning pattern
 
@@ -183,7 +183,7 @@ It works on [Home](/using/home-menu/) and the other menus, [your own panels](/us
 
 The keyboard, the mouse panel, Home and the action menus share one position on the screen. Change it with the **Position** tile on the keyboard or the mouse panel.
 
-Menus and the keyboard stay put while [Choose tiles by touch](#choose-tiles-by-touch) is on. **Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
+Menus and the keyboard stay put while [Choose tiles by touch](#choose-tiles-by-touch) is on, and the note under **Move away from the pointer** then says that it moves only the mouse panel. **Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
 
 ## Point scanning
 
