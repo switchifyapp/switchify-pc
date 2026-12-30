@@ -850,6 +850,8 @@ describe("Switchify PC shell", () => {
     const again = "Press and release your Select switch: it starts Point scanning.";
     openApp(localSwitches(), readyScanner(scanHooks.defaultPointScanConfig, { resumesLastMode: true }));
     expect(await screen.findByText(again)).toHaveAttribute("role", "status");
+    // The Scanning card under it says the same, with how a point scan moves and not how Home's menus do.
+    expect(screen.getByText("Select starts Point scanning. Automatic")).toBeInTheDocument();
     expect(await reachReadyScreen()).toHaveAccessibleDescription(`${again} ${howToStop}`);
   });
 

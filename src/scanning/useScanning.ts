@@ -7,9 +7,13 @@ const scannerColorList = ["red", "green", "blue", "yellow"] as const satisfies r
 /** `never` while a `ScannerColor` is missing from the list, so the colour picker cannot silently drop one. */
 type EveryScannerColor = [Exclude<ScannerColor, (typeof scannerColorList)[number]>] extends [never] ? typeof scannerColorList : never;
 export const scannerColors: EveryScannerColor = scannerColorList;
-/** Select opens Home unless it continues after an action or the user chose the last mode. */
+/** Select is set to open Home, not the last mode. After an action it carries on in the mode used last whatever this says: `nextStart` covers that. */
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";
+}
+/** The settings as the next Select reads them. After an action it carries on in the mode used last, whatever Select is set to start, until scanning stops. */
+export function nextStart(config: PointScanConfig, resumesLastMode: boolean | undefined): PointScanConfig {
+  return resumesLastMode ? { ...config, startWith: "lastMode" } : config;
 }
 /** Point scanning and the mouse panel, as their settings cards and the start panel picker name them. */
 export const modeCardNames = { point: "Point scanning", mouse: "Mouse panel" } as const satisfies Record<PointScanConfig["controlMode"], string>;

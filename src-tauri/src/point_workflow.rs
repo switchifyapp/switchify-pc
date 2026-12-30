@@ -1975,12 +1975,12 @@ impl Workflow {
             None => None,
         }
     }
-    /// Chooses a key on the open mouse panel without scanning to it.
     /// A point has been used, as after a click there.
     #[cfg(test)]
     pub(crate) fn use_point(&mut self) {
         self.used();
     }
+    /// Chooses a key on the open mouse panel without scanning to it.
     #[cfg(test)]
     pub(crate) fn choose_mouse_key(&mut self, key: crate::scan_mouse::Key) -> Option<Request> {
         self.mouse_key(key)

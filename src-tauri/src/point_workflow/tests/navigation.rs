@@ -1524,6 +1524,16 @@ fn a_used_point_says_the_next_select_resumes_the_mode_used_last() {
     workflow.start();
     assert_eq!(place(&workflow), Place::Home);
 
+    // A failure brings a menu back, so no Select is waiting to start a scan,
+    // though the scan before it ended with an action.
+    let mut workflow = scanning_in(ControlMode::Point, StartWith::Home);
+    reach(&mut workflow, From::PointActions);
+    happen(&mut workflow, Event::Acts);
+    assert!(workflow.resumes_last_mode());
+    happen(&mut workflow, Event::Fails);
+    assert_ne!(place(&workflow), Place::Idle);
+    assert!(!workflow.resumes_last_mode(), "a menu is open");
+
     // A scan that goes on by itself after an action is not waiting to resume.
     let mut config = Config::default();
     config.scan_preferences.point.next_scan = Some(NextScan::Automatic);
