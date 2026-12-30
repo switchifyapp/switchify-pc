@@ -18,6 +18,7 @@ import { TypingPauseControl } from "../scanning/TypingPauseControl";
 export type PanelPage = "mouse" | "keyboard";
 /** Said of a setting that scanning by hand does not use. */
 const automaticOnlyNote = 'Only used in automatic scanning.';
+const radarAreasNote = 'Areas move at the auto scan rate.';
 
 /** `switches` are the saved switches, or null while they are unknown. */
 export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels = null, builtins = [], requestedArea, onAreaOpened, pointer, switches = null }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode; switches?: Binding[] | null }) {
@@ -193,9 +194,9 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
           onChange={value => update('radarSpeed', value)}
           options={lineSpeedOptions}
           note={!radarSweeps
-            ? { about: 'radar speed', summary: automaticOnlyNote, detail: 'In manual scanning, Next and Previous turn the beam and move the pointer one fixed step at a time.' }
-            : config.radarSpeed == null ? { about: 'radar speed', summary: 'Follows Line speed in Point scanning until you choose a speed here.', detail: 'Sets how fast the beam turns and grows. Areas move at the auto scan rate.' }
-            : { about: 'radar speed', summary: 'How fast the beam turns and grows.', detail: 'Areas move at the auto scan rate.' }}
+            ? { about: 'radar speed', summary: automaticOnlyNote, detail: `In manual scanning, Next and Previous turn the beam and move the pointer one fixed step at a time. In automatic scanning the beam ${config.radarSpeed == null ? 'follows Line speed until you choose a speed here' : 'moves at the speed chosen here'}.` }
+            : config.radarSpeed == null ? { about: 'radar speed', summary: 'Follows Line speed in Point scanning until you choose a speed here.', detail: `Sets how fast the beam turns and grows. ${radarAreasNote}` }
+            : { about: 'radar speed', summary: 'How fast the beam turns and grows.', detail: radarAreasNote }}
         />
         {config.radarSpeed != null && <Button type="button" className="text-button" disabled={disabled} onClick={() => {
           update('radarSpeed', null);
