@@ -620,6 +620,61 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
 });
 
+it.each([
+  { name: "the keyboard follows the shared setting", automatic: true, keyboard: {}, mouse: {}, badge: "Default", checked: true },
+  { name: "the keyboard scans manually", automatic: true, keyboard: { automatic: false }, mouse: {}, badge: "Follows the keyboard", checked: false },
+  { name: "the keyboard scans automatically and the rest manually", automatic: false, keyboard: { automatic: true }, mouse: {}, badge: "Follows the keyboard", checked: true },
+  // Changing the shared setting would leave the mouse panel as the keyboard has it, so it is not the default.
+  { name: "the keyboard's own choice matches the shared one", automatic: false, keyboard: { automatic: false }, mouse: {}, badge: "Follows the keyboard", checked: false },
+  { name: "the keyboard's own automatic choice matches the shared one", automatic: true, keyboard: { automatic: true }, mouse: {}, badge: "Follows the keyboard", checked: true },
+  { name: "the mouse panel has its own choice", automatic: true, keyboard: { automatic: false }, mouse: { automatic: true }, badge: "Custom", checked: true },
+])("marks the mouse panel's automatic scanning $badge when $name", async ({ automatic, keyboard, mouse, badge, checked }) => {
+  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard, mouse } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
+  const setting = screen.getByRole("group", { name: "Automatic scanning setting" });
+  expect(within(setting).getByText(badge)).toBeInTheDocument();
+  for (const other of ["Default", "Follows the keyboard", "Custom"].filter(other => other !== badge)) expect(within(setting).queryByText(other)).not.toBeInTheDocument();
+  expect(within(setting).getByRole("checkbox", { name: "Automatic scanning" })).toHaveProperty("checked", checked);
+  // Only automatic scanning comes from the keyboard.
+  expect(within(screen.getByRole("group", { name: "Auto scan rate setting" })).getByText("Default")).toBeInTheDocument();
+});
+
+it.each([
+  { name: "the keyboard's choice", keyboard: { automatic: false }, reset: "Follow the keyboard for automatic scanning", badge: "Follows the keyboard", checked: false },
+  { name: "the shared setting", keyboard: {}, reset: "Use default for automatic scanning", badge: "Default", checked: true },
+])("names $name on the button that drops the mouse panel's own automatic scanning", async ({ keyboard, reset, badge, checked }) => {
+  const config = { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard, mouse: { automatic: !checked, intervalMs: 1500 } } };
+  mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? { ...initial, config } : { ...initial, config: args.config });
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
+  const setting = screen.getByRole("group", { name: "Automatic scanning setting" });
+  expect(within(setting).getByText("Custom")).toBeInTheDocument();
+  // The scan rate's own button still says Use default: only automatic scanning comes from the keyboard.
+  expect(screen.getByRole("button", { name: "Use default for auto scan rate" })).toBeInTheDocument();
+  fireEvent.click(within(setting).getByRole("button", { name: reset }));
+  await waitFor(() => expect(within(setting).getByText(badge)).toBeInTheDocument());
+  expect(within(setting).getByRole("checkbox", { name: "Automatic scanning" })).toHaveProperty("checked", checked);
+});
+
+// The card and the page it opens go by the same rule: the keyboard's own choice, whether or not it matches the shared one.
+it.each([
+  { name: "the keyboard's manual choice differs from the shared setting", automatic: true, keyboard: { automatic: false }, card: /Scans automatically or manually as the keyboard does$/ },
+  { name: "the keyboard's manual choice matches the shared setting", automatic: false, keyboard: { automatic: false }, card: /Scans automatically or manually as the keyboard does$/ },
+  { name: "the keyboard has no choice of its own", automatic: false, keyboard: {}, card: /Follows shared scan settings$/ },
+  // The mouse panel's own choice wins over the keyboard's, so the card counts it and does not name the keyboard.
+  { name: "the mouse panel has its own choice", automatic: true, keyboard: { automatic: false }, mouse: { automatic: true }, card: /1 scan setting changed$/ },
+])("names the keyboard on the mouse panel's card only when it leads: $name", async ({ automatic, keyboard, mouse = {}, card }) => {
+  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard, mouse } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  expect(screen.getByRole("button", { name: "Customise mouse panel" })).toHaveAccessibleDescription(card);
+});
+
 const movesAnyPanel = "Moves a panel or menu away while the pointer is over it.";
 const movesMousePanelOnly = "With Choose tiles by touch on, this moves only the mouse panel.";
 const staysPutWithTouch = /returns when the pointer moves away\. Menus and the keyboard stay put while Choose tiles by touch is on\.$/;

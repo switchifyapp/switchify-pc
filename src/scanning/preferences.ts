@@ -65,6 +65,18 @@ export function areaOptions(config: PointScanConfig, area: ScanArea): ScanOption
     ...(area === 'point' ? { pattern: 'grouped' as const } : {}) };
 }
 
+/**
+ * Whether the mouse panel's Automatic scanning, with no choice of its own,
+ * comes from the keyboard's own choice, not the shared setting. It does
+ * whenever the keyboard has one, even one that matches the shared setting:
+ * changing the shared one then leaves the mouse panel as the keyboard has it.
+ */
+export function keyboardLeadsMouseScanning(config: PointScanConfig) {
+  return resolveScanPreferences(config).keyboard.automatic != null;
+}
+/** The mark on the mouse panel's Automatic scanning, and the button that goes back to it, while `keyboardLeadsMouseScanning`. */
+export const followsKeyboardLabel = 'Follows the keyboard';
+export const followKeyboardLabel = 'Follow the keyboard';
 /** The card label of a scanner that changes nothing for itself. */
 export const followsSharedScanSettings = 'Follows shared scan settings';
 /**
@@ -77,7 +89,7 @@ export function scanSettingsChange(config: PointScanConfig, area: ScanArea): str
   const overrides = resolveScanPreferences(config)[area];
   const count = Object.entries(overrides).filter(([name, value]) => value != null && name !== 'rowGroups').length;
   const changed = count ? `${count} scan ${count === 1 ? 'setting' : 'settings'} changed` : null;
-  const likeKeyboard = area === 'mouse' && areaOptions(config, area).automatic !== sharedOptions(config).automatic && overrides.automatic == null;
+  const likeKeyboard = area === 'mouse' && overrides.automatic == null && keyboardLeadsMouseScanning(config);
   if (!likeKeyboard) return changed;
   const keyboard = 'Scans automatically or manually as the keyboard does';
   return changed ? `${changed}. ${keyboard}` : keyboard;
