@@ -497,6 +497,26 @@ it("names the auto scan rate stepper and describes toggles by their notes", asyn
   expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toHaveAccessibleDescription("Moves a panel or menu away while the pointer is over it.");
 });
 
+const radarFollows = "The Mouse panel's radar follows this speed until it has its own.";
+const lineSteps = "In manual scanning, sets how far each press moves a line.";
+it.each([
+  { name: "point scanning is automatic and the radar follows", config: { radarStart: "pointer" as const }, summary: radarFollows, detail: null },
+  { name: "point scanning is automatic and the radar is off", config: { radarStart: "off" as const }, summary: "", detail: null },
+  { name: "point scanning is manual and the radar follows", config: { radarStart: "pointer" as const, scanPreferences: { ...defaultScanPreferences, point: { automatic: false } } }, summary: lineSteps, detail: /fewer presses\. The Mouse panel's radar follows this speed until it has its own\.$/ },
+  { name: "every part is manual and the radar is off", config: { radarStart: "off" as const, automatic: false }, summary: lineSteps, detail: /^A slower speed takes shorter steps, so a line can stop on a small target\. A faster one crosses the screen in fewer presses\.$/ },
+  { name: "the rest is manual and point scanning automatic", config: { radarStart: "off" as const, automatic: false, scanPreferences: { ...defaultScanPreferences, point: { automatic: true } } }, summary: "", detail: null },
+])("says what Line speed does when $name", async ({ config, summary, detail }) => {
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config: { ...defaultPointScanConfig, ...config } } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
+  expect(screen.getByRole("group", { name: "Line speed" })).toHaveAccessibleDescription(summary);
+  if (detail) {
+    showNoteDetail("line speed");
+    expect(screen.getByText(detail)).toBeInTheDocument();
+  } else expect(screen.queryByRole("button", { name: "More about line speed" })).not.toBeInTheDocument();
+});
+
 it("keeps rate values in manual mode and preserves keyboard settings when resetting overrides", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);

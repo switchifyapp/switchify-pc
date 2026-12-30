@@ -437,7 +437,7 @@ impl Engine {
                 let distance = if self.config.scan.automatic {
                     self.sweep_distance(TICK_MS)
                 } else {
-                    crate::scan_radar::DISTANCE_STEP * self.units_per_logical_pixel
+                    MANUAL_LINE_STEPS[self.config.speed] * self.units_per_logical_pixel
                 };
                 self.step(distance);
             }
@@ -484,10 +484,7 @@ impl Engine {
     }
     /// How far a line sweeps in `elapsed_ms` at the line speed.
     fn sweep_distance(&self, elapsed_ms: u64) -> f64 {
-        ([45.0, 75.0, 120.0, 180.0, 270.0][self.config.speed]
-            * self.units_per_logical_pixel
-            * elapsed_ms as f64
-            / 1000.0)
+        (LINE_SPEEDS[self.config.speed] * self.units_per_logical_pixel * elapsed_ms as f64 / 1000.0)
             .max(1.0)
     }
     /// Moves the current phase, a line by `amount`, and reports whether it
@@ -632,6 +629,14 @@ pub(crate) fn outline(r: Rect, t: f64) -> [Rect; 4] {
 /// Moves along one axis and reports whether the move wrapped past an edge. The
 /// flag comes from the overflow itself, so a step of exactly the region's
 /// length still counts as a completed pass even though it lands where it began.
+/// How far a sweeping line travels in a second at each line speed, in logical
+/// pixels.
+const LINE_SPEEDS: [f64; 5] = [45.0, 75.0, 120.0, 180.0, 270.0];
+/// How far Next or Previous moves a line scanned by hand at each line speed,
+/// in logical pixels. A line lands only on whole steps from the edge it left,
+/// so the slowest step is short enough to stop on a small target, and the
+/// fastest crosses a wide display in a few dozen presses.
+const MANUAL_LINE_STEPS: [f64; 5] = [5.0, 10.0, 20.0, 30.0, 40.0];
 fn advance(value: f64, start: f64, length: f64, delta: f64) -> (f64, bool) {
     let next = value + delta;
     if next > start + length - 1.0 {
@@ -1317,9 +1322,9 @@ mod tests {
         assert!(e.technique.x > -1000.0);
     }
     #[test]
-    fn a_line_scanned_by_hand_steps_the_radar_distance_at_every_line_speed() {
-        let step = crate::scan_radar::DISTANCE_STEP;
-        for speed in [0, 2, 4] {
+    fn a_line_scanned_by_hand_steps_by_its_line_speed() {
+        // Logical pixels a press, from Very slow to Very fast.
+        for (speed, step) in [(0, 5.0), (1, 10.0), (2, 20.0), (3, 30.0), (4, 40.0)] {
             let mut e = engine(Config {
                 automatic: false,
                 speed,
@@ -1337,6 +1342,10 @@ mod tests {
             assert_eq!(e.technique.x, -1000.0, "speed {speed}");
             e.action(Action::Back);
             assert_eq!(e.technique.x, -2.0, "speed {speed}");
+            // From the far edge the steps count back from that edge.
+            e.action(Action::Back);
+            assert_eq!(e.technique.x, -2.0 - step, "speed {speed}");
+            e.action(Action::Next);
             e.action(Action::Next);
             assert_eq!(e.technique.x, -1000.0, "speed {speed}");
             e.action(Action::Select);
@@ -1350,29 +1359,49 @@ mod tests {
         }
     }
     #[test]
+    fn the_slowest_manual_step_can_stop_on_a_small_target() {
+        // A 16 pixel target that starts 22 pixels in, which no multiple of
+        // the Medium step lands on.
+        let inside = |x: f64| (-978.0..-962.0).contains(&x);
+        let lands = |speed| {
+            let mut e = engine(Config {
+                automatic: false,
+                speed,
+                ..Config::default()
+            });
+            e.action(Action::Select);
+            (0..10).any(|_| {
+                e.action(Action::Next);
+                inside(e.technique.x)
+            })
+        };
+        assert!(lands(0));
+        assert!(!lands(2));
+    }
+    #[test]
     fn a_manual_line_step_is_measured_in_logical_pixels() {
         let mut e = engine(Config {
             automatic: false,
             ..Config::default()
         });
+        // A display at 200% scaling, where Medium's 20 pixels are 40 units.
         e.technique.units_per_logical_pixel = 2.0;
         e.action(Action::Select);
         e.action(Action::Next);
-        assert_eq!(
-            e.technique.x,
-            -1000.0 + 2.0 * crate::scan_radar::DISTANCE_STEP
-        );
+        assert_eq!(e.technique.x, -960.0);
     }
     #[test]
     fn a_sweeping_line_is_only_nudged_by_next_and_previous() {
-        // One tick of travel at each line speed, as before manual steps.
-        for (speed, per_second) in [(0, 45.0), (2, 120.0), (4, 270.0)] {
+        // One tick of travel at each line speed, as before manual steps, and
+        // less than the manual step at that speed.
+        for (speed, per_second, manual_step) in [(0, 45.0, 5.0), (2, 120.0, 20.0), (4, 270.0, 40.0)]
+        {
             let mut e = engine(Config {
                 speed,
                 ..Config::default()
             });
             let nudge = per_second * TICK_MS as f64 / 1000.0;
-            assert!(nudge < crate::scan_radar::DISTANCE_STEP);
+            assert!(nudge < manual_step);
             e.action(Action::Select);
             e.action(Action::Next);
             assert!(

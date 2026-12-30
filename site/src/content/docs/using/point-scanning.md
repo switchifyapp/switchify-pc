@@ -27,7 +27,7 @@ A **Line only** or **Grid then line** tile anywhere else starts a point scan wit
 
 Line speed runs from very slow to very fast, and you can change it from Home while you work. The lines wrap at the edges. If a phase passes three times without a selection, the scan resets and waits for Select. Holding any switch freezes the position.
 
-With [manual scanning](/using/scanning-settings/#movement), a line stays still until you press Next or Previous. Each press moves it one short step, the same distance at every line speed, and the line still wraps at the edges. A step is 20 pixels on a display at 100% scaling, so crossing a display 1920 pixels wide takes about 96 presses. **Grid then line** cuts that down, because the lines then cross only the cell you chose. Steps you make yourself never count as passes.
+With [manual scanning](/using/scanning-settings/#movement), a line stays still until you press Next or Previous. Each press moves it one step, and the line still wraps at the edges. **Line speed** sets how long a step is: 5 pixels at **Very slow**, then 10, 20, 30, and 40 at **Very fast**, on a display at 100% scaling. A line stops only on whole steps from the edge it started at, so choose a slower speed to reach a small target and a faster one to cross the screen in fewer presses. At **Medium**, crossing a display 1920 pixels wide takes about 96 presses. **Grid then line** cuts that down, because the lines then cross only the cell you chose. Steps you make yourself never count as passes.
 
 ## Auto select
 
