@@ -26,6 +26,9 @@ export type HomeStatusInput = {
   startSources?: StartPanelSources;
 };
 
+/** How a switch that has Select only as a hold action reaches it, or whatever is offered in its place. */
+const holdUntilOffered = (offered = "Select") => `Hold your Select switch until ${offered} is offered, then release it`;
+
 // One ordered list of cases, so the title, tone and message always describe
 // the same state. Amber ("attention") is only for something a person can fix
 // here; states outside their control, or still loading, stay neutral.
@@ -49,16 +52,16 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   // A short press of a switch that has Select only on a hold runs its press action, so the hold is what reaches Select.
   const holdSelect = selectBy === "hold";
   // A panel that hid unused offers Hide / show panel in the hold message where Select would be.
-  if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: holdSelect ? `Hold your Select switch until Select or ${actionLabel("hidePanel")} is offered, then release it to bring the panel back.` : "Press Select to bring the panel back." };
+  if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: holdSelect ? `${holdUntilOffered(`Select or ${actionLabel("hidePanel")}`)} to bring the panel back.` : "Press Select to bring the panel back." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
   if (keptPanelMissing) return { title: "Switch control", tone: "neutral", message: scanning.message };
   if (scanning.enabled && keptPanel) return { title: "Ready", tone: "ready", message: `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.` };
-  // A panel that waits scans only once Select reaches it: after a tile or a setting that waits, or an action that failed.
+  // A panel that waits scans only once Select reaches it: after a tile or a setting that waits, its pass limit, or an action that failed.
   const panelWaits = scanning.phase === "menuSuspended" || scanning.phase === "keyboardSuspended" || scanning.phase === "mouseSuspended";
-  if (scanning.enabled && panelWaits) return { title: "Waiting for Select", tone: "neutral", message: `The panel on screen is waiting. ${holdSelect ? "Hold your Select switch until Select is offered, then release it to scan the panel." : "Press Select to scan it."}` };
+  if (scanning.enabled && panelWaits) return { title: "Waiting for Select", tone: "neutral", message: `The panel on screen is waiting. ${holdSelect ? `${holdUntilOffered()} to scan the panel.` : "Press Select to scan it."}` };
   // Select chooses in a scan that is under way, so how to start one is said only to a scanner that waits.
   if (scanning.enabled && scanning.phase !== "idle") return { title: "Scan under way", tone: "ready", message: "Switchify PC is scanning. Use your switches to control it." };
-  if (scanning.enabled && holdSelect) return { title: "Ready", tone: "ready", message: `Hold your Select switch until Select is offered, then release it. Select ${selectOpensHome(scanning.config) ? "opens Home, where you choose what to control" : lastModeStart(scanning.config, startSources)}.` };
+  if (scanning.enabled && holdSelect) return { title: "Ready", tone: "ready", message: `${holdUntilOffered()}. Select ${selectOpensHome(scanning.config) ? "opens Home, where you choose what to control" : lastModeStart(scanning.config, startSources)}.` };
   if (scanning.enabled) return { title: "Ready", tone: "ready", message: selectOpensHome(scanning.config) ? "Press and release your Select switch to open Home, then choose what to control." : `Press and release your Select switch: it ${lastModeStart(scanning.config, startSources)}.` };
   return { title: "Switch control", tone: "neutral", message: scanning.message };
 }

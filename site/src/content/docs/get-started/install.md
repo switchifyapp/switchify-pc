@@ -83,7 +83,7 @@ The first time Switchify PC opens, a guide walks you through the steps below. If
 
 7. **You’re ready.** Once **Finish** or **Set up switches later** saves your choices, the guide says what to do next:
    - **A switch on this computer, and scanning is ready.** It says how a scan starts with your [scanning settings](/using/scanning-settings/): press Select to open Home, press Select to start the mode you used last, or scan the panel that Switchify PC keeps on screen. If none of your switches has Select on a press, only as a [hold action](/get-started/add-a-switch/#hold-actions), and no panel is kept on screen, it says to hold the switch until Select is offered and then release it. If a scan is already under way and no panel is kept on screen, it says that Switchify PC is scanning. Home says the same.
-   - **A switch on this computer, and scanning is not ready.** It passes on Home’s message after **Home says:**, and changes when Home does. This happens when no switch has the Select action yet, when Switchify PC still needs input access, while a phone is connected, or while a panel on screen is waiting for Select.
+   - **A switch on this computer, and scanning is not ready.** It passes on Home’s message after **Home says:**, and changes when Home does. This happens when no switch has the Select action yet, when Switchify PC still needs input access, while a phone is connected, or while a panel on screen that is not one you keep there is waiting for Select.
    - **No switch saved yet.** It says to add one in **Switches**.
    - **A phone.** It says to open PC control in Switchify on the phone, or to pair the phone first.
 
@@ -95,7 +95,7 @@ On any step, you can leave the guide with **Skip setup for now** and reopen it l
 
 ## When setup is done
 
-Home shows **Ready** when Switchify PC is waiting for your switches, and says how a scan starts. While a scan is under way, Home shows **Scan under way**, or stays on **Ready** if a panel is kept on screen. When a panel on screen is waiting for Select before it scans, Home shows **Waiting for Select**. Unless you changed how scanning starts, press and release your Select switch to open the Home menu. [Starting](/using/scanning-settings/#starting) has the other choices.
+Home shows **Ready** when Switchify PC is waiting for your switches, and says how a scan starts. While a scan is under way, Home shows **Scan under way**. When a panel on screen is waiting for Select before it scans, Home shows **Waiting for Select**. If you keep a panel on screen, Home stays on **Ready** both times. Unless you changed how scanning starts, press and release your Select switch to open the Home menu. [Starting](/using/scanning-settings/#starting) has the other choices.
 
 The sidebar on the left opens Home, Switches, Scanning, Mouse, Keyboard, Panels, Settings, Account and Help. Connecting a phone or tablet is optional, so it is in **Settings**, under **Mobile**. The current page stands out as a raised tile with an edge, a short red marker beside it and a red icon. The sidebar and search bar stay available while you scroll. In a very narrow window, the page buttons move above the workspace. Scanning choices keep your chosen scanner colour and thickness.
 
