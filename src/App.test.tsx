@@ -848,7 +848,9 @@ describe("Switchify PC shell", () => {
   it("says, on Home and on the ready screen, that Select starts point scanning again after an action", async () => {
     // Saved: Select opens Home. The scanner says the next Select carries on in the mode used last.
     const again = "Press and release your Select switch: it starts Point scanning.";
-    openApp(localSwitches(), readyScanner(scanHooks.defaultPointScanConfig, { resumesLastMode: true }));
+    // Home's menus are scanned by hand and a point scan moves by itself, so the two can be told apart.
+    const config = { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, menu: { automatic: false } } };
+    openApp(localSwitches(), readyScanner(config, { resumesLastMode: true }));
     expect(await screen.findByText(again)).toHaveAttribute("role", "status");
     // The Scanning card under it says the same, with how a point scan moves and not how Home's menus do.
     expect(screen.getByText("Select starts Point scanning. Automatic")).toBeInTheDocument();

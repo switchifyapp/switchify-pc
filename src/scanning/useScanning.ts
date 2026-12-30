@@ -11,7 +11,7 @@ export const scannerColors: EveryScannerColor = scannerColorList;
 export function selectOpensHome(config: PointScanConfig) {
   return config.startWith !== "lastMode";
 }
-/** The settings as the next Select reads them. After an action it carries on in the mode used last, whatever Select is set to start, until scanning stops. */
+/** The settings as the next Select reads them. After an action it carries on in the mode used last, whatever Select is set to start, until a scan ends with nothing chosen or scanning stops. */
 export function nextStart(config: PointScanConfig, resumesLastMode: boolean | undefined): PointScanConfig {
   return resumesLastMode ? { ...config, startWith: "lastMode" } : config;
 }
