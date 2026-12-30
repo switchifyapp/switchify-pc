@@ -688,12 +688,30 @@ impl Workflow {
     pub fn menu_open(&self) -> bool {
         self.stage == Stage::Menu
     }
-    /// One of the user's panels, or More clicks, is open. Their pointer actions
-    /// land at the pointer, or at the chosen point when opened from the point's
-    /// page, so the runtime keeps the pointer position current while one is open.
-    pub fn pointer_page_open(&self) -> bool {
-        self.stage == Stage::Menu
-            && (self.menu.custom_id.is_some() || self.menu.kind == Kind::Mouse)
+    /// A page whose tiles can act where the pointer is: one of the user's
+    /// panels, More clicks, a menu the user can add tiles to, or the keyboard
+    /// with tiles of the user's own. Their pointer actions land at the
+    /// pointer, or at the chosen point when opened from the point's page.
+    fn pointer_page_open(&self) -> bool {
+        match self.stage {
+            Stage::Menu => {
+                self.menu.custom_id.is_some()
+                    || self.menu.kind == Kind::Mouse
+                    || crate::builtin_panels::editable(self.menu.kind)
+            }
+            Stage::Keyboard => self
+                .panel_extras
+                .get(&ExtraTarget::Keyboard)
+                .is_some_and(|extras| !extras.is_empty()),
+            _ => false,
+        }
+    }
+    /// Whether the runtime keeps the pointer position current for the panel
+    /// showing: its tiles can act where the pointer is, or it moves out of
+    /// the pointer's way. The mouse panel always has it.
+    pub fn wants_pointer(&self) -> bool {
+        self.pointer_page_open()
+            || ((self.menu_open() || self.keyboard_open()) && self.panel_avoids_pointer())
     }
     pub fn keyboard_open(&self) -> bool {
         matches!(self.stage, Stage::Keyboard | Stage::KeyboardOpening)

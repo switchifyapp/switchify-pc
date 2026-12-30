@@ -490,12 +490,14 @@ impl Adapter for PointScan {
             // settled once its area is known.
             let mut read = false;
             environment.following = false;
-            // An open menu moves out of the pointer's way as the panels do.
-            let menu_pointer = |technique: &Workflow| {
-                (technique.pointer_page_open()
-                    || (technique.menu_open() && technique.panel_avoids_pointer()))
-                .then(|| display_navigation::pointer(app).ok())
-                .flatten()
+            // Read only while the panel showing uses it. An unreadable
+            // pointer stops the panel moving out of its way and its tiles
+            // acting there; it never stops scanning.
+            let pointer = |technique: &Workflow| {
+                technique
+                    .wants_pointer()
+                    .then(|| display_navigation::pointer(app).ok())
+                    .flatten()
             };
             // Panels can follow focus, but a held key belongs to the original window.
             if technique.mouse_open() || technique.follows_foreground() {
@@ -604,7 +606,7 @@ impl Adapter for PointScan {
                     environment.display = current;
                     environment.keyboard_area = area;
                 }
-                technique.set_pointer(menu_pointer(technique));
+                technique.set_pointer(pointer(technique));
             } else if technique.keyboard_open() {
                 crate::point_scan_ready(app)?;
                 // The keyboard stays as it is whatever is in front. Only what
@@ -666,12 +668,7 @@ impl Adapter for PointScan {
                     environment.display = current;
                     environment.keyboard_area = area;
                 }
-                // An unreadable pointer only stops the panel moving; it never stops scanning.
-                technique.set_pointer(if technique.panel_avoids_pointer() {
-                    display_navigation::pointer(app).ok()
-                } else {
-                    None
-                });
+                technique.set_pointer(pointer(technique));
             } else {
                 if environment.panel {
                     // Point scanning begins again over whatever is in front now.
@@ -680,7 +677,7 @@ impl Adapter for PointScan {
                 }
                 environment.keyboard_placed = false;
                 environment.keyboard_open = false;
-                technique.set_pointer(menu_pointer(technique));
+                technique.set_pointer(pointer(technique));
             }
             // Keys repeat from menus and panels as well as the keyboard, so
             // their timing follows the settings wherever scanning is.
