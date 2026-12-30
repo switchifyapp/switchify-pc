@@ -1771,3 +1771,13 @@ it("assigns panel actions to forwarded switch presses and holds", async () => {
   fireEvent.change(screen.getByLabelText("Hold action 1 for Android switch 1"), { target: { value: JSON.stringify({ openCustomPanel: "greetings" }) } });
   await waitFor(() => expect(current.settings.bindings[1].holdActions[0]).toEqual({ openCustomPanel: "greetings" }));
 });
+
+it("says under Press timing that any press stops a repeat", async () => {
+  render(<Shell />);
+  await screen.findByRole("heading", { name: "Head switch" });
+  fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);
+  const timing = screen.getByRole("heading", { name: "Press timing" }).closest("section");
+  expect(timing).not.toBeNull();
+  expect(within(timing!).getByText("Any press stops a repeat, however short or soon.")).toBeInTheDocument();
+  expect(within(timing!).getByText("These apply to switches connected to this computer.")).toBeInTheDocument();
+});

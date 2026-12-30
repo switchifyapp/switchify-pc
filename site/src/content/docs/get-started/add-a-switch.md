@@ -120,6 +120,8 @@ If a switch gets pressed by accident, or one press selects twice, change these u
 
 These apply to switches connected to the computer, not to switches connected to Android. Escape and the emergency stop below still work.
 
+Press timing does not hold back a press that stops something repeating, such as mouse movement, scrolling or a repeating key. Any press stops it, however short or soon after another, and that press does not run the switch's action.
+
 ## Emergency stop
 
 Press **Escape**, or hold any switch for at least 4 seconds (longer if that switch has a long hold list; Settings shows the exact time), to reset scanning. Switchify PC keeps the switch keys and waits for Select to start again.
