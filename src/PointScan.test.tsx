@@ -673,6 +673,34 @@ it.each([
   expect(screen.getByRole("button", { name: "Customise mouse panel" })).toHaveAccessibleDescription(card);
 });
 
+const movesAnyPanel = "Moves a panel or menu away while the pointer is over it.";
+const movesMousePanelOnly = "With Choose tiles by touch on, this moves only the mouse panel.";
+const staysPutWithTouch = /returns when the pointer moves away\. Menus and the keyboard stay put while Choose tiles by touch is on\.$/;
+const staysPutToTouch = /returns when the pointer moves away\. Menus and the keyboard stay put, so you can touch their tiles\.$/;
+it.each([
+  { touchPanels: false, panelAvoidsPointer: true, summary: movesAnyPanel, detail: staysPutWithTouch },
+  { touchPanels: false, panelAvoidsPointer: false, summary: movesAnyPanel, detail: staysPutWithTouch },
+  { touchPanels: true, panelAvoidsPointer: true, summary: movesMousePanelOnly, detail: staysPutToTouch },
+  { touchPanels: true, panelAvoidsPointer: false, summary: movesMousePanelOnly, detail: staysPutToTouch },
+])("says what moving away from the pointer moves with choosing tiles by touch $touchPanels and the setting $panelAvoidsPointer", async ({ touchPanels, panelAvoidsPointer, summary, detail }) => {
+  const config = { ...defaultPointScanConfig, panelAvoidsPointer, scanPreferences: { ...defaultScanPreferences, touchPanels } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  for (const card of ["mouse panel", "keyboard", "menus"]) {
+    fireEvent.click(screen.getByRole("button", { name: `Customise ${card}` }));
+    const toggle = screen.getByRole<HTMLInputElement>("checkbox", { name: "Move away from the pointer" });
+    // One setting shared with the mouse panel, so it stays usable on every card.
+    expect(toggle).toBeEnabled();
+    expect(toggle.checked).toBe(panelAvoidsPointer);
+    // The note says what the setting does, so it reads true whether it is on or off.
+    expect(toggle).toHaveAccessibleDescription(summary);
+    showNoteDetail("moving away from the pointer");
+    expect(screen.getByText(detail)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Back to scanning settings/ }));
+  }
+});
+
 it("shows what each scanner does after a selection and saves a choice for one", async () => {
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? initial : { ...initial, config: args.config });
   render(<PointScan />);
@@ -1058,4 +1086,13 @@ it("shows a failed shared save once, in the status at the top", async () => {
   expect(alert).toHaveTextContent("Disk is full.");
   expect(alert.closest(".scanner-status")).not.toBeNull();
   expect(screen.getAllByRole("button", { name: "Retry save" })).toHaveLength(1);
+});
+
+it("says in the Stop repeating note that press timing does not hold a stop back", async () => {
+  render(<MouseSettings />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "On switch release" })).toBeEnabled());
+  const stop = screen.getByRole("group", { name: "Stop repeating" });
+  expect(stop).toHaveAccessibleDescription("Applies to mouse movement, scrolling, repeating keys and held keys.");
+  showNoteDetail("stopping repeats");
+  expect(screen.getByText(/If you press a second switch while one is held, the first one decides\. Press timing never holds back a stop, so a press too short or too soon to count still stops it\.$/)).toBeInTheDocument();
 });
