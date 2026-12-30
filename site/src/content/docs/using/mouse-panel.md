@@ -39,7 +39,7 @@ The panel has a slim bar along its top with the name Mouse and a **Settings** bu
 
 ## Speed and repeat
 
-Pointer speed has ten levels plus fine tuning. The panel, the **Mouse pointer** section on the **Mouse** page, and the Android app all show the same level. Hold a switch on a movement or scroll button and it repeats, with a repeat interval and gradual acceleration you can set under **Repeat timing** in the Mouse pointer section. Use **−** and **+** to set **Movement interval** and **Scroll interval** from 0.1 to 2 seconds, 0.05 seconds at a time, and **Movement acceleration** from **Off** to 3 seconds, a tenth of a second at a time. Repeat stops when you release the switch, or on the next press, whichever you choose under Stop repeating in the Mouse pointer section. While it repeats, the button shows **Moving** or **Scrolling**.
+Pointer speed has ten levels plus fine tuning. The panel, the **Mouse pointer** section on the **Mouse** page, and the Android app all show the same level. Hold a switch on a movement or scroll button and it repeats, with a repeat interval and gradual acceleration you can set under **Repeat timing** in the Mouse pointer section. Use **−** and **+** to set **Movement interval** and **Scroll interval** from 0.1 to 2 seconds, 0.05 seconds at a time, and **Movement acceleration** from **Off** to 3 seconds, a tenth of a second at a time. Repeat stops when you release the switch, or on the next press, whichever you choose under Stop repeating in the Mouse pointer section. A press stops it even when [Press timing](/get-started/add-a-switch/#press-timing) would ignore that press as too short or too soon. If you press a second switch while the first is held, the first one decides when the repeat stops. While it repeats, the button shows **Moving** or **Scrolling**.
 
 ## Move in blocks
 
@@ -52,7 +52,9 @@ The switch action works while scanning is running, whether or not the mouse pane
 
 Choose **Small**, **Medium** or **Large** blocks in the Mouse pointer section. A block is a twentieth, a tenth or a fifth of the shorter side of the display the pointer is on. Pointer speed doesn't change the size of a block.
 
-**Block speed** sets how long the pointer waits between hops when repeat is on. **Scan speed**, the default, waits as long as the mouse panel takes to move between tiles, so you have as long to stop the pointer as to choose a tile. Choose **Set a time** to make the hops faster or slower than scanning, then use **−** and **+** to set the time between blocks, from 0.1 to 10 seconds, a tenth of a second at a time. Choosing **Set a time** starts at 1 second. Block speed is greyed out while repeat is off.
+**Block speed** sets how long the pointer waits between hops when repeat is on. **Scan speed**, the default, waits the mouse panel's **Auto scan rate** between hops. Time added inside a row or group, or on the first item, does not change it. Choose **Set a time** to make the hops faster or slower than that, then use **−** and **+** to set the time between blocks, from 0.1 to 10 seconds, a tenth of a second at a time. Choosing **Set a time** starts at 1 second. Block speed is greyed out while repeat is off.
+
+A mouse panel that scans manually does not move between tiles by itself. **Scan speed** still waits the panel's **Auto scan rate** between hops, as saved for automatic scanning. With repeat on and **Scan speed** chosen, the note under Block speed says so and shows that rate. The Mouse page greys the rate out while the panel scans manually. Choose **Set a time** to change how fast the blocks hop.
 
 The panel can move itself out of the way when the pointer approaches it.
 
