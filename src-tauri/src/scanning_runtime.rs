@@ -63,7 +63,16 @@ pub trait Adapter: Send + Sync + 'static {
     ) -> Option<crate::input::PointerFeedback> {
         None
     }
-    fn poll(_app: &AppHandle, _technique: &mut Self::Technique) {}
+    /// Keeps the technique up to date with work going on outside the scan,
+    /// such as word prediction. Called with the scanner locked, so it must
+    /// not call into the platform's input: work that does is handed back,
+    /// and the runtime runs it with the scanner unlocked.
+    fn poll(
+        _app: &AppHandle,
+        _technique: &mut Self::Technique,
+    ) -> Option<Unlocked<Self::Technique>> {
+        None
+    }
     /// Whether a tick plays each time the scan highlight moves.
     fn scan_sound(_config: &Self::Config) -> bool {
         false
@@ -96,12 +105,35 @@ pub trait Adapter: Send + Sync + 'static {
         app: &AppHandle,
         selection: <Self::Technique as Technique>::Selection,
     ) -> Result<Option<Self::Environment>, String>;
+    /// Brings the environment and the technique up to date with the
+    /// desktop. Called with the scanner locked, so it must not call into the
+    /// platform's input: it answers `Settled::ReleaseInput` instead, having
+    /// changed nothing, and is called again with `input_released` once the
+    /// runtime has released input with the scanner unlocked.
     fn settle_environment(
         app: &AppHandle,
         environment: Option<&mut Self::Environment>,
         technique: Option<&mut Self::Technique>,
-    ) -> Result<bool, String>;
+        input_released: bool,
+    ) -> Result<Settled, String>;
 }
+/// What `Adapter::settle_environment` found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Settled {
+    /// The environment is up to date.
+    Ready,
+    /// What the scan holds down belongs to a window that is no longer in
+    /// front, and has to be let go before settling goes on.
+    ReleaseInput,
+}
+/// Work `Adapter::poll` leaves to be done with the scanner unlocked, such as
+/// typing an accepted suggestion. It returns what to do with the result once
+/// the scanner is locked again.
+pub type Unlocked<T> = Box<dyn FnOnce() -> Finish<T>>;
+/// Applies the result of `Unlocked` work to the technique that was polled.
+/// It is given none if that technique's session was replaced, reset or
+/// stopped while the work ran.
+pub type Finish<T> = Box<dyn FnOnce(Option<&mut T>)>;
 
 use crate::switch_input::Event;
 use crate::{switch_gestures::Gestures, switch_runtime, switches::Settings};
@@ -217,6 +249,10 @@ struct Data<A: Adapter> {
     cursor_mouse: Option<(crate::input::PointerFeedback, crate::state::AppSettings)>,
     config: A::Config,
     engine: Option<Session<A::Technique>>,
+    /// Counts each session installed and each reset of the one installed.
+    /// Work done with the scanner unlocked reads it before and after, to
+    /// tell whether the session it began on is still the one here.
+    session: u64,
     display: Option<A::Environment>,
     pressed: Gestures,
     repeat_stop: RepeatStop,
@@ -268,6 +304,7 @@ impl<A: Adapter> Controller<A> {
                 cursor_mouse: None,
                 config,
                 engine: None,
+                session: 0,
                 display: None,
                 pressed: Gestures::default(),
                 repeat_stop: RepeatStop::default(),
@@ -523,6 +560,9 @@ impl<A: Adapter> Data<A> {
         }
     }
     fn reset_capture(&mut self, reset: Reset) {
+        // Gone, or kept with its panel opened afresh: either way it is not
+        // the session that was here.
+        self.session = self.session.wrapping_add(1);
         if reset != Reset::Phone
             || !self
                 .engine
@@ -663,6 +703,7 @@ impl<A: Adapter> Data<A> {
             self.message = READY_MESSAGE.into();
         }
         self.engine = Some(session);
+        self.session = self.session.wrapping_add(1);
     }
     fn update_prediction_capture(&self) {
         crate::prediction::set_captured_keys(&prediction_captured_keys(
@@ -1160,16 +1201,11 @@ fn press<A: Adapter>(
             d.install(session);
             d.display = Some(display);
         }
-        let Data {
-            display, engine, ..
-        } = &mut *d;
-        if !A::settle_environment(
-            app,
-            display.as_mut(),
-            engine.as_mut().map(|e| &mut e.technique),
-        )? {
+        // If the scanner changed hands while input was released for a
+        // window that lost focus, the press does nothing, as above.
+        let Some(mut d) = settle_environment(app, &c, d)? else {
             return Ok(());
-        }
+        };
         A::validate_environment(app, d.display.as_ref())?;
         let point = match touched {
             // The touch chose from the panel as it was drawn. If settling
@@ -1232,6 +1268,8 @@ fn press<A: Adapter>(
         publish::<A>(app);
     }
 }
+/// The scanner, locked.
+type Locked<'c, A> = std::sync::MutexGuard<'c, Data<A>>;
 /// Gives up the scanner's lock for `release`, a call into the platform, and
 /// takes it again. Another thread can change the scanner meanwhile, so what
 /// was decided under the lock given up is asked again. The lock is handed
@@ -1239,10 +1277,10 @@ fn press<A: Adapter>(
 /// new lock. Otherwise, and on an error, the scanner is left unlocked.
 fn released<'c, A: Adapter>(
     controller: &'c Controller<A>,
-    data: std::sync::MutexGuard<'c, Data<A>>,
+    data: Locked<'c, A>,
     release: impl FnOnce() -> Result<bool, String>,
     still_wanted: impl FnOnce(&Data<A>) -> bool,
-) -> Result<Option<std::sync::MutexGuard<'c, Data<A>>>, String> {
+) -> Result<Option<Locked<'c, A>>, String> {
     drop(data);
     if !release()? {
         return Ok(None);
@@ -1259,6 +1297,73 @@ fn release_input<A: Adapter>(
 ) -> Result<bool, String> {
     A::prepare(app)?;
     Ok(input_active(app, input_generation, remote))
+}
+/// Settles the environment under the lock. When settling asks for input to
+/// be released, `release` does that with the scanner unlocked and settling
+/// is asked again. Returns the lock, or `None`, with the scanner left
+/// unlocked, when the session was replaced, reset or stopped while input was
+/// released: whatever did that sees to the scanner.
+fn settled<'c, A: Adapter>(
+    controller: &'c Controller<A>,
+    mut data: Locked<'c, A>,
+    mut settle: impl FnMut(&mut Data<A>, bool) -> Result<Settled, String>,
+    release: impl FnOnce() -> Result<(), String>,
+) -> Result<Option<Locked<'c, A>>, String> {
+    if settle(&mut data, false)? == Settled::Ready {
+        return Ok(Some(data));
+    }
+    let session = data.session;
+    let same_session = |data: &Data<A>| data.session == session;
+    let Some(mut data) = released(controller, data, || release().map(|()| true), same_session)?
+    else {
+        return Ok(None);
+    };
+    // Input has just been released, so asking for that again adds nothing:
+    // an environment left unsettled is settled by the next call.
+    settle(&mut data, true)?;
+    Ok(Some(data))
+}
+/// `settled` for the adapter's environment and its input.
+fn settle_environment<'c, A: Adapter>(
+    app: &AppHandle,
+    controller: &'c Controller<A>,
+    data: Locked<'c, A>,
+) -> Result<Option<Locked<'c, A>>, String> {
+    let settle = |data: &mut Data<A>, input_released: bool| {
+        let Data {
+            display, engine, ..
+        } = data;
+        A::settle_environment(
+            app,
+            display.as_mut(),
+            engine.as_mut().map(|e| &mut e.technique),
+            input_released,
+        )
+    };
+    settled(controller, data, settle, A::cleanup_input)
+}
+/// Runs `work`, which a poll left to be done with the scanner unlocked, then
+/// takes the lock again and gives the result to the technique that was
+/// polled. If its session was replaced, reset or stopped meanwhile, the
+/// result is given to no technique. Returns the lock and whether the session
+/// is still the one that was polled.
+fn unlocked<'c, A: Adapter>(
+    controller: &'c Controller<A>,
+    data: Locked<'c, A>,
+    work: Unlocked<A::Technique>,
+) -> (Locked<'c, A>, bool) {
+    let session = data.session;
+    drop(data);
+    let finish = work();
+    let mut data = controller.data.lock().unwrap_or_else(|p| p.into_inner());
+    let same = data.session == session;
+    finish(
+        data.engine
+            .as_mut()
+            .filter(|_| same)
+            .map(|engine| &mut engine.technique),
+    );
+    (data, same)
 }
 /// A session for the scan that follows the one before, with what that one
 /// left behind, and the environment it starts in.
@@ -1317,14 +1422,7 @@ fn rest_between_scans<A: Adapter>(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     d.display = Some(environment);
-    let Data {
-        display, engine, ..
-    } = &mut *d;
-    if A::settle_environment(
-        app,
-        display.as_mut(),
-        engine.as_mut().map(|e| &mut e.technique),
-    )? {
+    if let Some(d) = settle_environment(app, &c, d)? {
         A::validate_environment(app, d.display.as_ref())?;
     }
     Ok(())
@@ -2274,21 +2372,15 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         return;
     }
     let result = (|| -> Result<(), String> {
-        let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
+        let d = c.data.lock().unwrap_or_else(|p| p.into_inner());
         // Read before anything below can change it: settling the
         // environment and dispatching can end a repeat, for example.
         let before = d.engine.as_ref().map(|engine| engine.technique.phase());
-        let Data {
-            display, engine, ..
-        } = &mut *d;
-        if !A::settle_environment(
-            app,
-            display.as_mut(),
-            engine.as_mut().map(|e| &mut e.technique),
-        )? {
-            d.last_tick = Instant::now();
+        // A scanner that changed hands while input was released is left to
+        // whatever changed it. The next tick finds it as it then stands.
+        let Some(mut d) = settle_environment(app, &c, d)? else {
             return Ok(());
-        }
+        };
         A::validate_environment(app, d.display.as_ref())?;
         let now = Instant::now();
         let elapsed = if d.cursor_suppression.is_some_and(|(token, _)| {
@@ -2299,16 +2391,29 @@ fn scan_tick<A: Adapter>(app: &AppHandle) {
         } else {
             now.duration_since(d.last_tick).as_millis() as u64
         };
+        let mut request = None;
+        // Time spent in `poll`, and in the work it leaves, such as typing an
+        // accepted suggestion, is not scan time: the next highlight still
+        // gets its full interval.
+        let started = Instant::now();
+        let work = d
+            .engine
+            .as_mut()
+            .and_then(|engine| A::poll(app, &mut engine.technique));
+        if let Some(work) = work {
+            let (locked, same_session) = unlocked(&c, d, work);
+            d = locked;
+            if !same_session {
+                // The time counted above was for a session that is gone.
+                d.last_tick = Instant::now();
+                return Ok(());
+            }
+        }
+        let polling = started.elapsed();
+        // Read once nothing more gives up the lock before the scan moves.
         let held = d.pressed.held() || d.repeat_stop.held();
         let prompt = d.pressed.prompt(now_ms).map(|prompt| d.offered(prompt));
-        let mut request = None;
-        // Time spent in `poll`, such as typing an accepted suggestion, is not
-        // scan time: the next highlight still gets its full interval.
-        let mut polling = std::time::Duration::ZERO;
         if let Some(engine) = d.engine.as_mut() {
-            let started = Instant::now();
-            A::poll(app, &mut engine.technique);
-            polling = started.elapsed();
             engine.tick(elapsed, held);
             request = engine.take_selection();
         }
@@ -2613,16 +2718,9 @@ pub fn try_panel(
     let result = (|| -> Result<(), String> {
         d.install(session);
         d.display = Some(display);
-        let Data {
-            display, engine, ..
-        } = &mut *d;
-        if !PointScan::settle_environment(
-            app,
-            display.as_mut(),
-            engine.as_mut().map(|e| &mut e.technique),
-        )? {
+        let Some(mut d) = settle_environment(app, &c, d)? else {
             return Ok(());
-        }
+        };
         PointScan::validate_environment(app, d.display.as_ref())?;
         // Opening the mouse panel is a change of mode, kept as a preference.
         if let Some(mode) = d.engine.as_ref().map(|e| &e.technique) {
@@ -3169,6 +3267,211 @@ mod arming_tests {
             .expect("still wanted");
         assert!(controller.data.try_lock().is_err());
         assert_eq!(data.message, "Changed meanwhile.");
+    }
+
+    #[test]
+    fn work_a_poll_leaves_runs_unlocked_and_only_the_session_polled_gets_its_result() {
+        use super::{unlocked, Controller, Reset, Session, Unlocked};
+        use crate::{
+            point_scan_runtime::PointScan,
+            point_workflow::Workflow,
+            scanning::{Action, Technique},
+        };
+        use std::{cell::Cell, rc::Rc};
+        type Scanner = Controller<PointScan>;
+        fn keyboard_session(data: &super::Data<PointScan>) -> Session<Workflow> {
+            let mut session = Session::new(super::test_workflow(&data.config), true);
+            session.action(Action::OpenKeyboard);
+            session.technique.execution_succeeded();
+            session
+        }
+        // A keyboard is polled and leaves work, as it does for a suggestion
+        // to type. `meanwhile` runs while that work does. Says what the work's
+        // result was given (whether the keyboard was open on the technique,
+        // or none), whether the session counted as the same, and whether a
+        // session was there afterwards.
+        let polled = |meanwhile: fn(&Scanner)| {
+            let controller = Rc::new(Scanner::with_config(Default::default()));
+            let mut data = controller.data.lock().unwrap();
+            let session = keyboard_session(&data);
+            data.install(session);
+            let given = Rc::new(Cell::new(None));
+            let work: Unlocked<Workflow> = {
+                let (controller, given) = (controller.clone(), given.clone());
+                Box::new(move || {
+                    // Fails at once, where a lock would wait for ever, if
+                    // the scanner were still locked.
+                    drop(
+                        controller
+                            .data
+                            .try_lock()
+                            .expect("the scanner is unlocked while the work runs"),
+                    );
+                    meanwhile(&controller);
+                    Box::new(move |technique: Option<&mut Workflow>| {
+                        assert!(
+                            controller.data.try_lock().is_err(),
+                            "the result is given under the lock"
+                        );
+                        given.set(Some(technique.map(|technique| technique.keyboard_open())));
+                    })
+                })
+            };
+            let (data, same_session) = unlocked(&controller, data, work);
+            assert!(
+                controller.data.try_lock().is_err(),
+                "the lock is handed back"
+            );
+            let given = given.get().expect("the result was handed over");
+            (given, same_session, data.engine.is_some())
+        };
+        // Left alone, the keyboard that was polled gets the result.
+        assert_eq!(polled(|_| {}), (Some(true), true, true));
+        // So it does when something else about the scanner changed.
+        assert_eq!(
+            polled(|controller| {
+                let mut data = controller.data.lock().unwrap();
+                data.message = "Saved meanwhile.".into();
+                data.input_generation = 9;
+            }),
+            (Some(true), true, true)
+        );
+        // Another session was installed: its keyboard never chose anything.
+        assert_eq!(
+            polled(|controller| {
+                let mut data = controller.data.lock().unwrap();
+                let session = keyboard_session(&data);
+                data.install(session);
+            }),
+            (None, false, true)
+        );
+        // Scanning stopped: there is no session to give it to.
+        assert_eq!(
+            polled(|controller| controller.reset_capture(Reset::Stop, "Stopped")),
+            (None, false, false)
+        );
+        // A phone left and the panel was kept: the session is still there,
+        // with its keyboard opened afresh.
+        assert_eq!(
+            polled(|controller| controller.reset_capture(Reset::Phone, "Disconnected")),
+            (None, false, true)
+        );
+        crate::prediction::stop();
+    }
+
+    #[test]
+    fn input_that_settling_asks_to_release_is_released_with_the_scanner_unlocked() {
+        use super::{settled, Controller, Reset, Settled};
+        use crate::point_scan_runtime::PointScan;
+        let controller = Controller::<PointScan>::with_config(Default::default());
+        // Settled at once: nothing is released, and the lock comes back.
+        let data = controller.data.lock().unwrap();
+        let mut asked = vec![];
+        let settle = |_: &mut super::Data<PointScan>, released: bool| {
+            asked.push(released);
+            Ok(Settled::Ready)
+        };
+        let data = settled(&controller, data, settle, || {
+            panic!("nothing asked for input to be released")
+        })
+        .expect("settled")
+        .expect("the same session");
+        assert_eq!(asked, [false]);
+        assert!(controller.data.try_lock().is_err());
+        // Asked to release: input goes with the scanner unlocked, and
+        // settling is then asked again, told that it has gone.
+        let mut asked = vec![];
+        let settle = |data: &mut super::Data<PointScan>, released: bool| {
+            asked.push(released);
+            data.message = format!("Asked {} times.", asked.len());
+            Ok(if released {
+                Settled::Ready
+            } else {
+                Settled::ReleaseInput
+            })
+        };
+        let mut unlocked_for_release = false;
+        let release = || {
+            let mut other = controller
+                .data
+                .try_lock()
+                .expect("the scanner is unlocked while input is released");
+            other.input_generation = 5;
+            unlocked_for_release = true;
+            Ok(())
+        };
+        let data = settled(&controller, data, settle, release)
+            .expect("settled")
+            .expect("the same session");
+        assert!(unlocked_for_release);
+        assert_eq!(asked, [false, true]);
+        assert_eq!(data.message, "Asked 2 times.");
+        assert_eq!(data.input_generation, 5);
+        assert!(controller.data.try_lock().is_err());
+        // Settling that still asks is not asked a third time: the next call
+        // settles what this one left.
+        let mut asked = vec![];
+        let settle = |_: &mut super::Data<PointScan>, released: bool| {
+            asked.push(released);
+            Ok(Settled::ReleaseInput)
+        };
+        let data = settled(&controller, data, settle, || Ok(()))
+            .expect("settled")
+            .expect("the same session");
+        assert_eq!(asked, [false, true]);
+        drop(data);
+        // The session changed while input was released: settling is not
+        // asked again, and nothing is left holding the scanner.
+        for change in [
+            |data: &mut super::Data<PointScan>| data.reset_capture(Reset::Stop),
+            |data: &mut super::Data<PointScan>| data.reset_capture(Reset::Phone),
+            |data: &mut super::Data<PointScan>| {
+                let session = super::Session::new(super::test_workflow(&data.config), true);
+                data.install(session);
+            },
+        ] {
+            let data = controller.data.lock().unwrap();
+            let mut asked = vec![];
+            let settle = |_: &mut super::Data<PointScan>, released: bool| {
+                asked.push(released);
+                Ok(Settled::ReleaseInput)
+            };
+            let release = || {
+                change(&mut controller.data.try_lock().expect("unlocked"));
+                Ok(())
+            };
+            assert!(settled(&controller, data, settle, release)
+                .expect("no failure")
+                .is_none());
+            assert_eq!(asked, [false]);
+            assert!(controller.data.try_lock().is_ok());
+        }
+        // A release that fails is the caller's failure, with the scanner
+        // unlocked and settling not asked again.
+        let data = controller.data.lock().unwrap();
+        let mut asked = vec![];
+        let settle = |_: &mut super::Data<PointScan>, released: bool| {
+            asked.push(released);
+            Ok(Settled::ReleaseInput)
+        };
+        let failed = settled(&controller, data, settle, || Err("Input is busy.".into()));
+        assert_eq!(failed.err().as_deref(), Some("Input is busy."));
+        assert_eq!(asked, [false]);
+        assert!(controller.data.try_lock().is_ok());
+        // So is settling that fails, before or after the release.
+        for fails_after_release in [false, true] {
+            let data = controller.data.lock().unwrap();
+            let settle = |_: &mut super::Data<PointScan>, released: bool| {
+                if released == fails_after_release {
+                    Err("No display.".to_string())
+                } else {
+                    Ok(Settled::ReleaseInput)
+                }
+            };
+            let failed = settled(&controller, data, settle, || Ok(()));
+            assert_eq!(failed.err().as_deref(), Some("No display."));
+            assert!(controller.data.try_lock().is_ok());
+        }
     }
 
     #[test]

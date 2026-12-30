@@ -667,6 +667,56 @@ impl Service {
         self.held |= self.in_word();
         self.forget();
     }
+    /// Sends the worker its next request, if it is free to take one: the
+    /// suggestion the user accepted, or else a query for the words that
+    /// follow what has been typed.
+    fn request_next(&mut self, keyboard: &mut Keyboard) {
+        // A worker still connecting gets nothing yet, so its reply deadline
+        // starts once it can answer.
+        if self.outstanding.is_some() {
+            return;
+        }
+        let Some(client) = self.client.as_mut() else {
+            // A reply failed the worker.
+            return;
+        };
+        if !client.input.ready() {
+            return;
+        }
+        let request = if let Some((token, index)) = self.accept.take() {
+            self.accepting = true;
+            Request::Accept {
+                generation: self.generation,
+                token,
+                revision: self.edit_revision,
+                index,
+            }
+        } else {
+            if self
+                .last
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
+            {
+                return;
+            }
+            Request::Query {
+                generation: self.generation,
+                edits: self.take_edits(),
+                abbreviations: crate::abbreviations::source()
+                    .map(|(folder, revision)| (folder.to_owned(), revision)),
+                revision: self.edit_revision,
+                shift: keyboard.prediction_shift(),
+                caps: keyboard.caps,
+                sentence_start: keyboard.prediction_sentence_start(),
+                layout: Some(keyboard.layout),
+            }
+        };
+        let now = Instant::now();
+        self.last = Some(now);
+        self.outstanding = Some(now);
+        if worker::send(&mut self.client.as_mut().unwrap().input, &request).is_err() {
+            self.fail(keyboard);
+        }
+    }
     /// An accepted suggestion was not fully typed. Focus went elsewhere:
     /// typing continues there. Part of it landed: the caret is in text that
     /// was never seen. Otherwise nothing changed and the caret has not moved.
@@ -1088,18 +1138,154 @@ fn runtime_resource(
         .ok_or(())
 }
 
-pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, panel: bool) {
+/// A suggestion the worker has made ready to type. `poll` hands it back
+/// rather than typing it, because typing takes as long as the text is long
+/// and its caller holds the scanner's lock. The caller types it with
+/// `type_out` once the scanner is unlocked.
+pub struct Insertion {
+    generation: u64,
+    backspaces: usize,
+    text: Option<String>,
+    /// Outside activity when the poll that received it began. That poll
+    /// found that typing had not moved.
+    started: (u64, bool),
+    /// The keyboard polled was waiting for a suggestion to be typed.
+    awaited: bool,
+}
+/// What typing an `Insertion` came to, for the keyboard that chose it.
+pub struct Inserted {
+    awaited: bool,
+    /// Whether the text ended in a space and whether it held a letter.
+    /// `None` if it was not typed.
+    typed: Option<(bool, bool)>,
+}
+impl Insertion {
+    /// Types the suggestion, checking before each character that it still
+    /// goes where it was chosen for. Touches no keyboard: `Inserted::apply`
+    /// tells the keyboard afterwards.
+    pub fn type_out(self, app: &AppHandle) -> Inserted {
+        self.type_when(|| crate::point_scan_ready(app).is_ok())
+    }
+    /// `type_out`, typing only if `ready` says scanning may use the desktop.
+    fn type_when(self, ready: impl FnOnce() -> bool) -> Inserted {
+        let Self {
+            generation,
+            backspaces,
+            text,
+            started,
+            awaited,
+        } = self;
+        SERVICE.with(|slot| {
+            let mut s = slot.borrow_mut();
+            s.accepting = false;
+            let mut failure = InsertFailure::Untouched;
+            let result = if generation == s.generation {
+                text.ok_or(()).and_then(|text| {
+                    if !ready() {
+                        return Err(());
+                    }
+                    let scope = InputScope::capture();
+                    let foreground = s.target;
+                    if Some(scope.foreground) != foreground || !scope.unchanged() {
+                        let left =
+                            foreground.is_some_and(|f| f != scope.foreground) || !scope.unchanged();
+                        failure = InsertFailure::classify(false, !left);
+                        return Err(());
+                    }
+                    if !may_delete(backspaces, s.accept_activity, activity::snapshot()) {
+                        return Err(());
+                    }
+                    // A click or key from outside Switchify may have moved
+                    // the caret between characters.
+                    let undisturbed = || still_undisturbed(started, activity::snapshot());
+                    crate::scan_executor::prediction_replace(backspaces, &text, || {
+                        scope.unchanged() && undisturbed()
+                    })
+                    .map_err(|failed| {
+                        failure = InsertFailure::classify(failed.changed, scope.unchanged());
+                    })?;
+                    if !scope.unchanged() {
+                        failure = InsertFailure::classify(true, false);
+                        return Err(());
+                    }
+                    if !undisturbed() {
+                        failure = InsertFailure::classify(true, true);
+                        return Err(());
+                    }
+                    let trailing_space = text.ends_with(' ');
+                    let contains_letter = text.chars().any(char::is_alphabetic);
+                    for _ in 0..backspaces {
+                        s.typed(Edit::Backspace);
+                    }
+                    s.typed(Edit::Append(text));
+                    Ok((trailing_space, contains_letter))
+                })
+            } else {
+                Err(())
+            };
+            s.generation = s.generation.wrapping_add(1);
+            s.last = None;
+            if result.is_err() {
+                s.insert_failed(failure);
+                let _ = crate::scan_executor::cleanup();
+            }
+            Inserted {
+                awaited,
+                typed: result.ok(),
+            }
+        })
+    }
+}
+impl Inserted {
+    /// Tells the keyboard what became of the suggestion it chose, and asks
+    /// the worker for the words that follow. With no keyboard there is no
+    /// one to tell, and the next poll asks.
+    pub fn apply(self, keyboard: Option<&mut Keyboard>) {
+        let Some(keyboard) = keyboard else {
+            return;
+        };
+        // A keyboard that was waiting when the suggestion was polled and is
+        // not waiting now was put in its place while the text was typed. It
+        // chose nothing, so it has nothing to be told.
+        if self.awaited && !keyboard.prediction_pending() {
+            return;
+        }
+        keyboard.predictions(None, false);
+        match self.typed {
+            Some((trailing_space, contains_letter)) => {
+                if keyboard.succeeded() {
+                    keyboard.prediction_inserted(
+                        trailing_space,
+                        contains_letter,
+                        keyboard_input_context(),
+                    );
+                }
+            }
+            None => keyboard.failed(),
+        }
+        SERVICE.with(|slot| slot.borrow_mut().request_next(keyboard));
+    }
+}
+
+/// Keeps the worker and the keyboard's suggestions up to date. Returns a
+/// suggestion that is ready to type, for the caller to type and apply.
+pub fn poll(
+    app: &AppHandle,
+    keyboard: Option<&mut Keyboard>,
+    enabled: bool,
+    panel: bool,
+) -> Option<Insertion> {
     if !enabled {
         stop();
         if let Some(keyboard) = keyboard {
             keyboard.predictions(None, false);
         }
-        return;
+        return None;
     }
     let Some(keyboard) = keyboard else {
         close();
         preload(app);
-        return;
+        return None;
     };
     SERVICE.with(|slot| {
         let mut s = slot.borrow_mut();
@@ -1112,7 +1298,7 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, pan
         s.sync_keyboard(keyboard);
         if s.failed {
             keyboard.predictions(None, true);
-            return;
+            return None;
         }
         if s.client.is_none() {
             s.client = SPARE
@@ -1121,13 +1307,13 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, pan
             if s.client.is_none() {
                 s.failed = true;
                 keyboard.predictions(None, true);
-                return;
+                return None;
             }
             keyboard.prediction_loading = true;
         }
         if s.response_timed_out(Instant::now()) {
             s.timed_out(keyboard, Instant::now());
-            return;
+            return None;
         }
         let reply = s.client.as_ref().unwrap().replies.try_recv();
         match reply {
@@ -1153,126 +1339,27 @@ pub fn poll(app: &AppHandle, keyboard: Option<&mut Keyboard>, enabled: bool, pan
                         backspaces,
                         text,
                     } => {
-                        s.accepting = false;
-                        let mut failure = InsertFailure::Untouched;
-                        let result = if generation == s.generation {
-                            text.ok_or(()).and_then(|text| {
-                                crate::point_scan_ready(app).map_err(|_| ())?;
-                                let scope = InputScope::capture();
-                                let foreground = s.target;
-                                if Some(scope.foreground) != foreground || !scope.unchanged() {
-                                    let left = foreground.is_some_and(|f| f != scope.foreground)
-                                        || !scope.unchanged();
-                                    failure = InsertFailure::classify(false, !left);
-                                    return Err(());
-                                }
-                                // From the start of this poll, which found
-                                // that typing had not moved.
-                                let started = polled.activity;
-                                if !may_delete(backspaces, s.accept_activity, activity::snapshot())
-                                {
-                                    return Err(());
-                                }
-                                // A click or key from outside Switchify may
-                                // have moved the caret between characters.
-                                let undisturbed =
-                                    || still_undisturbed(started, activity::snapshot());
-                                crate::scan_executor::prediction_replace(backspaces, &text, || {
-                                    scope.unchanged() && undisturbed()
-                                })
-                                .map_err(|failed| {
-                                    failure =
-                                        InsertFailure::classify(failed.changed, scope.unchanged());
-                                })?;
-                                if !scope.unchanged() {
-                                    failure = InsertFailure::classify(true, false);
-                                    return Err(());
-                                }
-                                if !undisturbed() {
-                                    failure = InsertFailure::classify(true, true);
-                                    return Err(());
-                                }
-                                let trailing_space = text.ends_with(' ');
-                                let contains_letter = text.chars().any(char::is_alphabetic);
-                                for _ in 0..backspaces {
-                                    s.typed(Edit::Backspace);
-                                }
-                                s.typed(Edit::Append(text));
-                                Ok((trailing_space, contains_letter))
-                            })
-                        } else {
-                            Err(())
-                        };
-                        s.generation = s.generation.wrapping_add(1);
-                        s.last = None;
-                        keyboard.predictions(None, false);
-                        if let Ok((trailing_space, contains_letter)) = result {
-                            if keyboard.succeeded() {
-                                keyboard.prediction_inserted(
-                                    trailing_space,
-                                    contains_letter,
-                                    keyboard_input_context(),
-                                );
-                            }
-                        } else {
-                            s.insert_failed(failure);
-                            let _ = crate::scan_executor::cleanup();
-                            keyboard.failed();
-                        }
+                        // Nothing more is asked of the worker until this
+                        // has been typed and applied.
+                        return Some(Insertion {
+                            generation,
+                            backspaces,
+                            text,
+                            started: polled.activity,
+                            awaited: keyboard.prediction_pending(),
+                        });
                     }
                 }
             }
             Ok(Err(())) | Err(mpsc::TryRecvError::Disconnected) => {
                 s.fail(keyboard);
-                return;
+                return None;
             }
             Err(mpsc::TryRecvError::Empty) => {}
         }
-        // A worker still connecting gets nothing yet, so its reply deadline
-        // starts once it can answer.
-        if s.outstanding.is_some() {
-            return;
-        }
-        let Some(client) = s.client.as_mut() else {
-            // A reply above failed the worker.
-            return;
-        };
-        if !client.input.ready() {
-            return;
-        }
-        let request = if let Some((token, index)) = s.accept.take() {
-            s.accepting = true;
-            Request::Accept {
-                generation: s.generation,
-                token,
-                revision: s.edit_revision,
-                index,
-            }
-        } else {
-            if s.last
-                .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
-            {
-                return;
-            }
-            Request::Query {
-                generation: s.generation,
-                edits: s.take_edits(),
-                abbreviations: crate::abbreviations::source()
-                    .map(|(folder, revision)| (folder.to_owned(), revision)),
-                revision: s.edit_revision,
-                shift: keyboard.prediction_shift(),
-                caps: keyboard.caps,
-                sentence_start: keyboard.prediction_sentence_start(),
-                layout: Some(keyboard.layout),
-            }
-        };
-        let now = Instant::now();
-        s.last = Some(now);
-        s.outstanding = Some(now);
-        if worker::send(&mut s.client.as_mut().unwrap().input, &request).is_err() {
-            s.fail(keyboard);
-        }
-    });
+        s.request_next(keyboard);
+        None
+    })
 }
 
 #[cfg(test)]
@@ -1649,6 +1736,122 @@ mod tests {
             token: 1,
             words: crate::prediction::slots(["water"]),
         }
+    }
+    /// A keyboard that has chosen the first suggestion and waits for it.
+    fn keyboard_awaiting_a_suggestion() -> Keyboard {
+        let mut keyboard = Keyboard::new(false);
+        keyboard.enable_predictions(true);
+        keyboard.predictions(Some(test_batch()), false);
+        assert!(keyboard.choose_prediction(0).is_some());
+        assert!(keyboard.prediction_pending());
+        keyboard
+    }
+    #[test]
+    fn a_suggestion_that_cannot_be_typed_leaves_the_service_ready_for_the_next() {
+        // What stops it before anything is typed: an older reply, a worker
+        // that had no text for it, and a desktop scanning may not use.
+        let cases: [(&str, u64, Option<&str>, bool); 3] = [
+            ("an older reply", 16, Some("water "), true),
+            ("no text", 17, None, true),
+            ("not ready", 17, Some("water "), false),
+        ];
+        for (case, generation, text, ready) in cases {
+            SERVICE.with(|slot| {
+                *slot.borrow_mut() = Service {
+                    generation: 17,
+                    accepting: true,
+                    last: Some(Instant::now()),
+                    ..service("wa")
+                };
+            });
+            assert!(inserting(), "{case}");
+            let insertion = Insertion {
+                generation,
+                backspaces: 2,
+                text: text.map(str::to_owned),
+                started: (4, true),
+                awaited: true,
+            };
+            let mut asked = false;
+            let inserted = insertion.type_when(|| {
+                asked = true;
+                ready
+            });
+            assert_eq!(inserted.typed, None, "{case}");
+            assert!(inserted.awaited, "{case}");
+            // Only a current reply with text gets as far as asking.
+            assert_eq!(asked, generation == 17 && text.is_some(), "{case}");
+            assert!(!inserting(), "{case}");
+            SERVICE.with(|slot| {
+                let s = slot.borrow();
+                // Replies to anything asked before this are now stale, and
+                // the next query is not held back.
+                assert_eq!(s.generation, 18, "{case}");
+                assert_eq!(s.last, None, "{case}");
+                // Nothing was typed, so the word is as it was but no longer
+                // tracked for the suggestions that were showing.
+                assert!(s.held, "{case}");
+            });
+        }
+        stop();
+    }
+    #[test]
+    fn the_keyboard_that_chose_a_suggestion_is_told_what_became_of_it() {
+        stop();
+        // Typed: the keyboard completes its choice and scans on.
+        let mut keyboard = keyboard_awaiting_a_suggestion();
+        Inserted {
+            awaited: true,
+            typed: Some((true, true)),
+        }
+        .apply(Some(&mut keyboard));
+        assert!(!keyboard.prediction_pending());
+        assert!(!keyboard.error);
+        assert_eq!(keyboard.prediction_word(0), None);
+        // Not typed: it says so and waits for Select.
+        let mut keyboard = keyboard_awaiting_a_suggestion();
+        Inserted {
+            awaited: true,
+            typed: None,
+        }
+        .apply(Some(&mut keyboard));
+        assert!(!keyboard.prediction_pending());
+        assert!(keyboard.error);
+        stop();
+    }
+    #[test]
+    fn a_keyboard_put_in_place_while_a_suggestion_was_typed_is_told_nothing() {
+        stop();
+        for typed in [Some((true, true)), None] {
+            // The keyboard polled was waiting. This one never chose anything.
+            let mut keyboard = Keyboard::new(false);
+            keyboard.enable_predictions(true);
+            keyboard.predictions(Some(test_batch()), false);
+            Inserted {
+                awaited: true,
+                typed,
+            }
+            .apply(Some(&mut keyboard));
+            assert!(!keyboard.error, "{typed:?}");
+            assert_eq!(keyboard.prediction_word(0), Some("water"), "{typed:?}");
+            // With no keyboard at all there is no one to tell.
+            Inserted {
+                awaited: true,
+                typed,
+            }
+            .apply(None);
+        }
+        // A reply for a suggestion no keyboard was waiting for is a failure
+        // the keyboard showing is told of, as it was before.
+        let mut keyboard = Keyboard::new(false);
+        keyboard.enable_predictions(true);
+        Inserted {
+            awaited: false,
+            typed: None,
+        }
+        .apply(Some(&mut keyboard));
+        assert!(keyboard.error);
+        stop();
     }
     #[test]
     fn returning_to_letters_requests_words_and_rejects_late_replies() {

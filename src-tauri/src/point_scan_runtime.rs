@@ -4,7 +4,7 @@ use crate::{
     point_scan::Config,
     point_workflow::{Phase, Request, Workflow},
     scanning::Rect,
-    scanning_runtime::{self, Adapter},
+    scanning_runtime::{self, Adapter, Settled, Unlocked},
 };
 use std::{
     sync::{
@@ -483,7 +483,8 @@ impl Adapter for PointScan {
         app: &AppHandle,
         environment: Option<&mut Environment>,
         technique: Option<&mut Workflow>,
-    ) -> Result<bool, String> {
+        input_released: bool,
+    ) -> Result<Settled, String> {
         if let (Some(environment), Some(technique)) = (environment, technique) {
             let space = space();
             // Whether this update read the work area, so a new Space is only
@@ -614,7 +615,12 @@ impl Adapter for PointScan {
                 let foreground = crate::scan_host::foreground().ok();
                 let opening = environment.keyboard_opening();
                 if environment.foreground != foreground {
-                    crate::scan_executor::cleanup()?;
+                    // What is held down was meant for the window that had
+                    // focus. Nothing above has changed anything that asking
+                    // again would not change the same way.
+                    if !input_released {
+                        return Ok(Settled::ReleaseInput);
+                    }
                     // Nothing has been typed for a keyboard that has just
                     // opened, wherever focus was while a menu or panel was
                     // open, so its first words stay.
@@ -703,7 +709,7 @@ impl Adapter for PointScan {
                 environment.space = space.changes;
             }
         }
-        Ok(true)
+        Ok(Settled::Ready)
     }
     fn preserve_visuals(app: &AppHandle, technique: &Workflow, request: &Request) -> bool {
         // A click lands wherever the pointer is. An unreadable pointer counts
@@ -716,7 +722,7 @@ impl Adapter for PointScan {
     fn deferred(request: &Request) -> bool {
         matches!(request, Request::Prediction { .. })
     }
-    fn poll(app: &AppHandle, technique: &mut Workflow) {
+    fn poll(app: &AppHandle, technique: &mut Workflow) -> Option<Unlocked<Workflow>> {
         if technique.keyboard_open()
             || (technique.prediction_panel_open() && technique.prediction_enabled())
         {
@@ -724,8 +730,22 @@ impl Adapter for PointScan {
         }
         let enabled = technique.prediction_enabled();
         let panel = technique.prediction_panel_open();
-        crate::prediction::poll(app, technique.prediction_keyboard(), enabled, panel);
+        let insertion =
+            crate::prediction::poll(app, technique.prediction_keyboard(), enabled, panel);
         technique.sync_panel_predictions();
+        // A suggestion ready to type is typed with the scanner unlocked,
+        // then the keyboard that chose it is told what became of it.
+        let insertion = insertion?;
+        let app = app.clone();
+        Some(Box::new(move || {
+            let inserted = insertion.type_out(&app);
+            Box::new(move |technique: Option<&mut Workflow>| {
+                if let Some(technique) = technique {
+                    inserted.apply(technique.prediction_keyboard());
+                    technique.sync_panel_predictions();
+                }
+            })
+        }))
     }
     fn holding_key(technique: &Workflow) -> bool {
         technique.holding_key()
