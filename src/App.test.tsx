@@ -1582,7 +1582,7 @@ describe("Switchify PC shell", () => {
       fireEvent.click(results[0]);
       expect(find()).toHaveValue("");
       expect(await screen.findByRole("heading", { name: "Scanning", level: 1 })).toBeInTheDocument();
-      const rate = await waitFor(() => { const el = document.querySelector('[data-setting="scan-rate"]'); expect(el).toHaveAttribute("data-found", "true"); return el!; }, { timeout: 3000 });
+      const rate = await waitFor(() => { const el = document.querySelector('[data-setting="scan-rate"]'); expect(el).toHaveAttribute("data-found", "true"); return el!; });
       expect(rate).toContainElement(document.activeElement as HTMLElement);
       expect(screen.getByRole("button", { name: "Scanning" })).toHaveAttribute("aria-current", "page");
     });
@@ -1635,7 +1635,7 @@ describe("Switchify PC shell", () => {
       fireEvent.click(within(tasks).getByRole("button", { name: /^Change the highlight colour, Scanning, Appearance/ }));
       expect(await screen.findByRole("heading", { name: "Scanning", level: 1 })).toBeInTheDocument();
       // Appearance sits behind More options, which the jump opens.
-      await waitFor(() => expect(document.querySelector('[data-setting="colour"]')).toHaveAttribute("data-found", "true"), { timeout: 3000 });
+      await waitFor(() => expect(document.querySelector('[data-setting="colour"]')).toHaveAttribute("data-found", "true"));
       expect(screen.getByRole("radio", { name: "Red" })).toBeVisible();
     });
 
