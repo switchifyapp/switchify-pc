@@ -76,19 +76,24 @@ describe("homeStatus", () => {
     expect(homeStatus({ ...ready, scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Press and release your Select switch: it starts Point scanning.");
   });
 
-  // Every phase but the two with a status of their own. A phase added to the type has to be added here.
-  const underWay: Record<Exclude<PointScanState["phase"], "idle" | "panelHidden">, true> = {
-    autoSelecting: true, row: true, rowEscape: true, cell: true, x: true, y: true, menu: true, menuSuspended: true, dragDestination: true, dragConfirmation: true, executing: true,
-    keyboard: true, keyboardSuspended: true, keyboardOpening: true, keyboardRepeating: true, mouse: true, mouseSuspended: true, mouseMoving: true, mouseScrolling: true, mouseRadar: true,
+  // Every phase but the two with a status of their own, and whether the panel in it scans or waits for Select.
+  // A phase added to the type has to be added here.
+  const open: Record<Exclude<PointScanState["phase"], "idle" | "panelHidden">, "scans" | "waits"> = {
+    autoSelecting: "scans", row: "scans", rowEscape: "scans", cell: "scans", x: "scans", y: "scans", menu: "scans", dragDestination: "scans", dragConfirmation: "scans", executing: "scans",
+    keyboard: "scans", keyboardOpening: "scans", keyboardRepeating: "scans", mouse: "scans", mouseMoving: "scans", mouseScrolling: "scans", mouseRadar: "scans",
+    menuSuspended: "waits", keyboardSuspended: "waits", mouseSuspended: "waits",
   };
-  const phases = Object.keys(underWay) as (keyof typeof underWay)[];
+  const phases = Object.entries(open) as [keyof typeof open, "scans" | "waits"][];
 
-  it.each(phases)("says a scan is under way, not how to start one, in the %s phase", (phase) => {
-    const scan = { title: "Scan under way", tone: "ready", message: "Switchify PC is scanning. Use your switches to control it." };
-    expect(homeStatus({ ...ready, scanning: { ...scanning, phase } })).toEqual(scan);
-    expect(homeStatus({ ...ready, selectBy: "hold", scanning: { ...scanning, phase } })).toEqual(scan);
-    // Whatever Select would start, it is not said during a scan.
-    expect(homeStatus({ ...ready, scanning: { ...scanning, phase, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } })).toEqual(scan);
+  it.each(phases)("says what the open panel is doing, not how to start a scan, in the %s phase", (phase, doing) => {
+    const waits = (how: string) => ({ title: "Waiting for Select", tone: "neutral", message: `The panel on screen is waiting. ${how}` });
+    const scans = { title: "Scan under way", tone: "ready", message: "Switchify PC is scanning. Use your switches to control it." };
+    const onPress = doing === "scans" ? scans : waits("Press Select to scan it.");
+    expect(homeStatus({ ...ready, scanning: { ...scanning, phase } })).toEqual(onPress);
+    expect(homeStatus({ ...ready, selectBy: "hold", scanning: { ...scanning, phase } }))
+      .toEqual(doing === "scans" ? scans : waits("Hold your Select switch until Select is offered, then release it to scan the panel."));
+    // Whatever Select would start, it is not said while a panel is open.
+    expect(homeStatus({ ...ready, scanning: { ...scanning, phase, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } })).toEqual(onPress);
     // A pause and a scanner that is off keep their own status.
     expect(homeStatus({ ...ready, scanning: { ...scanning, phase, paused: true } }).title).toBe("Paused");
     expect(homeStatus({ ...ready, scanning: { ...scanning, phase, enabled: false } })).toEqual({ title: "Switch control", tone: "neutral", message: "Scanning is off." });

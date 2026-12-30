@@ -832,6 +832,19 @@ describe("Switchify PC shell", () => {
     expect(within(dialog).queryByText(/Home says/)).not.toBeInTheDocument();
   });
 
+  it.each<[string, switchHooks.SwitchController, string]>([
+    ["press Select", localSwitches(), "The panel on screen is waiting. Press Select to scan it."],
+    ["hold the switch when Select is only a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] }), "The panel on screen is waiting. Hold your Select switch until Select is offered, then release it to scan the panel."],
+  ])("says, on Home and on the ready screen, to %s for a panel that waits", async (_, switches, waiting) => {
+    openApp(switches, readyScanner(scanHooks.defaultPointScanConfig, { phase: "keyboardSuspended" }));
+    await screen.findByRole("heading", { name: "Waiting for Select" });
+    expect(screen.getByText(waiting)).toHaveAttribute("role", "status");
+    const dialog = await reachReadyScreen();
+    expect(dialog).toHaveAccessibleDescription(`Home says: ${waiting} ${howToStop}`);
+    // The scan does not go on by itself, so the last screen does not tick it off.
+    expect(dialog.querySelector(".setup-ready-lead svg")).toBeNull();
+  });
+
   it("describes the saved scanning settings on the ready screen, not changes still in the form", async () => {
     // Saved: Select starts Point scanning. In the form, not saved: Select opens Home.
     openApp(localSwitches(), { ...readyScanner({ ...scanHooks.defaultPointScanConfig, startWith: "lastMode", controlMode: "point" }), config: scanHooks.defaultPointScanConfig, unsaved: true });

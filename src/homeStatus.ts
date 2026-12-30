@@ -53,6 +53,9 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
   if (keptPanelMissing) return { title: "Switch control", tone: "neutral", message: scanning.message };
   if (scanning.enabled && keptPanel) return { title: "Ready", tone: "ready", message: `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.` };
+  // A panel that waits scans only once Select reaches it: after a tile or a setting that waits, or an action that failed.
+  const panelWaits = scanning.phase === "menuSuspended" || scanning.phase === "keyboardSuspended" || scanning.phase === "mouseSuspended";
+  if (scanning.enabled && panelWaits) return { title: "Waiting for Select", tone: "neutral", message: `The panel on screen is waiting. ${holdSelect ? "Hold your Select switch until Select is offered, then release it to scan the panel." : "Press Select to scan it."}` };
   // Select chooses in a scan that is under way, so how to start one is said only to a scanner that waits.
   if (scanning.enabled && scanning.phase !== "idle") return { title: "Scan under way", tone: "ready", message: "Switchify PC is scanning. Use your switches to control it." };
   if (scanning.enabled && holdSelect) return { title: "Ready", tone: "ready", message: `Hold your Select switch until Select is offered, then release it. Select ${selectOpensHome(scanning.config) ? "opens Home, where you choose what to control" : lastModeStart(scanning.config, startSources)}.` };
