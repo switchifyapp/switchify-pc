@@ -183,7 +183,7 @@ It works on [Home](/using/home-menu/) and the other menus, [your own panels](/us
 
 The keyboard, the mouse panel, Home and the action menus share one position on the screen. Change it with the **Position** tile on the keyboard or the mouse panel.
 
-Menus and the keyboard stay put while [Choose tiles by touch](#choose-tiles-by-touch) is on. **Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
+Menus and the keyboard stay put while [Choose tiles by touch](#choose-tiles-by-touch) is on, and the note under **Move away from the pointer** then says that it moves only the mouse panel. **Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
 
 ## Point scanning
 
