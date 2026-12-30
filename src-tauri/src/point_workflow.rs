@@ -628,9 +628,7 @@ impl Workflow {
         self.refresh_close_to();
         self.menu
             .set_period(self.point.config.menu_scan.interval_ms);
-        // Line or Grid chosen from Home is saved for the next point scan;
-        // Home stays open rather than starting one.
-        if restart && !self.home_open() {
+        if restart && self.restarts_point_scan() {
             self.keyboard = self.new_keyboard();
             self.keyboard_layout_pending = false;
             self.mouse = self.new_mouse();
@@ -641,6 +639,10 @@ impl Workflow {
             self.radar = None;
             self.key_repeat = None;
             self.parent_menu.clear();
+            // The scan is in Point scanning from here, as one started with
+            // the Point scanning tile is: a keyboard closes back to it, and
+            // it is the mode used last.
+            self.point.config.control_mode = crate::point_scan::ControlMode::Point;
             self.begin_point();
         }
     }
@@ -716,6 +718,12 @@ impl Workflow {
         // The chosen dock stays even when it could not be saved.
         self.set_dock(previous.dock);
         self.saved_dock = previous.saved_dock;
+    }
+    /// Whether choosing Line only or Grid then line starts a point scan at
+    /// once. From Home, or a page opened from it, the choice is saved for
+    /// the next point scan and Home stays open.
+    pub fn restarts_point_scan(&self) -> bool {
+        !self.home_open()
     }
     /// Home, or a menu opened from it, is showing. Nothing in it acts at a point.
     pub fn home_open(&self) -> bool {

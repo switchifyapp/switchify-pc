@@ -2461,6 +2461,27 @@ fn show_prompt(
     })
 }
 
+/// The settings as a tile's setting leaves them, and whether the scan under
+/// way restarts as a point scan. Such a scan is in Point scanning, which is
+/// then the mode used last. The mode is saved with the setting, in one
+/// write, so it is saved even when the scan ends with no further press.
+fn with_setting(
+    config: &crate::point_scan::Config,
+    setting: crate::scan_menu::Setting,
+    technique: Option<&crate::point_workflow::Workflow>,
+) -> (crate::point_scan::Config, bool) {
+    use crate::scan_menu::Setting;
+    let mut config = config.clone();
+    setting.apply(&mut config);
+    let restarts = matches!(setting, Setting::LineMode | Setting::GridMode)
+        && technique.is_some_and(|technique| technique.restarts_point_scan());
+    // A panel kept on screen is where every scan starts, so the mode used
+    // last stays as it was, as it does after a switch press.
+    if restarts && !config.keeps_panel_on_screen() {
+        config.control_mode = crate::point_scan::ControlMode::Point;
+    }
+    (config, restarts)
+}
 pub fn update_point_setting(
     app: &AppHandle,
     setting: crate::scan_menu::Setting,
@@ -2468,18 +2489,15 @@ pub fn update_point_setting(
     use crate::point_scan_runtime::PointScan;
     let controller = app.state::<Controller<PointScan>>();
     let mut data = controller.data.lock().unwrap_or_else(|p| p.into_inner());
-    let mut config = data.config.clone();
-    setting.apply(&mut config);
+    let (config, restarts) = with_setting(
+        &data.config,
+        setting,
+        data.engine.as_ref().map(|engine| &engine.technique),
+    );
     config.validate()?;
     write_config(&config_path::<PointScan>(app)?, &config)?;
     if let Some(engine) = data.engine.as_mut() {
-        engine.technique.apply_config(
-            config.point(),
-            matches!(
-                setting,
-                crate::scan_menu::Setting::LineMode | crate::scan_menu::Setting::GridMode
-            ),
-        );
+        engine.technique.apply_config(config.point(), restarts);
     }
     data.config = config;
     drop(data);
@@ -2774,6 +2792,90 @@ mod arming_tests {
         let mut session = super::Session::new(super::test_workflow(&data.config), automatic);
         session.action(crate::scanning::Action::Select);
         data.engine = Some(session);
+    }
+
+    #[test]
+    fn a_tile_that_restarts_the_scan_as_a_point_scan_saves_point_scanning_with_it() {
+        use super::Adapter as _;
+        use super::{with_setting, Session};
+        use crate::point_scan::{Config, ControlMode, Mode, StartWith};
+        use crate::point_scan_runtime::PointScan;
+        use crate::scan_menu::Setting;
+        use crate::scanning::{Action, Technique};
+        let scanning = |config: &Config| {
+            let mut session = Session::new(super::test_workflow(config), true);
+            session.action(Action::Select);
+            session
+        };
+        // Panel scanning, which Select starts on the mouse panel.
+        let panel = Config {
+            control_mode: ControlMode::Mouse,
+            start_with: StartWith::LastMode,
+            mode: Mode::Line,
+            ..Config::default()
+        };
+        // Each tile, chosen while the other method is the saved one.
+        for (from, tile, to) in [
+            (Mode::Line, Setting::GridMode, Mode::Grid),
+            (Mode::Grid, Setting::LineMode, Mode::Line),
+        ] {
+            let panel = Config {
+                mode: from,
+                ..panel.clone()
+            };
+            let mut session = scanning(&panel);
+            let (saved, restarts) = with_setting(&panel, tile, Some(&session.technique));
+            assert!(restarts, "{tile:?}");
+            assert_eq!((saved.mode, saved.control_mode), (to, ControlMode::Point));
+            // The scan and the saved settings agree, so nothing waits for a press to save it.
+            session.technique.apply_config(saved.point(), restarts);
+            assert_eq!(session.technique.control_mode(), ControlMode::Point);
+            assert!(!PointScan::sync_mode(
+                &mut saved.clone(),
+                &session.technique
+            ));
+            // The scan ends with no further press. Select then starts from
+            // what was saved: a point scan, not the mouse panel.
+            let next = scanning(&saved);
+            assert_eq!(next.technique.control_mode(), ControlMode::Point);
+            assert!(matches!(
+                next.technique.phase(),
+                crate::point_workflow::Phase::Point(_)
+            ));
+        }
+
+        // A setting that restarts nothing leaves the mode alone.
+        let session = scanning(&panel);
+        let (saved, restarts) = with_setting(&panel, Setting::FasterScan, Some(&session.technique));
+        assert!(!restarts);
+        assert_eq!(saved.control_mode, ControlMode::Mouse);
+        // So does a tile chosen from Home: it is saved for the next point scan.
+        let home = Config {
+            start_with: StartWith::Home,
+            ..panel.clone()
+        };
+        let session = scanning(&home);
+        let (saved, restarts) = with_setting(&home, Setting::GridMode, Some(&session.technique));
+        assert!(!restarts);
+        assert_eq!(
+            (saved.mode, saved.control_mode),
+            (Mode::Grid, ControlMode::Mouse)
+        );
+        // With no scan there is nothing to restart.
+        let (saved, restarts) = with_setting(&panel, Setting::GridMode, None);
+        assert!(!restarts);
+        assert_eq!(saved.control_mode, ControlMode::Mouse);
+        // A panel kept on screen is where every scan starts: the scan
+        // restarts, and the mode used last stays as it was.
+        let mut kept = panel.clone();
+        kept.scan_preferences.keep_panel_on_screen = true;
+        let session = scanning(&kept);
+        let (saved, restarts) = with_setting(&kept, Setting::GridMode, Some(&session.technique));
+        assert!(restarts);
+        assert_eq!(
+            (saved.mode, saved.control_mode),
+            (Mode::Grid, ControlMode::Mouse)
+        );
     }
 
     #[test]
