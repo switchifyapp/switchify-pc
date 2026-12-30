@@ -1013,5 +1013,5 @@ it("says in the Stop repeating note that press timing does not hold a stop back"
   const stop = screen.getByRole("group", { name: "Stop repeating" });
   expect(stop).toHaveAccessibleDescription("Applies to mouse movement, scrolling, repeating keys and held keys.");
   showNoteDetail("stopping repeats");
-  expect(screen.getByText(/Press timing does not hold a stop back: any press stops a repeat, however short or soon\.$/)).toBeInTheDocument();
+  expect(screen.getByText(/If you press a second switch while one is held, the first one decides\. Press timing never holds back a stop, so a press too short or too soon to count still stops it\.$/)).toBeInTheDocument();
 });

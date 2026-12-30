@@ -807,7 +807,7 @@ export function SwitchesSection({ controller, onDraftChange, suspended = false, 
           note={{ about: "ignoring presses", summary: "After a press that counts, further presses within this time do nothing." }}
         />
         <SettingNote summary="These apply to switches connected to this computer." />
-        <SettingNote summary="Any press stops a repeat, however short or soon." />
+        <SettingNote summary="These never hold back a press that stops something repeating." />
       </SettingGroup>
       <SettingGroup
         section="hold"

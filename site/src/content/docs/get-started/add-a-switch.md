@@ -120,7 +120,7 @@ If a switch gets pressed by accident, or one press selects twice, change these u
 
 These apply to switches connected to the computer, not to switches connected to Android. Escape and the emergency stop below still work.
 
-Press timing does not hold back a press that stops something repeating, such as mouse movement, scrolling or a repeating key. Any press stops it, however short or soon after another, and that press does not run the switch's action.
+Press timing never delays a press that stops something repeating, such as mouse movement, scrolling or a repeating key. A press too short or too soon to count still stops it, and that press does not run the switch's action.
 
 ## Emergency stop
 
