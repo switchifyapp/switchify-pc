@@ -763,8 +763,10 @@ it.each([
   { name: "the keyboard's manual choice differs from the shared setting", automatic: true, keyboard: { automatic: false }, card: /Scans automatically or manually as the keyboard does$/ },
   { name: "the keyboard's manual choice matches the shared setting", automatic: false, keyboard: { automatic: false }, card: /Scans automatically or manually as the keyboard does$/ },
   { name: "the keyboard has no choice of its own", automatic: false, keyboard: {}, card: /Follows shared scan settings$/ },
-])("names the keyboard on the mouse panel's card when $name", async ({ automatic, keyboard, card }) => {
-  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard } };
+  // The mouse panel's own choice wins over the keyboard's, so the card counts it and does not name the keyboard.
+  { name: "the mouse panel has its own choice", automatic: true, keyboard: { automatic: false }, mouse: { automatic: true }, card: /1 scan setting changed$/ },
+])("names the keyboard on the mouse panel's card only when it leads: $name", async ({ automatic, keyboard, mouse = {}, card }) => {
+  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard, mouse } };
   mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
   render(<PointScan />);
   await screen.findByText(initial.message);
