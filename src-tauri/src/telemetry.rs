@@ -1118,6 +1118,8 @@ mod tests {
 
     pub(super) struct FakeTransport {
         outcomes: Mutex<VecDeque<SendOutcome>>,
+        /// What a send gets once the listed outcomes run out.
+        then: Mutex<SendOutcome>,
         sent: Mutex<Vec<String>>,
     }
 
@@ -1125,8 +1127,25 @@ mod tests {
         pub(super) fn new(outcomes: impl IntoIterator<Item = SendOutcome>) -> Self {
             Self {
                 outcomes: Mutex::new(outcomes.into_iter().collect()),
+                then: Mutex::new(SendOutcome::Sent),
                 sent: Mutex::new(Vec::new()),
             }
+        }
+
+        /// A transport that asks every send to retry until `deliver` is
+        /// called, however many flushes try in the meantime.
+        pub(super) fn out_of_reach() -> Self {
+            let transport = Self::new([]);
+            *transport.then.lock().unwrap() = SendOutcome::Retry;
+            transport
+        }
+
+        /// Sends are delivered from now on. Returns how many were made
+        /// before, each of which was asked to retry.
+        pub(super) fn deliver(&self) -> usize {
+            let sent = self.sent.lock().unwrap();
+            *self.then.lock().unwrap() = SendOutcome::Sent;
+            sent.len()
         }
 
         pub(super) fn sent(&self) -> Vec<String> {
@@ -1136,13 +1155,17 @@ mod tests {
 
     impl TelemetryTransport for FakeTransport {
         fn send(&self, _config: TelemetryConfig, envelope: String) -> SendFuture {
-            self.sent.lock().unwrap().push(envelope);
+            // Recorded and answered in one step, so `deliver` counts exactly
+            // the sends that were asked to retry.
+            let mut sent = self.sent.lock().unwrap();
+            sent.push(envelope);
             let outcome = self
                 .outcomes
                 .lock()
                 .unwrap()
                 .pop_front()
-                .unwrap_or(SendOutcome::Sent);
+                .unwrap_or_else(|| *self.then.lock().unwrap());
+            drop(sent);
             Box::pin(async move { outcome })
         }
     }
@@ -1249,25 +1272,46 @@ mod tests {
 
     #[tokio::test]
     async fn failed_reports_queue_flush_and_keep_a_stable_opaque_id() {
-        let transport = Arc::new(FakeTransport::new([
-            SendOutcome::Retry,
-            SendOutcome::Sent,
-            SendOutcome::Sent,
-        ]));
-        let (service, path) = test_service(TelemetryConsent::Undecided, transport.clone());
+        // Opting in starts a flush and so does the report. Either may be the
+        // one that sends it, and when the first is asked to retry before the
+        // second starts, both do. So every send is asked to retry until the
+        // report is seen to be kept, however many flushes tried.
+        let transport = Arc::new(FakeTransport::out_of_reach());
+        let path = temp_path();
+        // A flush refused because another is just finishing is made up by the
+        // retry timer, which must not take as long as the waits below.
+        let service = TelemetryService::with_retry_delays(
+            path.clone(),
+            TelemetryConsent::Undecided,
+            TelemetryConfig::from_dsn(TEST_DSN),
+            transport.clone(),
+            vec![Duration::from_millis(10)],
+        );
         service.set_consent(TelemetryConsent::Enabled);
         service.report_exception("first failure", "1.0.0", "macos");
+        let retried = wait_until(|| {
+            !service.inner.flushing.load(Ordering::Acquire)
+                && !transport.sent().is_empty()
+                && load_disk(&path).is_some_and(|disk| disk.queue.len() == 1)
+        })
+        .await;
+        let queued = service
+            .inner
+            .data
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .queue
+            .len();
         assert!(
-            wait_until(|| {
-                !service.inner.flushing.load(Ordering::Acquire)
-                    && transport.sent().len() == 1
-                    && load_disk(&path).is_some_and(|disk| disk.queue.len() == 1)
-            })
-            .await,
-            "the retrying flush should finish"
+            retried,
+            "the retrying flush should finish (sent={}, flushing={}, queued={queued}, queued on disk={:?})",
+            transport.sent().len(),
+            service.inner.flushing.load(Ordering::Acquire),
+            load_disk(&path).map(|disk| disk.queue.len())
         );
         let first_disk = load_disk(&path).unwrap();
         assert_eq!(first_disk.queue.len(), 1);
+        let retries = transport.deliver();
         service.report_exception("second failure", "1.0.0", "macos");
         let flushed = wait_until(|| {
             let queue_empty = service
@@ -1279,7 +1323,7 @@ mod tests {
                 .is_empty();
             queue_empty
                 && !service.inner.flushing.load(Ordering::Acquire)
-                && transport.sent().len() >= 3
+                && transport.sent().len() >= retries + 2
         })
         .await;
         assert!(
@@ -1358,12 +1402,8 @@ mod tests {
 
     #[tokio::test]
     async fn queue_is_bounded_and_session_failures_are_not_queued() {
-        // One Retry per exception flush plus one for the session, so the fake
-        // can never run dry and start answering Sent mid-test.
-        let transport = Arc::new(FakeTransport::new(std::iter::repeat_n(
-            SendOutcome::Retry,
-            MAX_QUEUED_REPORTS + 3,
-        )));
+        // Every send is asked to retry, so nothing leaves the queue mid-test.
+        let transport = Arc::new(FakeTransport::out_of_reach());
         let (service, path) = test_service(TelemetryConsent::Undecided, transport);
         service.set_consent(TelemetryConsent::Enabled);
         for index in 0..(MAX_QUEUED_REPORTS + 2) {
@@ -1375,6 +1415,8 @@ mod tests {
         assert_eq!(disk.queue.len(), MAX_QUEUED_REPORTS);
         assert_eq!(disk.queue.first().unwrap().message, "failure 2");
         assert!(disk.queue.iter().all(|report| report.dataset == "runtime"));
+        // Nothing would ever deliver the retry that is pending; opting out cancels it.
+        service.set_consent(TelemetryConsent::Disabled);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
