@@ -620,6 +620,26 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
 });
 
+it.each([
+  { name: "the keyboard follows the shared setting", automatic: true, keyboard: {}, mouse: {}, badge: "Default", checked: true },
+  { name: "the keyboard scans manually", automatic: true, keyboard: { automatic: false }, mouse: {}, badge: "Follows the keyboard", checked: false },
+  { name: "the keyboard scans automatically and the rest manually", automatic: false, keyboard: { automatic: true }, mouse: {}, badge: "Follows the keyboard", checked: true },
+  { name: "the keyboard's own choice is the shared one", automatic: false, keyboard: { automatic: false }, mouse: {}, badge: "Default", checked: false },
+  { name: "the mouse panel has its own choice", automatic: true, keyboard: { automatic: false }, mouse: { automatic: true }, badge: "Custom", checked: true },
+])("marks the mouse panel's automatic scanning $badge when $name", async ({ automatic, keyboard, mouse, badge, checked }) => {
+  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard, mouse } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
+  const setting = screen.getByRole("group", { name: "Automatic scanning setting" });
+  expect(within(setting).getByText(badge)).toBeInTheDocument();
+  for (const other of ["Default", "Follows the keyboard", "Custom"].filter(other => other !== badge)) expect(within(setting).queryByText(other)).not.toBeInTheDocument();
+  expect(within(setting).getByRole("checkbox", { name: "Automatic scanning" })).toHaveProperty("checked", checked);
+  // Only automatic scanning comes from the keyboard.
+  expect(within(screen.getByRole("group", { name: "Auto scan rate setting" })).getByText("Default")).toBeInTheDocument();
+});
+
 it("shows what each scanner does after a selection and saves a choice for one", async () => {
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? initial : { ...initial, config: args.config });
   render(<PointScan />);
