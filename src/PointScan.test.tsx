@@ -660,11 +660,13 @@ it.each([
   expect(within(setting).getByRole("checkbox", { name: "Automatic scanning" })).toHaveProperty("checked", checked);
 });
 
+// The card and the page it opens go by the same rule: the keyboard's own choice, whether or not it matches the shared one.
 it.each([
-  { name: "differs from", automatic: true, card: /Scans automatically or manually as the keyboard does$/ },
-  { name: "matches", automatic: false, card: /Follows shared scan settings$/ },
-])("names the keyboard on the mouse panel's card when its manual choice $name the shared setting", async ({ automatic, card }) => {
-  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false } } };
+  { name: "the keyboard's manual choice differs from the shared setting", automatic: true, keyboard: { automatic: false }, card: /Scans automatically or manually as the keyboard does$/ },
+  { name: "the keyboard's manual choice matches the shared setting", automatic: false, keyboard: { automatic: false }, card: /Scans automatically or manually as the keyboard does$/ },
+  { name: "the keyboard has no choice of its own", automatic: false, keyboard: {}, card: /Follows shared scan settings$/ },
+])("names the keyboard on the mouse panel's card when $name", async ({ automatic, keyboard, card }) => {
+  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard } };
   mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
   render(<PointScan />);
   await screen.findByText(initial.message);
