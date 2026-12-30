@@ -27,6 +27,8 @@ A **Line only** or **Grid then line** tile anywhere else starts a point scan wit
 
 Line speed runs from very slow to very fast, and you can change it from Home while you work. The lines wrap at the edges. If a phase passes three times without a selection, the scan resets and waits for Select. Holding any switch freezes the position.
 
+With [manual scanning](/using/scanning-settings/#movement), a line stays still until you press Next or Previous. Each press moves it one short step, the same distance at every line speed, and the line still wraps at the edges. A step is 20 pixels on a display at 100% scaling, so crossing a display 1920 pixels wide takes about 96 presses. **Grid then line** cuts that down, because the lines then cross only the cell you chose. Steps you make yourself never count as passes.
+
 ## Auto select
 
 With **Auto select** on, a countdown starts at the chosen point and a left click happens when it ends. The delay can be anything from 0.1 to 100 seconds. Press a switch during the countdown to open the action menu instead. A few switches keep their own press action: one that opens a panel or menu opens it, **Stop scanning** and **Pause / resume** stop or pause the countdown, and **Move in blocks on / off** changes that setting while the countdown carries on.

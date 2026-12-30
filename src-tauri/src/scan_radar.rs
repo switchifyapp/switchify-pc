@@ -13,9 +13,10 @@ use std::f64::consts::TAU;
 
 /// The beam turns as fast as a point this far out moves at the radar speed.
 const SWEEP_RADIUS: f64 = 300.0;
-/// Manual steps, in degrees and logical pixels.
+/// Manual steps, in degrees and logical pixels. Point scanning's lines step
+/// the same distance.
 const ANGLE_STEP: f64 = 5.0;
-const DISTANCE_STEP: f64 = 20.0;
+pub(crate) const DISTANCE_STEP: f64 = 20.0;
 const CELL: f64 = 160.0;
 /// Top left, top right, bottom left, bottom right, then the whole display.
 const AREAS: usize = 5;

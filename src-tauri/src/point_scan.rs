@@ -431,7 +431,15 @@ impl Engine {
             Action::Next | Action::Back => {
                 self.block_elapsed.reset();
                 self.direction = if action == Action::Next { 1.0 } else { -1.0 };
-                self.step(TICK_MS);
+                // A line scanned by hand moves only on these, so each press
+                // takes a step of its own. In automatic scanning the line is
+                // already sweeping, and a press turns it and nudges it on.
+                let distance = if self.config.scan.automatic {
+                    self.sweep_distance(TICK_MS)
+                } else {
+                    crate::scan_radar::DISTANCE_STEP * self.units_per_logical_pixel
+                };
+                self.step(distance);
             }
             Action::Reverse => self.direction = -self.direction,
             Action::Pause
@@ -470,19 +478,23 @@ impl Engine {
         {
             return;
         }
-        if self.step(elapsed_ms) {
+        if self.step(self.sweep_distance(elapsed_ms)) {
             self.cycles += 1;
         }
     }
-    /// Moves the current phase and reports whether it wrapped past an edge.
-    /// Manual Next and Back call this too, but only automatic passes count
-    /// towards the cycle limit: a user who is stepping is not unattended.
-    fn step(&mut self, elapsed_ms: u64) -> bool {
-        let amount = ([45.0, 75.0, 120.0, 180.0, 270.0][self.config.speed]
+    /// How far a line sweeps in `elapsed_ms` at the line speed.
+    fn sweep_distance(&self, elapsed_ms: u64) -> f64 {
+        ([45.0, 75.0, 120.0, 180.0, 270.0][self.config.speed]
             * self.units_per_logical_pixel
             * elapsed_ms as f64
             / 1000.0)
-            .max(1.0);
+            .max(1.0)
+    }
+    /// Moves the current phase, a line by `amount`, and reports whether it
+    /// wrapped past an edge. Manual Next and Back call this too, but only
+    /// automatic passes count towards the cycle limit: a user who is
+    /// stepping is not unattended.
+    fn step(&mut self, amount: f64) -> bool {
         let forward = self.direction > 0.0;
         match self.phase {
             Phase::Row | Phase::Cell | Phase::RowEscape => {
@@ -1303,6 +1315,73 @@ mod tests {
         assert_eq!(e.technique.x, -1000.0);
         e.action(Action::Next);
         assert!(e.technique.x > -1000.0);
+    }
+    #[test]
+    fn a_line_scanned_by_hand_steps_the_radar_distance_at_every_line_speed() {
+        let step = crate::scan_radar::DISTANCE_STEP;
+        for speed in [0, 2, 4] {
+            let mut e = engine(Config {
+                automatic: false,
+                speed,
+                ..Config::default()
+            });
+            e.action(Action::Select);
+            e.action(Action::Next);
+            assert_eq!(e.technique.x, -1000.0 + step, "speed {speed}");
+            e.action(Action::Next);
+            assert_eq!(e.technique.x, -1000.0 + 2.0 * step, "speed {speed}");
+            e.action(Action::Back);
+            assert_eq!(e.technique.x, -1000.0 + step, "speed {speed}");
+            // The line reaches the edge, then wraps to the far one and back.
+            e.action(Action::Back);
+            assert_eq!(e.technique.x, -1000.0, "speed {speed}");
+            e.action(Action::Back);
+            assert_eq!(e.technique.x, -2.0, "speed {speed}");
+            e.action(Action::Next);
+            assert_eq!(e.technique.x, -1000.0, "speed {speed}");
+            e.action(Action::Select);
+            assert_eq!(e.technique.phase, Phase::Y);
+            e.action(Action::Next);
+            assert_eq!(e.technique.y, 50.0 + step, "speed {speed}");
+            e.action(Action::Back);
+            e.action(Action::Back);
+            assert_eq!(e.technique.y, 750.0, "speed {speed}");
+            assert_eq!(e.technique.cycles, 0, "speed {speed}");
+        }
+    }
+    #[test]
+    fn a_manual_line_step_is_measured_in_logical_pixels() {
+        let mut e = engine(Config {
+            automatic: false,
+            ..Config::default()
+        });
+        e.technique.units_per_logical_pixel = 2.0;
+        e.action(Action::Select);
+        e.action(Action::Next);
+        assert_eq!(
+            e.technique.x,
+            -1000.0 + 2.0 * crate::scan_radar::DISTANCE_STEP
+        );
+    }
+    #[test]
+    fn a_sweeping_line_is_only_nudged_by_next_and_previous() {
+        // One tick of travel at each line speed, as before manual steps.
+        for (speed, per_second) in [(0, 45.0), (2, 120.0), (4, 270.0)] {
+            let mut e = engine(Config {
+                speed,
+                ..Config::default()
+            });
+            let nudge = per_second * TICK_MS as f64 / 1000.0;
+            assert!(nudge < crate::scan_radar::DISTANCE_STEP);
+            e.action(Action::Select);
+            e.action(Action::Next);
+            assert!(
+                (e.technique.x - (-1000.0 + nudge)).abs() < 1e-9,
+                "speed {speed}"
+            );
+            e.action(Action::Back);
+            assert!((e.technique.x - -1000.0).abs() < 1e-9, "speed {speed}");
+        }
     }
     #[test]
     fn saved_settings_without_a_start_choice_open_home_and_the_choice_round_trips() {
