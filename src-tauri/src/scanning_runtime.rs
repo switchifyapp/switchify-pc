@@ -132,7 +132,7 @@ pub enum Settled {
 pub type Unlocked<T> = Box<dyn FnOnce() -> Finish<T>>;
 /// Applies the result of `Unlocked` work to the technique that was polled.
 /// It is given none if that technique's session was replaced, reset or
-/// stopped while the work ran.
+/// stopped, or scanning was cancelled, while the work ran.
 pub type Finish<T> = Box<dyn FnOnce(Option<&mut T>)>;
 
 use crate::switch_input::Event;
@@ -250,8 +250,7 @@ struct Data<A: Adapter> {
     config: A::Config,
     engine: Option<Session<A::Technique>>,
     /// Counts each session installed and each reset of the one installed.
-    /// Work done with the scanner unlocked reads it before and after, to
-    /// tell whether the session it began on is still the one here.
+    /// It is part of `Controller::standing`.
     session: u64,
     display: Option<A::Environment>,
     pressed: Gestures,
@@ -484,8 +483,7 @@ fn cancel_for<A: Adapter>(app: &AppHandle, reset: Reset) {
     let Some(c) = controller else {
         return;
     };
-    c.enabled.store(false, Ordering::SeqCst);
-    let generation = c.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let generation = c.cancel();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if handle
@@ -522,6 +520,21 @@ impl From<crate::control_session::EndReason> for Reset {
     }
 }
 impl<A: Adapter> Controller<A> {
+    /// Marks scanning cancelled, which any thread may do without the
+    /// scanner's lock. The reset that follows runs on the main thread.
+    /// Returns the generation that reset is for.
+    fn cancel(&self) -> u64 {
+        self.enabled.store(false, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    /// What tells the scanner as it stands from the scanner after a session
+    /// was installed or reset, or scanning was cancelled. Work done with the
+    /// scanner unlocked reads it under the lock it gives up and again under
+    /// the lock it takes: the same answer means the session it began on is
+    /// still here and still wanted.
+    fn standing(&self, data: &Data<A>) -> (u64, u64) {
+        (data.session, self.generation.load(Ordering::SeqCst))
+    }
     fn reset_capture(&self, reset: Reset, message: &str) {
         let retained = {
             let mut data = self.data.lock().unwrap_or_else(|p| p.into_inner());
@@ -724,8 +737,7 @@ pub fn phone_session_changed<A: Adapter>(app: &AppHandle, message: &str) {
 }
 fn reset_scanner_for_capture<A: Adapter>(app: &AppHandle, message: &str, reset: Reset) {
     let c = app.state::<Controller<A>>();
-    c.enabled.store(false, Ordering::SeqCst);
-    c.generation.fetch_add(1, Ordering::SeqCst);
+    c.cancel();
     crate::prediction::set_captured_keys(&[]);
     c.reset_capture(reset, message);
     let cleanup = A::cleanup_input();
@@ -1301,8 +1313,9 @@ fn release_input<A: Adapter>(
 /// Settles the environment under the lock. When settling asks for input to
 /// be released, `release` does that with the scanner unlocked and settling
 /// is asked again. Returns the lock, or `None`, with the scanner left
-/// unlocked, when the session was replaced, reset or stopped while input was
-/// released: whatever did that sees to the scanner.
+/// unlocked, when the session was replaced, reset or stopped, or scanning was
+/// cancelled, while input was released: whatever did that sees to the
+/// scanner.
 fn settled<'c, A: Adapter>(
     controller: &'c Controller<A>,
     mut data: Locked<'c, A>,
@@ -1312,8 +1325,8 @@ fn settled<'c, A: Adapter>(
     if settle(&mut data, false)? == Settled::Ready {
         return Ok(Some(data));
     }
-    let session = data.session;
-    let same_session = |data: &Data<A>| data.session == session;
+    let standing = controller.standing(&data);
+    let same_session = |data: &Data<A>| controller.standing(data) == standing;
     let Some(mut data) = released(controller, data, || release().map(|()| true), same_session)?
     else {
         return Ok(None);
@@ -1344,19 +1357,20 @@ fn settle_environment<'c, A: Adapter>(
 }
 /// Runs `work`, which a poll left to be done with the scanner unlocked, then
 /// takes the lock again and gives the result to the technique that was
-/// polled. If its session was replaced, reset or stopped meanwhile, the
-/// result is given to no technique. Returns the lock and whether the session
-/// is still the one that was polled.
+/// polled. If its session was replaced, reset or stopped meanwhile, or
+/// scanning was cancelled, the result is given to no technique. Returns the
+/// lock and whether the session is still the one that was polled, and still
+/// wanted.
 fn unlocked<'c, A: Adapter>(
     controller: &'c Controller<A>,
     data: Locked<'c, A>,
     work: Unlocked<A::Technique>,
 ) -> (Locked<'c, A>, bool) {
-    let session = data.session;
+    let standing = controller.standing(&data);
     drop(data);
     let finish = work();
     let mut data = controller.data.lock().unwrap_or_else(|p| p.into_inner());
-    let same = data.session == session;
+    let same = controller.standing(&data) == standing;
     finish(
         data.engine
             .as_mut()
@@ -3356,6 +3370,15 @@ mod arming_tests {
             polled(|controller| controller.reset_capture(Reset::Phone, "Disconnected")),
             (None, false, true)
         );
+        // Scanning was cancelled from another thread, as on a disconnect.
+        // The reset it queued cannot run until this tick is over, so the
+        // session is still there, and is told nothing.
+        assert_eq!(
+            polled(|controller| {
+                controller.cancel();
+            }),
+            (None, false, true)
+        );
         crate::prediction::stop();
     }
 
@@ -3420,16 +3443,23 @@ mod arming_tests {
             .expect("the same session");
         assert_eq!(asked, [false, true]);
         drop(data);
-        // The session changed while input was released: settling is not
-        // asked again, and nothing is left holding the scanner.
-        for change in [
-            |data: &mut super::Data<PointScan>| data.reset_capture(Reset::Stop),
-            |data: &mut super::Data<PointScan>| data.reset_capture(Reset::Phone),
-            |data: &mut super::Data<PointScan>| {
+        // The session changed, or scanning was cancelled, while input was
+        // released: settling is not asked again, and nothing is left holding
+        // the scanner.
+        type Change = fn(&Controller<PointScan>, &mut super::Data<PointScan>);
+        let changes: [Change; 4] = [
+            |_, data| data.reset_capture(Reset::Stop),
+            |_, data| data.reset_capture(Reset::Phone),
+            |_, data| {
                 let session = super::Session::new(super::test_workflow(&data.config), true);
                 data.install(session);
             },
-        ] {
+            // Cancelled from another thread, with its reset still to run.
+            |controller, _| {
+                controller.cancel();
+            },
+        ];
+        for change in changes {
             let data = controller.data.lock().unwrap();
             let mut asked = vec![];
             let settle = |_: &mut super::Data<PointScan>, released: bool| {
@@ -3437,7 +3467,10 @@ mod arming_tests {
                 Ok(Settled::ReleaseInput)
             };
             let release = || {
-                change(&mut controller.data.try_lock().expect("unlocked"));
+                change(
+                    &controller,
+                    &mut controller.data.try_lock().expect("unlocked"),
+                );
                 Ok(())
             };
             assert!(settled(&controller, data, settle, release)

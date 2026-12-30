@@ -65,6 +65,32 @@ impl Environment {
     fn keyboard_opening(&mut self) -> bool {
         !std::mem::replace(&mut self.keyboard_open, true)
     }
+    /// What an open keyboard does about `foreground`, the window in front.
+    fn keyboard_focus(&mut self, foreground: Option<usize>, input_released: bool) -> Focus {
+        let moved = self.foreground != foreground;
+        if moved && !input_released {
+            return Focus::ReleaseInput;
+        }
+        let opening = self.keyboard_opening();
+        if !moved {
+            return Focus::Kept;
+        }
+        self.foreground = foreground;
+        Focus::Moved { opening }
+    }
+}
+/// What `Environment::keyboard_focus` found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Focus {
+    /// The window typed into is still in front.
+    Kept,
+    /// Another window is in front, and what is held down for the one before
+    /// has not been let go. Nothing is changed, so that asking again once it
+    /// has gone finds what would have been found now.
+    ReleaseInput,
+    /// Another window is in front and is now the one typed into. `opening`
+    /// says the keyboard opened since the last tick.
+    Moved { opening: bool },
 }
 /// A point is chosen over one window and must not be used on another.
 fn window_changed(environment: &Environment, foreground: Option<usize>) -> bool {
@@ -613,22 +639,21 @@ impl Adapter for PointScan {
                 // The keyboard stays as it is whatever is in front. Only what
                 // was typed, suggested or held down belongs to one window.
                 let foreground = crate::scan_host::foreground().ok();
-                let opening = environment.keyboard_opening();
-                if environment.foreground != foreground {
+                match environment.keyboard_focus(foreground, input_released) {
+                    Focus::Kept => {}
                     // What is held down was meant for the window that had
                     // focus. Nothing above has changed anything that asking
                     // again would not change the same way.
-                    if !input_released {
-                        return Ok(Settled::ReleaseInput);
+                    Focus::ReleaseInput => return Ok(Settled::ReleaseInput),
+                    Focus::Moved { opening } => {
+                        // Nothing has been typed for a keyboard that has just
+                        // opened, wherever focus was while a menu or panel
+                        // was open, so its first words stay.
+                        if !opening {
+                            crate::prediction::reset();
+                        }
+                        technique.typing_moved();
                     }
-                    // Nothing has been typed for a keyboard that has just
-                    // opened, wherever focus was while a menu or panel was
-                    // open, so its first words stay.
-                    if !opening {
-                        crate::prediction::reset();
-                    }
-                    technique.typing_moved();
-                    environment.foreground = foreground;
                 }
                 environment.panel = true;
                 // The keyboard opens on the display under the pointer, then
@@ -1059,6 +1084,52 @@ mod tests {
         assert!(!environment.keyboard_opening());
         environment.keyboard_open = false;
         assert!(environment.keyboard_opening());
+    }
+    #[test]
+    fn a_keyboard_that_opens_as_focus_moves_still_counts_as_opening_once_input_is_released() {
+        // The keyboard opens over window 7 when window 3 was in front last.
+        let mut environment = Environment::for_test();
+        environment.foreground = Some(3);
+        // Asked first with input still held: nothing is changed, so the
+        // keyboard has not yet counted as open and the window is not taken.
+        assert_eq!(
+            environment.keyboard_focus(Some(7), false),
+            Focus::ReleaseInput
+        );
+        assert_eq!(environment.foreground, Some(3));
+        assert!(!environment.keyboard_open);
+        // Asked again as often as it takes, the answer is the same.
+        assert_eq!(
+            environment.keyboard_focus(Some(7), false),
+            Focus::ReleaseInput
+        );
+        // With input released the window is taken, by a keyboard that is
+        // still opening: its first words stay.
+        assert_eq!(
+            environment.keyboard_focus(Some(7), true),
+            Focus::Moved { opening: true }
+        );
+        assert_eq!(environment.foreground, Some(7));
+        // The same window on later ticks, whatever is said of input.
+        assert_eq!(environment.keyboard_focus(Some(7), false), Focus::Kept);
+        assert_eq!(environment.keyboard_focus(Some(7), true), Focus::Kept);
+        // Focus moves under the open keyboard: no longer opening.
+        assert_eq!(environment.keyboard_focus(None, false), Focus::ReleaseInput);
+        assert_eq!(environment.foreground, Some(7));
+        assert_eq!(
+            environment.keyboard_focus(None, true),
+            Focus::Moved { opening: false }
+        );
+        assert_eq!(environment.foreground, None);
+        // A keyboard that opens over the window already typed into counts
+        // as open from then on.
+        let mut environment = Environment::for_test();
+        environment.foreground = Some(3);
+        assert_eq!(environment.keyboard_focus(Some(3), false), Focus::Kept);
+        assert_eq!(
+            environment.keyboard_focus(Some(7), true),
+            Focus::Moved { opening: false }
+        );
     }
     #[test]
     fn panels_keep_their_area_while_auto_hidden_bars_show_and_hide() {
