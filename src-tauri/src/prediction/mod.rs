@@ -1159,9 +1159,18 @@ pub struct Insertion {
 /// What typing an `Insertion` came to, for the keyboard that chose it.
 pub struct Inserted {
     awaited: bool,
-    /// Whether the text ended in a space and whether it held a letter.
     /// `None` if it was not typed.
-    typed: Option<(bool, bool)>,
+    typed: Option<Typed>,
+}
+/// A suggestion that was typed in full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Typed {
+    trailing_space: bool,
+    contains_letter: bool,
+    /// Where it was typed, read once it was known that nothing else had
+    /// typed or clicked meanwhile. The keyboard is told later, and whatever
+    /// happens before then must not pass for part of this typing.
+    context: Option<crate::scan_keyboard::TypingContext>,
 }
 impl Insertion {
     /// Types the suggestion, checking before each character that it still
@@ -1216,13 +1225,16 @@ impl Insertion {
                         failure = InsertFailure::classify(true, true);
                         return Err(());
                     }
-                    let trailing_space = text.ends_with(' ');
-                    let contains_letter = text.chars().any(char::is_alphabetic);
+                    let typed = Typed {
+                        trailing_space: text.ends_with(' '),
+                        contains_letter: text.chars().any(char::is_alphabetic),
+                        context: keyboard_input_context(),
+                    };
                     for _ in 0..backspaces {
                         s.typed(Edit::Backspace);
                     }
                     s.typed(Edit::Append(text));
-                    Ok((trailing_space, contains_letter))
+                    Ok(typed)
                 })
             } else {
                 Err(())
@@ -1256,12 +1268,12 @@ impl Inserted {
         }
         keyboard.predictions(None, false);
         match self.typed {
-            Some((trailing_space, contains_letter)) => {
+            Some(typed) => {
                 if keyboard.succeeded() {
                     keyboard.prediction_inserted(
-                        trailing_space,
-                        contains_letter,
-                        keyboard_input_context(),
+                        typed.trailing_space,
+                        typed.contains_letter,
+                        typed.context,
                     );
                 }
             }
@@ -1799,6 +1811,21 @@ mod tests {
         }
         stop();
     }
+    /// A window and a count of outside activity that no test run reads from
+    /// the machine.
+    const WINDOW_TYPED_IN: crate::scan_keyboard::TypingContext =
+        crate::scan_keyboard::TypingContext {
+            foreground: 41,
+            activity: u64::MAX - 6,
+        };
+    /// A word with a space after it, typed in `context`.
+    fn typed_in(context: Option<crate::scan_keyboard::TypingContext>) -> Typed {
+        Typed {
+            trailing_space: true,
+            contains_letter: true,
+            context,
+        }
+    }
     #[test]
     fn the_keyboard_that_chose_a_suggestion_is_told_what_became_of_it() {
         stop();
@@ -1806,12 +1833,36 @@ mod tests {
         let mut keyboard = keyboard_awaiting_a_suggestion();
         Inserted {
             awaited: true,
-            typed: Some((true, true)),
+            typed: Some(typed_in(Some(WINDOW_TYPED_IN))),
         }
         .apply(Some(&mut keyboard));
         assert!(!keyboard.prediction_pending());
         assert!(!keyboard.error);
         assert_eq!(keyboard.prediction_word(0), None);
+        // The space after the word is the keyboard's where the typing was
+        // checked, not wherever the caret is by the time it is told.
+        assert_eq!(keyboard.owned_space(), Some(WINDOW_TYPED_IN));
+        assert_ne!(keyboard_input_context(), Some(WINDOW_TYPED_IN));
+        // Typed where nothing could vouch for it: the space is not kept.
+        let mut keyboard = keyboard_awaiting_a_suggestion();
+        Inserted {
+            awaited: true,
+            typed: Some(typed_in(None)),
+        }
+        .apply(Some(&mut keyboard));
+        assert!(!keyboard.error);
+        assert_eq!(keyboard.owned_space(), None);
+        // A word with no space after it leaves none to own.
+        let mut keyboard = keyboard_awaiting_a_suggestion();
+        Inserted {
+            awaited: true,
+            typed: Some(Typed {
+                trailing_space: false,
+                ..typed_in(Some(WINDOW_TYPED_IN))
+            }),
+        }
+        .apply(Some(&mut keyboard));
+        assert_eq!(keyboard.owned_space(), None);
         // Not typed: it says so and waits for Select.
         let mut keyboard = keyboard_awaiting_a_suggestion();
         Inserted {
@@ -1826,7 +1877,7 @@ mod tests {
     #[test]
     fn a_keyboard_put_in_place_while_a_suggestion_was_typed_is_told_nothing() {
         stop();
-        for typed in [Some((true, true)), None] {
+        for typed in [Some(typed_in(Some(WINDOW_TYPED_IN))), None] {
             // The keyboard polled was waiting. This one never chose anything.
             let mut keyboard = Keyboard::new(false);
             keyboard.enable_predictions(true);

@@ -589,6 +589,17 @@ impl<A: Adapter> Data<A> {
             Reset::Stop
         }
     }
+    /// Takes back a session that was installed and never started, if it is
+    /// still the one installed: `installed` is the session count from when
+    /// it was. A session that took its place is left alone. Says whether it
+    /// was taken back.
+    fn withdraw(&mut self, installed: u64) -> bool {
+        let still_installed = self.session == installed;
+        if still_installed {
+            self.reset_capture(Reset::Stop);
+        }
+        still_installed
+    }
     fn reset_capture(&mut self, reset: Reset) {
         // Gone, or kept with its panel opened afresh: either way it is not
         // the session that was here.
@@ -2760,7 +2771,14 @@ pub fn try_panel(
     let result = (|| -> Result<bool, String> {
         d.install(session);
         d.display = Some(display);
+        let installed = d.session;
         let Some(mut d) = settle_environment(app, &c, d)? else {
+            // The trial never started, so it is not left for the reset that
+            // follows a cancel to keep on screen.
+            c.data
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .withdraw(installed);
             return Ok(false);
         };
         PointScan::validate_environment(app, d.display.as_ref())?;
@@ -3569,6 +3587,44 @@ mod arming_tests {
             assert_eq!(failed.err().as_deref(), Some("No display."));
             assert!(controller.data.try_lock().is_ok());
         }
+    }
+
+    #[test]
+    fn a_session_that_never_started_is_taken_back_only_while_it_is_the_one_installed() {
+        use super::{Controller, Reset, Session};
+        use crate::point_scan_runtime::{Environment, PointScan};
+        let controller = Controller::<PointScan>::with_config(Default::default());
+        let mut data = controller.data.lock().unwrap();
+        let trial = |data: &mut super::Data<PointScan>| {
+            let session = Session::new(super::test_workflow(&data.config), true);
+            data.install(session);
+            data.display = Some(Environment::for_test());
+            data.session
+        };
+        // Still the one installed: it goes, with its environment, and what
+        // is left is no longer the session any unlocked work began on.
+        let installed = trial(&mut data);
+        assert!(data.withdraw(installed));
+        assert!(data.engine.is_none());
+        assert!(data.display.is_none());
+        assert_ne!(data.session, installed);
+        // Taken back once, it is not taken back again.
+        assert!(!data.withdraw(installed));
+        // Another session was installed in its place: that one stays.
+        let installed = trial(&mut data);
+        let replacement = trial(&mut data);
+        assert!(!data.withdraw(installed));
+        assert!(data.engine.is_some());
+        assert!(data.display.is_some());
+        assert_eq!(data.session, replacement);
+        // It was reset meanwhile: whatever the reset left is left.
+        let installed = trial(&mut data);
+        data.reset_capture(Reset::Stop);
+        let after_reset = data.session;
+        assert!(!data.withdraw(installed));
+        assert_eq!(data.session, after_reset);
+        drop(data);
+        crate::prediction::stop();
     }
 
     #[test]
