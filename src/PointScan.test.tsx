@@ -620,20 +620,25 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
 });
 
+const movesAnyPanel = "Moves a panel or menu away while the pointer is over it.";
+const movesMousePanelOnly = "With Choose tiles by touch on, this moves only the mouse panel.";
 it.each([
-  { touchPanels: false, summary: "Moves a panel or menu away while the pointer is over it." },
-  { touchPanels: true, summary: "Only the mouse panel moves while Choose tiles by touch is on." },
-])("says what moves away from the pointer with choosing tiles by touch $touchPanels", async ({ touchPanels, summary }) => {
-  const config = { ...defaultPointScanConfig, panelAvoidsPointer: true, scanPreferences: { ...defaultScanPreferences, touchPanels } };
+  { touchPanels: false, panelAvoidsPointer: true, summary: movesAnyPanel },
+  { touchPanels: false, panelAvoidsPointer: false, summary: movesAnyPanel },
+  { touchPanels: true, panelAvoidsPointer: true, summary: movesMousePanelOnly },
+  { touchPanels: true, panelAvoidsPointer: false, summary: movesMousePanelOnly },
+])("says what moving away from the pointer moves with choosing tiles by touch $touchPanels and the setting $panelAvoidsPointer", async ({ touchPanels, panelAvoidsPointer, summary }) => {
+  const config = { ...defaultPointScanConfig, panelAvoidsPointer, scanPreferences: { ...defaultScanPreferences, touchPanels } };
   mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
   render(<PointScan />);
   await screen.findByText(initial.message);
   for (const card of ["mouse panel", "keyboard", "menus"]) {
     fireEvent.click(screen.getByRole("button", { name: `Customise ${card}` }));
-    const toggle = screen.getByRole("checkbox", { name: "Move away from the pointer" });
+    const toggle = screen.getByRole<HTMLInputElement>("checkbox", { name: "Move away from the pointer" });
     // One setting shared with the mouse panel, so it stays usable on every card.
     expect(toggle).toBeEnabled();
-    expect(toggle).toBeChecked();
+    expect(toggle.checked).toBe(panelAvoidsPointer);
+    // The note says what the setting does, so it reads true whether it is on or off.
     expect(toggle).toHaveAccessibleDescription(summary);
     fireEvent.click(screen.getByRole("button", { name: /Back to scanning settings/ }));
   }

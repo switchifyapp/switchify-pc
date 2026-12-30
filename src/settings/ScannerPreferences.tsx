@@ -261,10 +261,12 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     </>}
     {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup section="position" setting="panel-position" title={sectionLabel("keyboard", "position")} description="Set with the Position tile on the keyboard or mouse panel.">
       <Toggle label="Move away from the pointer" checked={config.panelAvoidsPointer} disabled={disabled} onChange={value => update('panelAvoidsPointer', value)}
-        note={resolved.touchPanels
+        note={{
+          about: 'moving away from the pointer',
           // A menu or keyboard that moved away could never be touched, so only the mouse panel still moves.
-          ? { about: 'moving away from the pointer', summary: `Only the mouse panel moves while ${touchPanelsLabel} is on.`, detail: 'It moves to the other side of the screen while the pointer is over it, and returns when the pointer moves away. Menus and the keyboard stay put, so you can touch their tiles.' }
-          : { about: 'moving away from the pointer', summary: 'Moves a panel or menu away while the pointer is over it.', detail: `It moves to the other side of the screen, and returns when the pointer moves away. Menus and the keyboard stay put while ${touchPanelsLabel} is on.` }} />
+          summary: resolved.touchPanels ? `With ${touchPanelsLabel} on, this moves only the mouse panel.` : 'Moves a panel or menu away while the pointer is over it.',
+          detail: `A panel that moves away goes to the other side of the screen, and returns when the pointer leaves it. ${resolved.touchPanels ? 'Menus and the keyboard stay put, so you can touch their tiles.' : `Menus and the keyboard stay put while ${touchPanelsLabel} is on.`}`,
+        }} />
     </SettingGroup>}
     {area === 'keyboard' && <SettingGroup section="suggestions" setting="word-prediction" title={sectionLabel("keyboard", "suggestions")} description="Word suggestions on the scanning keyboard.">
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
