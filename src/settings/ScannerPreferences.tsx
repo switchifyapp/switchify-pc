@@ -5,7 +5,8 @@ import { ChevronRight } from 'lucide-react';
 import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { PatternOptions } from './PatternOptions';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, keyboardLeadsMouseScanning, followsKeyboardLabel, followKeyboardLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { blockSpeedLabel, scanSpeedLabel } from './PointerSection';
+import { areaOptions, autoScanRateLabel, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, keyboardLeadsMouseScanning, followsKeyboardLabel, followKeyboardLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, hidePanelAfterRange, scanRateRange } from './timing';
@@ -292,10 +293,10 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     </SettingGroup>}
     <SettingGroup section="movement" title="Movement">
     {field('automatic', 'Automatic scanning', locked => <Toggle label="Automatic scanning" checked={effective.automatic} disabled={locked} onChange={value => change('automatic', value)} />)}
-    {field('intervalMs', 'Auto scan rate', locked => <TimeStepper
-      label="Auto scan rate" range={scanRateRange} keepOffStep disabled={locked || !effective.automatic} value={effective.intervalMs}
+    {field('intervalMs', autoScanRateLabel, locked => <TimeStepper
+      label={autoScanRateLabel} range={scanRateRange} keepOffStep disabled={locked || !effective.automatic} value={effective.intervalMs}
       onChange={intervalMs => change('intervalMs', intervalMs)}
-      note={{ about: 'the auto scan rate', summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
+      note={{ about: 'the auto scan rate', summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : area === 'mouse' ? `Used in automatic scanning, and by ${blockSpeedLabel} set to ${scanSpeedLabel}.` : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
     />)}
     {area === 'shared' && <TimeStepper
       setting="first-item" label="Extra time on the first item" range={firstItemRange} zeroLabel="Off" disabled={disabled} value={resolved.firstItemMs}
