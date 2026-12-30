@@ -287,7 +287,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     {field('intervalMs', 'Auto scan rate', locked => <TimeStepper
       label="Auto scan rate" range={scanRateRange} keepOffStep disabled={locked || !effective.automatic} value={effective.intervalMs}
       onChange={intervalMs => change('intervalMs', intervalMs)}
-      note={{ about: 'the auto scan rate', summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
+      note={{ about: 'the auto scan rate', summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : area === 'mouse' ? 'Used in automatic scanning, and by Block speed set to Scan speed.' : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
     />)}
     {area === 'shared' && <TimeStepper
       setting="first-item" label="Extra time on the first item" range={firstItemRange} zeroLabel="Off" disabled={disabled} value={resolved.firstItemMs}

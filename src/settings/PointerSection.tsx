@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { AppSettings } from "../types";
 import { OptionGroup, SettingGroup, TimeStepper, Toggle, sizeOptions, type SettingsUpdate } from "./controls";
 import { speedLevel, speedLevelLabel, speedPercent } from "./pointerSpeedScale";
-import { mouseBlockIntervalRange, mouseRepeatAccelerationRange, mouseRepeatIntervalRange, pointerScalePercentRange as speedRange } from "./timing";
+import { formatSeconds, mouseBlockIntervalRange, mouseRepeatAccelerationRange, mouseRepeatIntervalRange, pointerScalePercentRange as speedRange } from "./timing";
 
 // 0 keeps the mouse panel's scan speed; a set time is in mouseBlockIntervalRange.
 const BLOCK_INTERVAL_DEFAULT_MS = 1000;
@@ -13,10 +13,12 @@ const blockSpeedOptions: { value: BlockSpeedChoice; label: string }[] = [
   { value: "time", label: "Set a time" },
 ];
 
-export function PointerSection({ settings, update, children, title = "Movement", description = "", section }: { settings: AppSettings; update: SettingsUpdate; children?: ReactNode; title?: string; description?: string; section?: string }) {
+export function PointerSection({ settings, update, children, title = "Movement", description = "", section, manualScanRateMs }: { settings: AppSettings; update: SettingsUpdate; children?: ReactNode; title?: string; description?: string; section?: string; /** The mouse panel's auto scan rate while it scans manually. Blocks at Scan speed still hop at it. */ manualScanRateMs?: number }) {
   const percent = settings.pointerScalePercent;
   const blockInterval = settings.mouseBlockIntervalMs;
   const level = speedLevelLabel(percent);
+  // A panel scanned by hand does not move between tiles, so Scan speed is the rate saved for automatic scanning.
+  const savedScanRate = settings.mouseRepeatEnabled && !blockInterval ? manualScanRateMs : undefined;
   const [sliderLevel, setSliderLevel] = useState(level);
   useEffect(() => { setSliderLevel(level); }, [level, percent]);
   const changeSpeed = (next: number) => {
@@ -52,7 +54,10 @@ export function PointerSection({ settings, update, children, title = "Movement",
         <OptionGroup<AppSettings["mouseBlockSize"]> legend="Block size" columns="three" disabled={false} options={sizeOptions} value={settings.mouseBlockSize} onChange={(next) => update("mouseBlockSize", next)} />
         <OptionGroup<BlockSpeedChoice> legend="Block speed" columns="three" disabled={!settings.mouseRepeatEnabled} options={blockSpeedOptions} value={blockInterval ? "time" : "scan"}
           onChange={(next) => update("mouseBlockIntervalMs", next === "scan" ? 0 : blockInterval || BLOCK_INTERVAL_DEFAULT_MS)}
-          note={{ about: "block speed", summary: settings.mouseRepeatEnabled ? "How long the pointer waits between blocks when it keeps moving." : "Turn on Repeat mouse movement and scrolling to use this.", detail: "Scan speed waits as long as the mouse panel takes to move between tiles, so you have as long to stop the pointer as to choose a tile. Set a time to make blocks move faster or slower than that, from 0.1 to 10 seconds." }} />
+          status={savedScanRate === undefined ? undefined : `Auto scan rate: ${formatSeconds(savedScanRate)}`}
+          note={savedScanRate === undefined
+            ? { about: "block speed", summary: settings.mouseRepeatEnabled ? "How long the pointer waits between blocks when it keeps moving." : "Turn on Repeat mouse movement and scrolling to use this.", detail: "Scan speed waits as long as the mouse panel takes to move between tiles, so you have as long to stop the pointer as to choose a tile. Set a time to make blocks move faster or slower than that, from 0.1 to 10 seconds." }
+            : { about: "block speed", summary: "Follows the auto scan rate while the mouse panel scans manually.", detail: "In manual scanning the mouse panel does not move between tiles by itself, so Scan speed waits the panel's auto scan rate between blocks. Choose Set a time to make blocks move faster or slower than that, from 0.1 to 10 seconds." }} />
         {blockInterval > 0 && <TimeStepper label="Time between blocks" range={mouseBlockIntervalRange} disabled={!settings.mouseRepeatEnabled} value={blockInterval} onChange={(next) => update("mouseBlockIntervalMs", next)} />}
       </div>
       <div className="repeat-settings" data-setting="repeat">

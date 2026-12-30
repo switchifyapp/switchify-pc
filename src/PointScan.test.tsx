@@ -11,7 +11,7 @@ import {
   useScanning,
   defaultPointScanConfig,
 } from "./scanning/useScanning";
-import type { CustomPanel, PointScanState } from "./types";
+import type { AppSettings, CustomPanel, PointScanState } from "./types";
 import { defaultScanPreferences } from "./scanning/preferences";
 import { api, browserState } from "./api";
 import { ScanningSection } from "./settings/ScanningSection";
@@ -618,6 +618,37 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   fireEvent.click(screen.getByRole("button", { name: "Customise menus" }));
   expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toBeChecked();
   expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
+});
+
+// The Mouse page as the app shows it: the scanning settings with the pointer settings among them.
+function MousePage({ settings }: { settings: AppSettings }) {
+  const controller = useScanning();
+  return <ScanningSection controller={controller} settings={settings} onSettingsChange={() => {}} />;
+}
+const scanSpeedSummary = "How long the pointer waits between blocks when it keeps moving.";
+it.each([
+  { name: "the mouse panel scans automatically", preferences: { mouse: { intervalMs: 1500 } }, app: {}, blockSpeed: scanSpeedSummary, rate: "Seconds per highlight. Less time means faster scanning." },
+  { name: "the mouse panel scans manually", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1.5 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed." },
+  { name: "it scans manually as the keyboard does", preferences: { keyboard: { automatic: false, intervalMs: 700 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed." },
+  { name: "it scans manually with a time set", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: { mouseBlockIntervalMs: 700 }, blockSpeed: scanSpeedSummary, rate: "Used in automatic scanning, and by Block speed set to Scan speed." },
+  { name: "it scans manually with repeat off", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: { mouseRepeatEnabled: false }, blockSpeed: "Turn on Repeat mouse movement and scrolling to use this.", rate: "Used in automatic scanning, and by Block speed set to Scan speed." },
+])("says what Block speed's Scan speed follows when $name", async ({ preferences, app, blockSpeed, rate }) => {
+  const config = { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, ...preferences } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<MousePage settings={{ ...structuredClone(browserState.settings), ...app }} />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
+  expect(screen.getByRole("group", { name: "Block speed" })).toHaveAccessibleDescription(blockSpeed);
+  expect(screen.getByRole("group", { name: "Auto scan rate" })).toHaveAccessibleDescription(rate);
+});
+
+it("keeps the keyboard's manual scan rate note free of Block speed", async () => {
+  const config = { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false } } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
+  expect(screen.getByRole("group", { name: "Auto scan rate" })).toHaveAccessibleDescription("Used in automatic scanning. Your rate is kept while scanning manually.");
 });
 
 it("shows what each scanner does after a selection and saves a choice for one", async () => {

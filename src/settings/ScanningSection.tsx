@@ -6,6 +6,7 @@ import { externalUrls } from "../externalUrls";
 import { type ScanningController, validSwitches } from "../scanning/useScanning";
 import { ScannerPreferences, type PanelPage } from "./ScannerPreferences";
 import { sectionLabel } from "../find/index";
+import { areaOptions } from "../scanning/preferences";
 import { PointerSection } from "./PointerSection";
 import { OptionGroup, type SettingsUpdate } from "./controls";
 import type { AppSettings, BuiltinPanelView, CustomPanel, ScanArea } from "../types";
@@ -26,7 +27,8 @@ function SaveFeedback({ controller }: { controller: ScanningController }) {
 /** The pointer the scanning drives: speed and repeat, with the stop-repeat edge the scanner owns. */
 function PointerSettings({ settings, onSettingsChange, scanning, feedback }: { settings: AppSettings; onSettingsChange: (next: AppSettings) => void; scanning: ScanningController; feedback: ReactNode }) {
   const update: SettingsUpdate = (key, value) => onSettingsChange({ ...settings, [key]: value });
-  return <PointerSection settings={settings} update={update} title={sectionLabel("mouse", "pointer")} description="Pointer speed and repeat." section="pointer">
+  const mouse = areaOptions(scanning.config, "mouse");
+  return <PointerSection settings={settings} update={update} title={sectionLabel("mouse", "pointer")} description="Pointer speed and repeat." section="pointer" manualScanRateMs={mouse.automatic ? undefined : mouse.intervalMs}>
     <OptionGroup legend="Stop repeating" value={scanning.config.mouseRepeatStopEdge ?? "release"} disabled={!scanning.state?.supported || !!scanning.pending}
       options={[{ value: "press" as const, label: "On switch press" }, { value: "release" as const, label: "On switch release" }]}
       onChange={value => scanning.update("mouseRepeatStopEdge", value)}

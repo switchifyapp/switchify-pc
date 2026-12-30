@@ -54,6 +54,8 @@ Choose **Small**, **Medium** or **Large** blocks in the Mouse pointer section. A
 
 **Block speed** sets how long the pointer waits between hops when repeat is on. **Scan speed**, the default, waits as long as the mouse panel takes to move between tiles, so you have as long to stop the pointer as to choose a tile. Choose **Set a time** to make the hops faster or slower than scanning, then use **−** and **+** to set the time between blocks, from 0.1 to 10 seconds, a tenth of a second at a time. Choosing **Set a time** starts at 1 second. Block speed is greyed out while repeat is off.
 
+A mouse panel that scans manually does not move between tiles by itself. **Scan speed** then waits the panel's **Auto scan rate** between hops, as saved for automatic scanning. The note under Block speed says so and shows that rate, and the Mouse page greys the rate out while the panel scans manually. Choose **Set a time** to change how fast the blocks hop.
+
 The panel can move itself out of the way when the pointer approaches it.
 
 ## Clicking
