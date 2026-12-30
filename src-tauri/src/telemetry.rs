@@ -1257,14 +1257,27 @@ mod tests {
         let (service, path) = test_service(TelemetryConsent::Undecided, transport.clone());
         service.set_consent(TelemetryConsent::Enabled);
         service.report_exception("first failure", "1.0.0", "macos");
+        let retried = wait_until(|| {
+            !service.inner.flushing.load(Ordering::Acquire)
+                && transport.sent().len() == 1
+                && load_disk(&path).is_some_and(|disk| disk.queue.len() == 1)
+        })
+        .await;
+        // A report held in memory and missing on disk is a save that failed;
+        // one missing from both was never queued.
         assert!(
-            wait_until(|| {
-                !service.inner.flushing.load(Ordering::Acquire)
-                    && transport.sent().len() == 1
-                    && load_disk(&path).is_some_and(|disk| disk.queue.len() == 1)
-            })
-            .await,
-            "the retrying flush should finish"
+            retried,
+            "the retrying flush should finish (sent={}, flushing={}, queued={}, queued on disk={:?})",
+            transport.sent().len(),
+            service.inner.flushing.load(Ordering::Acquire),
+            service
+                .inner
+                .data
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .queue
+                .len(),
+            load_disk(&path).map(|disk| disk.queue.len())
         );
         let first_disk = load_disk(&path).unwrap();
         assert_eq!(first_disk.queue.len(), 1);
