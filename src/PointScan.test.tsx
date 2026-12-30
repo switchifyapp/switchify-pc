@@ -621,8 +621,8 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
 });
 
 const scanSpeedSummary = "How long the pointer waits between blocks when it keeps moving.";
-const automaticScanSpeed = /^Scan speed waits as long as the mouse panel takes to move between tiles/;
-const manualScanSpeed = /^In manual scanning the mouse panel does not move between tiles by itself, so Scan speed waits the panel's auto scan rate between blocks\./;
+const automaticScanSpeed = /^Scan speed waits the mouse panel's Auto scan rate between blocks\. Choose Set a time/;
+const manualScanSpeed = /^Scan speed waits the mouse panel's Auto scan rate between blocks, the rate saved for automatic scanning\. Choose Set a time/;
 it.each([
   { name: "the mouse panel scans automatically", preferences: { mouse: { intervalMs: 1500 } }, app: {}, blockSpeed: scanSpeedSummary, rate: "Seconds per highlight. Less time means faster scanning.", detail: automaticScanSpeed },
   { name: "the mouse panel scans manually", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1.5 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },

@@ -12,9 +12,10 @@ type BlockSpeedChoice = "scan" | "time";
 /** Block speed and its choice that follows the mouse panel, named the same here and in the scan rate's note. */
 export const blockSpeedLabel = "Block speed";
 export const scanSpeedLabel = "Scan speed";
+const setTimeLabel = "Set a time";
 const blockSpeedOptions: { value: BlockSpeedChoice; label: string }[] = [
   { value: "scan", label: scanSpeedLabel },
-  { value: "time", label: "Set a time" },
+  { value: "time", label: setTimeLabel },
 ];
 
 export function PointerSection({ settings, update, children, title = "Movement", description = "", section, manualScanRateMs }: { settings: AppSettings; update: SettingsUpdate; children?: ReactNode; title?: string; description?: string; section?: string; /** The mouse panel's auto scan rate while it scans manually. Blocks at Scan speed still hop at it. */ manualScanRateMs?: number }) {
@@ -63,10 +64,8 @@ export function PointerSection({ settings, update, children, title = "Movement",
             about: "block speed",
             summary: savedScanRate !== undefined ? "Follows the auto scan rate while the mouse panel scans manually."
               : settings.mouseRepeatEnabled ? "How long the pointer waits between blocks when it keeps moving." : "Turn on Repeat mouse movement and scrolling to use this.",
-            // What Scan speed means depends on how the panel scans, whichever choice is in use.
-            detail: manualScanRateMs === undefined
-              ? `${scanSpeedLabel} waits as long as the mouse panel takes to move between tiles, so you have as long to stop the pointer as to choose a tile. Set a time to make blocks move faster or slower than that, from 0.1 to 10 seconds.`
-              : `In manual scanning the mouse panel does not move between tiles by itself, so ${scanSpeedLabel} waits the panel's auto scan rate between blocks. Choose Set a time to make blocks move faster or slower than that, from 0.1 to 10 seconds.`,
+            // Blocks hop at the rate itself: time added inside a row or on the first item is the panel's alone.
+            detail: `${scanSpeedLabel} waits the mouse panel's ${autoScanRateLabel} between blocks${manualScanRateMs === undefined ? "" : ", the rate saved for automatic scanning"}. Choose ${setTimeLabel} to make blocks move faster or slower than that, from 0.1 to 10 seconds.`,
           }} />
         {blockInterval > 0 && <TimeStepper label="Time between blocks" range={mouseBlockIntervalRange} disabled={!settings.mouseRepeatEnabled} value={blockInterval} onChange={(next) => update("mouseBlockIntervalMs", next)} />}
       </div>
