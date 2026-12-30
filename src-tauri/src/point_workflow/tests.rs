@@ -2033,10 +2033,9 @@ fn more_clicks_opened_from_a_custom_panel_click_at_the_pointer() {
             .selected(Item::Command(Command::TripleClick)),
         None
     );
-    assert_eq!(
-        session.technique.error.as_deref(),
-        Some("Pointer unavailable. Try again.")
-    );
+    assert_eq!(session.technique.menu.kind, Kind::Mouse);
+    // The page says so and waits for Select, and is still there after it.
+    assert_menu_waits_with(&mut session, POINTER_UNAVAILABLE);
     assert_eq!(session.technique.menu.kind, Kind::Mouse);
 }
 
@@ -2087,9 +2086,11 @@ fn more_clicks_stop_and_unavailable_pointer_never_reuse_an_old_target() {
             .selected(Item::Command(Command::MiddleClick)),
         None
     );
+    // The page stays, waiting for Select with the reason.
+    assert_eq!(session.technique.menu.kind, Kind::Mouse);
     assert_eq!(
         session.technique.phase(),
-        Phase::Workflow(WorkflowPhase::Menu)
+        Phase::Workflow(WorkflowPhase::MenuSuspended)
     );
     session.action(Action::Stop);
     assert!(!session.active());
@@ -3642,12 +3643,23 @@ fn switch_panel_actions_start_resume_and_handle_deleted_panels() {
     assert_eq!(session.technique.menu.kind, Kind::Editing);
     session.technique.selected(Item::Back);
     assert!(session.technique.home_open());
-    session.action(Action::OpenCustomPanel("gone".into()));
-    assert_eq!(
-        session.technique.error.as_deref(),
-        Some("That panel no longer exists.")
-    );
-    assert!(session.technique.home_open());
+    // A panel that is gone, or a menu no switch can open, leaves Home open
+    // with the reason, waiting for Select.
+    for (action, reason) in [
+        (
+            Action::OpenCustomPanel("gone".into()),
+            "That panel no longer exists.",
+        ),
+        (
+            Action::OpenMenu(Kind::Actions),
+            "That menu cannot be tried on its own.",
+        ),
+    ] {
+        assert_eq!(session.action(action), None, "{reason}");
+        assert!(session.technique.home_open(), "{reason}");
+        assert_menu_waits_with(&mut session, reason);
+        assert!(session.technique.home_open(), "{reason}");
+    }
 }
 
 #[test]
@@ -6592,10 +6604,24 @@ fn a_touched_tile_that_acts_at_the_pointer_is_refused_with_a_reason() {
         );
         assert_eq!(frame.tiles[0], before, "{tile}: the panel stays");
         assert!(highlighted(&s).is_empty(), "{tile}");
+        // The panel waits behind the reason, however long it is left.
+        let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+        assert_eq!(s.technique.phase(), waiting, "{tile}");
+        let shown = s.frame();
+        for _ in 0..PASSES_OF_ANY_MENU {
+            s.tick(250, false);
+        }
+        assert_eq!(s.frame(), shown, "{tile}");
+        assert_eq!(s.technique.phase(), waiting, "{tile}");
         // The next touch on any tile only dismisses the message.
         assert_eq!(touch_tile(&mut s, "Save"), None, "{tile}");
         assert_eq!(s.technique.error, None, "{tile}");
         assert!(!highlighted(&s).is_empty(), "{tile}");
+        assert_eq!(
+            s.technique.phase(),
+            Phase::Workflow(WorkflowPhase::Menu),
+            "{tile}"
+        );
     }
     // A switch still chooses such a tile, with the pointer where it is.
     // The highlight was left further down, so step round to the first row.
@@ -6843,6 +6869,214 @@ fn a_panel_that_takes_touches_stays_under_the_pointer() {
         )));
         assert_ne!(workflow.frame().tiles[0].rect, mouse, "touch {touch}");
     }
+}
+
+/// More quarter-second ticks than any menu here takes to reach its pass limit.
+const PASSES_OF_ANY_MENU: usize = 400;
+
+/// The open menu shows `message` and waits for Select behind it. Time and
+/// the other switches change nothing, and Select only dismisses the message.
+fn assert_menu_waits_with(s: &mut Session<Workflow>, message: &str) {
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    let shown = s.frame();
+    assert_eq!(
+        shown.label.as_ref().map(|label| label.text.clone()),
+        Some(format!("{message}\nSelect to return"))
+    );
+    assert!(highlighted(s).is_empty(), "{message}");
+    assert_eq!(s.technique.phase(), waiting, "{message}");
+    for _ in 0..PASSES_OF_ANY_MENU {
+        s.tick(250, false);
+    }
+    for action in [Action::Next, Action::Back, Action::Reverse] {
+        assert_eq!(s.action(action), None, "{message}");
+    }
+    assert_eq!(s.frame(), shown, "{message}");
+    assert_eq!(s.technique.phase(), waiting, "{message}");
+    assert_eq!(s.action(Action::Select), None, "{message}");
+    assert_eq!(s.technique.error, None, "{message}");
+    assert_eq!(s.frame().label, None, "{message}");
+    assert_eq!(
+        s.technique.phase(),
+        Phase::Workflow(WorkflowPhase::Menu),
+        "{message}"
+    );
+}
+
+/// Presses Select on a highlighted tile that cannot act, for `message`.
+/// The menu waits with it, then scans on from that tile.
+fn select_refused(s: &mut Session<Workflow>, message: &str) {
+    let on = highlighted(s);
+    assert_eq!(on.len(), 1, "{message}: one tile is highlighted");
+    assert_eq!(s.action(Action::Select), None, "{message}");
+    assert_menu_waits_with(s, message);
+    assert_eq!(highlighted(s), on, "{message}");
+    let scans_on = (0..PASSES_OF_ANY_MENU).any(|_| {
+        s.tick(250, false);
+        highlighted(s) != on
+    });
+    assert!(scans_on, "{message}");
+}
+
+#[test]
+fn a_tile_that_cannot_act_says_why_and_its_menu_waits_for_select() {
+    let gone = "That panel no longer exists.";
+    let tiles = [
+        (
+            "Up",
+            PanelAction::Scroll {
+                direction: ScrollDirection::Up,
+            },
+            POINTER_UNAVAILABLE,
+        ),
+        (
+            "Shift click",
+            PanelAction::Command {
+                command: crate::scan_menu::Command::ShiftClick,
+            },
+            POINTER_UNAVAILABLE,
+        ),
+        (
+            "Middle",
+            PanelAction::Click {
+                button: MouseButton::Middle,
+                count: 1,
+            },
+            POINTER_UNAVAILABLE,
+        ),
+        (
+            "Both",
+            PanelAction::Sequence {
+                steps: vec![
+                    PanelAction::Text { text: "hi".into() },
+                    PanelAction::Scroll {
+                        direction: ScrollDirection::Down,
+                    },
+                ],
+            },
+            POINTER_UNAVAILABLE,
+        ),
+        (
+            "Gone",
+            PanelAction::OpenCustomPanel { id: "gone".into() },
+            gone,
+        ),
+    ];
+    for (column, (tile, _, message)) in tiles.iter().enumerate() {
+        let row = tiles
+            .iter()
+            .map(|(label, action, _)| (*label, action.clone()))
+            .collect();
+        let mut s = board_session(vec![board("first", "First", vec![row])]);
+        open_only_panel(&mut s);
+        s.technique.set_pointer(None);
+        // Into the row, then along it to the tile.
+        assert_eq!(s.action(Action::Select), None, "{tile}");
+        for _ in 0..column {
+            s.action(Action::Next);
+        }
+        assert_eq!(highlighted(&s), [*tile]);
+        select_refused(&mut s, message);
+        assert_eq!(
+            s.technique.menu.custom_id.as_deref(),
+            Some("first"),
+            "{tile}"
+        );
+    }
+    // A panel deleted while My panels lists it.
+    let mut s = board_session(vec![board(
+        "first",
+        "First",
+        vec![vec![("A", PanelAction::Back)]],
+    )]);
+    s.action(Action::Select);
+    assert_eq!(choose_in(&mut s, 3, 1), None);
+    assert_eq!(s.technique.menu.kind, Kind::Panels);
+    s.technique.panels.clear();
+    select_refused(&mut s, gone);
+    assert_eq!(s.technique.menu.kind, Kind::Panels);
+}
+
+#[test]
+fn a_tile_added_to_the_mouse_panel_or_keyboard_says_there_when_the_pointer_is_unknown() {
+    use crate::scan_mouse::Key;
+    let scroll = || {
+        extra(
+            "Down",
+            PanelAction::Scroll {
+                direction: ScrollDirection::Down,
+            },
+            1,
+        )
+    };
+    // The mouse panel says so in its own notice and scans on.
+    let mut workflow = with_added_tiles(ExtraTarget::Mouse, vec![scroll()]);
+    workflow.open_mouse(true);
+    workflow.set_pointer(None);
+    assert_eq!(workflow.choose_mouse_key(Key::Extra(0, 0)), None);
+    assert_eq!(
+        workflow.frame().label.map(|label| label.text).as_deref(),
+        Some(POINTER_UNAVAILABLE_NOTICE)
+    );
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Mouse));
+    assert_eq!(workflow.error, None);
+    // Nothing is left over for More clicks to show once the pointer is back.
+    workflow.set_pointer(Some((640.0, 360.0)));
+    assert_eq!(workflow.choose_mouse_key(Key::MoreClicks), None);
+    assert_eq!(workflow.menu.kind, Kind::Mouse);
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Menu));
+    assert_eq!(workflow.frame().label, None);
+
+    // The keyboard says so above its keys and waits for Select.
+    let mut workflow = with_added_tiles(ExtraTarget::Keyboard, vec![scroll()]);
+    open_keyboard_from_home(&mut workflow);
+    workflow.set_pointer(None);
+    assert_eq!(
+        workflow.choose_key(crate::scan_keyboard::Key::Extra(0, 0)),
+        None
+    );
+    assert!(workflow
+        .frame()
+        .label
+        .is_some_and(|label| label.text.starts_with(POINTER_UNAVAILABLE)));
+    assert_eq!(
+        workflow.phase(),
+        Phase::Workflow(WorkflowPhase::KeyboardSuspended)
+    );
+    assert_eq!(workflow.error, None);
+    assert_eq!(workflow.handle(Action::Select), None);
+    assert_eq!(workflow.phase(), Phase::Workflow(WorkflowPhase::Keyboard));
+    assert!(workflow
+        .frame()
+        .label
+        .is_none_or(|label| !label.text.starts_with(POINTER_UNAVAILABLE)));
+}
+
+#[test]
+fn a_point_scan_started_over_a_message_leaves_it_behind() {
+    let mut s = home_session();
+    s.action(Action::Select);
+    choose_in(&mut s, 0, 0);
+    s.technique.execution_succeeded();
+    assert!(matches!(s.technique.phase(), Phase::Point(_)));
+    // A point is chosen and its action fails: the menu says so.
+    s.technique.stage = Stage::Menu;
+    s.technique.open(Kind::Actions);
+    s.execution_failed("Input failed.".into());
+    assert_eq!(s.technique.error.as_deref(), Some("Input failed."));
+    assert_eq!(
+        s.technique.phase(),
+        Phase::Workflow(WorkflowPhase::MenuSuspended)
+    );
+    // A scanning method chosen in Settings starts the point scan again.
+    let config = s.technique.point.config.clone();
+    s.technique.apply_config(config, true);
+    assert!(matches!(s.technique.phase(), Phase::Point(_)));
+    assert_eq!(s.technique.error, None);
+    // The menu the next point opens has nothing to say.
+    s.technique.open(Kind::Actions);
+    assert_eq!(s.technique.frame().label, None);
+    assert_eq!(s.technique.phase(), Phase::Workflow(WorkflowPhase::Menu));
 }
 
 #[test]

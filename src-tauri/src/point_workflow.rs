@@ -153,6 +153,10 @@ pub enum WorkflowPhase {
 }
 /// Shown when a touched tile would have acted where the pointer is.
 const TOUCH_AT_POINTER: &str = "This tile acts at the pointer, so it cannot be chosen by touch.";
+/// Why a tile that acts at the pointer did nothing, on a menu or the keyboard.
+const POINTER_UNAVAILABLE: &str = "Pointer unavailable. Try again.";
+/// The same, in the mouse panel's own notice.
+const POINTER_UNAVAILABLE_NOTICE: &str = "Pointer unavailable · Try again";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Keyboard,
@@ -406,6 +410,7 @@ impl Workflow {
                     PageRef::Custom(_) if saved == Saved::Menus => return,
                     PageRef::Custom(id) => {
                         if !self.open_custom(&id) {
+                            // Whatever the panel was saying goes with it.
                             self.error = None;
                             self.restore_actions();
                         }
@@ -659,11 +664,18 @@ impl Workflow {
         }
     }
     fn panel_prediction_failed(&mut self, message: String) {
-        self.error = Some(message);
         self.keyboard
             .prepare_panel_predictions(self.prediction_enabled());
         self.menu.update_predictions(&self.keyboard);
+        self.show_error(message);
+    }
+    /// Says beside the open menu why a tile did nothing or an action failed.
+    /// The menu waits there for Select, which only dismisses the message.
+    /// Call it once the menu the message belongs to is open: one opened
+    /// afterwards would scan behind it.
+    fn show_error(&mut self, message: impl Into<String>) {
         self.menu.suspend();
+        self.error = Some(message.into());
     }
     pub fn prediction_keyboard(&mut self) -> Option<&mut crate::scan_keyboard::Keyboard> {
         if self.stage == Stage::Keyboard {
@@ -1288,7 +1300,7 @@ impl Workflow {
     }
     /// Where a pointer action on a custom panel or More clicks lands: at the
     /// chosen point when there is one, otherwise at the pointer, which is not
-    /// always known.
+    /// always known. Without it, the panel the tile is on says so.
     fn pointer_point(&mut self) -> Option<Point> {
         if let Some(point) = self.chosen_point() {
             return Some(point);
@@ -1299,7 +1311,11 @@ impl Workflow {
         match self.pointer {
             Some((x, y)) => Some((x.round() as i32, y.round() as i32)),
             None => {
-                self.error = Some("Pointer unavailable. Try again.".into());
+                match self.stage {
+                    Stage::Mouse => self.mouse.block_actions(POINTER_UNAVAILABLE_NOTICE),
+                    Stage::Keyboard => self.keyboard.refused(POINTER_UNAVAILABLE),
+                    _ => self.show_error(POINTER_UNAVAILABLE),
+                }
                 None
             }
         }
@@ -1313,7 +1329,7 @@ impl Workflow {
         }
         match self.stage {
             Stage::Keyboard => self.keyboard.refused(TOUCH_AT_POINTER),
-            _ => self.error = Some(TOUCH_AT_POINTER.into()),
+            _ => self.show_error(TOUCH_AT_POINTER),
         }
         true
     }
@@ -1327,7 +1343,8 @@ impl Workflow {
             Some(self.source)
         }
     }
-    /// Opens one of the user's panels, or reports that it is gone.
+    /// Opens one of the user's panels. False when it is gone, which leaves
+    /// the caller to open another page in its place.
     fn open_custom(&mut self, id: &str) -> bool {
         match self.panels.iter().find(|panel| panel.id == id) {
             Some(panel) => {
@@ -1335,10 +1352,7 @@ impl Workflow {
                 self.show_menu(menu);
                 true
             }
-            None => {
-                self.error = Some("That panel no longer exists.".into());
-                false
-            }
+            None => false,
         }
     }
     /// Opens `next` with the current page on the Back stack.
@@ -1368,6 +1382,8 @@ impl Workflow {
         self.begin_point();
     }
     fn begin_point(&mut self) {
+        // A message on the menu this leaves is not carried to the next one.
+        self.error = None;
         self.stage = Stage::Point;
         self.point.start();
         self.following = true;
@@ -1595,7 +1611,7 @@ impl Workflow {
                             self.keyboard.cancel_activation()
                         }
                         TileOrigin::BuiltInMenu | TileOrigin::Panel => {
-                            self.error = Some("That panel no longer exists.".into())
+                            self.show_error("That panel no longer exists.")
                         }
                     }
                     return None;
@@ -1745,7 +1761,7 @@ impl Workflow {
                 return None;
             }
             if self.pointer.is_none() {
-                self.mouse.block_actions("Pointer unavailable · Try again");
+                self.mouse.block_actions(POINTER_UNAVAILABLE_NOTICE);
                 return None;
             }
         }
@@ -1757,7 +1773,7 @@ impl Workflow {
             }
             // Without the pointer, the display it is on may not be known.
             let Some(pointer) = self.pointer else {
-                self.mouse.block_actions("Pointer unavailable · Try again");
+                self.mouse.block_actions(POINTER_UNAVAILABLE_NOTICE);
                 return None;
             };
             self.mouse.choose(key);
@@ -2361,7 +2377,7 @@ impl Workflow {
                         let next = Menu::custom(panel, self.point.config.menu_scan);
                         self.push_menu(next);
                     }
-                    None => self.error = Some("That panel no longer exists.".into()),
+                    None => self.show_error("That panel no longer exists."),
                 }
             }
             Item::Custom(index) => {
@@ -2453,7 +2469,7 @@ impl Workflow {
             return match self.open_for_switch(&target) {
                 Ok(request) => request,
                 Err(error) => {
-                    self.error = Some(error);
+                    self.show_error(error);
                     None
                 }
             };
@@ -2588,8 +2604,7 @@ impl Technique for Workflow {
         // moved leaves the user there, Back included, to try another place.
         if self.menu.kind == Kind::MoveWindow && self.stage == Stage::Menu {
             self.pending = None;
-            self.menu.suspend();
-            self.error = Some(message);
+            self.show_error(message);
             return;
         }
         // A failure on the start page, or in a keyboard opened from it,
@@ -2607,8 +2622,7 @@ impl Technique for Workflow {
             self.open(if home { Kind::Home } else { Kind::Actions });
             self.parent_menu.clear();
         }
-        self.menu.suspend();
-        self.error = Some(message);
+        self.show_error(message);
     }
     fn steps_back(&self, action: Action) -> bool {
         action == Action::OpenMouse
