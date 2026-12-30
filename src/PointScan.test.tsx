@@ -11,7 +11,7 @@ import {
   useScanning,
   defaultPointScanConfig,
 } from "./scanning/useScanning";
-import type { Binding, CustomPanel, PointScanState, SwitchAction } from "./types";
+import type { AppSettings, Binding, CustomPanel, PointScanState, SwitchAction } from "./types";
 import { defaultScanPreferences } from "./scanning/preferences";
 import { api, browserState } from "./api";
 import { ScanningSection } from "./settings/ScanningSection";
@@ -541,6 +541,29 @@ it("explains the missing switches by whether a part already scans manually", asy
   expect(screen.getByText(/or turn Automatic scanning on for every part, which needs only Select\.$/)).toBeInTheDocument();
 });
 
+const radarFollows = "The Mouse panel's radar follows this speed until it has its own.";
+const lineSteps = "In manual scanning, sets how far each press moves a line.";
+it.each([
+  { name: "point scanning is automatic and the radar follows", config: { radarStart: "pointer" as const }, summary: radarFollows, detail: null },
+  { name: "point scanning is automatic and the radar is off", config: { radarStart: "off" as const }, summary: "", detail: null },
+  { name: "point scanning is manual and the radar follows", config: { radarStart: "pointer" as const, scanPreferences: { ...defaultScanPreferences, point: { automatic: false } } }, summary: lineSteps, detail: /fewer presses\. The Mouse panel's radar follows this speed until it has its own\.$/ },
+  { name: "every part is manual and the radar is off", config: { radarStart: "off" as const, automatic: false }, summary: lineSteps, detail: /^A slower speed takes shorter steps, so a line can stop on a small target\. A faster one crosses the screen in fewer presses\.$/ },
+  { name: "the rest is manual and point scanning automatic", config: { radarStart: "off" as const, automatic: false, scanPreferences: { ...defaultScanPreferences, point: { automatic: true } } }, summary: "", detail: null },
+  // Radar scanned by hand takes fixed steps, so it follows no speed.
+  { name: "the mouse panel is manual, so its radar follows no speed", config: { radarStart: "pointer" as const, scanPreferences: { ...defaultScanPreferences, mouse: { automatic: false } } }, summary: "", detail: null },
+  { name: "every part is manual and the radar is on", config: { radarStart: "pointer" as const, automatic: false }, summary: lineSteps, detail: /fewer presses\.$/ },
+])("says what Line speed does when $name", async ({ config, summary, detail }) => {
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config: { ...defaultPointScanConfig, ...config } } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise point scanning" }));
+  expect(screen.getByRole("group", { name: "Line speed" })).toHaveAccessibleDescription(summary);
+  if (detail) {
+    showNoteDetail("line speed");
+    expect(screen.getByText(detail)).toBeInTheDocument();
+  } else expect(screen.queryByRole("button", { name: "More about line speed" })).not.toBeInTheDocument();
+});
+
 it("keeps rate values in manual mode and preserves keyboard settings when resetting overrides", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
@@ -662,6 +685,118 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   fireEvent.click(screen.getByRole("button", { name: "Customise menus" }));
   expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toBeChecked();
   expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
+});
+
+const scanSpeedSummary = "How long the pointer waits between blocks when it keeps moving.";
+const automaticScanSpeed = /^Scan speed waits the mouse panel's Auto scan rate between blocks\. Choose Set a time/;
+const manualScanSpeed = /^Scan speed waits the mouse panel's Auto scan rate between blocks, the rate saved for automatic scanning\. Choose Set a time/;
+it.each([
+  { name: "the mouse panel scans automatically", preferences: { mouse: { intervalMs: 1500 } }, app: {}, blockSpeed: scanSpeedSummary, rate: "Seconds per highlight. Less time means faster scanning.", detail: automaticScanSpeed },
+  { name: "the mouse panel scans manually", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1.5 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },
+  { name: "it scans manually as the keyboard does", preferences: { keyboard: { automatic: false, intervalMs: 700 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },
+  { name: "it scans manually with a time set", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: { mouseBlockIntervalMs: 700 }, blockSpeed: scanSpeedSummary, rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },
+  { name: "it scans manually with repeat off", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: { mouseRepeatEnabled: false }, blockSpeed: "Turn on Repeat mouse movement and scrolling to use this.", rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },
+])("says what Block speed's Scan speed follows when $name", async ({ preferences, app, blockSpeed, rate, detail }) => {
+  const config = { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, ...preferences } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<MouseSettings settings={{ ...structuredClone(browserState.settings), ...app }} />);
+  await screen.findByText(initial.message);
+  expect(screen.getByRole("group", { name: "Block speed" })).toHaveAccessibleDescription(blockSpeed);
+  // The detail says what Scan speed does whichever Block speed is chosen, so it follows how the panel scans.
+  showNoteDetail("block speed");
+  expect(screen.getByText(detail)).toBeInTheDocument();
+  expect(screen.queryByText(detail === manualScanSpeed ? automaticScanSpeed : manualScanSpeed)).not.toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Auto scan rate" })).toHaveAccessibleDescription(rate);
+});
+
+it("keeps the keyboard's manual scan rate note free of Block speed", async () => {
+  const config = { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false } } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
+  expect(screen.getByRole("group", { name: "Auto scan rate" })).toHaveAccessibleDescription("Used in automatic scanning. Your rate is kept while scanning manually.");
+});
+
+it.each([
+  { name: "the keyboard follows the shared setting", automatic: true, keyboard: {}, mouse: {}, badge: "Default", checked: true },
+  { name: "the keyboard scans manually", automatic: true, keyboard: { automatic: false }, mouse: {}, badge: "Follows the keyboard", checked: false },
+  { name: "the keyboard scans automatically and the rest manually", automatic: false, keyboard: { automatic: true }, mouse: {}, badge: "Follows the keyboard", checked: true },
+  // Changing the shared setting would leave the mouse panel as the keyboard has it, so it is not the default.
+  { name: "the keyboard's own choice matches the shared one", automatic: false, keyboard: { automatic: false }, mouse: {}, badge: "Follows the keyboard", checked: false },
+  { name: "the keyboard's own automatic choice matches the shared one", automatic: true, keyboard: { automatic: true }, mouse: {}, badge: "Follows the keyboard", checked: true },
+  { name: "the mouse panel has its own choice", automatic: true, keyboard: { automatic: false }, mouse: { automatic: true }, badge: "Custom", checked: true },
+])("marks the mouse panel's automatic scanning $badge when $name", async ({ automatic, keyboard, mouse, badge, checked }) => {
+  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard, mouse } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
+  const setting = screen.getByRole("group", { name: "Automatic scanning setting" });
+  expect(within(setting).getByText(badge)).toBeInTheDocument();
+  for (const other of ["Default", "Follows the keyboard", "Custom"].filter(other => other !== badge)) expect(within(setting).queryByText(other)).not.toBeInTheDocument();
+  expect(within(setting).getByRole("checkbox", { name: "Automatic scanning" })).toHaveProperty("checked", checked);
+  // Only automatic scanning comes from the keyboard.
+  expect(within(screen.getByRole("group", { name: "Auto scan rate setting" })).getByText("Default")).toBeInTheDocument();
+});
+
+it.each([
+  { name: "the keyboard's choice", keyboard: { automatic: false }, reset: "Follow the keyboard for automatic scanning", badge: "Follows the keyboard", checked: false },
+  { name: "the shared setting", keyboard: {}, reset: "Use default for automatic scanning", badge: "Default", checked: true },
+])("names $name on the button that drops the mouse panel's own automatic scanning", async ({ keyboard, reset, badge, checked }) => {
+  const config = { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, keyboard, mouse: { automatic: !checked, intervalMs: 1500 } } };
+  mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? { ...initial, config } : { ...initial, config: args.config });
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
+  const setting = screen.getByRole("group", { name: "Automatic scanning setting" });
+  expect(within(setting).getByText("Custom")).toBeInTheDocument();
+  // The scan rate's own button still says Use default: only automatic scanning comes from the keyboard.
+  expect(screen.getByRole("button", { name: "Use default for auto scan rate" })).toBeInTheDocument();
+  fireEvent.click(within(setting).getByRole("button", { name: reset }));
+  await waitFor(() => expect(within(setting).getByText(badge)).toBeInTheDocument());
+  expect(within(setting).getByRole("checkbox", { name: "Automatic scanning" })).toHaveProperty("checked", checked);
+});
+
+// The card and the page it opens go by the same rule: the keyboard's own choice, whether or not it matches the shared one.
+it.each([
+  { name: "the keyboard's manual choice differs from the shared setting", automatic: true, keyboard: { automatic: false }, card: /Scans automatically or manually as the keyboard does$/ },
+  { name: "the keyboard's manual choice matches the shared setting", automatic: false, keyboard: { automatic: false }, card: /Scans automatically or manually as the keyboard does$/ },
+  { name: "the keyboard has no choice of its own", automatic: false, keyboard: {}, card: /Follows shared scan settings$/ },
+])("names the keyboard on the mouse panel's card when $name", async ({ automatic, keyboard, card }) => {
+  const config = { ...defaultPointScanConfig, automatic, scanPreferences: { ...defaultScanPreferences, keyboard } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  expect(screen.getByRole("button", { name: "Customise mouse panel" })).toHaveAccessibleDescription(card);
+});
+
+const movesAnyPanel = "Moves a panel or menu away while the pointer is over it.";
+const movesMousePanelOnly = "With Choose tiles by touch on, this moves only the mouse panel.";
+const staysPutWithTouch = /returns when the pointer moves away\. Menus and the keyboard stay put while Choose tiles by touch is on\.$/;
+const staysPutToTouch = /returns when the pointer moves away\. Menus and the keyboard stay put, so you can touch their tiles\.$/;
+it.each([
+  { touchPanels: false, panelAvoidsPointer: true, summary: movesAnyPanel, detail: staysPutWithTouch },
+  { touchPanels: false, panelAvoidsPointer: false, summary: movesAnyPanel, detail: staysPutWithTouch },
+  { touchPanels: true, panelAvoidsPointer: true, summary: movesMousePanelOnly, detail: staysPutToTouch },
+  { touchPanels: true, panelAvoidsPointer: false, summary: movesMousePanelOnly, detail: staysPutToTouch },
+])("says what moving away from the pointer moves with choosing tiles by touch $touchPanels and the setting $panelAvoidsPointer", async ({ touchPanels, panelAvoidsPointer, summary, detail }) => {
+  const config = { ...defaultPointScanConfig, panelAvoidsPointer, scanPreferences: { ...defaultScanPreferences, touchPanels } };
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  for (const card of ["mouse panel", "keyboard", "menus"]) {
+    fireEvent.click(screen.getByRole("button", { name: `Customise ${card}` }));
+    const toggle = screen.getByRole<HTMLInputElement>("checkbox", { name: "Move away from the pointer" });
+    // One setting shared with the mouse panel, so it stays usable on every card.
+    expect(toggle).toBeEnabled();
+    expect(toggle.checked).toBe(panelAvoidsPointer);
+    // The note says what the setting does, so it reads true whether it is on or off.
+    expect(toggle).toHaveAccessibleDescription(summary);
+    showNoteDetail("moving away from the pointer");
+    expect(screen.getByText(detail)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Back to scanning settings/ }));
+  }
 });
 
 it("shows what each scanner does after a selection and saves a choice for one", async () => {
@@ -805,9 +940,10 @@ it("names the saved Panel scanning mode and returns focus to the Mouse panel car
   expect(screen.getByRole("button", { name: "Customise mouse panel" })).toHaveFocus();
 });
 
-function MouseSettings() {
+// The Mouse page as the app shows it: the mouse panel's scanning settings with the pointer settings among them.
+function MouseSettings({ settings = browserState.settings }: { settings?: AppSettings }) {
   const scanning = useScanning();
-  return <ScanningSection controller={scanning} panelPage="mouse" settings={browserState.settings} onSettingsChange={() => {}} />;
+  return <ScanningSection controller={scanning} panelPage="mouse" settings={settings} onSettingsChange={() => {}} />;
 }
 
 it("saves the accessible Mouse stop choice and retains failed edits for retry", async () => {
@@ -1049,4 +1185,13 @@ it("shows a failed shared save once, in the status at the top", async () => {
   expect(alert).toHaveTextContent("Disk is full.");
   expect(alert.closest(".scanner-status")).not.toBeNull();
   expect(screen.getAllByRole("button", { name: "Retry save" })).toHaveLength(1);
+});
+
+it("says in the Stop repeating note that press timing does not hold a stop back", async () => {
+  render(<MouseSettings />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "On switch release" })).toBeEnabled());
+  const stop = screen.getByRole("group", { name: "Stop repeating" });
+  expect(stop).toHaveAccessibleDescription("Applies to mouse movement, scrolling, repeating keys and held keys.");
+  showNoteDetail("stopping repeats");
+  expect(screen.getByText(/If you press a second switch while one is held, the first one decides\. Press timing never holds back a stop, so a press too short or too soon to count still stops it\.$/)).toBeInTheDocument();
 });

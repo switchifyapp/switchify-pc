@@ -5,7 +5,8 @@ import { ChevronRight } from 'lucide-react';
 import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { PatternOptions } from './PatternOptions';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { blockSpeedLabel, scanSpeedLabel } from './PointerSection';
+import { areaOptions, autoScanRateLabel, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, keyboardLeadsMouseScanning, followsKeyboardLabel, followKeyboardLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { Binding, BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, hidePanelAfterRange, scanRateRange } from './timing';
@@ -97,6 +98,13 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     : scannerAreas.some(scanner => !areaOptions(config, scanner).automatic)
       ? { about: 'manual scanning', summary: "This computer's switches cannot scan until they cover Next and Previous.", detail: "A part is set to manual scanning, which needs Select, Next and Previous. Until this computer's switches cover all three, they scan no part, automatic ones included. Add them on the Switches page, or turn Automatic scanning on for every part, which needs only Select." }
       : { about: 'manual scanning', summary: 'Manual scanning needs switches set to Next and Previous.', detail: "This computer's switches do not cover both. Add them on the Switches page first. If any part scans manually without them, this computer's switches stop scanning every part." };
+  // Radar scanned by hand takes fixed steps, so only a beam that moves by itself follows a speed.
+  const radarFollowsLineSpeed = config.radarStart !== 'off' && config.radarSpeed == null && areaOptions(config, 'mouse').automatic;
+  const radarFollowsNote = "The Mouse panel's radar follows this speed until it has its own.";
+  // A line scanned by hand does not sweep, so its speed sets the length of a step.
+  const lineSpeedNote: NoteProps | undefined = !areaOptions(config, 'point').automatic
+    ? { about: 'line speed', summary: 'In manual scanning, sets how far each press moves a line.', detail: `A slower speed takes shorter steps, so a line can stop on a small target. A faster one crosses the screen in fewer presses.${radarFollowsLineSpeed ? ` ${radarFollowsNote}` : ''}` }
+    : radarFollowsLineSpeed ? { summary: radarFollowsNote } : undefined;
   const usualOption = area === 'shared' ? [{ value: 'standard' as const, label: 'Usual for each scanner' }] : [];
   const change = <K extends keyof ScanOptions>(key: K, value: ScanOptions[K] | undefined) => {
     if (area !== 'shared') {
@@ -114,9 +122,12 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
   };
   const field = (key: keyof ScanOptions, label: string, children: (locked: boolean) => ReactNode) => {
     const custom = area !== 'shared' && settings[area]?.[key] != null;
+    // Without a choice of its own this setting takes the keyboard's, so Default, which elsewhere means the shared setting, would be untrue.
+    const viaKeyboard = area === 'mouse' && key === 'automatic' && keyboardLeadsMouseScanning(config);
+    const reset = viaKeyboard ? followKeyboardLabel : 'Use default';
     return <div className="scanner-preference" key={key} tabIndex={-1} role="group" aria-label={`${label} setting`} data-setting={settingIds[key]}>
-      {area !== 'shared' && <div className="scanner-inheritance"><span className={custom ? 'custom' : ''}>{custom ? 'Custom' : 'Default'}</span>
-        {custom && <Button type="button" className="text-button" disabled={disabled} aria-label={`Use default for ${label.toLowerCase()}`} onClick={event => { const field = event.currentTarget.closest<HTMLElement>('.scanner-preference'); change(key, undefined); requestAnimationFrame(() => (field?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled):not(.disclosure)') ?? field)?.focus()); }}>Use default</Button>}
+      {area !== 'shared' && <div className="scanner-inheritance"><span className={custom ? 'custom' : ''}>{custom ? 'Custom' : viaKeyboard ? followsKeyboardLabel : 'Default'}</span>
+        {custom && <Button type="button" className="text-button" disabled={disabled} aria-label={`${reset} for ${label.toLowerCase()}`} onClick={event => { const field = event.currentTarget.closest<HTMLElement>('.scanner-preference'); change(key, undefined); requestAnimationFrame(() => (field?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled):not(.disclosure)') ?? field)?.focus()); }}>{reset}</Button>}
       </div>}
       {children(disabled)}
     </div>;
@@ -212,7 +223,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
           value={config.speed}
           onChange={(value) => update("speed", value)}
           options={lineSpeedOptions}
-          note={config.radarStart !== 'off' && config.radarSpeed == null ? { summary: "The Mouse panel's radar follows this speed until it has its own." } : undefined}
+          note={lineSpeedNote}
         />
 
         {config.mode === "grid" && (
@@ -270,7 +281,12 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     </>}
     {(area === 'keyboard' || area === 'mouse' || area === 'menu') && <SettingGroup section="position" setting="panel-position" title={sectionLabel("keyboard", "position")} description="Set with the Position tile on the keyboard or mouse panel.">
       <Toggle label="Move away from the pointer" checked={config.panelAvoidsPointer} disabled={disabled} onChange={value => update('panelAvoidsPointer', value)}
-        note={{ about: 'moving away from the pointer', summary: 'Moves a panel or menu away while the pointer is over it.', detail: `It moves to the other side of the screen, and returns when the pointer moves away. Menus and the keyboard stay put while ${touchPanelsLabel} is on.` }} />
+        note={{
+          about: 'moving away from the pointer',
+          // A menu or keyboard that moved away could never be touched, so only the mouse panel still moves.
+          summary: resolved.touchPanels ? `With ${touchPanelsLabel} on, this moves only the mouse panel.` : 'Moves a panel or menu away while the pointer is over it.',
+          detail: `A panel that moves away goes to the other side of the screen, and returns when the pointer moves away. ${resolved.touchPanels ? 'Menus and the keyboard stay put, so you can touch their tiles.' : `Menus and the keyboard stay put while ${touchPanelsLabel} is on.`}`,
+        }} />
     </SettingGroup>}
     {area === 'keyboard' && <SettingGroup section="suggestions" setting="word-prediction" title={sectionLabel("keyboard", "suggestions")} description="Word suggestions on the scanning keyboard.">
       <Toggle label="Word prediction" checked={config.wordPrediction} disabled={disabled} onChange={value => update('wordPrediction', value)}
@@ -293,10 +309,10 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     </SettingGroup>}
     <SettingGroup section="movement" title="Movement">
     {field('automatic', 'Automatic scanning', locked => <Toggle label="Automatic scanning" checked={effective.automatic} disabled={locked} onChange={value => change('automatic', value)} note={manualScanningNote} />)}
-    {field('intervalMs', 'Auto scan rate', locked => <TimeStepper
-      label="Auto scan rate" range={scanRateRange} keepOffStep disabled={locked || !effective.automatic} value={effective.intervalMs}
+    {field('intervalMs', autoScanRateLabel, locked => <TimeStepper
+      label={autoScanRateLabel} range={scanRateRange} keepOffStep disabled={locked || !effective.automatic} value={effective.intervalMs}
       onChange={intervalMs => change('intervalMs', intervalMs)}
-      note={{ about: 'the auto scan rate', summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
+      note={{ about: 'the auto scan rate', summary: effective.automatic ? 'Seconds per highlight. Less time means faster scanning.' : area === 'mouse' ? `Used in automatic scanning, and by ${blockSpeedLabel} set to ${scanSpeedLabel}.` : 'Used in automatic scanning. Your rate is kept while scanning manually.' }}
     />)}
     {area === 'shared' && <TimeStepper
       setting="first-item" label="Extra time on the first item" range={firstItemRange} zeroLabel="Off" disabled={disabled} value={resolved.firstItemMs}

@@ -1782,3 +1782,13 @@ it("treats saved switches that could not be read as unknown, not as none", () =>
   expect(knownSwitches(none)).toEqual([]);
   expect(coversManualScanning(none.settings.bindings)).toBe(false);
 });
+
+it("says under Press timing that it never holds back a press that stops a repeat", async () => {
+  render(<Shell />);
+  await screen.findByRole("heading", { name: "Head switch" });
+  fireEvent.click(screen.getAllByRole("button", { name: "More options" })[0]);
+  const timing = screen.getByRole("heading", { name: "Press timing" }).closest("section");
+  if (!(timing instanceof HTMLElement)) throw new Error("Press timing has no section.");
+  expect(within(timing).getByText("These never hold back a press that stops something repeating.")).toBeInTheDocument();
+  expect(within(timing).getByText("These apply to switches connected to this computer.")).toBeInTheDocument();
+});
