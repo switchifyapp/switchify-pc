@@ -265,7 +265,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
           about: 'moving away from the pointer',
           // A menu or keyboard that moved away could never be touched, so only the mouse panel still moves.
           summary: resolved.touchPanels ? `With ${touchPanelsLabel} on, this moves only the mouse panel.` : 'Moves a panel or menu away while the pointer is over it.',
-          detail: `A panel that moves away goes to the other side of the screen, and returns when the pointer leaves it. ${resolved.touchPanels ? 'Menus and the keyboard stay put, so you can touch their tiles.' : `Menus and the keyboard stay put while ${touchPanelsLabel} is on.`}`,
+          detail: `A panel that moves away goes to the other side of the screen, and returns when the pointer moves away. ${resolved.touchPanels ? 'Menus and the keyboard stay put, so you can touch their tiles.' : `Menus and the keyboard stay put while ${touchPanelsLabel} is on.`}`,
         }} />
     </SettingGroup>}
     {area === 'keyboard' && <SettingGroup section="suggestions" setting="word-prediction" title={sectionLabel("keyboard", "suggestions")} description="Word suggestions on the scanning keyboard.">

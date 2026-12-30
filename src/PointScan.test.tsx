@@ -622,12 +622,14 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
 
 const movesAnyPanel = "Moves a panel or menu away while the pointer is over it.";
 const movesMousePanelOnly = "With Choose tiles by touch on, this moves only the mouse panel.";
+const staysPutWithTouch = /returns when the pointer moves away\. Menus and the keyboard stay put while Choose tiles by touch is on\.$/;
+const staysPutToTouch = /returns when the pointer moves away\. Menus and the keyboard stay put, so you can touch their tiles\.$/;
 it.each([
-  { touchPanels: false, panelAvoidsPointer: true, summary: movesAnyPanel },
-  { touchPanels: false, panelAvoidsPointer: false, summary: movesAnyPanel },
-  { touchPanels: true, panelAvoidsPointer: true, summary: movesMousePanelOnly },
-  { touchPanels: true, panelAvoidsPointer: false, summary: movesMousePanelOnly },
-])("says what moving away from the pointer moves with choosing tiles by touch $touchPanels and the setting $panelAvoidsPointer", async ({ touchPanels, panelAvoidsPointer, summary }) => {
+  { touchPanels: false, panelAvoidsPointer: true, summary: movesAnyPanel, detail: staysPutWithTouch },
+  { touchPanels: false, panelAvoidsPointer: false, summary: movesAnyPanel, detail: staysPutWithTouch },
+  { touchPanels: true, panelAvoidsPointer: true, summary: movesMousePanelOnly, detail: staysPutToTouch },
+  { touchPanels: true, panelAvoidsPointer: false, summary: movesMousePanelOnly, detail: staysPutToTouch },
+])("says what moving away from the pointer moves with choosing tiles by touch $touchPanels and the setting $panelAvoidsPointer", async ({ touchPanels, panelAvoidsPointer, summary, detail }) => {
   const config = { ...defaultPointScanConfig, panelAvoidsPointer, scanPreferences: { ...defaultScanPreferences, touchPanels } };
   mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
   render(<PointScan />);
@@ -640,6 +642,8 @@ it.each([
     expect(toggle.checked).toBe(panelAvoidsPointer);
     // The note says what the setting does, so it reads true whether it is on or off.
     expect(toggle).toHaveAccessibleDescription(summary);
+    showNoteDetail("moving away from the pointer");
+    expect(screen.getByText(detail)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Back to scanning settings/ }));
   }
 });
