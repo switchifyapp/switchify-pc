@@ -598,6 +598,12 @@ impl Keyboard {
         self.layout_save_error = true;
         self.continue_after_selection();
     }
+    /// Where the keyboard holds that it typed the space before the caret,
+    /// for tests outside this module.
+    #[cfg(test)]
+    pub(crate) fn owned_space(&self) -> Option<TypingContext> {
+        self.owned_space
+    }
     #[cfg(test)]
     pub fn enable_predictions(&mut self, enabled: bool) {
         self.configure_predictions(enabled, self.prediction_position);
