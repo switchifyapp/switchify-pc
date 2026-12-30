@@ -2013,7 +2013,7 @@ fn more_clicks_opened_from_a_custom_panel_click_at_the_pointer() {
             open(&mut session);
             assert_eq!(session.technique.menu.kind, Kind::Mouse);
             // The runtime keeps the pointer current on this page.
-            assert!(session.technique.pointer_page_open());
+            assert!(session.technique.wants_pointer());
             assert_eq!(
                 session.technique.selected(Item::Command(command)),
                 Some(Request::Command {
@@ -6842,5 +6842,65 @@ fn a_panel_that_takes_touches_stays_under_the_pointer() {
             mouse.y + mouse.height - 2.0,
         )));
         assert_ne!(workflow.frame().tiles[0].rect, mouse, "touch {touch}");
+    }
+}
+
+#[test]
+fn the_runtime_reads_the_pointer_for_every_panel_whose_tiles_can_act_there() {
+    use crate::scan_keyboard::Key;
+    let scroll = || {
+        extra(
+            "Down",
+            PanelAction::Scroll {
+                direction: ScrollDirection::Down,
+            },
+            1,
+        )
+    };
+    for avoids in [false, true] {
+        let wants = |workflow: &mut Workflow| {
+            workflow.point.config.panel_avoids_pointer = avoids;
+            workflow.wants_pointer()
+        };
+        // Home, and the menus under it, can hold tiles of the user's own.
+        let mut workflow = with_added_tiles(ExtraTarget::Mouse, vec![scroll()]);
+        workflow.open_home();
+        assert!(wants(&mut workflow), "Home, avoiding {avoids}");
+        workflow.selected(Item::Group(Kind::Editing));
+        assert_eq!(workflow.menu.kind, Kind::Editing);
+        assert!(wants(&mut workflow), "Editing, avoiding {avoids}");
+        // So can the user's panels, and More clicks acts there itself.
+        workflow.open_home();
+        workflow.handle(Action::OpenCustomPanel("greetings".into()));
+        assert!(workflow.menu.custom_id.is_some());
+        assert!(wants(&mut workflow), "a panel, avoiding {avoids}");
+        workflow.open(Kind::Mouse);
+        assert!(wants(&mut workflow), "More clicks, avoiding {avoids}");
+        // The page a point opens acts at that point, so it only needs the
+        // pointer to move out of its way.
+        workflow.open(Kind::Actions);
+        assert_eq!(wants(&mut workflow), avoids, "a point's page");
+        // The keyboard needs it for tiles of the user's own, and has none here.
+        open_keyboard_from_home(&mut workflow);
+        assert_eq!(wants(&mut workflow), avoids, "the keyboard alone");
+        // With one, it does, and the tile then acts at the pointer.
+        let mut workflow = with_added_tiles(ExtraTarget::Keyboard, vec![scroll()]);
+        open_keyboard_from_home(&mut workflow);
+        assert!(wants(&mut workflow), "the keyboard, avoiding {avoids}");
+        workflow.set_pointer(Some((321.4, 246.6)));
+        assert_eq!(
+            workflow.choose_key(Key::Extra(0, 0)),
+            Some(Request::Scroll {
+                point: (321, 247),
+                dx: 0,
+                dy: -3
+            }),
+            "avoiding {avoids}"
+        );
+        // No panel showing wants nothing.
+        let mut workflow = workflow_on(&last_mode(), SCREEN);
+        assert!(!wants(&mut workflow), "idle, avoiding {avoids}");
+        workflow.use_point();
+        assert!(!wants(&mut workflow), "a point scan, avoiding {avoids}");
     }
 }
