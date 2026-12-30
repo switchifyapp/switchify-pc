@@ -5,7 +5,7 @@ import { ChevronRight } from 'lucide-react';
 import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scannerCardNames, scannerCardsLabel, scannerColors, modeNames, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelOpens, startPanelTitle, type ScanningController } from '../scanning/useScanning';
 import { PatternOptions } from './PatternOptions';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
-import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, mouseScansAsKeyboard, followsKeyboardLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, keyboardLeadsMouseScanning, followsKeyboardLabel, followKeyboardLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, hidePanelAfterRange, scanRateRange } from './timing';
@@ -105,11 +105,12 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
   };
   const field = (key: keyof ScanOptions, label: string, children: (locked: boolean) => ReactNode) => {
     const custom = area !== 'shared' && settings[area]?.[key] != null;
-    // The value shown is the keyboard's choice, so Default, which elsewhere means the shared setting, would be untrue.
-    const likeKeyboard = area === 'mouse' && key === 'automatic' && mouseScansAsKeyboard(config);
+    // Without a choice of its own this setting takes the keyboard's, so Default, which elsewhere means the shared setting, would be untrue.
+    const viaKeyboard = area === 'mouse' && key === 'automatic' && keyboardLeadsMouseScanning(config);
+    const reset = viaKeyboard ? followKeyboardLabel : 'Use default';
     return <div className="scanner-preference" key={key} tabIndex={-1} role="group" aria-label={`${label} setting`} data-setting={settingIds[key]}>
-      {area !== 'shared' && <div className="scanner-inheritance"><span className={custom ? 'custom' : ''}>{custom ? 'Custom' : likeKeyboard ? followsKeyboardLabel : 'Default'}</span>
-        {custom && <Button type="button" className="text-button" disabled={disabled} aria-label={`Use default for ${label.toLowerCase()}`} onClick={event => { const field = event.currentTarget.closest<HTMLElement>('.scanner-preference'); change(key, undefined); requestAnimationFrame(() => (field?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled):not(.disclosure)') ?? field)?.focus()); }}>Use default</Button>}
+      {area !== 'shared' && <div className="scanner-inheritance"><span className={custom ? 'custom' : ''}>{custom ? 'Custom' : viaKeyboard ? followsKeyboardLabel : 'Default'}</span>
+        {custom && <Button type="button" className="text-button" disabled={disabled} aria-label={`${reset} for ${label.toLowerCase()}`} onClick={event => { const field = event.currentTarget.closest<HTMLElement>('.scanner-preference'); change(key, undefined); requestAnimationFrame(() => (field?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled):not(.disclosure)') ?? field)?.focus()); }}>{reset}</Button>}
       </div>}
       {children(disabled)}
     </div>;
