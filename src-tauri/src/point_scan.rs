@@ -484,8 +484,10 @@ impl Engine {
     }
     /// How far Next or Previous moves the line being scanned by hand. A step
     /// longer than the span would wrap straight back to the edge it left and
-    /// leave the line stuck there, as in a small grid cell on a display
-    /// scaled up, so a step is at most a quarter of the span.
+    /// leave the line stuck there, so a step is at most a quarter of the span.
+    /// That shortens the faster speeds in any small grid cell, which keeps
+    /// three stops inside it. The floor keeps a step moving forward in a span
+    /// too short to divide.
     fn manual_step(&self) -> f64 {
         let length = if self.phase == Phase::Y {
             self.region.height
@@ -648,7 +650,8 @@ pub(crate) const LINE_SPEEDS: [f64; 5] = [45.0, 75.0, 120.0, 180.0, 270.0];
 /// so the slowest step is short enough to stop on a small target, and the
 /// fastest crosses a wide display in a few dozen presses.
 const MANUAL_LINE_STEPS: [f64; 5] = [5.0, 10.0, 20.0, 30.0, 40.0];
-/// The fewest manual steps that cross the span a line scans.
+/// A manual step is at most the span it crosses divided by this, which leaves
+/// three stops inside a short span.
 const MANUAL_STEPS_ACROSS: f64 = 4.0;
 /// Moves along one axis and reports whether the move wrapped past an edge. The
 /// flag comes from the overflow itself, so a step of exactly the region's
@@ -1435,6 +1438,48 @@ mod tests {
         e.action(Action::Next);
         assert!((e.technique.y - (cell.y + (cell.height - 1.0) / 4.0)).abs() < 1e-9);
         assert_eq!(e.technique.cycles, 0);
+    }
+    #[test]
+    fn a_manual_step_is_shortened_only_on_the_side_of_a_cell_it_would_not_fit_four_times() {
+        // At 100% scaling a tenth of the screen is 99.9 by 70.1 units. Medium's
+        // 20 units fit four times across it and not four times down it.
+        let mut e = engine(Config {
+            automatic: false,
+            mode: Mode::Grid,
+            grid_size: 10,
+            ..Config::default()
+        });
+        e.action(Action::Select);
+        e.action(Action::Select);
+        e.action(Action::Select);
+        let cell = e.technique.region;
+        e.action(Action::Next);
+        assert_eq!(e.technique.x, cell.x + 20.0);
+        e.action(Action::Select);
+        e.action(Action::Next);
+        assert!((e.technique.y - (cell.y + (cell.height - 1.0) / 4.0)).abs() < 1e-9);
+        assert!(e.technique.y < cell.y + 20.0);
+    }
+    #[test]
+    fn a_manual_step_in_a_span_too_short_to_divide_still_moves_a_whole_unit() {
+        let mut e = engine(Config {
+            automatic: false,
+            ..Config::default()
+        });
+        e.action(Action::Select);
+        e.technique.region = Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 3.0,
+            height: 3.0,
+        };
+        e.technique.x = 10.0;
+        e.action(Action::Next);
+        assert_eq!(e.technique.x, 11.0);
+        e.action(Action::Next);
+        assert_eq!(e.technique.x, 12.0);
+        e.action(Action::Next);
+        assert_eq!(e.technique.x, 10.0);
     }
     #[test]
     fn a_manual_line_step_is_measured_in_logical_pixels() {
