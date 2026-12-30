@@ -157,6 +157,8 @@ const TOUCH_AT_POINTER: &str = "This tile acts at the pointer, so it cannot be c
 const POINTER_UNAVAILABLE: &str = "Pointer unavailable. Try again.";
 /// The same, in the mouse panel's own notice.
 const POINTER_UNAVAILABLE_NOTICE: &str = "Pointer unavailable · Try again";
+/// Why a tile, a list entry or a switch for a deleted panel opened nothing.
+const PANEL_GONE: &str = "That panel no longer exists.";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Keyboard,
@@ -477,9 +479,7 @@ impl Workflow {
                 panel: ExtraTarget::Keyboard,
             } => return Ok(self.selected(Item::Keyboard)),
         };
-        let next = self
-            .page_menu(&page)
-            .ok_or("That panel no longer exists.")?;
+        let next = self.page_menu(&page).ok_or(PANEL_GONE)?;
         self.push_menu(next);
         Ok(None)
     }
@@ -1610,9 +1610,7 @@ impl Workflow {
                         TileOrigin::Added(ExtraTarget::Keyboard) => {
                             self.keyboard.cancel_activation()
                         }
-                        TileOrigin::BuiltInMenu | TileOrigin::Panel => {
-                            self.show_error("That panel no longer exists.")
-                        }
+                        TileOrigin::BuiltInMenu | TileOrigin::Panel => self.show_error(PANEL_GONE),
                     }
                     return None;
                 };
@@ -2007,7 +2005,6 @@ impl Workflow {
                     if !predictions && !self.panel_hidden && !self.keyboard.error {
                         self.keyboard.cancel_activation();
                     }
-                    self.error = None;
                 }
                 request
             }
@@ -2377,7 +2374,7 @@ impl Workflow {
                         let next = Menu::custom(panel, self.point.config.menu_scan);
                         self.push_menu(next);
                     }
-                    None => self.show_error("That panel no longer exists."),
+                    None => self.show_error(PANEL_GONE),
                 }
             }
             Item::Custom(index) => {

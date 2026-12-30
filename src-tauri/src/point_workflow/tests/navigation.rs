@@ -1543,3 +1543,46 @@ fn a_used_point_says_the_next_select_resumes_the_mode_used_last() {
     assert_eq!(place(&workflow), Place::Point);
     assert!(!workflow.resumes_last_mode());
 }
+
+#[test]
+fn a_kept_panel_that_refuses_a_switch_says_why_and_goes_on_waiting() {
+    use crate::point_scan::StartPanel;
+    let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
+    for (panel, place_kept, still_resting) in [
+        // Home is where the reason shows, so a kept Home is still the
+        // panel that was resting.
+        (StartPanel::Menu(Kind::Home), Place::Home, true),
+        // Any other kept panel gives way to Home, which is use of it.
+        (
+            StartPanel::Menu(Kind::Media),
+            Place::Menu(Kind::Media),
+            false,
+        ),
+    ] {
+        let mut session = resting(&keeping(panel.clone()), None);
+        assert_eq!(place(&session.technique), place_kept, "{panel:?}");
+        assert_eq!(
+            session.action(Action::OpenCustomPanel("gone".into())),
+            None,
+            "{panel:?}"
+        );
+        assert_eq!(place(&session.technique), Place::Home, "{panel:?}");
+        assert_eq!(session.technique.error.as_deref(), Some(PANEL_GONE));
+        assert_eq!(session.technique.phase(), waiting, "{panel:?}");
+        assert_eq!(session.technique.resting, still_resting, "{panel:?}");
+        // Next is not taken while the reason shows.
+        assert_eq!(session.action(Action::Next), None, "{panel:?}");
+        assert_eq!(session.technique.error.as_deref(), Some(PANEL_GONE));
+        assert_eq!(session.technique.phase(), waiting, "{panel:?}");
+        // Select clears it and Home scans: the panel is in use.
+        assert_eq!(session.action(Action::Select), None, "{panel:?}");
+        assert_eq!(session.technique.error, None, "{panel:?}");
+        assert_eq!(
+            session.technique.phase(),
+            Phase::Workflow(WorkflowPhase::Menu),
+            "{panel:?}"
+        );
+        assert!(!session.technique.resting, "{panel:?}");
+        assert!(highlighted_anywhere(&session.technique), "{panel:?}");
+    }
+}

@@ -893,7 +893,7 @@ fn panel_tiles_press_keys_click_scroll_link_and_close() {
     assert!(
         label
             .as_deref()
-            .is_some_and(|text| text.starts_with("That panel no longer exists.")),
+            .is_some_and(|text| text.starts_with(PANEL_GONE)),
         "{label:?}"
     );
     // Select clears the message and scanning carries on from the same tile.
@@ -1160,7 +1160,7 @@ fn radar_sweeps_from_the_chosen_area_and_returns_to_the_mouse_panel() {
             .label
             .map(|label| label.text)
             .as_deref(),
-        Some("Pointer unavailable · Try again")
+        Some(POINTER_UNAVAILABLE_NOTICE)
     );
 
     workflow.set_pointer(Some((640.0, 360.0)));
@@ -3646,10 +3646,7 @@ fn switch_panel_actions_start_resume_and_handle_deleted_panels() {
     // A panel that is gone, or a menu no switch can open, leaves Home open
     // with the reason, waiting for Select.
     for (action, reason) in [
-        (
-            Action::OpenCustomPanel("gone".into()),
-            "That panel no longer exists.",
-        ),
+        (Action::OpenCustomPanel("gone".into()), PANEL_GONE),
         (
             Action::OpenMenu(Kind::Actions),
             "That menu cannot be tried on its own.",
@@ -6920,7 +6917,6 @@ fn select_refused(s: &mut Session<Workflow>, message: &str) {
 
 #[test]
 fn a_tile_that_cannot_act_says_why_and_its_menu_waits_for_select() {
-    let gone = "That panel no longer exists.";
     let tiles = [
         (
             "Up",
@@ -6959,7 +6955,7 @@ fn a_tile_that_cannot_act_says_why_and_its_menu_waits_for_select() {
         (
             "Gone",
             PanelAction::OpenCustomPanel { id: "gone".into() },
-            gone,
+            PANEL_GONE,
         ),
     ];
     for (column, (tile, _, message)) in tiles.iter().enumerate() {
@@ -6993,7 +6989,7 @@ fn a_tile_that_cannot_act_says_why_and_its_menu_waits_for_select() {
     assert_eq!(choose_in(&mut s, 3, 1), None);
     assert_eq!(s.technique.menu.kind, Kind::Panels);
     s.technique.panels.clear();
-    select_refused(&mut s, gone);
+    select_refused(&mut s, PANEL_GONE);
     assert_eq!(s.technique.menu.kind, Kind::Panels);
 }
 
