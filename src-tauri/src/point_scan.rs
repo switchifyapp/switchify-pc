@@ -437,7 +437,7 @@ impl Engine {
                 let distance = if self.config.scan.automatic {
                     self.sweep_distance(TICK_MS)
                 } else {
-                    MANUAL_LINE_STEPS[self.config.speed] * self.units_per_logical_pixel
+                    self.manual_step()
                 };
                 self.step(distance);
             }
@@ -481,6 +481,20 @@ impl Engine {
         if self.step(self.sweep_distance(elapsed_ms)) {
             self.cycles += 1;
         }
+    }
+    /// How far Next or Previous moves the line being scanned by hand. A step
+    /// longer than the span would wrap straight back to the edge it left and
+    /// leave the line stuck there, as in a small grid cell on a display
+    /// scaled up, so a step is at most a quarter of the span.
+    fn manual_step(&self) -> f64 {
+        let length = if self.phase == Phase::Y {
+            self.region.height
+        } else {
+            self.region.width
+        };
+        (MANUAL_LINE_STEPS[self.config.speed] * self.units_per_logical_pixel)
+            .min((length - 1.0) / MANUAL_STEPS_ACROSS)
+            .max(1.0)
     }
     /// How far a line sweeps in `elapsed_ms` at the line speed.
     fn sweep_distance(&self, elapsed_ms: u64) -> f64 {
@@ -634,6 +648,8 @@ pub(crate) const LINE_SPEEDS: [f64; 5] = [45.0, 75.0, 120.0, 180.0, 270.0];
 /// so the slowest step is short enough to stop on a small target, and the
 /// fastest crosses a wide display in a few dozen presses.
 const MANUAL_LINE_STEPS: [f64; 5] = [5.0, 10.0, 20.0, 30.0, 40.0];
+/// The fewest manual steps that cross the span a line scans.
+const MANUAL_STEPS_ACROSS: f64 = 4.0;
 /// Moves along one axis and reports whether the move wrapped past an edge. The
 /// flag comes from the overflow itself, so a step of exactly the region's
 /// length still counts as a completed pass even though it lands where it began.
@@ -1377,6 +1393,48 @@ mod tests {
         };
         assert!(lands(0));
         assert!(!lands(2));
+    }
+    #[test]
+    fn a_manual_step_longer_than_a_small_cell_is_shortened_to_stop_inside_it() {
+        // A tenth of the screen is 99.9 by 70.1 units. At 300% scaling Very
+        // fast would step 120 units, past either side of the cell, and wrap
+        // straight back to the edge it left.
+        let mut e = engine(Config {
+            automatic: false,
+            mode: Mode::Grid,
+            grid_size: 10,
+            speed: 4,
+            ..Config::default()
+        });
+        e.technique.units_per_logical_pixel = 3.0;
+        e.action(Action::Select);
+        e.action(Action::Select);
+        e.action(Action::Select);
+        assert_eq!(e.technique.phase, Phase::X);
+        let cell = e.technique.region;
+        assert!(cell.width < 120.0 && cell.height < 120.0);
+        let mut last = cell.x;
+        for stop in 1..=3 {
+            e.action(Action::Next);
+            let x = e.technique.x;
+            assert!(x > last && x < cell.x + cell.width - 1.0, "stop {stop}");
+            assert!((x - (cell.x + stop as f64 * (cell.width - 1.0) / 4.0)).abs() < 1e-9);
+            last = x;
+        }
+        // Previous steps back the same way, and wraps to the far edge.
+        for _ in 0..3 {
+            e.action(Action::Back);
+        }
+        assert!((e.technique.x - cell.x).abs() < 1e-9);
+        e.action(Action::Back);
+        assert_eq!(e.technique.x, cell.x + cell.width - 1.0);
+        e.action(Action::Back);
+        assert!(e.technique.x > cell.x && e.technique.x < cell.x + cell.width - 1.0);
+        e.action(Action::Select);
+        assert_eq!(e.technique.phase, Phase::Y);
+        e.action(Action::Next);
+        assert!((e.technique.y - (cell.y + (cell.height - 1.0) / 4.0)).abs() < 1e-9);
+        assert_eq!(e.technique.cycles, 0);
     }
     #[test]
     fn a_manual_line_step_is_measured_in_logical_pixels() {
