@@ -11,7 +11,7 @@ import {
   useScanning,
   defaultPointScanConfig,
 } from "./scanning/useScanning";
-import type { CustomPanel, PointScanState } from "./types";
+import type { Binding, CustomPanel, PointScanState, SwitchAction } from "./types";
 import { defaultScanPreferences } from "./scanning/preferences";
 import { api, browserState } from "./api";
 import { ScanningSection } from "./settings/ScanningSection";
@@ -21,9 +21,9 @@ function more() {
   const button = screen.getByRole("button", { name: "More options" });
   if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
 }
-function PointScan({ panels }: { panels?: CustomPanel[] | null }) {
+function PointScan({ panels, switches }: { panels?: CustomPanel[] | null; switches?: Binding[] | null }) {
   const controller = useScanning();
-  return <ScanningSection controller={controller} panels={panels} />;
+  return <ScanningSection controller={controller} panels={panels} switches={switches} />;
 }
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -495,6 +495,48 @@ it("names the auto scan rate stepper and describes toggles by their notes", asyn
   fireEvent.click(screen.getByRole("button", { name: "Customise keyboard" }));
   expect(screen.getByRole("checkbox", { name: "Word prediction" })).toHaveAccessibleDescription("Runs on this computer.");
   expect(screen.getByRole("checkbox", { name: "Move away from the pointer" })).toHaveAccessibleDescription("Moves a panel or menu away while the pointer is over it.");
+});
+
+// A switch on this computer unless its key is empty, as an assignment brought from a phone can be.
+const binding = (key: string, pressAction: SwitchAction, holdActions: SwitchAction[] = []): Binding => ({ id: `${pressAction}-${key}`, name: "Switch", key, pressAction, holdActions });
+const selectSwitch = binding("Space", "select");
+const needsBoth = "Manual scanning needs switches set to Next and Previous.";
+const cannotScan = "Your switches cannot scan until they cover Next and Previous.";
+const keyboardManual = { scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false } } };
+it.each([
+  { name: "the switches have not loaded", switches: null, config: keyboardManual, note: "" },
+  { name: "there is only Select", switches: [selectSwitch], config: {}, note: needsBoth },
+  { name: "Previous is missing", switches: [selectSwitch, binding("KeyN", "next")], config: {}, note: needsBoth },
+  { name: "Next is missing", switches: [selectSwitch, binding("KeyP", "back")], config: {}, note: needsBoth },
+  { name: "Next and Previous belong to a switch with no key here", switches: [selectSwitch, binding("", "next", ["back"])], config: {}, note: needsBoth },
+  { name: "a press and a hold cover both", switches: [binding("Space", "select", ["back"]), binding("KeyN", "next")], config: {}, note: "" },
+  { name: "there is only Select and the keyboard is manual", switches: [selectSwitch], config: keyboardManual, note: cannotScan },
+  { name: "there is only Select and every part is manual", switches: [selectSwitch], config: { automatic: false }, note: cannotScan },
+  { name: "both are covered and the keyboard is manual", switches: [selectSwitch, binding("KeyN", "next"), binding("KeyP", "back")], config: keyboardManual, note: "" },
+])("says beside Automatic scanning what manual scanning needs when $name", async ({ switches, config, note }) => {
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config: { ...defaultPointScanConfig, ...config } } : initial);
+  render(<PointScan switches={switches} />);
+  await screen.findByText(initial.message);
+  const described = () => expect(screen.getByRole("checkbox", { name: "Automatic scanning" })).toHaveAccessibleDescription(note);
+  described();
+  // One manual part stops every part, so each card says the same.
+  for (const card of ["point scanning", "mouse panel", "menus", "keyboard"]) {
+    fireEvent.click(screen.getByRole("button", { name: `Customise ${card}` }));
+    described();
+    fireEvent.click(screen.getByRole("button", { name: /Back to scanning settings/ }));
+  }
+});
+
+it("explains the missing switches by whether a part already scans manually", async () => {
+  mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? initial : { ...initial, config: args.config });
+  render(<PointScan switches={[selectSwitch]} />);
+  await screen.findByText(initial.message);
+  showNoteDetail("manual scanning");
+  expect(screen.getByText(/Add them on the Switches page first\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Automatic scanning" }));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Automatic scanning" })).toHaveAccessibleDescription(cannotScan));
+  // The same note, still open, now says how to get scanning back.
+  expect(screen.getByText(/or turn Automatic scanning on for every part\./)).toBeInTheDocument();
 });
 
 it("keeps rate values in manual mode and preserves keyboard settings when resetting overrides", async () => {

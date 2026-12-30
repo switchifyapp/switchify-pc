@@ -48,6 +48,14 @@ export const defaultSwitchSettings: SwitchSettings = {
 export function hasLocalInput(binding: Binding) {
   return binding.key !== "";
 }
+/** Whether one of this computer's switches does `action`, on a press or after a hold. */
+export function switchesDo(bindings: readonly Binding[], action: NamedSwitchAction) {
+  return bindings.some((binding) => hasLocalInput(binding) && (binding.pressAction === action || binding.holdActions.includes(action)));
+}
+/** Whether this computer's switches can step a manual scan, which takes both Next and Previous. */
+export function coversManualScanning(bindings: readonly Binding[]) {
+  return switchesDo(bindings, "next") && switchesDo(bindings, "back");
+}
 
 export function useSwitches() {
   const [state, setState] = useState<SwitchState | null>(null);

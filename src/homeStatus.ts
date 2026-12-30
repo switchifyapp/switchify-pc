@@ -1,6 +1,6 @@
 import type { AppState, PointScanState } from "./types";
 import { keptPanelName, lastModeStart, nextStart, selectOpensHome, type ScanningController, type StartPanelSources } from "./scanning/useScanning";
-import { actionLabel, hasLocalInput, type SwitchController } from "./scanning/useSwitches";
+import { actionLabel, hasLocalInput, switchesDo, type SwitchController } from "./scanning/useSwitches";
 import { resumeSwitchesLabel, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 
 export type HomeTone = "ready" | "attention" | "neutral";
@@ -76,7 +76,7 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
 export function useHomeStatus(state: AppState, switches: SwitchController, scanning: ScanningController, startSources: StartPanelSources) {
   const saved = switches.state?.settings.bindings.filter(hasLocalInput) ?? [];
   const selectOnPress = saved.some((binding) => binding.pressAction === "select");
-  const hasSelect = selectOnPress || saved.some((binding) => binding.holdActions.includes("select"));
+  const hasSelect = switchesDo(saved, "select");
   const switchesPausedForTyping = useTypingPauseLeftOver(!!switches.state?.keyboardEntry);
   return { saved, hasSelect, ...homeStatus({ accessibility: state.accessibility, bluetooth: state.bluetooth, switchesLoaded: !!switches.state, hasSelect, selectBy: selectOnPress ? "press" : "hold", error: switches.error ?? scanning.error, scanning: scanning.state, switchKeysReleased: state.switchKeysReleased, switchesPausedForTyping, startSources }) };
 }

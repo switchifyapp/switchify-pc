@@ -6,16 +6,18 @@ import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scanne
 import { PatternOptions } from './PatternOptions';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { areaOptions, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
-import type { BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
+import type { Binding, BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, hidePanelAfterRange, scanRateRange } from './timing';
 import { sectionLabel, type SettingId } from '../find/index';
 import { useTypingPauseField } from "../scanning/usePauseSwitchesForTyping";
+import { coversManualScanning } from "../scanning/useSwitches";
 import { TypingPauseControl } from "../scanning/TypingPauseControl";
 
 export type PanelPage = "mouse" | "keyboard";
 
-export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels = null, builtins = [], requestedArea, onAreaOpened, pointer }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode }) {
+/** `switches` are this computer's saved switches, or null until they have loaded. */
+export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels = null, builtins = [], requestedArea, onAreaOpened, pointer, switches = null }: { controller: ScanningController; panelPage?: PanelPage; onOpenPanel?: (page: PanelPage) => void; panels?: CustomPanel[] | null; builtins?: BuiltinPanelView[]; requestedArea?: ScanArea | 'shared' | null; onAreaOpened?: () => void; pointer?: ReactNode; switches?: Binding[] | null }) {
   const { config, state, update, chooseKeyboardLayout, pending } = controller;
   const [area, setArea] = useState<'shared' | ScanArea>(panelPage ?? 'shared');
   const heading = useRef<HTMLHeadingElement>(null);
@@ -88,6 +90,13 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     : { about: 'where scanning starts again', summary: 'Where scanning starts after a selection.', detail: area === 'shared'
       ? 'Usually, menus stay where you selected, and the keyboard and mouse panel start from the beginning.'
       : 'Opening another page or menu starts from its beginning.' };
+  // One part scanning manually is enough to need Next and Previous, and
+  // without them no part scans. Switches that have not loaded are unknown,
+  // not missing, so nothing is said until they have.
+  const manualScanningNote: NoteProps | undefined = !switches || coversManualScanning(switches) ? undefined
+    : scannerAreas.some(scanner => !areaOptions(config, scanner).automatic)
+      ? { about: 'manual scanning', summary: 'Your switches cannot scan until they cover Next and Previous.', detail: "A part is set to manual scanning, which needs both. Until this computer's switches cover them, they scan no part, automatic ones included. Add them on the Switches page, or turn Automatic scanning on for every part." }
+      : { about: 'manual scanning', summary: 'Manual scanning needs switches set to Next and Previous.', detail: "This computer's switches do not cover both. Add them on the Switches page first. Turn this off for any part without them, and your switches stop scanning every part." };
   const usualOption = area === 'shared' ? [{ value: 'standard' as const, label: 'Usual for each scanner' }] : [];
   const change = <K extends keyof ScanOptions>(key: K, value: ScanOptions[K] | undefined) => {
     if (area !== 'shared') {
@@ -283,7 +292,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
       {field('pattern', patternLabel, locked => <PatternOptions key={area} disabled={locked} value={itemScanning(effective)} onChange={chooseItemScanning} />)}
     </SettingGroup>}
     <SettingGroup section="movement" title="Movement">
-    {field('automatic', 'Automatic scanning', locked => <Toggle label="Automatic scanning" checked={effective.automatic} disabled={locked} onChange={value => change('automatic', value)} />)}
+    {field('automatic', 'Automatic scanning', locked => <Toggle label="Automatic scanning" checked={effective.automatic} disabled={locked} onChange={value => change('automatic', value)} note={manualScanningNote} />)}
     {field('intervalMs', 'Auto scan rate', locked => <TimeStepper
       label="Auto scan rate" range={scanRateRange} keepOffStep disabled={locked || !effective.automatic} value={effective.intervalMs}
       onChange={intervalMs => change('intervalMs', intervalMs)}

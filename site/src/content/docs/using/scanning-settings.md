@@ -94,6 +94,9 @@ Choose **Show examples** to see how each pattern reaches the letter L. Playing t
 
 - **Automatic** scanning moves by itself. Set how long each step takes with **Auto scan rate**: use **−** and **+** to change it a tenth of a second at a time, from 0.1 to 10 seconds. It needs one switch set to Select.
 - **Manual** scanning moves only when you press Next or Previous. It needs Select, Next and Previous.
+  - One part set to manual is enough to need all three. Without Next and Previous on this computer, your switches cannot scan any part, including the parts still set to automatic.
+  - A note under **Automatic scanning** says so while this computer's switches do not cover Next and Previous. The message at the top of the page names the parts set to manual.
+  - Add Next and Previous in **Switches**, or turn **Automatic scanning** back on for those parts. With **Sync switches** off, scanning settings still sync, so check a second computer after you choose manual scanning.
 - **Initial direction** can be forward or reverse.
 - **Pass limit**: stop after 1, 2, 3, 5 passes, or never. The default is 3. After the last pass, scanning waits for Select.
 - **Extra time on the first item**: off, or up to 3 seconds. Use **−** and **+** to change it a tenth of a second at a time. The first item stays highlighted for longer when scanning starts, starts again after a selection, or moves into or back out of a row or group, giving you time to react.

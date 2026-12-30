@@ -603,7 +603,7 @@ export function App() {
         <PageHead title={pageLabels[view]} blurb={view === "keyboard" ? "Choose the layout, word suggestions and how the keyboard scans." : view === "mouse" ? "Choose how the pointer moves and how the mouse panel scans." : "Choose how the highlight moves and looks."} />
         <SectionStrip page={view} ctx={current} jump={jump} />
         <ScanningSection controller={scanning} panelPage={view === "scanning" ? undefined : view} onOpenPanel={page => jump({ page, section: page === "mouse" ? "pointer" : "layout" })}
-          panels={customPanels.panels} builtins={customPanels.builtins} settings={settings ?? undefined} onSettingsChange={changeSettings} requestedArea={requestedArea} onAreaOpened={() => setRequestedArea(null)} />
+          panels={customPanels.panels} builtins={customPanels.builtins} settings={settings ?? undefined} onSettingsChange={changeSettings} requestedArea={requestedArea} onAreaOpened={() => setRequestedArea(null)} switches={switches.state?.settings.bindings ?? null} />
         <AlsoSee page={view} ctx={current} jump={jump} />
       </div>}
       {view === "panels" && <PanelsView controller={customPanels} theme={resolveScanPreferences(scanning.config).panelTheme} panelColors={resolveScanPreferences(scanning.config).panelColors} onDirtyChange={(dirty) => { panelEditorDirty.current = dirty; }} strip={<SectionStrip page="panels" ctx={current} jump={jump} />} alsoSee={<AlsoSee page="panels" ctx={current} jump={jump} />} />}

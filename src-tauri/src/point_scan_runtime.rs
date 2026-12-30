@@ -348,6 +348,9 @@ impl Adapter for PointScan {
     fn switches(config: &Config) -> crate::scanning::SwitchSettings {
         config.switches()
     }
+    fn manual_scanning_blocked(config: &Config) -> Option<String> {
+        config.manual_scanning_blocked()
+    }
     fn create(app: &AppHandle, config: Config) -> Result<(Workflow, Environment), String> {
         new_engine(app, config)
     }
