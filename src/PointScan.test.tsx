@@ -505,6 +505,9 @@ it.each([
   { name: "point scanning is manual and the radar follows", config: { radarStart: "pointer" as const, scanPreferences: { ...defaultScanPreferences, point: { automatic: false } } }, summary: lineSteps, detail: /fewer presses\. The Mouse panel's radar follows this speed until it has its own\.$/ },
   { name: "every part is manual and the radar is off", config: { radarStart: "off" as const, automatic: false }, summary: lineSteps, detail: /^A slower speed takes shorter steps, so a line can stop on a small target\. A faster one crosses the screen in fewer presses\.$/ },
   { name: "the rest is manual and point scanning automatic", config: { radarStart: "off" as const, automatic: false, scanPreferences: { ...defaultScanPreferences, point: { automatic: true } } }, summary: "", detail: null },
+  // Radar scanned by hand takes fixed steps, so it follows no speed.
+  { name: "the mouse panel is manual, so its radar follows no speed", config: { radarStart: "pointer" as const, scanPreferences: { ...defaultScanPreferences, mouse: { automatic: false } } }, summary: "", detail: null },
+  { name: "every part is manual and the radar is on", config: { radarStart: "pointer" as const, automatic: false }, summary: lineSteps, detail: /fewer presses\.$/ },
 ])("says what Line speed does when $name", async ({ config, summary, detail }) => {
   mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config: { ...defaultPointScanConfig, ...config } } : initial);
   render(<PointScan />);

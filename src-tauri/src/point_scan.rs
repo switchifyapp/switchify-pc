@@ -626,17 +626,17 @@ pub(crate) fn outline(r: Rect, t: f64) -> [Rect; 4] {
         },
     ]
 }
-/// Moves along one axis and reports whether the move wrapped past an edge. The
-/// flag comes from the overflow itself, so a step of exactly the region's
-/// length still counts as a completed pass even though it lands where it began.
 /// How far a sweeping line travels in a second at each line speed, in logical
-/// pixels.
-const LINE_SPEEDS: [f64; 5] = [45.0, 75.0, 120.0, 180.0, 270.0];
+/// pixels. Radar's beam is timed on the same scale.
+pub(crate) const LINE_SPEEDS: [f64; 5] = [45.0, 75.0, 120.0, 180.0, 270.0];
 /// How far Next or Previous moves a line scanned by hand at each line speed,
 /// in logical pixels. A line lands only on whole steps from the edge it left,
 /// so the slowest step is short enough to stop on a small target, and the
 /// fastest crosses a wide display in a few dozen presses.
 const MANUAL_LINE_STEPS: [f64; 5] = [5.0, 10.0, 20.0, 30.0, 40.0];
+/// Moves along one axis and reports whether the move wrapped past an edge. The
+/// flag comes from the overflow itself, so a step of exactly the region's
+/// length still counts as a completed pass even though it lands where it began.
 fn advance(value: f64, start: f64, length: f64, delta: f64) -> (f64, bool) {
     let next = value + delta;
     if next > start + length - 1.0 {
