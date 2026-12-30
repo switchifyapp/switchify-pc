@@ -159,6 +159,8 @@ const POINTER_UNAVAILABLE: &str = "Pointer unavailable. Try again.";
 const POINTER_UNAVAILABLE_NOTICE: &str = "Pointer unavailable · Try again";
 /// Why a tile, a list entry or a switch for a deleted panel opened nothing.
 const PANEL_GONE: &str = "That panel no longer exists.";
+/// Why a switch or the editor's Try it could not open a menu from Home.
+const MENU_NOT_OPENED_ALONE: &str = "That menu cannot be tried on its own.";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
     Keyboard,
@@ -468,7 +470,7 @@ impl Workflow {
                 menu: Kind::Home | Kind::More,
             } => return Ok(None),
             TrialTarget::Menu { menu } if !crate::builtin_panels::editable(*menu) => {
-                return Err("That menu cannot be tried on its own.".into());
+                return Err(MENU_NOT_OPENED_ALONE.into());
             }
             TrialTarget::Menu { menu } => PageRef::Kind(*menu),
             TrialTarget::Panel { id } => PageRef::Custom(id.clone()),

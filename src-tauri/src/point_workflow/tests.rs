@@ -3647,10 +3647,7 @@ fn switch_panel_actions_start_resume_and_handle_deleted_panels() {
     // with the reason, waiting for Select.
     for (action, reason) in [
         (Action::OpenCustomPanel("gone".into()), PANEL_GONE),
-        (
-            Action::OpenMenu(Kind::Actions),
-            "That menu cannot be tried on its own.",
-        ),
+        (Action::OpenMenu(Kind::Actions), MENU_NOT_OPENED_ALONE),
     ] {
         assert_eq!(session.action(action), None, "{reason}");
         assert!(session.technique.home_open(), "{reason}");
