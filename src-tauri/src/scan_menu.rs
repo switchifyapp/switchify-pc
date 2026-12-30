@@ -1099,6 +1099,11 @@ pub enum Setting {
     KeyboardNumberLine(bool),
 }
 impl Setting {
+    /// Line only and Grid then line choose how a point scan finds a point.
+    /// Chosen away from Home they start a point scan with that method.
+    pub fn chooses_method(self) -> bool {
+        matches!(self, Self::LineMode | Self::GridMode)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::FasterScan => "Faster auto scan",

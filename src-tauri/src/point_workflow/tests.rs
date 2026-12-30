@@ -3494,6 +3494,72 @@ fn extra_tiles_on_the_mouse_panel_act_and_leave_as_their_action_says() {
         Some(Request::MouseDrag)
     );
     assert!(!workflow.mouse.dragging);
+    // So is one held when a tile would start a point scan, which takes the
+    // panel away without letting go of the button: a scanning method, or
+    // another display.
+    use crate::scan_menu::Setting;
+    let leaving = [
+        (
+            PanelAction::Setting {
+                setting: Setting::LineMode,
+            },
+            Request::Setting(Setting::LineMode),
+        ),
+        (
+            PanelAction::Setting {
+                setting: Setting::GridMode,
+            },
+            Request::Setting(Setting::GridMode),
+        ),
+        (PanelAction::Display { next: true }, Request::Display(true)),
+        (
+            PanelAction::Display { next: false },
+            Request::Display(false),
+        ),
+    ];
+    for (action, request) in leaving {
+        workflow.set_panel_extras(extra_rows(
+            ExtraTarget::Mouse,
+            vec![vec![extra("Leave", action.clone(), 1)]],
+        ));
+        workflow.open_mouse(true);
+        assert_eq!(workflow.mouse_key(Key::Drag), Some(Request::MouseDrag));
+        assert_eq!(
+            workflow.choose_mouse_key(Key::Extra(0, 0)),
+            None,
+            "{action:?}"
+        );
+        assert!(workflow.mouse.dragging && workflow.mouse_open());
+        assert_eq!(
+            workflow.frame().label.unwrap().text,
+            "End drag before leaving the panel"
+        );
+        // With the drag ended the tile does what it says.
+        assert_eq!(workflow.mouse_key(Key::Drag), Some(Request::MouseDrag));
+        assert_eq!(
+            workflow.choose_mouse_key(Key::Extra(0, 0)),
+            Some(request),
+            "{action:?}"
+        );
+    }
+    // A setting that keeps the panel is no reason to end a drag.
+    workflow.set_panel_extras(extra_rows(
+        ExtraTarget::Mouse,
+        vec![vec![extra(
+            "Faster",
+            PanelAction::Setting {
+                setting: Setting::FasterLine,
+            },
+            1,
+        )]],
+    ));
+    workflow.open_mouse(true);
+    assert_eq!(workflow.mouse_key(Key::Drag), Some(Request::MouseDrag));
+    assert_eq!(
+        workflow.choose_mouse_key(Key::Extra(0, 0)),
+        Some(Request::Setting(Setting::FasterLine))
+    );
+    assert!(workflow.mouse.dragging && workflow.mouse_open());
     // Close stops scanning and keeps Panel scanning, as the panel's own key does,
     // letting go of a held drag.
     workflow.set_panel_extras(extra_rows(
