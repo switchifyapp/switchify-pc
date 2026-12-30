@@ -109,6 +109,15 @@ describe("the settings index", () => {
   it("describes the current value in words", () => {
     const ctx = context();
     expect(entry("scan-rate").value(ctx)).toBe("Every 1 s");
+    // Radar follows a speed only while the mouse panel scans by itself.
+    const radar = (config: Partial<FindContext["config"]>) => entry("radar").value(context({ config: { ...defaultPointScanConfig, ...config } }));
+    const manualMouse = { ...defaultScanPreferences, mouse: { automatic: false } };
+    expect(radar({})).toBe("Follows line speed");
+    expect(radar({ radarSpeed: 3 })).toBe("4 of 5");
+    expect(radar({ scanPreferences: manualMouse })).toBe("Manual, Next and Previous move the beam");
+    expect(radar({ radarSpeed: 3, scanPreferences: manualMouse })).toBe("Manual, Next and Previous move the beam");
+    expect(radar({ automatic: false, scanPreferences: { ...defaultScanPreferences, mouse: { automatic: true } } })).toBe("Follows line speed");
+    expect(radar({ radarStart: "off", scanPreferences: manualMouse })).toBe("Off");
     expect(entry("switch-list").value(ctx)).toBe("Space switch: Select");
     expect(entry("switch-list").value(context({ bindings: [] }))).toBe("None yet");
     expect(entry("switch-list").value(context({ bindings: null }))).toBeNull();

@@ -6,7 +6,7 @@ import { embed, similarity, type StaticModel } from "./semantic";
 import type { AccountView, AppSettings, AppState, Binding, BuiltinPanelView, CustomPanel, PointScanConfig, PointScanState, ScanArea } from "../types";
 import { actionLabel } from "../scanning/useSwitches";
 import { afterSelectionLabels, keepsPanelOnScreen, lastModeName, scannerAreas, scannerCardNames, scannerCardsLabel, selectOpensHome, selectStartsLabels, startPanelLabel, startPanelTitle } from "../scanning/useScanning";
-import { autoScanRateLabel, itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, scanProgressLabel, sharedOptions } from "../scanning/preferences";
+import { areaOptions, autoScanRateLabel, itemScanning, scanSettingsChange, resolveScanPreferences, itemScanningLabels, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, scanProgressLabel, sharedOptions } from "../scanning/preferences";
 import { speedLevelLabel } from "../settings/pointerSpeedScale";
 import { textSizeLabel } from "../settings/textSize";
 import { effectiveUpdateChannel, updateChannelLabel, updatesConfigured } from "../settings/updateChannel";
@@ -171,7 +171,7 @@ const catalogue = [
   { id: "auto-select", label: "Auto select", words: ["click options", "auto click", "automatic click", "delay", "dwell", "toggle auto select"], page: "scanning", section: "areas", area: "point",
     value: (c) => c.config ? (c.config.autoSelectEnabled ? `On, after ${seconds(c.config.autoSelectDelayMs)}` : "Off") : null, related: ["point-method", "dwell"] },
   { id: "radar", label: sectionLabel("mouse", "radar"), words: ["mouse panel", "mouse scanning", "radar speed", "beam", "pointer ring", "start at pointer", "turn off radar"], page: "mouse", section: "radar",
-    value: (c) => c.config?.radarStart === "off" ? "Off" : c.config ? (c.config.radarSpeed == null ? "Follows line speed" : `${c.config.radarSpeed + 1} of 5`) : null, related: ["pointer-speed", "repeat"] },
+    value: (c) => c.config?.radarStart === "off" ? "Off" : !c.config ? null : !areaOptions(c.config, "mouse").automatic ? "Manual, Next and Previous move the beam" : c.config.radarSpeed == null ? "Follows line speed" : `${c.config.radarSpeed + 1} of 5`, related: ["pointer-speed", "repeat"] },
   { id: "movement", label: "Automatic or manual scanning", words: ["auto", "manual", "step", "moves on its own", "next moves"], page: "scanning", section: "movement",
     value: (c) => c.config ? (c.config.automatic ? "Automatic" : "Manual, Next and Previous move the highlight") : null, related: ["scan-rate", "advanced", "switch-list"] },
   { id: "scan-rate", label: autoScanRateLabel, words: ["speed", "slower", "faster", "too fast", "too slow", "seconds", "interval", "time on each item", "rate", "step", "tempo", "pace", "dwell time"], page: "scanning", section: "movement",

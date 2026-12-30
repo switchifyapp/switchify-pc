@@ -640,6 +640,28 @@ it("brings the area header into view and restores the overview on Back", async (
   }
 });
 
+const radarFollowsLine = "Follows Line speed in Point scanning until you choose a speed here.";
+const radarOwnSpeed = "How fast the beam turns and grows.";
+const radarByHand = "Only used in automatic scanning.";
+it.each([
+  { name: "the mouse panel scans automatically and the radar follows", config: {}, summary: radarFollowsLine, detail: /^Sets how fast the beam turns and grows\. Areas move at the auto scan rate\.$/ },
+  { name: "the mouse panel scans automatically and the radar has its own speed", config: { radarSpeed: 3 }, summary: radarOwnSpeed, detail: /^Areas move at the auto scan rate\.$/ },
+  // Radar scanned by hand takes fixed steps, so no speed is in use, the radar's own or the line's.
+  { name: "the mouse panel scans manually and the radar follows", config: { scanPreferences: { ...defaultScanPreferences, mouse: { automatic: false } } }, summary: radarByHand, detail: /^In manual scanning, Next and Previous turn the beam and move the pointer one fixed step at a time\.$/ },
+  { name: "the mouse panel scans manually and the radar has its own speed", config: { radarSpeed: 3, scanPreferences: { ...defaultScanPreferences, mouse: { automatic: false } } }, summary: radarByHand, detail: /one fixed step at a time\.$/ },
+  { name: "the mouse panel scans manually as the keyboard does", config: { scanPreferences: { ...defaultScanPreferences, keyboard: { automatic: false } } }, summary: radarByHand, detail: /one fixed step at a time\.$/ },
+  { name: "the rest is manual and the mouse panel automatic", config: { automatic: false, scanPreferences: { ...defaultScanPreferences, mouse: { automatic: true } } }, summary: radarFollowsLine, detail: /^Sets how fast the beam turns and grows\./ },
+])("says what Radar speed does when $name", async ({ config, summary, detail }) => {
+  mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config: { ...defaultPointScanConfig, ...config } } : initial);
+  render(<PointScan />);
+  await screen.findByText(initial.message);
+  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
+  expect(screen.getByRole("group", { name: "Radar speed" })).toHaveAccessibleDescription(summary);
+  for (const other of [radarFollowsLine, radarOwnSpeed, radarByHand].filter(other => other !== summary)) expect(screen.queryByText(other)).not.toBeInTheDocument();
+  showNoteDetail("radar speed");
+  expect(screen.getByText(detail)).toBeInTheDocument();
+});
+
 it("sets the radar speed on the mouse page, following line speed until chosen", async () => {
   mocks.invoke.mockImplementation(async (command, args) => command === "get_point_scan" ? { ...initial, config: { ...defaultPointScanConfig, speed: 1, radarSpeed: undefined } } : { ...initial, config: args.config });
   render(<PointScan />);
