@@ -620,25 +620,25 @@ it("saves the shared panel pointer-avoidance choice from the mouse, keyboard and
   expect(screen.getByText(/Set with the Position tile on the keyboard or mouse panel/)).toBeInTheDocument();
 });
 
-// The Mouse page as the app shows it: the scanning settings with the pointer settings among them.
-function MousePage({ settings }: { settings: AppSettings }) {
-  const controller = useScanning();
-  return <ScanningSection controller={controller} settings={settings} onSettingsChange={() => {}} />;
-}
 const scanSpeedSummary = "How long the pointer waits between blocks when it keeps moving.";
+const automaticScanSpeed = /^Scan speed waits as long as the mouse panel takes to move between tiles/;
+const manualScanSpeed = /^In manual scanning the mouse panel does not move between tiles by itself, so Scan speed waits the panel's auto scan rate between blocks\./;
 it.each([
-  { name: "the mouse panel scans automatically", preferences: { mouse: { intervalMs: 1500 } }, app: {}, blockSpeed: scanSpeedSummary, rate: "Seconds per highlight. Less time means faster scanning." },
-  { name: "the mouse panel scans manually", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1.5 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed." },
-  { name: "it scans manually as the keyboard does", preferences: { keyboard: { automatic: false, intervalMs: 700 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed." },
-  { name: "it scans manually with a time set", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: { mouseBlockIntervalMs: 700 }, blockSpeed: scanSpeedSummary, rate: "Used in automatic scanning, and by Block speed set to Scan speed." },
-  { name: "it scans manually with repeat off", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: { mouseRepeatEnabled: false }, blockSpeed: "Turn on Repeat mouse movement and scrolling to use this.", rate: "Used in automatic scanning, and by Block speed set to Scan speed." },
-])("says what Block speed's Scan speed follows when $name", async ({ preferences, app, blockSpeed, rate }) => {
+  { name: "the mouse panel scans automatically", preferences: { mouse: { intervalMs: 1500 } }, app: {}, blockSpeed: scanSpeedSummary, rate: "Seconds per highlight. Less time means faster scanning.", detail: automaticScanSpeed },
+  { name: "the mouse panel scans manually", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1.5 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },
+  { name: "it scans manually as the keyboard does", preferences: { keyboard: { automatic: false, intervalMs: 700 } }, app: {}, blockSpeed: "Follows the auto scan rate while the mouse panel scans manually. Auto scan rate: 1 s", rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },
+  { name: "it scans manually with a time set", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: { mouseBlockIntervalMs: 700 }, blockSpeed: scanSpeedSummary, rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },
+  { name: "it scans manually with repeat off", preferences: { mouse: { automatic: false, intervalMs: 1500 } }, app: { mouseRepeatEnabled: false }, blockSpeed: "Turn on Repeat mouse movement and scrolling to use this.", rate: "Used in automatic scanning, and by Block speed set to Scan speed.", detail: manualScanSpeed },
+])("says what Block speed's Scan speed follows when $name", async ({ preferences, app, blockSpeed, rate, detail }) => {
   const config = { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, ...preferences } };
   mocks.invoke.mockImplementation(async (command) => command === "get_point_scan" ? { ...initial, config } : initial);
-  render(<MousePage settings={{ ...structuredClone(browserState.settings), ...app }} />);
+  render(<MouseSettings settings={{ ...structuredClone(browserState.settings), ...app }} />);
   await screen.findByText(initial.message);
-  fireEvent.click(screen.getByRole("button", { name: "Customise mouse panel" }));
   expect(screen.getByRole("group", { name: "Block speed" })).toHaveAccessibleDescription(blockSpeed);
+  // The detail says what Scan speed does whichever Block speed is chosen, so it follows how the panel scans.
+  showNoteDetail("block speed");
+  expect(screen.getByText(detail)).toBeInTheDocument();
+  expect(screen.queryByText(detail === manualScanSpeed ? automaticScanSpeed : manualScanSpeed)).not.toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Auto scan rate" })).toHaveAccessibleDescription(rate);
 });
 
@@ -792,9 +792,10 @@ it("names the saved Panel scanning mode and returns focus to the Mouse panel car
   expect(screen.getByRole("button", { name: "Customise mouse panel" })).toHaveFocus();
 });
 
-function MouseSettings() {
+// The Mouse page as the app shows it: the mouse panel's scanning settings with the pointer settings among them.
+function MouseSettings({ settings = browserState.settings }: { settings?: AppSettings }) {
   const scanning = useScanning();
-  return <ScanningSection controller={scanning} panelPage="mouse" settings={browserState.settings} onSettingsChange={() => {}} />;
+  return <ScanningSection controller={scanning} panelPage="mouse" settings={settings} onSettingsChange={() => {}} />;
 }
 
 it("saves the accessible Mouse stop choice and retains failed edits for retry", async () => {

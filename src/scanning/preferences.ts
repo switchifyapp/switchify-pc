@@ -11,6 +11,7 @@ export const patternLabel = 'Scanning pattern';
 export const groupTimeLabel = 'Time inside a row or group';
 export const hidePanelAfterLabel = 'Hide panels after inactivity';
 export const touchPanelsLabel = 'Choose tiles by touch';
+export const autoScanRateLabel = 'Auto scan rate';
 export const keepPanelLabel = 'Keep a panel on screen';
 export const itemScanningLabels: Record<ItemScanning, string> = {
   grouped: 'Row scanning', rowGroups: 'Row and group scanning', linear: 'Linear scanning',
