@@ -1118,6 +1118,8 @@ mod tests {
 
     pub(super) struct FakeTransport {
         outcomes: Mutex<VecDeque<SendOutcome>>,
+        /// What a send gets once the listed outcomes run out.
+        then: Mutex<SendOutcome>,
         sent: Mutex<Vec<String>>,
     }
 
@@ -1125,8 +1127,22 @@ mod tests {
         pub(super) fn new(outcomes: impl IntoIterator<Item = SendOutcome>) -> Self {
             Self {
                 outcomes: Mutex::new(outcomes.into_iter().collect()),
+                then: Mutex::new(SendOutcome::Sent),
                 sent: Mutex::new(Vec::new()),
             }
+        }
+
+        /// A transport that asks every send to retry until `deliver` is
+        /// called, however many flushes try in the meantime.
+        pub(super) fn out_of_reach() -> Self {
+            let transport = Self::new([]);
+            *transport.then.lock().unwrap() = SendOutcome::Retry;
+            transport
+        }
+
+        /// Sends are delivered from now on.
+        pub(super) fn deliver(&self) {
+            *self.then.lock().unwrap() = SendOutcome::Sent;
         }
 
         pub(super) fn sent(&self) -> Vec<String> {
@@ -1142,7 +1158,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .pop_front()
-                .unwrap_or(SendOutcome::Sent);
+                .unwrap_or_else(|| *self.then.lock().unwrap());
             Box::pin(async move { outcome })
         }
     }
@@ -1249,38 +1265,38 @@ mod tests {
 
     #[tokio::test]
     async fn failed_reports_queue_flush_and_keep_a_stable_opaque_id() {
-        let transport = Arc::new(FakeTransport::new([
-            SendOutcome::Retry,
-            SendOutcome::Sent,
-            SendOutcome::Sent,
-        ]));
+        // Opting in starts a flush and so does the report. Either may be the
+        // one that sends it, and when the first is asked to retry before the
+        // second starts, both do. So every send is asked to retry until the
+        // report is seen to be kept, however many flushes tried.
+        let transport = Arc::new(FakeTransport::out_of_reach());
         let (service, path) = test_service(TelemetryConsent::Undecided, transport.clone());
         service.set_consent(TelemetryConsent::Enabled);
         service.report_exception("first failure", "1.0.0", "macos");
         let retried = wait_until(|| {
             !service.inner.flushing.load(Ordering::Acquire)
-                && transport.sent().len() == 1
+                && !transport.sent().is_empty()
                 && load_disk(&path).is_some_and(|disk| disk.queue.len() == 1)
         })
         .await;
-        // A report held in memory and missing on disk is a save that failed;
-        // one missing from both was never queued.
+        let queued = service
+            .inner
+            .data
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .queue
+            .len();
         assert!(
             retried,
-            "the retrying flush should finish (sent={}, flushing={}, queued={}, queued on disk={:?})",
+            "the retrying flush should finish (sent={}, flushing={}, queued={queued}, queued on disk={:?})",
             transport.sent().len(),
             service.inner.flushing.load(Ordering::Acquire),
-            service
-                .inner
-                .data
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .queue
-                .len(),
             load_disk(&path).map(|disk| disk.queue.len())
         );
         let first_disk = load_disk(&path).unwrap();
         assert_eq!(first_disk.queue.len(), 1);
+        let retries = transport.sent().len();
+        transport.deliver();
         service.report_exception("second failure", "1.0.0", "macos");
         let flushed = wait_until(|| {
             let queue_empty = service
@@ -1292,7 +1308,7 @@ mod tests {
                 .is_empty();
             queue_empty
                 && !service.inner.flushing.load(Ordering::Acquire)
-                && transport.sent().len() >= 3
+                && transport.sent().len() >= retries + 2
         })
         .await;
         assert!(
