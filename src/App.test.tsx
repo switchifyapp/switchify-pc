@@ -19,7 +19,7 @@ const expectNavigationEndsWith = (names: readonly string[]) => {
 };
 /** A loaded scanning controller using this config, with its live state adjusted by `state`. */
 const scanningController = (config: scanHooks.ScanningController["config"] = scanHooks.defaultPointScanConfig, state: Partial<NonNullable<scanHooks.ScanningController["state"]>> = {}, update = vi.fn()): scanHooks.ScanningController =>
-  ({ config, state: { config, supported: true, enabled: false, paused: false, phase: "idle", message: "", ...state }, pending: 0, error: null, unsaved: false, update, chooseKeyboardLayout: vi.fn(), retry: vi.fn() });
+  ({ config, state: { config, supported: true, enabled: false, paused: false, phase: "idle", resumesLastMode: false, message: "", ...state }, pending: 0, error: null, unsaved: false, update, chooseKeyboardLayout: vi.fn(), retry: vi.fn() });
 /** Presses Next on each setup step in turn, checking the guide is on that step, and answers Last choices on the way. */
 const continueThrough = async (steps: readonly string[]) => {
   for (const step of steps) {
@@ -77,7 +77,8 @@ describe("Switchify PC shell", () => {
     browserState.accessibility = "granted";
     browserState.bluetooth = "unsupported";
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(localSwitches());
-    const scanning: scanHooks.ScanningController = { config: { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, menu: { automatic: false } } }, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    const manualMenus = { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, menu: { automatic: false } } };
+    const scanning: scanHooks.ScanningController = { config: manualMenus, state: { config: manualMenus, supported: true, enabled: true, paused: false, phase: "idle", resumesLastMode: false, message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
     const receive = captureHandler("onState");
     render(<App />);
@@ -86,6 +87,7 @@ describe("Switchify PC shell", () => {
     expect(screen.getByText("Select opens Home. Manual")).toBeInTheDocument();
     // The kept panel is where scans start, so it is named with how it scans: the keyboard, automatically.
     scanning.config = { ...scanning.config, startPanel: "keyboard", scanPreferences: { ...scanning.config.scanPreferences!, keepPanelOnScreen: true } };
+    scanning.state = { ...scanning.state!, config: scanning.config };
     act(() => receive(structuredClone(browserState)));
     expect(screen.getByText("Keeps the keyboard on screen. Automatic")).toBeInTheDocument();
     scanning.state = { ...scanning.state!, paused: true };
@@ -143,7 +145,7 @@ describe("Switchify PC shell", () => {
     const switches = localSwitches();
     switches.state = { ...switches.state!, keyboardEntry: true };
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
-    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", resumesLastMode: false, message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
     render(<App />);
     await screen.findByRole("heading", { name: "Paused for typing" });
@@ -160,7 +162,7 @@ describe("Switchify PC shell", () => {
     const switches = localSwitches();
     switches.state = { ...switches.state!, keyboardEntry: true };
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
-    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", resumesLastMode: false, message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
     render(<App />);
     // A pause left behind stops every switch, so it comes first, with its own action.
@@ -180,7 +182,7 @@ describe("Switchify PC shell", () => {
     const switches = localSwitches();
     switches.error = switchError;
     vi.spyOn(switchHooks, "useSwitches").mockReturnValue(switches);
-    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    const scanning: scanHooks.ScanningController = { config: scanHooks.defaultPointScanConfig, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", resumesLastMode: false, message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
     const release = vi.spyOn(api, "setSwitchKeysReleased");
     render(<App />);
@@ -860,6 +862,8 @@ describe("Switchify PC shell", () => {
   it("describes the saved scanning settings on the ready screen, not changes still in the form", async () => {
     // Saved: Select starts Point scanning. In the form, not saved: Select opens Home.
     openApp(localSwitches(), { ...readyScanner({ ...scanHooks.defaultPointScanConfig, startWith: "lastMode", controlMode: "point" }), config: scanHooks.defaultPointScanConfig, unsaved: true });
+    // Home's Scanning card goes by what is saved too, so it agrees with the status above it.
+    expect(await screen.findByText("Select starts Point scanning. Automatic")).toBeInTheDocument();
     expect(await reachReadyScreen()).toHaveAccessibleDescription(`Press and release your Select switch: it starts Point scanning. ${howToStop}`);
   });
 
@@ -1303,7 +1307,7 @@ describe("Switchify PC shell", () => {
     unmount();
 
     // Off, Home as shipped and every band are plain, as they scan.
-    const scanning: scanHooks.ScanningController = { config: { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, panelColors: false } }, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
+    const scanning: scanHooks.ScanningController = { config: { ...scanHooks.defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, panelColors: false } }, state: { config: scanHooks.defaultPointScanConfig, supported: true, enabled: true, paused: false, phase: "idle", resumesLastMode: false, message: "Ready" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn() };
     vi.spyOn(scanHooks, "useScanning").mockReturnValue(scanning);
     await openPanels();
     fireEvent.click(await screen.findByRole("button", { name: "Home, not changed" }));

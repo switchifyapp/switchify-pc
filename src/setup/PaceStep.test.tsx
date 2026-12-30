@@ -8,7 +8,7 @@ import { defaultScanPreferences } from "../scanning/preferences";
 
 function controller(config: Partial<PointScanConfig> = {}, extra: Partial<ScanningController> = {}): ScanningController {
   const full = { ...defaultPointScanConfig, ...config };
-  return { config: full, state: { config: full, supported: true, enabled: false, paused: false, phase: "idle", message: "" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn(), ...extra };
+  return { config: full, state: { config: full, supported: true, enabled: false, paused: false, phase: "idle", resumesLastMode: false, message: "" }, pending: 0, error: null, unsaved: false, update: vi.fn(), chooseKeyboardLayout: vi.fn(), retry: vi.fn(), ...extra };
 }
 function reduceMotion(reduce: boolean) {
   Object.defineProperty(window, "matchMedia", { configurable: true, value: (query: string) => ({
