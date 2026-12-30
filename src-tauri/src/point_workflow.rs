@@ -628,9 +628,7 @@ impl Workflow {
         self.refresh_close_to();
         self.menu
             .set_period(self.point.config.menu_scan.interval_ms);
-        // Line or Grid chosen from Home is saved for the next point scan;
-        // Home stays open rather than starting one.
-        if restart && !self.home_open() {
+        if restart && self.restarts_point_scan() {
             self.keyboard = self.new_keyboard();
             self.keyboard_layout_pending = false;
             self.mouse = self.new_mouse();
@@ -722,6 +720,12 @@ impl Workflow {
         self.saved_dock = previous.saved_dock;
     }
     /// Home, or a menu opened from it, is showing. Nothing in it acts at a point.
+    /// Whether choosing Line only or Grid then line starts a point scan at
+    /// once. From Home, or a page opened from it, the choice is saved for
+    /// the next point scan and Home stays open.
+    pub fn restarts_point_scan(&self) -> bool {
+        !self.home_open()
+    }
     pub fn home_open(&self) -> bool {
         self.stage == Stage::Menu
             && (self.menu.kind == Kind::Home
