@@ -2814,28 +2814,35 @@ mod arming_tests {
             mode: Mode::Line,
             ..Config::default()
         };
-        let mut session = scanning(&panel);
-        let (saved, restarts) = with_setting(&panel, Setting::GridMode, Some(&session.technique));
-        assert!(restarts);
-        assert_eq!(
-            (saved.mode, saved.control_mode),
-            (Mode::Grid, ControlMode::Point)
-        );
-        // The scan and the saved settings agree, so nothing waits for a press to save it.
-        session.technique.apply_config(saved.point(), restarts);
-        assert_eq!(session.technique.control_mode(), ControlMode::Point);
-        assert!(!PointScan::sync_mode(
-            &mut saved.clone(),
-            &session.technique
-        ));
-        // The scan ends with no further press. Select then starts from what
-        // was saved: a point scan, not the mouse panel.
-        let next = scanning(&saved);
-        assert_eq!(next.technique.control_mode(), ControlMode::Point);
-        assert!(matches!(
-            next.technique.phase(),
-            crate::point_workflow::Phase::Point(_)
-        ));
+        // Each tile, chosen while the other method is the saved one.
+        for (from, tile, to) in [
+            (Mode::Line, Setting::GridMode, Mode::Grid),
+            (Mode::Grid, Setting::LineMode, Mode::Line),
+        ] {
+            let panel = Config {
+                mode: from,
+                ..panel.clone()
+            };
+            let mut session = scanning(&panel);
+            let (saved, restarts) = with_setting(&panel, tile, Some(&session.technique));
+            assert!(restarts, "{tile:?}");
+            assert_eq!((saved.mode, saved.control_mode), (to, ControlMode::Point));
+            // The scan and the saved settings agree, so nothing waits for a press to save it.
+            session.technique.apply_config(saved.point(), restarts);
+            assert_eq!(session.technique.control_mode(), ControlMode::Point);
+            assert!(!PointScan::sync_mode(
+                &mut saved.clone(),
+                &session.technique
+            ));
+            // The scan ends with no further press. Select then starts from
+            // what was saved: a point scan, not the mouse panel.
+            let next = scanning(&saved);
+            assert_eq!(next.technique.control_mode(), ControlMode::Point);
+            assert!(matches!(
+                next.technique.phase(),
+                crate::point_workflow::Phase::Point(_)
+            ));
+        }
 
         // A setting that restarts nothing leaves the mode alone.
         let session = scanning(&panel);
