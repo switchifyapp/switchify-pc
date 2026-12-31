@@ -797,8 +797,8 @@ it.each([
 
 const movesAnyPanel = "Moves a panel or menu away while the pointer is over it.";
 const movesMousePanelOnly = "With Choose tiles by touch on, this moves only the mouse panel.";
-const staysPutWithTouch = /returns when the pointer moves away\. Menus and the keyboard stay put while Choose tiles by touch is on\.$/;
-const staysPutToTouch = /returns when the pointer moves away\. Menus and the keyboard stay put, so you can touch their tiles\.$/;
+const staysPutWithTouch = /returns when the pointer moves away\. Menus, the keyboard and the icon of a shrunk panel stay put while Choose tiles by touch is on\.$/;
+const staysPutToTouch = /returns when the pointer moves away\. Menus, the keyboard and the icon of a shrunk panel stay put, so you can touch them\.$/;
 it.each([
   { touchPanels: false, panelAvoidsPointer: true, summary: movesAnyPanel, detail: staysPutWithTouch },
   { touchPanels: false, panelAvoidsPointer: false, summary: movesAnyPanel, detail: staysPutWithTouch },

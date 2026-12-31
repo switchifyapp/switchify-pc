@@ -4291,6 +4291,27 @@ fn a_touch_on_the_icon_only_brings_the_panel_back() {
 }
 
 #[test]
+fn a_double_click_on_the_icon_does_not_choose_the_tile_that_appears_under_it() {
+    let mut s = hiding_session(false);
+    s.technique.point.config.touch_panels = true;
+    s.action(Action::OpenMenu(Kind::Media));
+    let key = tile_at(&s, "Mute");
+    unused_for(&mut s, HIDE_AFTER_MS);
+    let icon = shrunk_tile(&s).rect;
+    assert_eq!(s.touched((icon.x, icon.y)), Some(None));
+    assert_eq!(s.touched(key), None, "at once");
+    unused_for(&mut s, 499);
+    assert_eq!(s.touched(key), None, "a moment before the wait is over");
+    s.tick(1, false);
+    assert!(s.touched(key).flatten().is_some());
+    // A switch brings it back ready to touch.
+    s.technique.execution_succeeded();
+    unused_for(&mut s, HIDE_AFTER_MS);
+    s.action(Action::Next);
+    assert!(s.touched(key).flatten().is_some());
+}
+
+#[test]
 fn the_icon_moves_away_from_the_pointer_and_only_when_the_pointer_is_on_it() {
     let mut s = hiding_session(false);
     s.technique.point.config.panel_avoids_pointer = true;

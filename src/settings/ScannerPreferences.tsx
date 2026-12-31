@@ -290,7 +290,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
           about: 'moving away from the pointer',
           // A menu or keyboard that moved away could never be touched, so only the mouse panel still moves.
           summary: resolved.touchPanels ? `With ${touchPanelsLabel} on, this moves only the mouse panel.` : 'Moves a panel or menu away while the pointer is over it.',
-          detail: `A panel that moves away goes to the other side of the screen, and returns when the pointer moves away. ${resolved.touchPanels ? 'Menus and the keyboard stay put, so you can touch their tiles.' : `Menus and the keyboard stay put while ${touchPanelsLabel} is on.`}`,
+          detail: `A panel that moves away goes to the other side of the screen, and returns when the pointer moves away. ${resolved.touchPanels ? 'Menus, the keyboard and the icon of a shrunk panel stay put, so you can touch them.' : `Menus, the keyboard and the icon of a shrunk panel stay put while ${touchPanelsLabel} is on.`}`,
         }} />
     </SettingGroup>}
     {area === 'keyboard' && <SettingGroup section="suggestions" setting="word-prediction" title={sectionLabel("keyboard", "suggestions")} description="Word suggestions on the scanning keyboard.">
@@ -361,7 +361,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     />}
     {area === 'shared' && <div className="scanner-preference" data-setting="touch-panels">
       <Toggle label={touchPanelsLabel} checked={resolved.touchPanels} disabled={disabled} onChange={touchPanels => update('scanPreferences', { ...settings, touchPanels })}
-        note={{ about: 'choosing tiles by touch', summary: 'A touch or mouse click on a tile chooses it.', detail: 'For eye gaze, a touchscreen or a mouse, alongside your switches. It works on menus, your panels and the keyboard. Those panels then stop passing clicks to the window behind them, and stay put under the pointer. The mouse panel does not change.' }} />
+        note={{ about: 'choosing tiles by touch', summary: 'A touch or mouse click on a tile chooses it.', detail: 'For eye gaze, a touchscreen or a mouse, alongside your switches. It works on menus, your panels and the keyboard. Those panels then stop passing clicks to the window behind them, and stay put under the pointer. The mouse panel changes only once it has shrunk: a touch on its icon brings it back.' }} />
     </div>}
 
     </div>

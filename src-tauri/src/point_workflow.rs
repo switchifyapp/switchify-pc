@@ -300,7 +300,12 @@ pub struct Workflow {
     resting: bool,
     /// The Select being handled is a touch on the highlighted tile.
     touched: bool,
+    /// How long touches still choose nothing after one brought the panel back.
+    touch_waits_ms: u64,
 }
+/// The second press of a double click on a shrunk panel's icon comes within
+/// this time, and must not choose the tile that is now under it.
+const TOUCH_WAITS_MS: u64 = 500;
 impl Workflow {
     pub fn new(config: PointSettings, screen: Rect, scale: f64) -> Result<Self, String> {
         let menu_options = config.menu_scan;
@@ -357,6 +362,7 @@ impl Workflow {
             following: false,
             resting: false,
             touched: false,
+            touch_waits_ms: 0,
         })
     }
     /// Replaces the user's panels. An open page keeps its tiles until it is
@@ -2445,6 +2451,7 @@ impl Workflow {
     }
     fn reset_with_keyboard(&mut self, keyboard: crate::scan_keyboard::Keyboard) {
         self.panel_away = None;
+        self.touch_waits_ms = 0;
         self.keyboard = keyboard;
         self.keyboard_layout_pending = false;
         self.mouse = self.new_mouse();
@@ -2785,7 +2792,15 @@ impl Technique for Workflow {
         if self.panel_away.is_some() {
             // The icon has no tiles: a touch on it is the switch that
             // brings the panel back.
-            return crate::scan_panel::click_area(&frame).is_some_and(|area| area.contains(point));
+            let taken =
+                crate::scan_panel::click_area(&frame).is_some_and(|area| area.contains(point));
+            if taken {
+                self.touch_waits_ms = TOUCH_WAITS_MS;
+            }
+            return taken;
+        }
+        if self.touch_waits_ms > 0 {
+            return false;
         }
         let cell = match self.stage {
             Stage::Menu => self.menu.cell_at(&frame, point),
@@ -2886,6 +2901,7 @@ impl Technique for Workflow {
         }
     }
     fn update(&mut self, ms: u64, context: UpdateContext) {
+        self.touch_waits_ms = self.touch_waits_ms.saturating_sub(ms);
         if self.key_repeating() {
             if context.paused {
                 self.end_key_repeat();

@@ -1189,6 +1189,21 @@ fn a_resting_panel_follows_edits_and_a_deleted_one_gives_way_to_home() {
     assert_eq!(place(&session.technique), Place::Home);
     assert_eq!(session.technique.phase(), waiting);
     assert!(!highlighted_anywhere(&session.technique));
+    // A shrunk one stays an icon, and becomes that of the panel in its place.
+    session.technique.hide_unused_panel();
+    let icon = |session: &Session<Workflow>| {
+        let tiles = session.technique.frame().tiles;
+        assert_eq!(tiles.len(), 1);
+        tiles[0].style.unwrap().icon
+    };
+    assert_eq!(icon(&session), Some("House"));
+    let mine = board("mine", "Mine", vec![vec![("Back", PanelAction::Back)]]);
+    session.technique.set_panels(vec![mine]);
+    assert_eq!(icon(&session), Some("PanelsTopLeft"));
+    session.technique.set_panels(vec![]);
+    assert_eq!(icon(&session), Some("House"));
+    session.action(Action::Select);
+    assert_eq!(session.technique.phase(), waiting);
     // Still resting, so a phone joining starts no scan on Home either.
     assert!(session.technique.retain_panel());
     assert_eq!(session.technique.phase(), waiting);

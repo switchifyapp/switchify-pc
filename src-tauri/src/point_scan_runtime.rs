@@ -198,8 +198,8 @@ pub fn interrupt(app: &AppHandle) {
 }
 /// Whether the panels stay on screen while `request` runs. The panels are
 /// click-through, so a mouse panel click reaches the window under them. The
-/// parts that take clicks are the exception: the menu bar, and all of a
-/// panel whose tiles are chosen by touch. A click over one of those hides the
+/// parts that take clicks are the exception: the menu bar, and with tiles
+/// chosen by touch all of a panel that takes them or a shrunk panel's icon. A click over one of those hides the
 /// panels first and reaches the window underneath, so Switchify's own click
 /// never chooses a tile.
 fn keeps_visuals(request: &Request, over_click_area: bool) -> bool {

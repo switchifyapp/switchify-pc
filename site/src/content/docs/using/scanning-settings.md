@@ -1,6 +1,6 @@
 ---
 title: Scanning settings
-description: What Select starts, keeping a panel on screen, automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, hiding panels after inactivity, choosing tiles by touch, and how the highlight looks.
+description: What Select starts, keeping a panel on screen, automatic or manual movement, scan rate, first-item and in-group timing, time remaining, sound while scanning, pass limit, scanning pattern, what happens after a selection, shrinking panels after inactivity, choosing tiles by touch, and how the highlight looks.
 ---
 
 These settings are on the **Scanning** page. They save as you change them and apply straight away. The row of tiles at the top of the page shows what each section is set to; choose one to go to it, or type what you are looking for in **Find a setting**.
@@ -66,7 +66,7 @@ Either way the panel comes back as it was. If it was waiting for Select it still
 
 If your phone connects or disconnects while the panel waits for Select, it carries on waiting. That includes a panel that stopped at its pass limit.
 
-With [Choose tiles by touch](#choose-tiles-by-touch) on, you can touch a tile on the waiting panel without pressing Select first. The mouse panel can't be touched.
+With [Choose tiles by touch](#choose-tiles-by-touch) on, you can touch a tile on the waiting panel without pressing Select first. The mouse panel's tiles can't be touched.
 
 If Switchify PC can't show the panel, for example while no display can be read, Home says so and the panel appears as soon as it can.
 
@@ -140,7 +140,7 @@ When you haven't used a switch for that long, the open panel shrinks to a small 
 
 Press any switch to bring the panel back. That press does nothing else, so it won't choose a tile, move the highlight or click. A switch set to open a panel, such as the keyboard, opens that panel as usual, and a switch set to **Stop scanning** stops it.
 
-With [Choose tiles by touch](#choose-tiles-by-touch) on, a touch or click on the icon brings the panel back too. With it off, clicks pass through the icon to the window behind it. If **Move away from the pointer** is also on, the icon then moves aside when the pointer is over it.
+With [Choose tiles by touch](#choose-tiles-by-touch) on, a touch or click on the icon brings the panel back too. For half a second after that, touches choose nothing, so a double click doesn't choose a tile. The icon stays put under the pointer. With **Choose tiles by touch** off, clicks pass through the icon to the window behind it, and **Move away from the pointer** moves the icon aside as it does a panel.
 
 This differs from a panel you hide yourself with [**Hide panel**](/using/panels/#hide-a-panel). That one leaves nothing on screen, and stays hidden until you press **Select** or a switch set to **Hide / show panel**.
 
@@ -191,7 +191,7 @@ It works on [Home](/using/home-menu/) and the other menus, [your own panels](/us
 
 The keyboard, the mouse panel, Home and the action menus share one position on the screen. Change it with the **Position** tile on the keyboard or the mouse panel.
 
-Menus and the keyboard stay put while [Choose tiles by touch](#choose-tiles-by-touch) is on, and the note under **Move away from the pointer** then says that it moves only the mouse panel. **Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
+Menus, the keyboard and the icon of a shrunk panel stay put while [Choose tiles by touch](#choose-tiles-by-touch) is on, and the note under **Move away from the pointer** then says that it moves only the mouse panel. **Move away from the pointer** is under **Panel position** on the **Mouse panel**, **Menus** or **Keyboard** card. It is one setting, so changing it on any of those cards changes it for all of them. When it is on, a panel or menu under the pointer moves to the other side of the screen and comes back when the pointer moves away.
 
 ## Point scanning
 
