@@ -269,8 +269,9 @@ impl PeripheralManager {
 
 impl Drop for PeripheralManager {
     fn drop(&mut self) {
-        // SAFETY: clearing the delegate is always allowed. It stops callbacks
-        // before the delegate is released.
+        // SAFETY: clearing the delegate is always allowed. A callback already
+        // running keeps its own reference to the delegate, and its event is
+        // dropped by the manager generation check in `macos.rs`.
         unsafe { self.manager.setDelegate(None) };
     }
 }
@@ -307,6 +308,16 @@ impl LocalCharacteristic {
     }
 }
 
+/// What a phone sees of one published characteristic.
+#[cfg(test)]
+#[derive(Debug, PartialEq)]
+pub struct CharacteristicLayout {
+    pub uuid: Option<Uuid>,
+    pub properties: CBCharacteristicProperties,
+    pub permissions: CBAttributePermissions,
+    pub value: Option<Vec<u8>>,
+}
+
 /// A primary service this computer publishes.
 pub struct LocalService(Retained<CBMutableService>);
 
@@ -333,6 +344,32 @@ impl LocalService {
     /// same UUID from before a Bluetooth reset.
     pub fn is_same(&self, service: &PublishedService) -> bool {
         object_id(&*self.0) == object_id(&*service.0)
+    }
+
+    #[cfg(test)]
+    pub fn layout(&self) -> Vec<CharacteristicLayout> {
+        // SAFETY: reading the characteristics of a valid service has no
+        // preconditions.
+        let characteristics = unsafe { self.0.characteristics() }.unwrap();
+        characteristics
+            .iter()
+            .map(|characteristic| {
+                let local = characteristic
+                    .downcast_ref::<CBMutableCharacteristic>()
+                    .unwrap();
+                // SAFETY: reading properties of a valid characteristic has no
+                // preconditions.
+                let (properties, permissions, value) =
+                    unsafe { (local.properties(), local.permissions(), local.value()) };
+                let value = value.map(|value| value.to_vec());
+                CharacteristicLayout {
+                    uuid: Characteristic(characteristic).uuid(),
+                    properties,
+                    permissions,
+                    value,
+                }
+            })
+            .collect()
     }
 }
 
@@ -463,35 +500,6 @@ mod tests {
         let rebuilt = LocalService::new(FIRST_UUID, &[]);
         assert!(current.is_same(&reported(&current)));
         assert!(!current.is_same(&reported(&rebuilt)));
-    }
-
-    #[test]
-    fn a_service_publishes_its_characteristics_in_order() {
-        let first = characteristic(FIRST_UUID);
-        let second = characteristic(SECOND_UUID);
-        let service = LocalService::new(FIRST_UUID, &[&second, &first]);
-        // SAFETY: reading the characteristics of a valid service has no
-        // preconditions.
-        let published = unsafe { service.0.characteristics() }.unwrap();
-        let uuids: Vec<_> = published
-            .iter()
-            .map(|characteristic| Characteristic(characteristic).uuid())
-            .collect();
-        assert_eq!(uuids, [Some(SECOND_UUID), Some(FIRST_UUID)]);
-    }
-
-    #[test]
-    fn a_fixed_value_is_published() {
-        let status = LocalCharacteristic::new(
-            FIRST_UUID,
-            CBCharacteristicProperties::Read,
-            CBAttributePermissions::Readable,
-            Some(b"status"),
-        );
-        // SAFETY: reading the value of a valid characteristic has no
-        // preconditions.
-        let value = unsafe { status.0.value() }.unwrap();
-        assert_eq!(value.to_vec(), b"status");
     }
 
     #[test]
