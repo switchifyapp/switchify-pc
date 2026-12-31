@@ -3205,6 +3205,7 @@ mod arming_tests {
             automatic: false,
             ..Config::default()
         };
+        config.scan_preferences.hide_panels = true;
         config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
         let controller = Controller::<PointScan>::with_config(config);
         let mut data = controller.data.lock().unwrap();
@@ -3281,6 +3282,7 @@ mod arming_tests {
             ..Config::default()
         };
         config.scan_preferences.menu.interval_ms = Some(250);
+        config.scan_preferences.hide_panels = true;
         config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
         let controller = Controller::<PointScan>::with_config(config);
         let mut data = controller.data.lock().unwrap();

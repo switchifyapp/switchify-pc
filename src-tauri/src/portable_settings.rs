@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use tauri::{AppHandle, Manager};
 
-pub const SCHEMA_VERSION: u32 = 45;
+pub const SCHEMA_VERSION: u32 = 46;
 const MAX_CUSTOM_PROFILES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -359,6 +359,7 @@ pub fn parse(mut value: Value, schema_version: u32) -> Result<Document, ParseErr
                 "keepPanelOnScreen",
                 Value::Bool(false),
             )?,
+            45 => upgrade_v45(value)?,
             _ => add_setting(
                 value,
                 version,
@@ -856,6 +857,19 @@ fn upgrade_v38(value: Value) -> Result<Value, ParseError> {
     Ok(value)
 }
 
+/// Version 45 had a time to hide unused panels after, with 0 for off, and no
+/// separate on/off choice.
+fn upgrade_v45(value: Value) -> Result<Value, ParseError> {
+    let mut value = bump_version(value, 45)?;
+    let preferences = value
+        .pointer_mut("/pointScan/scanPreferences")
+        .and_then(Value::as_object_mut)
+        .filter(|p| p.contains_key("hidePanelAfterMs") && !p.contains_key("hidePanels"))
+        .ok_or_else(|| ParseError::Invalid("it does not match version 45 settings".into()))?;
+    crate::scan_preferences::split_hide_panel_time(preferences);
+    Ok(value)
+}
+
 /// Version 10 had no switch timing or first-item and in-group scan timing.
 fn upgrade_v10(mut value: Value) -> Result<Value, ParseError> {
     if value.get("schemaVersion") != Some(&Value::from(10)) {
@@ -1108,6 +1122,14 @@ pub fn apply(
 /// A current document as an older version wrote it.
 #[cfg(test)]
 pub(crate) fn written_by(mut value: Value, version: u32) -> Value {
+    if version < 46 {
+        let preferences = value["pointScan"]["scanPreferences"]
+            .as_object_mut()
+            .unwrap();
+        if preferences.remove("hidePanels") == Some(Value::Bool(false)) {
+            preferences["hidePanelAfterMs"] = Value::from(0);
+        }
+    }
     if version < 45 {
         value["pointScan"]["scanPreferences"]
             .as_object_mut()

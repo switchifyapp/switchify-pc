@@ -6,7 +6,7 @@ import { afterSelectionLabels, lastModeName, modeCardNames, scannerAreas, scanne
 import { PatternOptions } from './PatternOptions';
 import { isPickerMenu, MenuOptions, MyPanelOptions } from './panelOptions';
 import { blockSpeedLabel, scanSpeedLabel } from './PointerSection';
-import { areaOptions, autoScanRateLabel, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, keyboardLeadsMouseScanning, followsKeyboardLabel, followKeyboardLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
+import { areaOptions, autoScanRateLabel, followsSharedScanSettings, scanSettingsChange, sharedOptions, defaultScanPreferences, resolveScanPreferences, usualAfterSelection, savedKeyboardWait, itemScanning, patternLabel, groupTimeLabel, hidePanelsLabel, hidePanelAfterLabel, touchPanelsLabel, keepPanelLabel, keyboardLeadsMouseScanning, followsKeyboardLabel, followKeyboardLabel, scanProgressLabel, lightPanels, type ItemScanning } from '../scanning/preferences';
 import type { Binding, BuiltinPanelView, CustomPanel, PanelSize, PanelTheme, PointScanConfig, ScanArea, ScannerColor, ScanOptions, StartMenu, StartPanel } from '../types';
 import { SettingGroup, SettingNote, Toggle, type NoteProps, OptionGroup, TimeStepper, ColourSwatches, lineSpeedOptions, sizeOptions } from './controls';
 import { autoSelectDelayRange, firstItemRange, hidePanelAfterRange, scanRateRange } from './timing';
@@ -158,7 +158,7 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
       <StartPanelPicker value={config.startPanel ?? 'mouse'} panels={panels} builtins={builtins} kept={kept} disabled={disabled} onChange={value => update('startPanel', value)} />
       <div className="scanner-preference" data-setting="keep-panel">
         <Toggle label={keepPanelLabel} checked={kept} disabled={disabled} onChange={keepPanelOnScreen => update('scanPreferences', { ...settings, keepPanelOnScreen })}
-          note={{ about: 'keeping a panel on screen', summary: 'The panel chosen above stays on screen between scans.', detail: `It shows whenever scanning is ready, and comes back when a scan ends. With automatic scanning it waits without a highlight until you press Select. ${selectStartsLabels.legend} is not used while this is on. The panel covers part of the screen, and the windows behind it keep their size. ${hidePanelAfterLabel} still hides it.` }} />
+          note={{ about: 'keeping a panel on screen', summary: 'The panel chosen above stays on screen between scans.', detail: `It shows whenever scanning is ready, and comes back when a scan ends. With automatic scanning it waits without a highlight until you press Select. ${selectStartsLabels.legend} is not used while this is on. The panel covers part of the screen, and the windows behind it keep their size. ${hidePanelsLabel} still hides it.` }} />
       </div>
     </SettingGroup>}
     {area === 'shared' && <section className="scanner-areas" aria-labelledby="scanner-areas-title" data-section="areas" data-setting="advanced">
@@ -350,10 +350,14 @@ export function ScannerPreferences({ controller, panelPage, onOpenPanel, panels 
     {field('direction', 'Initial direction', locked => <OptionGroup<ScanOptions['direction']> legend="Initial direction" disabled={locked} value={effective.direction} options={[{ value: 'forward', label: 'Forward' }, { value: 'reverse', label: 'Reverse' }]} onChange={value => change('direction', value)} />)}
     {field('passLimit', 'Pass limit', locked => <OptionGroup<number> legend="Pass limit" disabled={locked} value={effective.passLimit} options={[1, 2, 3, 5, 0].map(value => ({ value, label: value ? `${value} ${value === 1 ? 'pass' : 'passes'}` : 'Unlimited' }))} onChange={value => change('passLimit', value)}
       note={{ about: 'the pass limit', summary: 'After this many automatic passes, scanning waits for Select.', detail: 'Unlimited keeps scanning until you pause or stop.' }} />)}
-    {area === 'shared' && <TimeStepper
-      setting="hide-panels" label={hidePanelAfterLabel} range={hidePanelAfterRange} zeroLabel="Off" disabled={disabled} value={resolved.hidePanelAfterMs}
+    {area === 'shared' && <div className="scanner-preference" data-setting="hide-panels">
+      <Toggle label={hidePanelsLabel} checked={resolved.hidePanels} disabled={disabled} onChange={hidePanels => update('scanPreferences', { ...settings, hidePanels })}
+        note={{ about: 'hiding panels after inactivity', summary: 'Hides an open panel when you stop using your switches.', detail: 'Press any switch to bring the panel back where it was. That press does nothing else, unless the switch opens a panel or stops scanning.' }} />
+    </div>}
+    {area === 'shared' && resolved.hidePanels && <TimeStepper
+      label={hidePanelAfterLabel} range={hidePanelAfterRange} disabled={disabled} value={resolved.hidePanelAfterMs}
       onChange={hidePanelAfterMs => update('scanPreferences', { ...settings, hidePanelAfterMs })}
-      note={{ about: 'hiding panels after inactivity', summary: 'Hides an open panel when no switch is used for this long.', detail: 'Press any switch to bring the panel back where it was. That press does nothing else, unless the switch opens a panel or stops scanning.' }}
+      note={{ about: 'the time before panels hide', summary: 'Using a switch starts the time again.' }}
     />}
     {area === 'shared' && <div className="scanner-preference" data-setting="touch-panels">
       <Toggle label={touchPanelsLabel} checked={resolved.touchPanels} disabled={disabled} onChange={touchPanels => update('scanPreferences', { ...settings, touchPanels })}

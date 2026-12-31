@@ -132,7 +132,9 @@ Choosing **Back** in a menu opens the menu above it afresh, scanning from the be
 
 ## Hide panels after inactivity
 
-**Hide panels after inactivity** is off unless you set a time. It is under **More options** on the Scanning page, below **Pass limit**. Use **−** and **+** to change it five seconds at a time, up to 300 seconds, which is 5 minutes.
+**Hide panels after inactivity** is off unless you turn it on. It is under **More options** on the Scanning page, below **Pass limit**.
+
+When it is on, **Time before panels hide** appears below it. It starts at 30 seconds. Use **−** and **+** to change it five seconds at a time, from 5 seconds up to 300 seconds, which is 5 minutes. If you turn the setting off, your time is kept for when you turn it on again.
 
 When you haven't used a switch for that long, the open panel leaves the screen so you can see what is behind it. Home and the other menus, [your own panels](/using/panels/), the keyboard and the mouse panel all hide this way. The panel keeps its page and highlight, and scanning stops until it comes back.
 
@@ -171,7 +173,7 @@ It works on [Home](/using/home-menu/) and the other menus, [your own panels](/us
 - While you can choose their tiles, these panels do not pass clicks to the window behind them. Move or hide the panel to reach what it covers. A panel left on screen while scanning is off passes clicks through again, apart from its **Settings** button.
 - These panels stay where they are while the pointer is over them, even with **Move away from the pointer** turned on.
 - Open a panel with a switch first. A touch does not start scanning, and it does not bring back a hidden panel. A panel [kept on screen](#keep-a-panel-on-screen) is already open, so you can touch it straight away.
-- A touch counts as using the panel, so it starts the **Hide panels after inactivity** time again.
+- A touch counts as using the panel, so it starts the **Time before panels hide** again.
 - While a key is repeating, a touch on a tile you could choose stops it and chooses nothing. While a message is waiting for Select, such a touch clears it and chooses nothing. An empty slot or the tab of the page already open does neither.
 - A tile that acts at the pointer, such as **Left click** on one of your panels, in More clicks or added to the keyboard, can't be chosen by touch, because the pointer is on the tile. A short message says so, and the next touch or Select clears it. After you choose a point with point scanning, the clicks offered there can be touched, and they act at the point you chose.
 - A click Switchify PC makes for you never chooses a tile. A click from a switch set to **Left click at the pointer** goes to the window behind the panel, which hides for a moment to let it through, as it does with this setting off. A click sent from your phone does nothing on the panel.

@@ -41,7 +41,7 @@ If you stop partway through a word, suggestions for that word can return when sc
 
 The keyboard stays on the same page. When you disconnect, Switchify releases held keys and mouse buttons, clears manual modifiers such as Shift and cancels pending selections.
 
-To clear a panel while scanning is off, choose **Pause listening** in the tray or menu bar. If listening is already paused, choose **Resume listening** first, then **Pause listening**. Choose **Resume listening** when you want to use local switches again. If you set [Hide panels after inactivity](/using/scanning-settings/#hide-panels-after-inactivity), the panel also hides by itself after that time.
+To clear a panel while scanning is off, choose **Pause listening** in the tray or menu bar. If listening is already paused, choose **Resume listening** first, then **Pause listening**. Choose **Resume listening** when you want to use local switches again. If you turn on [Hide panels after inactivity](/using/scanning-settings/#hide-panels-after-inactivity), the panel also hides by itself after the time you chose.
 
 The computer's Escape key is an emergency stop only while the phone's switches are running the computer's scanning (see [Remote scanning](/android/pc-control/#remote-scanning)). At other times, to stop the phone controlling the computer, choose **Disconnect** on Home or in **Settings** > **Mobile**, **Disconnect devices** in the tray or menu bar, or disconnect from the phone.
 

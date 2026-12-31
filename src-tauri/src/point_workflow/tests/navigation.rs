@@ -1037,6 +1037,7 @@ fn a_resting_panel_hides_unused_and_comes_back_resting() {
     use crate::point_scan::StartPanel;
     const HIDE_AFTER_MS: u64 = 5000;
     let mut config = keeping(StartPanel::Menu(Kind::Media));
+    config.scan_preferences.hide_panels = true;
     config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
     let waiting = Phase::Workflow(WorkflowPhase::MenuSuspended);
     let mut session = resting(&config, None);
@@ -1357,6 +1358,7 @@ fn a_switch_that_opens_the_hidden_resting_panel_starts_its_scan() {
         for by_inactivity in [false, true] {
             let name = format!("{kind:?} inactivity {by_inactivity}");
             let mut config = keeping(StartPanel::Menu(kind));
+            config.scan_preferences.hide_panels = true;
             config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
             let mut session = resting(&config, None);
             if by_inactivity {
