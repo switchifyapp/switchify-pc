@@ -1921,6 +1921,36 @@ fn update_tiles(
     }
     Ok(())
 }
+/// How much of a panel on screen is drawn again for the next one.
+#[cfg(not(target_os = "macos"))]
+#[derive(Debug, PartialEq)]
+enum Redraw {
+    /// The tiles that differ.
+    Changed,
+    /// Every tile, in the windows it already has, so the panel does not blink.
+    Every,
+    /// Every tile, with all windows hidden first.
+    Afresh,
+}
+#[cfg(not(target_os = "macos"))]
+fn redraw(
+    shown: &TileCache,
+    tiles: usize,
+    opacity: u8,
+    clicks: crate::scanning::ClickArea,
+) -> Redraw {
+    if shown.opacity != opacity {
+        Redraw::Afresh
+    } else if shown.clicks == clicks {
+        Redraw::Changed
+    } else if tiles < shown.tiles.len() {
+        // Drawing every tile forgets which windows the last panel used, so
+        // the ones left over have to be hidden before that.
+        Redraw::Afresh
+    } else {
+        Redraw::Every
+    }
+}
 fn render_tiles(
     tiles: &[crate::scanning::FrameTile],
     opacity: u8,
@@ -1945,12 +1975,11 @@ fn render_tiles(
         #[cfg(not(target_os = "macos"))]
         {
             // Unchanged tiles are not presented again, so a change that
-            // reaches every tile starts from nothing.
-            if slot.1.opacity != opacity || tiles.len() < slot.1.tiles.len() {
-                hide_tiles(&mut slot);
-            } else if slot.1.clicks != clicks {
-                // The same windows are used again, so they need not blink.
-                slot.1.tiles.clear();
+            // reaches every tile has to forget them first.
+            match redraw(&slot.1, tiles.len(), opacity, clicks) {
+                Redraw::Changed => {}
+                Redraw::Every => slot.1.tiles.clear(),
+                Redraw::Afresh => hide_tiles(&mut slot),
             }
             let (hosts, previous) = &mut *slot;
             if let Err(error) = present_tiles(hosts, previous, tiles, opacity, clicks) {
@@ -4687,6 +4716,32 @@ mod ownership_tests {
         assert!(
             super::update_tiles(&[], &current, current.len(), |_, _| Err("failed".into())).is_err()
         );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn only_a_new_opacity_or_fewer_tiles_with_other_clicks_hides_a_panel_to_redraw_it() {
+        use super::{redraw, Redraw, TileCache};
+        use crate::{
+            scan_tile::test_tile,
+            scanning::{ClickArea, TileRole},
+        };
+        let shown = TileCache {
+            tiles: vec![test_tile(TileRole::Utility, "Key"); 3],
+            opacity: 80,
+            clicks: ClickArea::Absorb,
+            ..Default::default()
+        };
+        for tiles in [1, 3, 9] {
+            assert_eq!(
+                redraw(&shown, tiles, 80, ClickArea::Absorb),
+                Redraw::Changed
+            );
+            assert_eq!(redraw(&shown, tiles, 90, ClickArea::Absorb), Redraw::Afresh);
+        }
+        assert_eq!(redraw(&shown, 1, 80, ClickArea::Panel), Redraw::Afresh);
+        assert_eq!(redraw(&shown, 3, 80, ClickArea::Panel), Redraw::Every);
+        assert_eq!(redraw(&shown, 9, 80, ClickArea::MenuBar), Redraw::Every);
     }
 
     #[test]

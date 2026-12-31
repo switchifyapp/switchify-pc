@@ -1,8 +1,8 @@
 //! Mouse clicks and touches on a scanned panel. A panel takes them on the
 //! Settings item of its menu bar and, when tiles are chosen by touch, on the
 //! whole panel or the icon it has shrunk to. The native panel hosts report
-//! where a press and its release happened, in the scan engine's screen coordinates, and the scan tick,
-//! which runs on the main thread with the app handle, acts on the click.
+//! where a press and its release happened, in the scan engine's screen
+//! coordinates, and the scan tick, which runs on the main thread with the app handle, acts on the click.
 //! A press is kept with a sum of the tile it was made on, never the tile's
 //! text, and is dropped when that tile is replaced, moves or goes away, so
 //! it never chooses a tile that took another's place.
