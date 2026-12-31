@@ -1,6 +1,6 @@
 ---
 name: switchify-panels
-description: Build, change, rearrange and delete a switch user's Switchify PC panels, prediction abbreviations, built-in menus and extra keyboard or mouse tiles with the switchify command-line tool. Use when someone asks for a Switchify panel, scanning panel, switch access panel, or a change to Switchify PC's Home or other built-in menus on this computer.
+description: Build, change, rearrange and delete a switch user's Switchify PC panels, prediction abbreviations, built-in menus and extra keyboard or mouse tiles, and pause or resume switch listening, with the switchify command-line tool. Use when someone asks for a Switchify panel, scanning panel, switch access panel, or a change to Switchify PC's Home or other built-in menus, or asks to pause or resume Switchify PC's switch listening, on this computer.
 ---
 
 # Switchify PC panels
@@ -17,7 +17,7 @@ Full guide for people: https://pc.theswitchify.app/using/other-apps/
    - Command not found: ask the person to open Switchify PC, go to **Settings**, then **Other apps**, and choose **Add to PATH** (Windows) or **Add the link** (Mac). On Windows, a program that was already running keeps its old PATH, so restart the agent from a new terminal. On a Mac the link is in `~/.local/bin`, which must be on PATH.
    - Exit code 3: Switchify PC is not running. Ask the person to start it.
    - `"allowed": false` or exit code 4: ask the person to turn on **Let other apps edit my panels** in **Settings**, **Other apps**. You can't turn it on yourself, and you shouldn't try to find a way round it.
-2. For abbreviations, skip the panel checks below. Read only the requested shortcuts.
+2. For abbreviations, skip the panel checks below. Read only the requested shortcuts. To pause or resume listening, skip step 4 too: it needs no panels.
 3. Run `switchify reference` once and keep its answer. It gives the limits, the JSON schema of a panel, every tile action with its parameters, the key names, the tile colours and the built-in menus. Use only what it lists. Do not guess action types, key names or colours.
 4. Run `switchify panels list` to see what the person already has, so you don't duplicate a panel or clash with a name.
 
@@ -50,12 +50,19 @@ Commands print JSON on stdout except for help and version information. A failure
 | `switchify menus get <kind>` | A menu as it is now and as it shipped |
 | `switchify menus set <kind> --if-version <n> [--file <panel.json>]` | Rearrange a built-in menu |
 | `switchify menus reset <kind> --if-version <n>` | Put a built-in menu back as it shipped |
+| `switchify listening status` | Whether switch listening is paused, and when a timed pause ends |
+| `switchify listening pause [--for <seconds>]` | Pause listening, until resumed or for 1 to 3600 seconds |
+| `switchify listening resume` | Resume listening |
 
 Without `--file`, or with `--file -`, the panel JSON is read from stdin. Writing the JSON to a temporary file and passing `--file` avoids shell quoting problems, especially in PowerShell.
 
 ## Abbreviations
 
 Check `switchify reference` for `abbreviations` and its limits. If it is missing, update Switchify PC first. Use 1 to 32 ASCII letters or digits for a shortcut. Case does not matter. Create and update take a JSON string such as `"Be right back!"` on stdin or in a file. Keep it to one line of at most 63 characters. Use the version from get for update or delete. The keyboard offers the saved text as the first prediction when the person types the whole shortcut. They choose it to replace the shortcut and add a space. When signed in, shortcuts and full text sync to other computers on the account.
+
+## Pausing listening
+
+While listening is paused, the person cannot scan with the switches on this computer, so they may have no way to use it. Pause only when they ask, never for your own convenience. Use `--for` unless they want it paused until they resume, and tell them how to end it: **Resume listening** on Home, in the tray or in the menu bar. A new pause replaces the one before, so run `switchify listening status` first and leave a pause they started alone unless they ask. If `switchify reference` has no `listening`, update Switchify PC first.
 
 ## Exit codes
 

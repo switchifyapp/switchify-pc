@@ -82,7 +82,7 @@ export const settingsCategories = [
   { id: "general", title: "General", description: "Starting Switchify with your computer, and text size." },
   { id: "input", title: "Input", description: "Dwell clicking and repeating held keys." },
   { id: "privacy", title: "Privacy", description: "Choose whether to share anonymous diagnostics." },
-  { id: "other-apps", title: "Other apps", description: "Let an AI agent or another app build and change your panels." },
+  { id: "other-apps", title: "Other apps", description: "Let an AI agent or another app change your panels and pause switch listening." },
   { id: "updates", title: "Updates", description: "Check, download and install app updates, and choose stable or pre-release." },
   mobileCategory,
   accountCategory,

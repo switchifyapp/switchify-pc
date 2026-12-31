@@ -119,9 +119,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub text_size_percent: u16,
     /// Whether other apps on this computer, such as the `switchify`
-    /// command-line tool an AI agent runs, may read and change panels. Off
-    /// until the user turns it on. Local to this install, so allowing it on
-    /// one computer never opens another.
+    /// command-line tool an AI agent runs, may read and change panels and
+    /// abbreviations, and pause and resume switch listening. Off until
+    /// the user turns it on. Local to this install, so allowing it on one
+    /// computer never opens another.
     #[serde(default)]
     pub other_apps_edit_panels: bool,
     /// Whether updates come from stable releases only or pre-releases too,

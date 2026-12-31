@@ -447,6 +447,9 @@ pub(crate) enum Listening {
     },
 }
 
+/// The longest pause that ends by itself.
+pub(crate) const MAX_PAUSE_SECONDS: u32 = 3600;
+
 impl Listening {
     pub(crate) fn from_request(
         released: bool,
@@ -457,7 +460,7 @@ impl Listening {
             (false, None) => Ok(Self::Active),
             (true, None) => Ok(Self::Paused),
             // Use elapsed time for expiry. The wall clock is only for display.
-            (true, Some(delay @ 1..=3600)) => Ok(Self::Until {
+            (true, Some(delay @ 1..=MAX_PAUSE_SECONDS)) => Ok(Self::Until {
                 deadline: now + std::time::Duration::from_secs(delay.into()),
                 display_ms: crate::state::now_ms() + i64::from(delay) * 1000,
             }),

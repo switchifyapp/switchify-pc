@@ -298,7 +298,8 @@ impl TrayController {
 }
 
 /// Hands the switch keys back to other applications, or takes them again.
-/// Home, the tray and timer expiry all run on the main thread.
+/// Home, the tray, the command-line tool and timer expiry all run on the main
+/// thread.
 fn set_switch_keys_released_inner(
     app: &AppHandle,
     model: &AppModel,

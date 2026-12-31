@@ -8,8 +8,9 @@
 //! user to have turned on "Let other apps edit my panels" on this computer;
 //! every change goes through the same store the in-app editor saves through,
 //! so validation, versions, the scan runtime and settings sync all behave
-//! exactly as for a local edit. Panel contents, including the text tiles
-//! type, are never logged.
+//! exactly as for a local edit. With the same permission a tool can pause and
+//! resume switch listening, as Home and the tray do. Panel contents, including
+//! the text tiles type, are never logged.
 use crate::{
     builtin_panels,
     custom_panels::{self, CustomPanel, Expect, Refusal},
@@ -17,6 +18,7 @@ use crate::{
     panel_actions::{self, PanelAction},
     panel_extras::{self, PanelExtras, Target},
     scan_menu::Kind,
+    scanning_runtime::{Listening, MAX_PAUSE_SECONDS},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -50,6 +52,9 @@ pub(crate) enum Request {
     Reference,
     Abbreviations {
         action: crate::abbreviations::Action,
+    },
+    Listening {
+        action: ListeningAction,
     },
     ListPanels,
     GetPanel {
@@ -97,10 +102,44 @@ pub(crate) enum Request {
     },
 }
 
+/// What to do about switch listening. A pause without a time lasts until
+/// someone resumes, as in the tray.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum ListeningAction {
+    Status,
+    Pause { resume_after_seconds: Option<u32> },
+    Resume,
+}
+
+/// Whether the user's switches are handed back to other apps, and when a
+/// timed pause ends.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListeningState {
+    paused: bool,
+    resumes_at_ms: Option<i64>,
+}
+
+impl From<&crate::state::AppState> for ListeningState {
+    fn from(state: &crate::state::AppState) -> Self {
+        Self {
+            paused: state.switch_keys_released,
+            resumes_at_ms: state.listening_resumes_at_ms,
+        }
+    }
+}
+
 impl Request {
-    /// Whether the request reads or changes the user's panels, which needs
-    /// their permission. Status, the reference and checking a panel do not.
-    fn touches_panels(&self) -> bool {
+    /// Whether the request reads or changes the user's panels or their
+    /// switch listening, which needs their permission. Status, the reference
+    /// and checking a panel do not.
+    fn needs_permission(&self) -> bool {
         !matches!(
             self,
             Self::Status
@@ -134,7 +173,7 @@ pub(crate) fn fail(code: Code, message: impl Into<String>) -> Failure {
     }
 }
 
-const NOT_ALLOWED: &str = "Switchify PC does not let other apps edit panels on this computer. Turn on Let other apps edit my panels in Settings, Other apps.";
+const NOT_ALLOWED: &str = "Switchify PC does not let other apps make changes on this computer. Turn on Let other apps edit my panels in Settings, Other apps.";
 
 impl Failure {
     fn from_refusal(refusal: Refusal, what: &str) -> Self {
@@ -165,8 +204,12 @@ pub(crate) trait Store: Send + Sync {
         &self,
         action: crate::abbreviations::Action,
     ) -> Result<Vec<crate::abbreviations::Entry>, Failure>;
-    /// Whether the user lets other apps read and change panels and abbreviations.
+    /// Whether the user lets other apps read and change panels and
+    /// abbreviations, and pause and resume switch listening.
     fn allowed(&self) -> bool;
+    fn listening(&self) -> ListeningState;
+    /// Pauses or resumes switch listening, and says how it is left.
+    fn set_listening(&self, next: Listening) -> ListeningState;
     fn app_version(&self) -> String;
     fn panels(&self) -> Vec<CustomPanel>;
     fn overrides(&self) -> BTreeMap<String, CustomPanel>;
@@ -217,7 +260,7 @@ pub(crate) fn handle(store: &dyn Store, bytes: &[u8]) -> Value {
 }
 
 fn respond(store: &dyn Store, request: Request) -> Result<Value, Failure> {
-    if request.touches_panels() && !store.allowed() {
+    if request.needs_permission() && !store.allowed() {
         return Err(fail(Code::NotAllowed, NOT_ALLOWED));
     }
     match request {
@@ -236,6 +279,23 @@ fn respond(store: &dyn Store, request: Request) -> Result<Value, Failure> {
             } else {
                 Ok(json!(entries.pop()))
             }
+        }
+        Request::Listening { action } => {
+            let (released, seconds) = match action {
+                ListeningAction::Status => return Ok(json!(store.listening())),
+                ListeningAction::Pause {
+                    resume_after_seconds,
+                } => (true, resume_after_seconds),
+                ListeningAction::Resume => (false, None),
+            };
+            // Resuming what is not paused changes nothing, so Home's
+            // activity never says that listening resumed.
+            if !released && !store.listening().paused {
+                return Ok(json!(store.listening()));
+            }
+            let next = Listening::from_request(released, seconds, std::time::Instant::now())
+                .map_err(|error| fail(Code::BadRequest, error))?;
+            Ok(json!(store.set_listening(next)))
         }
         Request::ListPanels => Ok(json!(store.panels())),
         Request::GetPanel { id } => store
@@ -682,6 +742,7 @@ pub(crate) fn reference() -> Value {
         "protocol": PROTOCOL,
         "limits": limits,
         "abbreviations": crate::abbreviations::LIMITS,
+        "listening": { "maxPauseSeconds": MAX_PAUSE_SECONDS },
         "panel": panel,
         "extras": {
             "targets": panel_extras::ALL.map(|target| target.key()),
@@ -738,6 +799,13 @@ impl Store for AppStore {
             .state
             .settings
             .other_apps_edit_panels
+    }
+    fn listening(&self) -> ListeningState {
+        (&self.0.state::<crate::state::AppModel>().snapshot()).into()
+    }
+    fn set_listening(&self, next: Listening) -> ListeningState {
+        let model = self.0.state::<crate::state::AppModel>();
+        (&crate::set_switch_keys_released_inner(&self.0, &model, next)).into()
     }
     fn app_version(&self) -> String {
         self.0.package_info().version.to_string()

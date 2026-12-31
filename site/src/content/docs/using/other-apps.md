@@ -1,6 +1,6 @@
 ---
 title: Other apps and AI agents
-description: Ask an AI assistant to change your Switchify PC panels. Set it up once, install the Switchify skill, and ask for changes in your own words.
+description: Ask an AI assistant to change your Switchify PC panels, or pause switch listening from a script. Set it up once, install the Switchify skill, and ask for changes in your own words.
 ---
 
 ## Let an AI assistant change your panels
@@ -15,7 +15,7 @@ Use an assistant that can install skills and run commands on the switch user's c
 
 ## Set it up once
 
-This is off until you turn it on. The permission lets other apps on this computer read your panels, including personal text in phrase tiles, and change or delete them. It also gives access to saved abbreviations and their full text. You can turn it off again at any time.
+This is off until you turn it on. The permission lets other apps on this computer read your panels, including personal text in phrase tiles, and change or delete them. It also gives access to saved abbreviations and their full text, and lets other apps pause and resume switch listening. You can turn it off again at any time.
 
 1. In Switchify PC, open **Settings**, then **Other apps**, and turn on **Let other apps edit my panels**.
 2. Under **Command-line tool**, choose **Add the link** on Mac or **Add to PATH** on Windows. The tool already comes with Switchify PC; this makes it easier for your assistant to find. If the setting says it is already added, continue to the next step. On Windows, restart an assistant or terminal that was already open so it picks up the change.
@@ -49,12 +49,13 @@ While **Let other apps edit my panels** is on, other apps on this computer can:
 - change or delete your panels
 - rearrange the built-in menus or put them back as they came
 - add or change rows and columns around the keyboard and mouse keys
+- pause and resume [switch listening](#pause-and-resume-listening)
 
 This tool cannot change your switches, general settings, or the permission itself. It does not activate the tiles it creates: a tile acts when you choose it.
 
 The permission stays on this computer. Turning it on here does not turn it on on your other computers. If you are [signed in](/account-and-privacy/#account), panel changes sync to your other computers in the same way as changes you make yourself.
 
-To stop other apps reading or changing panels, turn off **Let other apps edit my panels** in **Settings**, **Other apps**.
+To stop other apps reading or changing panels, or pausing listening, turn off **Let other apps edit my panels** in **Settings**, **Other apps**.
 
 ## See what another app changed
 
@@ -98,8 +99,28 @@ Switchify PC must be running. Commands print JSON except for help and version in
 | `switchify menus get <kind>` | One built-in menu, as it is now and as it came |
 | `switchify menus set <kind> --if-version <n> --file menu.json` | Rearranges a built-in menu |
 | `switchify menus reset <kind> --if-version <n>` | Puts a built-in menu back as it came |
+| `switchify listening status` | Says whether switch listening is paused |
+| `switchify listening pause` | Pauses listening until it is resumed |
+| `switchify listening pause --for <seconds>` | Pauses listening for up to an hour |
+| `switchify listening resume` | Resumes listening |
 
-Leave out `--file` to read the panel from standard input. `reference`, `panels validate` and `extras validate` work while the setting is off. Reading or changing saved tiles needs it on.
+Leave out `--file` to read the panel from standard input. `reference`, `panels validate` and `extras validate` work while the setting is off. Reading or changing saved tiles, and every `listening` command, needs it on.
+
+## Pause and resume listening
+
+`switchify listening pause` does the same as **Pause listening** on Home, in the tray or in the menu bar. Your switches stop scanning and work as normal keys in other apps. A script can use this before it starts a game or another app that needs the same keys, and run `switchify listening resume` afterwards.
+
+While listening is paused, you cannot use your computer's own switches to scan. If a script might not get as far as resuming, give the pause a time. This one ends by itself after five minutes:
+
+```sh
+switchify listening pause --for 300
+```
+
+The time can be from 1 to 3600 seconds. A new pause replaces the one before, including a pause you started yourself. You can always choose **Resume listening** on Home, in the tray or in the menu bar. Restarting Switchify PC also ends the pause.
+
+If a phone is running the computer's scanning, it carries on until its session ends.
+
+Each command prints `paused` and `resumesAtMs`, the time a timed pause ends in milliseconds since 1970. Without a timer, `resumesAtMs` is `null`. If `switchify reference` does not include `listening`, update Switchify PC first.
 
 ## Abbreviations
 
