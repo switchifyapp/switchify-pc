@@ -1946,8 +1946,11 @@ fn render_tiles(
         {
             // Unchanged tiles are not presented again, so a change that
             // reaches every tile starts from nothing.
-            if slot.1.opacity != opacity || slot.1.clicks != clicks {
+            if slot.1.opacity != opacity || tiles.len() < slot.1.tiles.len() {
                 hide_tiles(&mut slot);
+            } else if slot.1.clicks != clicks {
+                // The same windows are used again, so they need not blink.
+                slot.1.tiles.clear();
             }
             let (hosts, previous) = &mut *slot;
             if let Err(error) = present_tiles(hosts, previous, tiles, opacity, clicks) {

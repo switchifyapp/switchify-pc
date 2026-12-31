@@ -130,7 +130,7 @@ pub struct Preferences {
     /// Shared by every panel. Missing beside a time means the settings were
     /// saved before the choice existed; see `split_hide_panel_time`.
     pub hide_panels: bool,
-    /// How long an open panel goes without a switch before it hides. Kept
+    /// How long an open panel goes without a switch before it shrinks. Kept
     /// while `hide_panels` is off, so turning it on again needs no setting up.
     pub hide_panel_after_ms: u64,
     /// A mouse click or touch on a tile of a menu or the keyboard chooses

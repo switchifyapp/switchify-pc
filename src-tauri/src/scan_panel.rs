@@ -292,7 +292,9 @@ pub fn menu_bar(frame: &Frame) -> Option<Rect> {
 pub fn click_area(frame: &Frame) -> Option<Rect> {
     match frame.clicks {
         crate::scanning::ClickArea::MenuBar => menu_bar(frame),
-        crate::scanning::ClickArea::Panel => frame.clicks.rect(&frame.tiles),
+        crate::scanning::ClickArea::Panel | crate::scanning::ClickArea::Absorb => {
+            frame.clicks.rect(&frame.tiles)
+        }
     }
 }
 

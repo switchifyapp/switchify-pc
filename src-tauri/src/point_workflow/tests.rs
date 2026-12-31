@@ -4082,7 +4082,7 @@ fn highlight_hide_tile(target: ExtraTarget) -> Session<Workflow> {
 const HIDE_AFTER_MS: u64 = 5000;
 
 /// `config` with panels that shrink after [`HIDE_AFTER_MS`]. No pass limit, so a
-/// scan left alone is still running when its panel hides.
+/// scan left alone is still running when its panel shrinks.
 fn hiding(mut config: Config) -> Config {
     config.scan_preferences.hide_panels = true;
     config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
@@ -4091,7 +4091,7 @@ fn hiding(mut config: Config) -> Config {
 }
 
 /// A scan from Home. Scanning automatically, its highlight is due to move on
-/// the very tick its panel hides.
+/// the very tick its panel shrinks.
 fn hiding_session(automatic: bool) -> Session<Workflow> {
     let config = hiding(Config {
         automatic,
@@ -4304,6 +4304,27 @@ fn a_double_click_on_the_icon_does_not_choose_the_tile_that_appears_under_it() {
     assert_eq!(s.touched(key), None, "a moment before the wait is over");
     s.tick(1, false);
     assert!(s.touched(key).flatten().is_some());
+    // The mouse panel takes the second click too, so it does not reach the
+    // window behind, and stays under the pointer to do it.
+    let mut mouse = hiding_session(false);
+    mouse.technique.point.config.touch_panels = true;
+    mouse.technique.point.config.panel_avoids_pointer = true;
+    mouse.action(Action::OpenMouse);
+    mouse.technique.execution_succeeded();
+    let open = mouse.frame().tiles[0].rect;
+    unused_for(&mut mouse, HIDE_AFTER_MS);
+    let icon = shrunk_tile(&mouse).rect;
+    let at = (icon.x + 32.0, icon.y + 32.0);
+    mouse.technique.set_pointer(Some(at));
+    assert_eq!(mouse.touched(at), Some(None));
+    mouse.technique.set_pointer(Some(at));
+    assert_eq!(mouse.frame().tiles[0].rect, open);
+    assert_eq!(mouse.frame().clicks, crate::scanning::ClickArea::Absorb);
+    assert!(mouse.technique.takes_clicks_at(at));
+    unused_for(&mut mouse, 500);
+    mouse.technique.set_pointer(Some(at));
+    assert_eq!(mouse.frame().clicks, crate::scanning::ClickArea::MenuBar);
+    assert_ne!(mouse.frame().tiles[0].rect, open);
     // A switch brings it back ready to touch.
     s.technique.execution_succeeded();
     unused_for(&mut s, HIDE_AFTER_MS);

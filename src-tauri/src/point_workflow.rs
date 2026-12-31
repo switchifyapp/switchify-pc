@@ -300,11 +300,12 @@ pub struct Workflow {
     resting: bool,
     /// The Select being handled is a touch on the highlighted tile.
     touched: bool,
-    /// How long touches still choose nothing after one brought the panel back.
+    /// How long the panel still absorbs clicks after a touch brought it back.
     touch_waits_ms: u64,
 }
 /// The second press of a double click on a shrunk panel's icon comes within
-/// this time, and must not choose the tile that is now under it.
+/// this time. It must not choose what is now under it, nor reach the window
+/// behind a panel that passes clicks through.
 const TOUCH_WAITS_MS: u64 = 500;
 impl Workflow {
     pub fn new(config: PointSettings, screen: Rect, scale: f64) -> Result<Self, String> {
@@ -1180,7 +1181,7 @@ impl Workflow {
     /// Dock to draw the open panel at instead of `dock`, while the pointer is over it.
     fn avoiding(&self) -> Option<crate::scan_panel::Dock> {
         // A panel that moved away from the pointer could never be touched.
-        if !self.point.config.panel_avoids_pointer || self.touchable() {
+        if !self.point.config.panel_avoids_pointer || self.touchable() || self.touch_waits_ms > 0 {
             return None;
         }
         // Use the same measured frame as rendering, never a keyboard-sized proxy.
@@ -3141,7 +3142,9 @@ impl Technique for Workflow {
         // with. Settings applied without a restart do not remake the open
         // panel, so the current settings for the stage are applied here, to
         // panels and to point scanning alike.
-        if self.touchable() {
+        if self.touch_waits_ms > 0 {
+            frame.clicks = crate::scanning::ClickArea::Absorb;
+        } else if self.touchable() {
             frame.clicks = crate::scanning::ClickArea::Panel;
         }
         let preferences = self.active_preferences();

@@ -140,7 +140,7 @@ When you haven't used a switch for that long, the open panel shrinks to a small 
 
 Press any switch to bring the panel back. That press does nothing else, so it won't choose a tile, move the highlight or click. A switch set to open a panel, such as the keyboard, opens that panel as usual, and a switch set to **Stop scanning** stops it.
 
-With [Choose tiles by touch](#choose-tiles-by-touch) on, a touch or click on the icon brings the panel back too. For half a second after that, touches choose nothing, so a double click doesn't choose a tile. The icon stays put under the pointer. With **Choose tiles by touch** off, clicks pass through the icon to the window behind it, and **Move away from the pointer** moves the icon aside as it does a panel.
+With [Choose tiles by touch](#choose-tiles-by-touch) on, a touch or click on the icon brings the panel back too. For half a second after that, clicks on the panel do nothing, so a double click doesn't choose a tile. The icon stays put under the pointer. With **Choose tiles by touch** off, clicks pass through the icon to the window behind it, and **Move away from the pointer** moves the icon aside as it does a panel.
 
 This differs from a panel you hide yourself with [**Hide panel**](/using/panels/#hide-a-panel). That one leaves nothing on screen, and stays hidden until you press **Select** or a switch set to **Hide / show panel**.
 

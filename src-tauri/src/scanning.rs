@@ -242,6 +242,9 @@ pub enum ClickArea {
     /// The whole panel, so that a touch on a tile chooses it and one that
     /// misses a tile does not land on the window behind.
     Panel,
+    /// The whole panel, but nothing on it can be chosen, Settings included:
+    /// a touch has only just brought it back under the pointer.
+    Absorb,
 }
 impl ClickArea {
     /// The rectangle of `tiles`, one panel's tiles, that takes clicks.
@@ -250,7 +253,7 @@ impl ClickArea {
             .iter()
             .find(|tile| match self {
                 Self::MenuBar => tile.is_menu_bar(),
-                Self::Panel => tile.is_panel_background(),
+                Self::Panel | Self::Absorb => tile.is_panel_background(),
             })
             .map(|tile| tile.rect)
     }
@@ -600,7 +603,8 @@ pub trait Technique {
     fn frame(&self) -> Frame;
     fn add_progress(&self, _frame: &mut Frame) {}
     fn phase(&self) -> Self::Phase;
-    /// A panel that is hidden, or shrunk to its icon, keeps its navigation state but must not advance or accept selections.
+    /// A panel that is hidden, or shrunk to its icon, keeps its navigation
+    /// state but must not advance or accept selections.
     fn panel_hidden(&self) -> bool {
         false
     }
