@@ -17,7 +17,7 @@ Full guide for people: https://pc.theswitchify.app/using/other-apps/
    - Command not found: ask the person to open Switchify PC, go to **Settings**, then **Other apps**, and choose **Add to PATH** (Windows) or **Add the link** (Mac). On Windows, a program that was already running keeps its old PATH, so restart the agent from a new terminal. On a Mac the link is in `~/.local/bin`, which must be on PATH.
    - Exit code 3: Switchify PC is not running. Ask the person to start it.
    - `"allowed": false` or exit code 4: ask the person to turn on **Let other apps edit my panels** in **Settings**, **Other apps**. You can't turn it on yourself, and you shouldn't try to find a way round it.
-2. For abbreviations, skip the panel checks below. Read only the requested shortcuts.
+2. For abbreviations, skip the panel checks below. Read only the requested shortcuts. To pause or resume listening, skip step 4 too: it needs no panels.
 3. Run `switchify reference` once and keep its answer. It gives the limits, the JSON schema of a panel, every tile action with its parameters, the key names, the tile colours and the built-in menus. Use only what it lists. Do not guess action types, key names or colours.
 4. Run `switchify panels list` to see what the person already has, so you don't duplicate a panel or clash with a name.
 

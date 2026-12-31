@@ -52,7 +52,7 @@ export type AppSettings = {
   syncSwitches: boolean;
   /** Main window text size as a percentage, or 0 to match the system. */
   textSizePercent: number;
-  /** Other apps on this computer, such as the switchify command-line tool, may read and change panels. */
+  /** Other apps on this computer, such as the switchify command-line tool, may read and change panels and abbreviations, and pause switch listening. */
   otherAppsEditPanels: boolean;
   /** Stable releases only, or pre-releases too; null follows the running build. Kept on this computer. */
   updateChannel: UpdateChannel | null;
