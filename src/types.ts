@@ -384,6 +384,8 @@ export type PointScanState = {
   paused: boolean;
   message: string;
   supported: boolean;
+  /** Why the connected phone's scanning is off, when this computer turned down the switches it chose. */
+  phoneRefused?: string | null;
 };
 
 export type Abbreviation = { shortcut: string; text: string; version: number };

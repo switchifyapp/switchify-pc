@@ -127,6 +127,29 @@ fn pc_switch_pages_require_a_bounded_offset_and_explicit_catalog_request() {
 }
 
 #[test]
+fn a_refused_pc_switches_start_replies_in_the_shape_android_reads() {
+    // Android takes an error reply whose code and message are strings and
+    // shows its own text for a start that failed. The message that names the
+    // manual scanners is longer, and nothing else about the reply differs.
+    let mut config = crate::point_scan::Config::default();
+    config.scan_preferences.point.automatic = Some(false);
+    config.scan_preferences.keyboard.automatic = Some(false);
+    config.scan_preferences.menu.automatic = Some(true);
+    let message = config.phone_scanning_blocked().unwrap();
+    assert!(
+        message.contains("point scanning, the mouse panel and the keyboard"),
+        "{message}"
+    );
+    let reply = error_response(Some("start-1"), "input_failed", &message);
+    assert!(reply.len() <= MAX_MESSAGE_BYTES);
+    assert_eq!(
+        serde_json::from_str::<Value>(&reply).unwrap(),
+        json!({"version":1,"id":"start-1","type":"error","ok":false,
+            "error":{"code":"input_failed","message":message}})
+    );
+}
+
+#[test]
 fn pc_switch_selection_requires_a_unique_bounded_id_per_input() {
     assert!(valid_desktop_payload(
         "switch.profile.list",

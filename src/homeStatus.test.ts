@@ -4,6 +4,8 @@ import { defaultScanPreferences } from "./scanning/preferences";
 import { defaultPointScanConfig } from "./scanning/useScanning";
 import type { CustomPanel, PointScanState, StartPanel } from "./types";
 
+const refused = "Manual scanning is on for menus. PC Switches on Android starts once the switches chosen there cover Select, Next and Previous.";
+
 const scanning: PointScanState = { config: defaultPointScanConfig, enabled: true, paused: false, phase: "idle", message: "Scanning is off.", supported: true, resumesLastMode: false };
 const ready: HomeStatusInput = { accessibility: "granted", bluetooth: "advertising", switchesLoaded: true, hasSelect: true, error: null, scanning };
 
@@ -24,6 +26,8 @@ describe("homeStatus", () => {
     ["Remote in control when otherwise ready", { scanning: { ...scanning, remote: true } }, "Remote in control", "neutral"],
     ["Remote in control without a local Select", { scanning: { ...scanning, remote: true }, bluetooth: "connected", hasSelect: false }, "Remote in control", "neutral"],
     ["a mobile connection without a local Select", { bluetooth: "connected", hasSelect: false }, "Paused for mobile", "neutral"],
+    ["a mobile connection whose switches were turned down", { bluetooth: "connected", scanning: { ...scanning, phoneRefused: refused } }, "Paused for mobile", "attention"],
+    ["a mobile connection with no switches turned down", { bluetooth: "connected", scanning: { ...scanning, phoneRefused: null } }, "Paused for mobile", "neutral"],
     ["released switch keys", { switchKeysReleased: true, scanning: { ...scanning, enabled: false } }, "Listening paused", "neutral"],
     ["Remote in control while the keys are released", { switchKeysReleased: true, scanning: { ...scanning, remote: true } }, "Remote in control", "neutral"],
     ["switches paused for typing", { switchesPausedForTyping: true, scanning: { ...scanning, enabled: false } }, "Paused for typing", "attention"],
@@ -37,6 +41,15 @@ describe("homeStatus", () => {
     ["scanning off", { scanning: { ...scanning, enabled: false } }, "Switch control", "neutral"],
   ])("names %s", (_, change, title, tone) => {
     expect(homeStatus({ ...ready, ...change })).toMatchObject({ title, tone });
+  });
+
+  it("says why a connected phone's switches were turned down, and only while it is connected and not scanning", () => {
+    const turnedDown = { ...scanning, phoneRefused: refused };
+    expect(homeStatus({ ...ready, bluetooth: "connected", scanning: turnedDown }).message).toBe(`Local scanning is paused while a mobile device is connected. ${refused}`);
+    expect(homeStatus({ ...ready, bluetooth: "connected", scanning: { ...turnedDown, remote: true } })).toMatchObject({ title: "Remote in control", tone: "neutral", message: "Remote controls scanning. Use the switches in Remote; PC Escape stops the session." });
+    const local = homeStatus({ ...ready, scanning: turnedDown });
+    expect(local).toMatchObject({ title: "Ready", tone: "ready" });
+    expect(local.message).not.toContain("Manual scanning");
   });
 
   it("keeps the message on the same case as the title", () => {

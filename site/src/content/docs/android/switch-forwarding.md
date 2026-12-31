@@ -13,7 +13,7 @@ You can use a switch connected to your phone or tablet to scan on the computer. 
 
 A paired phone can see the name and press action of every switch with a learned key or gamepad button. Older Android versions show only the first eight, starting with switches you shared before. Update Switchify on Android to see the full list.
 
-Include **Select** for automatic scanning. For manual scanning, include **Next** and **Previous** too.
+Include **Select** for automatic scanning. For manual scanning, include **Next** and **Previous** too. One part set to manual is enough to need them, even if the rest scan automatically. See [Scanning settings](/using/scanning-settings/).
 
 ## Assign switches on Android
 
@@ -23,6 +23,8 @@ Include **Select** for automatic scanning. For manual scanning, include **Next**
 4. Choose **Start**. Press and release your **Select** switch to start scanning on the computer.
 
 If you change a switch on the computer, stop the session, leave **PC Switches** on Android and open it again. If the list fails to load or the session cannot start, choose **Refresh PC switches**.
+
+The session does not start when a part is set to manual scanning and the switches you assigned leave out **Next** or **Previous**. Setting a part to manual during a session ends it for the same reason. Home on the computer then says which parts are set to manual, under **Paused for mobile**. Assign switches for **Next** and **Previous** on Android and choose **Start**, or turn **Automatic scanning** back on for those parts.
 
 During a session the computer's own switch keys are inactive. Escape still resets scanning. The Android reset time shown under **More options** on the Switches page is the longest possible time. If you assign only some of the saved switches, scanning may reset sooner. Your phone may also stop the session sooner if you hold a switch.
 

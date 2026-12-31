@@ -309,6 +309,9 @@ struct Data<A: Adapter> {
     next_attempt: Option<Instant>,
     /// When to try again to show a panel kept on screen that could not be made.
     rest_retry: Option<Instant>,
+    /// Why the connected phone's scanning is off, as `remote_scan::refused`
+    /// last gave it.
+    phone_refused: Option<String>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -323,6 +326,9 @@ pub struct View<C, P> {
     /// The next Select starts the mode used last whatever the scan is set to
     /// start with, so Home does not say that it opens Home.
     pub resumes_last_mode: bool,
+    /// Why the connected phone's scanning is off, when this computer turned
+    /// its switches down. Home says it while the phone is connected.
+    pub phone_refused: Option<String>,
 }
 impl<A: Adapter> Controller<A> {
     pub fn new(app: &AppHandle) -> Self {
@@ -359,6 +365,7 @@ impl<A: Adapter> Controller<A> {
                 message: "Starting switch scanning...".into(),
                 next_attempt: None,
                 rest_retry: None,
+                phone_refused: None,
             }),
         }
     }
@@ -379,7 +386,16 @@ impl<A: Adapter> Controller<A> {
                 .engine
                 .as_ref()
                 .is_some_and(|e| e.technique.resumes_last_mode()),
+            phone_refused: d.phone_refused.clone(),
         }
+    }
+    /// Takes the reason the phone's switches were turned down, or that there
+    /// is none now. Says whether it changed.
+    fn note_phone_refusal(&self, refused: Option<String>) -> bool {
+        let mut d = self.data.lock().unwrap_or_else(|p| p.into_inner());
+        let changed = d.phone_refused != refused;
+        d.phone_refused = refused;
+        changed
     }
 }
 fn config_path<A: Adapter>(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -2088,6 +2104,14 @@ fn tick<A: Adapter>(app: &AppHandle) {
             &app.state::<crate::state::AppModel>(),
             Listening::Active,
         );
+    }
+    // Also before scan_tick, so none of its early returns leaves Home saying
+    // why a phone was turned down after that stopped being so.
+    if app
+        .state::<Controller<A>>()
+        .note_phone_refusal(crate::remote_scan::refused(app))
+    {
+        publish::<A>(app);
     }
     scan_tick::<A>(app);
     // Reconcile after every exit, including a stopped repeat, panel replacement or pause.
@@ -3940,6 +3964,25 @@ mod arming_tests {
             let made = Session::new(super::test_workflow(&data.config), true);
             assert!(data.rest_on(made));
         }
+    }
+
+    #[test]
+    fn the_view_says_why_a_phone_was_turned_down_until_that_changes() {
+        use super::Controller;
+        use crate::point_scan_runtime::PointScan;
+        let controller = Controller::<PointScan>::with_config(Default::default());
+        assert_eq!(controller.view().phone_refused, None);
+        assert!(!controller.note_phone_refusal(None));
+        assert!(controller.note_phone_refusal(Some("menus".into())));
+        assert_eq!(controller.view().phone_refused.as_deref(), Some("menus"));
+        assert!(!controller.note_phone_refusal(Some("menus".into())));
+        assert!(controller.note_phone_refusal(Some("the keyboard".into())));
+        assert_eq!(
+            controller.view().phone_refused.as_deref(),
+            Some("the keyboard")
+        );
+        assert!(controller.note_phone_refusal(None));
+        assert_eq!(controller.view().phone_refused, None);
     }
 
     #[test]

@@ -116,6 +116,48 @@ fn selected_settings(saved: &Settings, ids: &[String]) -> Result<Settings, Strin
     }
     Ok(settings)
 }
+/// Why a selection cannot drive scanning.
+enum Unusable {
+    /// A scanner is manual and the selection lacks Next or Previous.
+    Manual(String),
+    Other(String),
+}
+impl Unusable {
+    fn message(self) -> String {
+        match self {
+            Self::Manual(message) | Self::Other(message) => message,
+        }
+    }
+    /// What to keep of a selection turned down for this.
+    fn refusal(&self, switch_ids: Vec<String>) -> Option<Refused> {
+        match self {
+            Self::Manual(message) => Some(Refused {
+                switch_ids,
+                message: message.clone(),
+            }),
+            Self::Other(_) => None,
+        }
+    }
+}
+/// The switches a session with this selection uses. `manual` is what to say
+/// when a scanner is manual and the selection lacks Next or Previous. It is
+/// `None` while every scanner is automatic.
+fn usable(saved: &Settings, ids: &[String], manual: Option<&str>) -> Result<Settings, Unusable> {
+    let settings = selected_settings(saved, ids).map_err(Unusable::Other)?;
+    // Select first, so only Next or Previous can be missing after it.
+    settings.required_actions(true).map_err(Unusable::Other)?;
+    match manual {
+        Some(message) if settings.required_actions(false).is_err() => {
+            Err(Unusable::Manual(message.into()))
+        }
+        _ => Ok(settings),
+    }
+}
+/// A selection turned down for lacking Next or Previous, and why.
+struct Refused {
+    switch_ids: Vec<String>,
+    message: String,
+}
 struct Session {
     switch_ids: Vec<String>,
     device: String,
@@ -133,6 +175,11 @@ pub struct Mailbox {
     generation: u64,
     queue: VecDeque<Edge>,
     cleanup_required: bool,
+    /// The selection this computer last turned down for lacking Next or
+    /// Previous, whether at a start or by ending a session that a settings
+    /// change left without them. `apply` keeps it true as settings change.
+    /// Only ever set while no session runs.
+    refused: Option<Refused>,
 }
 impl Mailbox {
     fn new(config: Config) -> Self {
@@ -142,7 +189,14 @@ impl Mailbox {
             generation: 0,
             queue: VecDeque::new(),
             cleanup_required: false,
+            refused: None,
         }
+    }
+    /// The phone is gone, or scanning stopped for a reason of its own, so
+    /// what was turned down no longer explains anything.
+    fn cancel(&mut self) {
+        self.stop();
+        self.refused = None;
     }
     fn stop(&mut self) {
         self.cleanup_required |= self.session.is_some();
@@ -164,7 +218,7 @@ impl Mailbox {
         device: &str,
         payload: &Value,
         saved: &Settings,
-        automatic: bool,
+        manual: Option<&str>,
         now: u64,
     ) -> Result<(), String> {
         let count = payload["switchCount"]
@@ -177,9 +231,19 @@ impl Mailbox {
             .ok_or("Invalid session ID")?;
         let switch_ids: Vec<String> = serde_json::from_value(payload["switchIds"].clone())
             .map_err(|_| "Invalid PC switch selection.")?;
-        let settings = selected_settings(saved, &switch_ids)?;
-        settings.required_actions(automatic)?;
+        let settings = match usable(saved, &switch_ids, manual) {
+            Ok(settings) => settings,
+            Err(unusable) => {
+                // A session already running carries on, so nothing was
+                // turned down that leaves the phone without scanning.
+                if self.session.is_none() {
+                    self.refused = unusable.refusal(switch_ids);
+                }
+                return Err(unusable.message());
+            }
+        };
         self.stop();
+        self.refused = None;
         self.session = Some(Session {
             switch_ids,
             device: device.into(),
@@ -195,19 +259,23 @@ impl Mailbox {
     }
     /// Applies the current config to a live session so edits take effect on the
     /// next press instead of ending the session. A config the mode can no longer
-    /// use ends it, since scanning could not continue anyway.
-    fn apply(&mut self, saved: &Settings, automatic: bool) {
-        let Some(session) = self.session.as_mut() else {
-            return;
-        };
-        let Ok(settings) = selected_settings(saved, &session.switch_ids) else {
-            self.stop();
-            return;
-        };
-        if settings.required_actions(automatic).is_ok() {
-            session.settings = settings;
-        } else {
-            self.stop();
+    /// use ends it, since scanning could not continue anyway. A selection
+    /// turned down before is checked again, so the reason kept for it is
+    /// dropped once the settings cover it.
+    fn apply(&mut self, saved: &Settings, manual: Option<&str>) {
+        if let Some(session) = self.session.as_mut() {
+            match usable(saved, &session.switch_ids, manual) {
+                Ok(settings) => session.settings = settings,
+                Err(unusable) => {
+                    let switch_ids = std::mem::take(&mut session.switch_ids);
+                    self.stop();
+                    self.refused = unusable.refusal(switch_ids);
+                }
+            }
+        } else if let Some(refused) = self.refused.take() {
+            if let Err(unusable) = usable(saved, &refused.switch_ids, manual) {
+                self.refused = unusable.refusal(refused.switch_ids);
+            }
         }
     }
     fn accept(
@@ -353,21 +421,28 @@ pub fn apply(app: &AppHandle) {
         return;
     };
     let saved = app.state::<crate::switch_runtime::Controller>().settings();
-    let automatic = app
+    let manual = app
         .state::<crate::point_scan_runtime::Controller>()
         .view()
         .config
-        .switches()
-        .automatic;
+        .phone_scanning_blocked();
     c.data
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .apply(&saved, automatic);
+        .apply(&saved, manual.as_deref());
 }
 pub fn cancel(app: &AppHandle) {
     if let Some(c) = app.try_state::<Controller>() {
-        c.data.lock().unwrap_or_else(|p| p.into_inner()).stop();
+        c.data.lock().unwrap_or_else(|p| p.into_inner()).cancel();
     }
+}
+/// Why the phone's scanning is off while it is connected: the selection it
+/// last asked to start with, or the one a settings change ended, lacks Next
+/// or Previous for manual scanning. `None` when nothing was turned down.
+pub fn refused(app: &AppHandle) -> Option<String> {
+    let controller = app.try_state::<Controller>()?;
+    let data = controller.data.lock().unwrap_or_else(|p| p.into_inner());
+    data.refused.as_ref().map(|refused| refused.message.clone())
 }
 pub fn active(app: &AppHandle) -> bool {
     with_session(app, |_| ()).is_some()
@@ -474,7 +549,7 @@ pub fn route(
             device,
             payload,
             &saved,
-            view.config.switches().automatic,
+            view.config.phone_scanning_blocked().as_deref(),
             now,
         ));
     }
@@ -544,6 +619,14 @@ pub fn catalog(app: &AppHandle, payload: &Value, mut response: Value) -> String 
 mod tests {
     use super::*;
     const ID: &str = "00000000-0000-4000-8000-000000000001";
+    /// What a test gives as the reason manual scanning lacks its switches.
+    const MANUAL: &str = "Manual scanning is on for menus.";
+    /// Why the mailbox says the phone's scanning is off.
+    fn refused(m: &Mailbox) -> Option<&str> {
+        m.refused.as_ref().map(|refused| refused.message.as_str())
+    }
+    /// The first `count` switches of `learned`, which are Select, Next and
+    /// Previous in that order.
     fn start(count: u8) -> Value {
         json!({"sessionId":ID,"profileVersion":1,"switchCount":count,"switchIds":(1..=count).map(|id| id.to_string()).collect::<Vec<_>>()})
     }
@@ -566,7 +649,7 @@ mod tests {
     }
     fn ready() -> Mailbox {
         let mut m = Mailbox::new(Config::default());
-        m.start("peer", &start(6), &learned(), true, 0).unwrap();
+        m.start("peer", &start(6), &learned(), None, 0).unwrap();
         m.accept("peer", "switch.sync", &sync(1, vec![]), 0)
             .unwrap();
         m
@@ -637,20 +720,20 @@ mod tests {
             catalog["payload"]["pcSwitches"],
             json!([{"id":"1","name":"Head","action":"Select"}])
         );
-        assert!(m.start("peer", &request, &saved, true, 0).is_err());
+        assert!(m.start("peer", &request, &saved, None, 0).is_err());
         saved.bindings[1].key = "Enter".into();
-        m.start("peer", &request, &saved, true, 0).unwrap();
+        m.start("peer", &request, &saved, None, 0).unwrap();
         saved.bindings.swap(0, 1);
         saved.bindings[0].name = "Foot".into();
         saved.bindings[0].hold_actions = vec![Action::Pause];
-        m.apply(&saved, true);
+        m.apply(&saved, None);
         let bindings = &m.session.as_ref().unwrap().settings.bindings;
         assert_eq!(bindings[0].name, "Foot");
         assert_eq!(bindings[0].id, "1");
         assert_eq!(bindings[0].hold_actions, vec![Action::Pause]);
         assert_eq!(bindings[1].press_action, Action::Select);
         saved.bindings.remove(0);
-        m.apply(&saved, true);
+        m.apply(&saved, None);
         assert!(m.session.is_none());
         assert!(m.cleanup_required);
     }
@@ -676,12 +759,15 @@ mod tests {
         let mut m = Mailbox::new(Config::default());
         let legacy = json!({"sessionId":ID,"profileVersion":1,"switchCount":1});
         assert!(m
-            .start("peer", &legacy, &Settings::default(), true, 0)
+            .start("peer", &legacy, &Settings::default(), None, 0)
             .is_err());
-        assert!(m.start("peer", &legacy, &learned(), true, 0).is_err());
+        assert!(m.start("peer", &legacy, &learned(), None, 0).is_err());
         assert!(m.session.is_none());
-        assert!(m.start("peer", &start(1), &learned(), false, 0).is_err());
-        m.start("peer", &start(3), &learned(), false, 0).unwrap();
+        assert!(m
+            .start("peer", &start(1), &learned(), Some(MANUAL), 0)
+            .is_err());
+        m.start("peer", &start(3), &learned(), Some(MANUAL), 0)
+            .unwrap();
     }
     #[test]
     fn legacy_config_still_validates_for_migration() {
@@ -777,15 +863,138 @@ mod tests {
         let mut m = ready();
         let mut saved = learned();
         saved.bindings[0].hold_actions = vec![Action::Stop];
-        m.apply(&saved, true);
+        m.apply(&saved, None);
         assert_eq!(
             m.session.as_ref().unwrap().settings.bindings[0].hold_actions,
             vec![Action::Stop]
         );
         saved.bindings[0].press_action = Action::Next;
-        m.apply(&saved, true);
+        m.apply(&saved, None);
         assert!(m.session.is_none(), "no Select left, so the session ends");
+        assert_eq!(refused(&m), None, "only missing Next or Previous is kept");
     }
+    #[test]
+    fn a_start_without_next_or_previous_says_which_scanners_are_manual() {
+        let mut m = Mailbox::new(Config::default());
+        // Select alone, then Select and Next: each lacks a switch that
+        // manual scanning needs.
+        for count in [1, 2] {
+            assert_eq!(
+                m.start("peer", &start(count), &learned(), Some(MANUAL), 0),
+                Err(MANUAL.into())
+            );
+            assert!(m.session.is_none());
+            assert_eq!(refused(&m), Some(MANUAL));
+        }
+        // A selection with no Select is told that, and it replaces the
+        // reason kept for the selection before it.
+        let mut next_only = start(1);
+        next_only["switchIds"] = json!(["2"]);
+        let error = m
+            .start("peer", &next_only, &learned(), Some(MANUAL), 0)
+            .unwrap_err();
+        assert!(error.contains("Select action"), "{error}");
+        assert_eq!(refused(&m), None);
+        // With every scanner automatic the same selection of Select starts.
+        m.start("peer", &start(1), &learned(), None, 0).unwrap();
+        assert_eq!(refused(&m), None);
+    }
+    #[test]
+    fn a_start_that_works_or_the_phone_leaving_drops_the_reason() {
+        let mut m = Mailbox::new(Config::default());
+        let turn_down = |m: &mut Mailbox| {
+            m.start("peer", &start(1), &learned(), Some(MANUAL), 0)
+                .unwrap_err();
+            assert_eq!(refused(m), Some(MANUAL));
+        };
+        turn_down(&mut m);
+        m.start("peer", &start(3), &learned(), Some(MANUAL), 0)
+            .unwrap();
+        assert_eq!(refused(&m), None);
+        m.cancel();
+        assert!(m.session.is_none());
+
+        turn_down(&mut m);
+        m.cancel();
+        assert_eq!(refused(&m), None);
+
+        // A selection of a switch that is gone is turned down for that.
+        turn_down(&mut m);
+        let mut missing = start(1);
+        missing["switchIds"] = json!(["gone"]);
+        assert_eq!(
+            m.start("peer", &missing, &learned(), Some(MANUAL), 0),
+            Err("PC switch unavailable. Refresh PC Switches.".into())
+        );
+        assert_eq!(refused(&m), None);
+    }
+    #[test]
+    fn a_start_turned_down_leaves_a_running_session_and_keeps_no_reason() {
+        let mut m = ready();
+        let generation = m.generation;
+        assert_eq!(
+            m.start("peer", &start(1), &learned(), Some(MANUAL), 0),
+            Err(MANUAL.into())
+        );
+        assert!(m.session.is_some());
+        assert_eq!(m.generation, generation);
+        assert_eq!(refused(&m), None);
+    }
+    #[test]
+    fn a_settings_change_that_ends_a_session_says_why_until_settings_cover_it() {
+        const OTHER: &str = "Manual scanning is on for the keyboard.";
+        // A scanner set to manual ends a session that has Select alone.
+        let ended = || {
+            let mut m = Mailbox::new(Config::default());
+            m.start("peer", &start(1), &learned(), None, 0).unwrap();
+            m.apply(&learned(), Some(MANUAL));
+            assert!(m.session.is_none());
+            assert!(m.cleanup_required);
+            assert_eq!(refused(&m), Some(MANUAL));
+            m
+        };
+        // Another scanner set to manual changes which ones are named.
+        let mut m = ended();
+        m.apply(&learned(), Some(OTHER));
+        assert_eq!(refused(&m), Some(OTHER));
+        // Every scanner automatic again.
+        m.apply(&learned(), None);
+        assert_eq!(refused(&m), None);
+        // It does not come back: the session is over, not waiting.
+        m.apply(&learned(), Some(MANUAL));
+        assert_eq!(refused(&m), None);
+        assert!(m.session.is_none());
+
+        // The switch gains Next and Previous on a hold.
+        let mut m = ended();
+        let mut saved = learned();
+        saved.bindings[0].hold_actions = vec![Action::Next];
+        m.apply(&saved, Some(MANUAL));
+        assert_eq!(refused(&m), Some(MANUAL), "Previous is still missing");
+        saved.bindings[0].hold_actions = vec![Action::Next, Action::Back];
+        m.apply(&saved, Some(MANUAL));
+        assert_eq!(refused(&m), None);
+
+        // The switch is removed, or loses Select: no longer the reason.
+        let mut m = ended();
+        let mut saved = learned();
+        saved.bindings.remove(0);
+        m.apply(&saved, Some(MANUAL));
+        assert_eq!(refused(&m), None);
+        let mut m = ended();
+        let mut saved = learned();
+        saved.bindings[0].press_action = Action::Pause;
+        m.apply(&saved, Some(MANUAL));
+        assert_eq!(refused(&m), None);
+
+        // A session with Next and Previous carries on through the change.
+        let mut m = Mailbox::new(Config::default());
+        m.start("peer", &start(3), &learned(), None, 0).unwrap();
+        m.apply(&learned(), Some(MANUAL));
+        assert!(m.session.is_some());
+        assert_eq!(refused(&m), None);
+    }
+
     #[test]
     fn remote_edges_use_shared_release_and_hold_gestures() {
         let mut m = ready();
