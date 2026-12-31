@@ -872,8 +872,8 @@ impl MacRuntime {
         self.manager.respond_to_request(request, result);
     }
 
-    /// CoreBluetooth wants one answer per callback, and either every write in
-    /// it carried out or none.
+    /// CoreBluetooth wants either every write in a callback carried out or
+    /// none, and one answer, always given to the first request.
     fn handle_writes(&mut self, requests: &[AttRequest], generation: u64) {
         let Some(first) = requests.first() else {
             return;
@@ -896,15 +896,16 @@ impl MacRuntime {
                 value: request.value(),
             }
         });
-        match accept_writes(writes) {
+        let result = match accept_writes(writes) {
             Ok(frames) => {
                 for frame in frames {
                     self.handle_frame(&frame.central_id, &frame.bytes);
                 }
-                self.manager.respond_to_request(first, CBATTError::Success);
+                CBATTError::Success
             }
-            Err((index, error)) => self.manager.respond_to_request(&requests[index], error),
-        }
+            Err(error) => error,
+        };
+        self.manager.respond_to_request(first, result);
     }
 
     /// Whether a callback is about the TX characteristic published now. After
@@ -1409,18 +1410,15 @@ struct PhoneFrame {
     bytes: Vec<u8>,
 }
 
-/// The frames to handle, or the index of the first write
-/// that must be refused and why. One bad write refuses them all.
-fn accept_writes(
-    writes: impl Iterator<Item = PhoneWrite>,
-) -> Result<Vec<PhoneFrame>, (usize, CBATTError)> {
+/// The frames to handle, or why the first bad write must be refused. One bad
+/// write refuses them all.
+fn accept_writes(writes: impl Iterator<Item = PhoneWrite>) -> Result<Vec<PhoneFrame>, CBATTError> {
     writes
-        .enumerate()
-        .map(|(index, write)| {
+        .map(|write| {
             if !write.is_current {
-                Err((index, CBATTError::UnlikelyError))
+                Err(CBATTError::UnlikelyError)
             } else if write.offset != 0 {
-                Err((index, CBATTError::InvalidOffset))
+                Err(CBATTError::InvalidOffset)
             } else {
                 write
                     .value
@@ -1428,7 +1426,7 @@ fn accept_writes(
                         central_id: write.central_id,
                         bytes,
                     })
-                    .ok_or((index, CBATTError::InvalidPdu))
+                    .ok_or(CBATTError::InvalidPdu)
             }
         })
         .collect()
@@ -1855,10 +1853,7 @@ mod tests {
                 CBATTError::InvalidPdu,
             ),
         ] {
-            assert_eq!(
-                accept_writes([good(), bad, good()].into_iter()),
-                Err((1, error))
-            );
+            assert_eq!(accept_writes([good(), bad, good()].into_iter()), Err(error));
         }
     }
 
