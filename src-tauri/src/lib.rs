@@ -111,6 +111,7 @@ use protocol::{PairingIntent, PAIRING_EXPIRED, PAIRING_NOT_PENDING};
 use state::{
     snapshot, ActivityKind, AppModel, AppSettings, AppState, PairedDeviceView, SwitchProfile,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -356,7 +357,31 @@ pub(crate) fn sync_tray_state(app: &AppHandle, state: &AppState) {
     }
 }
 
+/// Lets the exit cleanup run once. Managed when setup has finished, so a quit
+/// before then finds nothing to clean up.
+#[derive(Default)]
+struct ExitCleanup(AtomicBool);
+
+impl ExitCleanup {
+    /// Whether the caller is the first, and so must do the cleanup.
+    fn begin(&self) -> bool {
+        !self.0.swap(true, Ordering::SeqCst)
+    }
+}
+
 fn finish_app_exit(app: &AppHandle) {
+    clean_up_for_exit(app);
+    app.exit(0);
+}
+
+/// Releases held input and shuts the platform down, on the main thread.
+fn clean_up_for_exit(app: &AppHandle) {
+    if !app
+        .try_state::<ExitCleanup>()
+        .is_some_and(|cleanup| cleanup.begin())
+    {
+        return;
+    }
     scanning_runtime::halt(app);
     app.state::<switch_runtime::Controller>().shutdown();
     app.state::<dwell::DwellController>().cancel(app);
@@ -366,7 +391,6 @@ fn finish_app_exit(app: &AppHandle) {
     app.state::<modifier_overlay::ModifierOverlay>()
         .end_session();
     platform_shutdown(app, &model.shared);
-    app.exit(0);
 }
 
 async fn on_main_thread<T, F>(app: AppHandle, operation: F) -> Result<T, String>
@@ -2377,6 +2401,7 @@ pub fn run() {
             );
             platform_install(app.handle().clone(), shared.clone())
                 .map_err(std::io::Error::other)?;
+            app.manage(ExitCleanup::default());
             #[cfg(target_os = "windows")]
             {
                 let start_with_system = shared
@@ -2538,7 +2563,16 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Switchify PC")
-        .run(panel_files::on_event);
+        .run(|app, event| {
+            // The app menu, the Dock, logging out and AppleScript quit through
+            // AppKit, not `finish_app_exit`. Left to process exit, the macOS
+            // runtime's destructor panics and aborts.
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Exit) {
+                clean_up_for_exit(app);
+            }
+            panel_files::on_event(app, event);
+        });
 }
 
 fn has_start_hidden_argument(args: &[String]) -> bool {
@@ -2623,8 +2657,8 @@ fn platform_disconnect_all(app: &AppHandle, shared: &state::SharedModel) -> Resu
 mod tests {
     use super::{
         account_pairing_intent, has_start_hidden_argument, record_update_failure,
-        updater_is_configured, validate_profile, PendingNavigation, TrayCache, TrayShown,
-        TraySnapshot, NAVIGATE_REQUESTED_EVENT,
+        updater_is_configured, validate_profile, ExitCleanup, PendingNavigation, TrayCache,
+        TrayShown, TraySnapshot, NAVIGATE_REQUESTED_EVENT,
     };
     use crate::state::{AppModel, BluetoothState, SwitchBinding, SwitchProfile};
     use crate::storage::AppStorage;
@@ -2647,6 +2681,14 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn exit_cleanup_runs_only_once() {
+        let cleanup = ExitCleanup::default();
+        assert!(cleanup.begin());
+        assert!(!cleanup.begin());
+        assert!(!cleanup.begin());
     }
 
     #[test]
