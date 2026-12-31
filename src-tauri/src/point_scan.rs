@@ -174,21 +174,34 @@ impl Config {
             .map(|(_, name)| name)
             .collect()
     }
-    /// Why scanning stays off while the switches lack Next or Previous. One
-    /// manual scanner stops every scanner, so the message says which ones
-    /// need those switches. `None` when no scanner is manual.
-    pub fn manual_scanning_blocked(&self) -> Option<String> {
+    /// The manual scanners as one phrase. `None` when no scanner is manual.
+    fn manual_scanners_named(&self) -> Option<String> {
         let manual = self.manual_scanners();
         let (last, rest) = manual.split_last()?;
-        let named = if manual.len() == SCANNERS.len() {
+        Some(if manual.len() == SCANNERS.len() {
             "every part".to_owned()
         } else if rest.is_empty() {
             (*last).to_owned()
         } else {
             format!("{} and {last}", rest.join(", "))
-        };
+        })
+    }
+    /// Why scanning stays off while the switches lack Next or Previous. One
+    /// manual scanner stops every scanner, so the message says which ones
+    /// need those switches. `None` when no scanner is manual.
+    pub fn manual_scanning_blocked(&self) -> Option<String> {
+        let named = self.manual_scanners_named()?;
         Some(format!(
             "Manual scanning is on for {named}. Scanning starts once switches cover Select, Next and Previous."
+        ))
+    }
+    /// The same for a session started from a phone, which uses the switches
+    /// chosen on the phone and not all of this computer's. It states the
+    /// need and promises no start: only the phone starts a session.
+    pub fn phone_scanning_blocked(&self) -> Option<String> {
+        let named = self.manual_scanners_named()?;
+        Some(format!(
+            "Manual scanning is on for {named}. PC Switches on Android needs the switches chosen there to cover Select, Next and Previous."
         ))
     }
     pub fn switches(&self) -> SwitchSettings {
@@ -897,6 +910,34 @@ mod tests {
             Some(format!(
                 "Manual scanning is on for point scanning, the mouse panel and the keyboard. {STARTS}"
             ))
+        );
+    }
+
+    #[test]
+    fn the_message_for_a_phone_names_the_same_scanners_and_the_switches_chosen_there() {
+        const NEEDS: &str =
+            "PC Switches on Android needs the switches chosen there to cover Select, Next and Previous.";
+        let mut config = Config::default();
+        assert_eq!(config.phone_scanning_blocked(), None);
+
+        config.scan_preferences.menu.automatic = Some(false);
+        assert_eq!(
+            config.phone_scanning_blocked(),
+            Some(format!("Manual scanning is on for menus. {NEEDS}"))
+        );
+
+        config.scan_preferences.keyboard.automatic = Some(false);
+        assert_eq!(
+            config.phone_scanning_blocked(),
+            Some(format!(
+                "Manual scanning is on for the mouse panel, menus and the keyboard. {NEEDS}"
+            ))
+        );
+
+        config.scan_preferences.point.automatic = Some(false);
+        assert_eq!(
+            config.phone_scanning_blocked(),
+            Some(format!("Manual scanning is on for every part. {NEEDS}"))
         );
     }
 
@@ -1697,10 +1738,11 @@ mod tests {
             message: "Ready".to_string(),
             supported: true,
             resumes_last_mode: true,
+            phone_refused: None,
         };
         assert_eq!(
             serde_json::to_value(view).unwrap(),
-            serde_json::json!({"config":json,"enabled":true,"phase":"cell","paused":true,"message":"Ready","supported":true,"remote":false,"resumesLastMode":true})
+            serde_json::json!({"config":json,"enabled":true,"phase":"cell","paused":true,"message":"Ready","supported":true,"remote":false,"resumesLastMode":true,"phoneRefused":null})
         );
     }
     #[test]

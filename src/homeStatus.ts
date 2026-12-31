@@ -45,7 +45,8 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   // With no scan under way the kept panel is not on screen: it could not be shown, and the scanner's message says why.
   const keptPanelMissing = scanning.enabled && !!keptPanel && scanning.phase === "idle";
   if (scanning.remote) return { title: "Remote in control", tone: "neutral", message: `${keptPanelMissing ? `${scanning.message} ` : ""}Remote controls scanning. Use the switches in Remote; PC Escape stops the session.` };
-  if (bluetooth === "connected") return { title: "Paused for mobile", tone: "neutral", message: "Local scanning is paused while a mobile device is connected." };
+  // With the phone's switches turned down nothing scans, so the reason is added and the status asks for attention.
+  if (bluetooth === "connected") return { title: "Paused for mobile", tone: scanning.phoneRefused ? "attention" : "neutral", message: `Local scanning is paused while a mobile device is connected.${scanning.phoneRefused ? ` ${scanning.phoneRefused}` : ""}` };
   if (switchKeysReleased) return { title: "Listening paused", tone: "neutral", message: "Your switch keys work as normal keys in other apps. Choose Resume listening to scan again." };
   if (!switchesLoaded) return { title: "Switch control", tone: "neutral", message: "Loading switch control..." };
   if (!hasSelect) return { title: "Finish setting up", tone: "attention", message: "Add a switch with the Select action to begin scanning." };
