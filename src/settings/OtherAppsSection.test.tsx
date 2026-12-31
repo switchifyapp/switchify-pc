@@ -58,9 +58,9 @@ describe("OtherAppsSection", () => {
     const update = start({ included: true, installed: "no", folder: "C:\Program Files\Switchify PC", reachable: true });
     const toggle = screen.getByRole("checkbox", { name: "Let other apps edit my panels" });
     expect(toggle).not.toBeChecked();
-    expect(toggle).toHaveAccessibleDescription("Other apps can read and change your panels and abbreviations.");
+    expect(toggle).toHaveAccessibleDescription("Other apps can change panels and abbreviations, and pause switch listening.");
     showNoteDetail("other apps editing panels");
-    expect(screen.getByText(/delete panels and rearrange the built-in menus/)).toBeInTheDocument();
+    expect(screen.getByText(/delete them and rearrange the built-in menus.*Choose Resume listening/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "See everything other apps can do" })).toHaveAttribute("href", assistantSetupGuideUrl);
     fireEvent.click(toggle);
     expect(update).toHaveBeenCalledWith("otherAppsEditPanels", true);

@@ -29,10 +29,10 @@ function toolNote(tool: CommandLineToolView, platform: PlatformCapabilities["pla
   }
 }
 
-/** Lets other apps edit panels through the switchify command-line tool, and puts the tool where a terminal finds it. */
+/** Lets other apps edit panels and pause listening through the switchify command-line tool, and puts the tool where a terminal finds it. */
 export function OtherAppsSection({ settings, update, platform }: { settings: AppSettings; update: SettingsUpdate; platform: PlatformCapabilities["platform"] }) {
-  const allowNote: NoteProps = { about: "other apps editing panels", summary: "Other apps can read and change your panels and abbreviations.",
-    detail: <>They can also delete panels and rearrange the built-in menus. When you sign in, panel and abbreviation changes sync to your other computers. The Panels page shows which panels another app changed. <WebLink href={assistantSetupGuideUrl}>See everything other apps can do</WebLink>.</> };
+  const allowNote: NoteProps = { about: "other apps editing panels", summary: "Other apps can change panels and abbreviations, and pause switch listening.",
+    detail: <>They can read your panels and abbreviations, delete them and rearrange the built-in menus. While switch listening is paused, your switches do not scan. Choose Resume listening on Home, in the tray or in the menu bar to scan again. When you sign in, panel and abbreviation changes sync to your other computers. The Panels page shows which panels another app changed. <WebLink href={assistantSetupGuideUrl}>See everything other apps can do</WebLink>.</> };
   const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "failed">("idle");
   const copySetup = async () => {
     setCopyState("copying");
@@ -54,11 +54,11 @@ export function OtherAppsSection({ settings, update, platform }: { settings: App
   // Until the tool is known, say it is being checked, unless checking failed: the error says so.
   const note = !tool ? (error ? null : { summary: "Checking for the command-line tool..." }) : toolNote(tool, platform);
   return <>
-    <SettingGroup section="other-apps" setting="other-apps" title="Other apps" description="Let other apps, such as an AI agent, build and change your panels.">
+    <SettingGroup section="other-apps" setting="other-apps" title="Other apps" description="Let other apps, such as an AI agent, change your panels and pause switch listening.">
       <Toggle label="Let other apps edit my panels" checked={settings.otherAppsEditPanels} onChange={(value) => update("otherAppsEditPanels", value)} note={allowNote} />
       {settings.otherAppsEditPanels && tool && !tool.reachable && <FeedbackMessage>Other apps can't reach Switchify PC at the moment. Quit Switchify PC and open it again.</FeedbackMessage>}
     </SettingGroup>
-    <SettingGroup section="other-apps" title="Command-line tool" description="The switchify command reads and changes panels while Switchify PC is running. To see how, run switchify help in a terminal.">
+    <SettingGroup section="other-apps" title="Command-line tool" description="The switchify command changes panels and pauses switch listening while Switchify PC is running. To see how, run switchify help in a terminal.">
       {/* A PATH entry added outside Switchify PC is the user's to take away, so it has no button. */}
       {tool?.included && tool.installed !== "outside" && <div><Button className="secondary" type="button" disabled={busy} onClick={() => change(tool.installed === "byApp" ? "remove" : "add")}>{tool.installed === "byApp" ? (platform === "macos" ? "Remove the link" : "Remove from PATH") : (platform === "macos" ? "Add the link" : "Add to PATH")}</Button></div>}
       {note && <SettingNote {...note} />}

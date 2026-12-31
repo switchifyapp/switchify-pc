@@ -134,6 +134,8 @@ To use the keys normally for a while, go to **Home** and find **Switches on this
 
 Choose **Until I resume** to pause without a timer. This is the default for each new pause. **Pause listening** in the Windows system tray or Mac menu bar also pauses without a timer.
 
+A script can pause and resume listening too, with the [command-line tool](/using/other-apps/#pause-and-resume-listening).
+
 To end either kind of pause early, choose **Resume listening** on Home, in the tray or in the menu bar. Restarting Switchify PC also ends the pause. You can test local switches again once listening resumes.
 
 A remote scanning session on Android carries on during a pause. If the timer ends during that session, local scanning still waits for the session to end.

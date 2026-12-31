@@ -12,6 +12,9 @@ struct Fake {
     folder: std::sync::OnceLock<tempfile::TempDir>,
     allowed: AtomicBool,
     contents: Mutex<Contents>,
+    listening: Mutex<ListeningState>,
+    /// Every pause and resume that reached the app.
+    listening_changes: Mutex<Vec<Listening>>,
     deferred: Option<tokio::sync::mpsc::UnboundedSender<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -52,6 +55,21 @@ impl Store for Fake {
     }
     fn allowed(&self) -> bool {
         self.allowed.load(Ordering::SeqCst)
+    }
+    fn listening(&self) -> ListeningState {
+        *self.listening.lock().unwrap()
+    }
+    fn set_listening(&self, next: Listening) -> ListeningState {
+        self.listening_changes.lock().unwrap().push(next);
+        let state = ListeningState {
+            paused: next.released(),
+            resumes_at_ms: match next {
+                Listening::Until { display_ms, .. } => Some(display_ms),
+                Listening::Paused | Listening::Active => None,
+            },
+        };
+        *self.listening.lock().unwrap() = state;
+        state
     }
     fn app_version(&self) -> String {
         "9.9.9".into()
@@ -144,6 +162,9 @@ fn reading_or_changing_panels_needs_permission_and_changes_nothing() {
     let fake = Fake::with(vec![sample("a", "Mine")]);
     fake.allowed.store(false, Ordering::SeqCst);
     let requests = [
+        json!({ "op": "listening", "action": { "kind": "status" } }),
+        json!({ "op": "listening", "action": { "kind": "pause" } }),
+        json!({ "op": "listening", "action": { "kind": "resume" } }),
         json!({ "op": "listPanels" }),
         json!({ "op": "getPanel", "id": "a" }),
         json!({ "op": "createPanel", "panel": simple_panel("New") }),
@@ -165,6 +186,53 @@ fn reading_or_changing_panels_needs_permission_and_changes_nothing() {
     }
     assert_eq!(fake.saved(), vec![sample("a", "Mine")]);
     assert!(fake.overrides().is_empty());
+    assert!(fake.listening_changes.lock().unwrap().is_empty());
+}
+
+fn listening(store: &dyn Store, action: Value) -> Value {
+    call(store, json!({ "op": "listening", "action": action }))
+}
+
+#[test]
+fn listening_pauses_until_resumed_and_says_how_it_is_left() {
+    let fake = Fake::allowed();
+    let active = json!({ "paused": false, "resumesAtMs": null });
+    let paused = json!({ "paused": true, "resumesAtMs": null });
+    assert_eq!(ok(listening(&fake, json!({ "kind": "status" }))), active);
+    assert_eq!(ok(listening(&fake, json!({ "kind": "pause" }))), paused);
+    assert_eq!(ok(listening(&fake, json!({ "kind": "status" }))), paused);
+    assert_eq!(ok(listening(&fake, json!({ "kind": "resume" }))), active);
+    assert_eq!(ok(listening(&fake, json!({ "kind": "status" }))), active);
+    // Resuming again leaves the app alone.
+    assert_eq!(ok(listening(&fake, json!({ "kind": "resume" }))), active);
+    assert!(matches!(
+        fake.listening_changes.lock().unwrap()[..],
+        [Listening::Paused, Listening::Active]
+    ));
+}
+
+#[test]
+fn a_timed_pause_says_when_it_ends_and_the_last_pause_wins() {
+    let fake = Fake::allowed();
+    let pause = |seconds: u32| {
+        listening(
+            &fake,
+            json!({ "kind": "pause", "resumeAfterSeconds": seconds }),
+        )
+    };
+    let before = crate::state::now_ms();
+    let state = ok(pause(MAX_PAUSE_SECONDS));
+    let after = crate::state::now_ms();
+    let length = i64::from(MAX_PAUSE_SECONDS) * 1000;
+    assert_eq!(state["paused"], true);
+    assert!((before + length..=after + length).contains(&state["resumesAtMs"].as_i64().unwrap()));
+    // A refused time leaves the pause as it was.
+    for seconds in [0, MAX_PAUSE_SECONDS + 1] {
+        assert_eq!(code(&pause(seconds)), "badRequest", "{seconds}");
+    }
+    assert_eq!(ok(listening(&fake, json!({ "kind": "status" }))), state);
+    let untimed = ok(listening(&fake, json!({ "kind": "pause" })));
+    assert_eq!(untimed, json!({ "paused": true, "resumesAtMs": null }));
 }
 
 #[test]
@@ -173,6 +241,7 @@ fn the_reference_is_built_from_the_checks_and_needs_no_permission() {
     let reference = ok(call(&fake, json!({ "op": "reference" })));
     assert_eq!(reference["limits"]["rows"], custom_panels::MAX_ROWS);
     assert_eq!(reference["limits"]["panels"], custom_panels::MAX_PANELS);
+    assert_eq!(reference["listening"]["maxPauseSeconds"], MAX_PAUSE_SECONDS);
     assert_eq!(reference["tileColors"].as_array().unwrap().len(), 8);
     assert!(reference["keys"]
         .as_array()

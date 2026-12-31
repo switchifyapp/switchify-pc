@@ -1,7 +1,7 @@
 //! `switchify`: reads and changes the panels of Switchify PC on this
-//! computer, for scripts and AI agents. It asks the running app, which
-//! checks every change exactly as its own panel editor does. The user turns
-//! this on in Switchify PC's settings (Settings, Other apps).
+//! computer, and pauses and resumes switch listening, for scripts and AI
+//! agents. It asks the running app, which checks every change exactly as its
+//! own panel editor does. The user turns this on in Switchify PC's settings (Settings, Other apps).
 //!
 //! Results are JSON on stdout. A failure is JSON on stderr, and the exit code
 //! says what kind it was (see `HELP`).
@@ -13,9 +13,10 @@ use switchify_panel_ipc::{frame, frame_length, Code, MAX_REPLY, MAX_REQUEST, PRO
 /// Maximum wait for each of the app reply and output delivery.
 const WAIT: Duration = Duration::from_secs(60);
 
-const HELP: &str = r#"switchify - read and change Switchify PC panels from the command line
+const HELP: &str = r#"switchify - change Switchify PC panels and pause switch listening from the
+command line
 
-Switchify PC must be running. Reading or changing saved panels needs
+Switchify PC must be running. Panels, abbreviations and listening need
 "Let other apps edit my panels" (Settings, Other apps). Status, reference
 and validation work without it. Results are JSON on stdout. Failures
 are JSON on stderr: {"error":{"code":"...","message":"..."}}.
@@ -43,6 +44,9 @@ USAGE
   switchify menus get <kind>
   switchify menus set <kind> --if-version <n> [--file <panel.json>]
   switchify menus reset <kind> --if-version <n>
+  switchify listening status          Is switch listening paused?
+  switchify listening pause [--for <seconds>]
+  switchify listening resume
 
   Without --file, or with --file -, JSON is read from stdin.
 
@@ -50,6 +54,14 @@ ABBREVIATIONS
   Create and update take a JSON string such as "Be right back".
   Use the version from get for update and delete. Abbreviations need
   the same permission as panels. Shortcuts and full text sync when signed in.
+
+LISTENING
+  While listening is paused, switches work as normal keys in other apps and
+  do not scan. pause lasts until listening resume, Resume listening in the
+  app, or a restart. With --for it also ends by itself, after 1 to 3600
+  seconds. A new pause replaces the one before. Each command returns
+  {paused, resumesAtMs}; resumesAtMs is null without a timer. A phone that is
+  running scanning keeps going until its session ends.
 
 VERSIONS
   Every panel and menu has a version that rises each time it is saved.
@@ -175,12 +187,23 @@ enum Command {
     },
 }
 
+/// A flag's value as a whole number; `example` is one that would do.
+fn whole_number(flag: &str, text: &str, example: u32) -> Result<u32, Problem> {
+    text.parse().map_err(|_| {
+        problem(
+            Exit::Usage,
+            format!("{flag} needs a whole number, such as {example}."),
+        )
+    })
+}
+
 /// Reads the command line, without the program name.
 fn parse(args: &[String]) -> Result<Command, Problem> {
     let mut words = Vec::new();
     let mut file = None;
     let mut if_version = None;
     let mut if_revision = None;
+    let mut pause_seconds = None;
     let mut rest = args.iter();
     let mut options = true;
     while let Some(arg) = rest.next() {
@@ -209,11 +232,9 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
             "-f" | "--file" => file = Some(value("--file")?),
             "--if-revision" => if_revision = Some(value("--if-revision")?),
             "--if-version" => {
-                let text = value("--if-version")?;
-                if_version = Some(text.parse::<u32>().map_err(|_| {
-                    problem(Exit::Usage, "--if-version needs a whole number, such as 3.")
-                })?);
+                if_version = Some(whole_number("--if-version", &value("--if-version")?, 3)?);
             }
+            "--for" => pause_seconds = Some(whole_number("--for", &value("--for")?, 300)?),
             _ if flag.starts_with('-') && flag.len() > 1 => {
                 return Err(problem(
                     Exit::Usage,
@@ -272,6 +293,15 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
                 panel: matches!(*kind, "create" | "update").then(|| source(file.take())),
             }
         }
+        ["listening", kind @ ("status" | "pause" | "resume")] => {
+            let mut action = json!({ "kind": kind });
+            if *kind == "pause" {
+                if let Some(seconds) = pause_seconds.take() {
+                    action["resumeAfterSeconds"] = json!(seconds);
+                }
+            }
+            ask(json!({ "op": "listening", "action": action }))
+        }
         ["extras", "list"] => ask(json!({ "op": "listExtras" })),
         ["extras", "get", target] => ask(json!({ "op": "getExtras", "target": target })),
         ["extras", "set", target] => Command::Ask {
@@ -306,6 +336,9 @@ fn parse(args: &[String]) -> Result<Command, Problem> {
             Exit::Usage,
             "--if-revision is only for extras set.",
         ));
+    }
+    if pause_seconds.is_some() {
+        return Err(problem(Exit::Usage, "--for is only for listening pause."));
     }
     if file.is_some() {
         return Err(problem(
@@ -957,6 +990,25 @@ mod tests {
                 matches!(parse(&args(command)).unwrap(), Command::Ask {panel: Some(got), ..} if got == source)
             );
         }
+    }
+
+    #[test]
+    fn listening_commands_take_a_time_only_for_a_pause() {
+        for kind in ["status", "pause", "resume"] {
+            assert_eq!(
+                request(&format!("listening {kind}")),
+                json!({"op":"listening","action":{"kind":kind}})
+            );
+        }
+        assert_eq!(
+            request("listening pause --for 90"),
+            json!({"op":"listening","action":{"kind":"pause","resumeAfterSeconds":90}})
+        );
+        assert!(usage("listening pause --for soon").contains("--for needs a whole number"));
+        assert!(usage("listening pause --for").contains("needs a value"));
+        assert!(usage("listening resume --for 90").contains("--for is only"));
+        assert!(usage("status --for 90").contains("--for is only"));
+        assert!(usage("listening").contains("Unknown command"));
     }
 
     #[test]
