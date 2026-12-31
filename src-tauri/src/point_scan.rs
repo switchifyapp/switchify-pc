@@ -196,11 +196,12 @@ impl Config {
         ))
     }
     /// The same for a session started from a phone, which uses the switches
-    /// chosen on the phone and not all of this computer's.
+    /// chosen on the phone and not all of this computer's. It states the
+    /// need and promises no start: only the phone starts a session.
     pub fn phone_scanning_blocked(&self) -> Option<String> {
         let named = self.manual_scanners_named()?;
         Some(format!(
-            "Manual scanning is on for {named}. PC Switches on Android starts once the switches chosen there cover Select, Next and Previous."
+            "Manual scanning is on for {named}. PC Switches on Android needs the switches chosen there to cover Select, Next and Previous."
         ))
     }
     pub fn switches(&self) -> SwitchSettings {
@@ -914,29 +915,29 @@ mod tests {
 
     #[test]
     fn the_message_for_a_phone_names_the_same_scanners_and_the_switches_chosen_there() {
-        const STARTS: &str =
-            "PC Switches on Android starts once the switches chosen there cover Select, Next and Previous.";
+        const NEEDS: &str =
+            "PC Switches on Android needs the switches chosen there to cover Select, Next and Previous.";
         let mut config = Config::default();
         assert_eq!(config.phone_scanning_blocked(), None);
 
         config.scan_preferences.menu.automatic = Some(false);
         assert_eq!(
             config.phone_scanning_blocked(),
-            Some(format!("Manual scanning is on for menus. {STARTS}"))
+            Some(format!("Manual scanning is on for menus. {NEEDS}"))
         );
 
         config.scan_preferences.keyboard.automatic = Some(false);
         assert_eq!(
             config.phone_scanning_blocked(),
             Some(format!(
-                "Manual scanning is on for the mouse panel, menus and the keyboard. {STARTS}"
+                "Manual scanning is on for the mouse panel, menus and the keyboard. {NEEDS}"
             ))
         );
 
         config.scan_preferences.point.automatic = Some(false);
         assert_eq!(
             config.phone_scanning_blocked(),
-            Some(format!("Manual scanning is on for every part. {STARTS}"))
+            Some(format!("Manual scanning is on for every part. {NEEDS}"))
         );
     }
 

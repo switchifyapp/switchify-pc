@@ -503,6 +503,8 @@ pub(crate) fn set_listening(app: &AppHandle, next: Listening) {
 }
 /// Stops scanning now; the tick loop re-arms it once conditions allow.
 pub(crate) fn cancel(app: &AppHandle, reason: crate::control_session::EndReason) {
+    // Both reasons end the phone's control of this computer.
+    crate::remote_scan::forget_refusal(app);
     if let Some(service) = app.try_state::<ScanService>() {
         (service.cancel)(app, Reset::from(reason));
     }
@@ -3975,6 +3977,10 @@ mod arming_tests {
         assert!(!controller.note_phone_refusal(None));
         assert!(controller.note_phone_refusal(Some("menus".into())));
         assert_eq!(controller.view().phone_refused.as_deref(), Some("menus"));
+        assert_eq!(
+            serde_json::to_value(controller.view()).unwrap()["phoneRefused"],
+            "menus"
+        );
         assert!(!controller.note_phone_refusal(Some("menus".into())));
         assert!(controller.note_phone_refusal(Some("the keyboard".into())));
         assert_eq!(

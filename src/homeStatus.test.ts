@@ -4,7 +4,7 @@ import { defaultScanPreferences } from "./scanning/preferences";
 import { defaultPointScanConfig } from "./scanning/useScanning";
 import type { CustomPanel, PointScanState, StartPanel } from "./types";
 
-const refused = "Manual scanning is on for menus. PC Switches on Android starts once the switches chosen there cover Select, Next and Previous.";
+const refused = "Manual scanning is on for menus. PC Switches on Android needs the switches chosen there to cover Select, Next and Previous.";
 
 const scanning: PointScanState = { config: defaultPointScanConfig, enabled: true, paused: false, phase: "idle", message: "Scanning is off.", supported: true, resumesLastMode: false };
 const ready: HomeStatusInput = { accessibility: "granted", bluetooth: "advertising", switchesLoaded: true, hasSelect: true, error: null, scanning };

@@ -24,7 +24,7 @@ Include **Select** for automatic scanning. For manual scanning, include **Next**
 
 If you change a switch on the computer, stop the session, leave **PC Switches** on Android and open it again. If the list fails to load or the session cannot start, choose **Refresh PC switches**.
 
-The session does not start when a part is set to manual scanning and the switches you assigned leave out **Next** or **Previous**. Setting a part to manual during a session ends it for the same reason. Home on the computer then says which parts are set to manual, under **Paused for mobile**. Assign switches for **Next** and **Previous** on Android and choose **Start**, or turn **Automatic scanning** back on for those parts.
+The session does not start when a part is set to manual scanning and the switches you assigned leave out **Next** or **Previous**. A session that is running ends when you set a part to manual and its switches leave them out. Home on the computer then says which parts are set to manual, under **Paused for mobile**. Assign switches for **Next** and **Previous** on Android, or turn **Automatic scanning** back on for those parts. Then choose **Start** on Android.
 
 During a session the computer's own switch keys are inactive. Escape still resets scanning. The Android reset time shown under **More options** on the Switches page is the longest possible time. If you assign only some of the saved switches, scanning may reset sooner. Your phone may also stop the session sooner if you hold a switch.
 

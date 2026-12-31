@@ -178,7 +178,8 @@ pub struct Mailbox {
     /// The selection this computer last turned down for lacking Next or
     /// Previous, whether at a start or by ending a session that a settings
     /// change left without them. `apply` keeps it true as settings change.
-    /// Only ever set while no session runs.
+    /// Only ever set while no session runs. Scanning stopped on this
+    /// computer leaves it, as the phone is still turned down.
     refused: Option<Refused>,
 }
 impl Mailbox {
@@ -191,12 +192,6 @@ impl Mailbox {
             cleanup_required: false,
             refused: None,
         }
-    }
-    /// The phone is gone, or scanning stopped for a reason of its own, so
-    /// what was turned down no longer explains anything.
-    fn cancel(&mut self) {
-        self.stop();
-        self.refused = None;
     }
     fn stop(&mut self) {
         self.cleanup_required |= self.session.is_some();
@@ -231,6 +226,10 @@ impl Mailbox {
             .ok_or("Invalid session ID")?;
         let switch_ids: Vec<String> = serde_json::from_value(payload["switchIds"].clone())
             .map_err(|_| "Invalid PC switch selection.")?;
+        // What is kept is about the last selection asked for, so whatever
+        // this one comes to replaces it. With a session running nothing is
+        // kept.
+        self.refused = None;
         let settings = match usable(saved, &switch_ids, manual) {
             Ok(settings) => settings,
             Err(unusable) => {
@@ -243,7 +242,6 @@ impl Mailbox {
             }
         };
         self.stop();
-        self.refused = None;
         self.session = Some(Session {
             switch_ids,
             device: device.into(),
@@ -433,7 +431,14 @@ pub fn apply(app: &AppHandle) {
 }
 pub fn cancel(app: &AppHandle) {
     if let Some(c) = app.try_state::<Controller>() {
-        c.data.lock().unwrap_or_else(|p| p.into_inner()).cancel();
+        c.data.lock().unwrap_or_else(|p| p.into_inner()).stop();
+    }
+}
+/// The phone's control of this computer ended, so what was turned down for
+/// it explains nothing now.
+pub fn forget_refusal(app: &AppHandle) {
+    if let Some(c) = app.try_state::<Controller>() {
+        c.data.lock().unwrap_or_else(|p| p.into_inner()).refused = None;
     }
 }
 /// Why the phone's scanning is off while it is connected: the selection it
@@ -545,13 +550,21 @@ pub fn route(
         // Read after locking the mailbox so a concurrent save cannot finish
         // applying a revocation before this session starts with stale IDs.
         let saved = app.state::<crate::switch_runtime::Controller>().settings();
-        return Some(data.start(
+        let started = data.start(
             device,
             payload,
             &saved,
             view.config.phone_scanning_blocked().as_deref(),
             now,
-        ));
+        );
+        drop(data);
+        // The scanning settings were read before the lock. A save on the
+        // main thread since then has run its own `apply`, which this start
+        // came after, so what it left is checked against the settings as
+        // they are now.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || apply(&handle));
+        return Some(started);
     }
     if command == "switch.session.start" || command == "connection.disconnecting" {
         cancel(app);
@@ -911,12 +924,18 @@ mod tests {
         m.start("peer", &start(3), &learned(), Some(MANUAL), 0)
             .unwrap();
         assert_eq!(refused(&m), None);
-        m.cancel();
+        m.stop();
         assert!(m.session.is_none());
 
+        // A start that is not a selection at all.
         turn_down(&mut m);
-        m.cancel();
-        assert_eq!(refused(&m), None);
+        let mut invalid = start(1);
+        invalid["sessionId"] = json!("not a session");
+        assert_eq!(
+            m.start("peer", &invalid, &learned(), Some(MANUAL), 0),
+            Err("Invalid session ID".into())
+        );
+        assert_eq!(refused(&m), Some(MANUAL), "nothing was asked for");
 
         // A selection of a switch that is gone is turned down for that.
         turn_down(&mut m);
@@ -927,6 +946,17 @@ mod tests {
             Err("PC switch unavailable. Refresh PC Switches.".into())
         );
         assert_eq!(refused(&m), None);
+    }
+    #[test]
+    fn scanning_stopped_on_this_computer_keeps_the_reason() {
+        let mut m = Mailbox::new(Config::default());
+        m.start("peer", &start(1), &learned(), Some(MANUAL), 0)
+            .unwrap_err();
+        let generation = m.generation;
+        m.stop();
+        assert_ne!(m.generation, generation);
+        assert!(!m.cleanup_required, "no session was running");
+        assert_eq!(refused(&m), Some(MANUAL));
     }
     #[test]
     fn a_start_turned_down_leaves_a_running_session_and_keeps_no_reason() {
