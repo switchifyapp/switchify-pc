@@ -2,7 +2,7 @@
 
 ## Project
 
-Switchify PC is a Rust/Tauri 2 application at the repository root. The React/TypeScript UI lives in `src/`, the Rust backend and platform adapters live in `src-tauri/`, and the vendored CoreBluetooth dependency lives in `vendor/`.
+Switchify PC is a Rust/Tauri 2 application at the repository root. The React/TypeScript UI lives in `src/` and the Rust backend and platform adapters live in `src-tauri/`.
 
 All code must follow [`CODE_STANDARDS.md`](CODE_STANDARDS.md), including its rules on reuse and deduplication and its ban on `any` in TypeScript. Read it before writing or reviewing code.
 
