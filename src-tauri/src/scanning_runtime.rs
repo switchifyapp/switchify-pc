@@ -714,7 +714,7 @@ impl<A: Adapter> Data<A> {
     }
     /// Scanning is off and a retained panel waits for switches. A phone can
     /// be the only switch source, so the wait can last, and the panel's time
-    /// to hide counts through it. Returns whether the panel hid.
+    /// to shrink counts through it. Returns whether the panel shrank.
     fn retained_panel_waited(&mut self, now: Instant) -> bool {
         let elapsed_ms = now.duration_since(self.last_tick).as_millis() as u64;
         self.last_tick = now;
@@ -1921,6 +1921,36 @@ fn update_tiles(
     }
     Ok(())
 }
+/// How much of a panel on screen is drawn again for the next one.
+#[cfg(not(target_os = "macos"))]
+#[derive(Debug, PartialEq)]
+enum Redraw {
+    /// The tiles that differ.
+    Changed,
+    /// Every tile, in the windows it already has, so the panel does not blink.
+    Every,
+    /// Every tile, with all windows hidden first.
+    Afresh,
+}
+#[cfg(not(target_os = "macos"))]
+fn redraw(
+    shown: &TileCache,
+    tiles: usize,
+    opacity: u8,
+    clicks: crate::scanning::ClickArea,
+) -> Redraw {
+    if shown.opacity != opacity {
+        Redraw::Afresh
+    } else if shown.clicks == clicks {
+        Redraw::Changed
+    } else if tiles < shown.tiles.len() {
+        // Drawing every tile forgets which windows the last panel used, so
+        // the ones left over have to be hidden before that.
+        Redraw::Afresh
+    } else {
+        Redraw::Every
+    }
+}
 fn render_tiles(
     tiles: &[crate::scanning::FrameTile],
     opacity: u8,
@@ -1945,9 +1975,11 @@ fn render_tiles(
         #[cfg(not(target_os = "macos"))]
         {
             // Unchanged tiles are not presented again, so a change that
-            // reaches every tile starts from nothing.
-            if slot.1.opacity != opacity || slot.1.clicks != clicks {
-                hide_tiles(&mut slot);
+            // reaches every tile has to forget them first.
+            match redraw(&slot.1, tiles.len(), opacity, clicks) {
+                Redraw::Changed => {}
+                Redraw::Every => slot.1.tiles.clear(),
+                Redraw::Afresh => hide_tiles(&mut slot),
             }
             let (hosts, previous) = &mut *slot;
             if let Err(error) = present_tiles(hosts, previous, tiles, opacity, clicks) {
@@ -2134,7 +2166,7 @@ fn tick<A: Adapter>(app: &AppHandle) {
     }
 }
 /// Scanning is off, or a phone's capture is still starting, and a retained
-/// panel waits on screen. Counts its time to hide and clears it at that time.
+/// panel waits on screen. Counts its time to shrink and draws its icon then.
 fn wait_with_retained_panel<A: Adapter>(app: &AppHandle) {
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
@@ -3213,7 +3245,7 @@ mod arming_tests {
         // No scan yet, as when the first switch arrives.
         assert_eq!(data.switch_arrived(click.clone()), (click.clone(), false));
         scan_under_way(&mut data, false);
-        let hidden = Phase::Workflow(WorkflowPhase::PanelHidden);
+        let hidden = Phase::Workflow(WorkflowPhase::PanelShrunk);
         let unused_for = |data: &mut super::Data<PointScan>, ms: u64| {
             let engine = data.engine.as_mut().unwrap();
             for _ in 0..ms / 250 {
@@ -3258,8 +3290,9 @@ mod arming_tests {
             held(Action::OpenMouse, Action::HidePanel)
         );
         let engine = data.engine.as_mut().unwrap();
+        assert_eq!(engine.frame().tiles.len(), 1);
         assert_eq!(engine.action(wakes.clone()), None);
-        assert!(!engine.frame().tiles.is_empty());
+        assert!(engine.frame().tiles.len() > 1);
         assert!(!data.wakes_panel(&wakes));
         // A panel the user hid leaves that switch its click.
         let engine = data.engine.as_mut().unwrap();
@@ -3311,7 +3344,9 @@ mod arming_tests {
             kept
         );
         assert!(data.retained_panel_waited(waited(HIDE_AFTER_MS)));
-        assert!(super::idle_tiles(&data.engine.as_ref().unwrap().technique).is_empty());
+        let icon = super::idle_tiles(&data.engine.as_ref().unwrap().technique);
+        assert_eq!(icon.len(), 1);
+        assert_ne!(icon[0], kept[0]);
         assert!(!data.retained_panel_waited(waited(2 * HIDE_AFTER_MS)));
         // The phone comes back, and its first switch brings the panel back.
         data.reset_capture(Reset::Phone);
@@ -3319,8 +3354,9 @@ mod arming_tests {
         let (wakes, _) = data.switch_arrived(Action::Next);
         assert_eq!(wakes, Action::HidePanel);
         let engine = data.engine.as_mut().unwrap();
+        assert_eq!(engine.frame().tiles.len(), 1);
         assert_eq!(engine.action(wakes), None);
-        assert!(!engine.frame().tiles.is_empty());
+        assert_eq!(engine.frame().tiles.len(), kept.len());
     }
 
     #[test]
@@ -4680,6 +4716,32 @@ mod ownership_tests {
         assert!(
             super::update_tiles(&[], &current, current.len(), |_, _| Err("failed".into())).is_err()
         );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn only_a_new_opacity_or_fewer_tiles_with_other_clicks_hides_a_panel_to_redraw_it() {
+        use super::{redraw, Redraw, TileCache};
+        use crate::{
+            scan_tile::test_tile,
+            scanning::{ClickArea, TileRole},
+        };
+        let shown = TileCache {
+            tiles: vec![test_tile(TileRole::Utility, "Key"); 3],
+            opacity: 80,
+            clicks: ClickArea::Absorb,
+            ..Default::default()
+        };
+        for tiles in [1, 3, 9] {
+            assert_eq!(
+                redraw(&shown, tiles, 80, ClickArea::Absorb),
+                Redraw::Changed
+            );
+            assert_eq!(redraw(&shown, tiles, 90, ClickArea::Absorb), Redraw::Afresh);
+        }
+        assert_eq!(redraw(&shown, 1, 80, ClickArea::Panel), Redraw::Afresh);
+        assert_eq!(redraw(&shown, 3, 80, ClickArea::Panel), Redraw::Every);
+        assert_eq!(redraw(&shown, 9, 80, ClickArea::MenuBar), Redraw::Every);
     }
 
     #[test]

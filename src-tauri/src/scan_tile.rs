@@ -99,6 +99,42 @@ pub(crate) fn draw_icon(bitmap: &mut Pixmap, tile: &FrameTile, label_height: f64
     size + gap
 }
 
+/// A panel shrunk to its icon: the band's colour, outlined so it shows on any
+/// window, with the icon in the middle.
+fn shrunk_panel(tile: &FrameTile, fill: [u8; 3]) -> Result<Pixmap, String> {
+    let mut bitmap = Pixmap::new(
+        tile.rect.width.round().max(1.0) as u32,
+        tile.rect.height.round().max(1.0) as u32,
+    )
+    .ok_or("Cannot allocate shrunk panel")?;
+    let (width, height) = (bitmap.width() as f32, bitmap.height() as f32);
+    let border = (2.0 * tile.scale) as f32;
+    let radius = (PANEL_RADIUS * tile.scale) as f32;
+    let mut paint = Paint::default();
+    for (inset, color) in [(0.0, text_rgb(tile)), (border, fill)] {
+        paint.set_color(rgb(color));
+        bitmap.fill_path(
+            &key_outline(width, height, inset, radius - inset),
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    if let Some(icon) = tile.style.and_then(|style| style.icon) {
+        let size = (width.min(height) / 2.0).floor();
+        crate::action_icons::draw(
+            &mut bitmap,
+            icon,
+            ((width - size) / 2.0).floor(),
+            ((height - size) / 2.0).floor(),
+            size,
+            rgb(text_rgb(tile)),
+        );
+    }
+    Ok(bitmap)
+}
+
 pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
     use crate::{panel_theme::TileColor, scanning::TileRole};
     let style = tile.style;
@@ -107,6 +143,9 @@ pub fn bitmap(tile: &FrameTile) -> Result<Pixmap, String> {
     let band = tile
         .band
         .map_or(palette.band, |color| tile.appearance.tile_fill(color));
+    if style.is_some_and(|s| s.role == TileRole::ShrunkPanel) {
+        return shrunk_panel(tile, band);
+    }
     if tile.is_panel_background() {
         let mut bitmap = Pixmap::new(
             tile.rect.width.round().max(1.0) as u32,
@@ -486,6 +525,48 @@ pub(crate) fn test_tile(role: crate::scanning::TileRole, text: &str) -> FrameTil
 mod tests {
     use super::test_tile as tile;
     use super::*;
+    #[test]
+    fn a_shrunk_panel_is_an_outlined_square_in_the_panels_colour_with_its_icon() {
+        use crate::{
+            panel_theme::{Appearance, TileColor},
+            scanning::TileRole,
+        };
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            for band in [None, Some(TileColor::Green)] {
+                let mut panel = tile(TileRole::ShrunkPanel, "");
+                panel.rect.height = panel.rect.width;
+                panel.appearance = appearance;
+                panel.band = band;
+                let blank = bitmap(&panel).unwrap();
+                panel.style.as_mut().unwrap().icon = Some("Keyboard");
+                let drawn = bitmap(&panel).unwrap();
+                let at = |image: &Pixmap, x, y| {
+                    let pixel = image.pixel(x, y).unwrap();
+                    [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()]
+                };
+                let opaque = |[r, g, b]: [u8; 3]| [r, g, b, 255];
+                let palette = appearance.palette();
+                let fill = band.map_or(palette.band, |color| appearance.tile_fill(color));
+                assert_eq!(at(&drawn, 0, 0)[3], 0, "rounded corner");
+                assert_eq!(at(&drawn, 32, 0), opaque(palette.text), "outline");
+                // No band along the top, unlike an open panel.
+                for y in [8, 56] {
+                    assert_eq!(at(&drawn, 32, y), opaque(fill), "{y}");
+                }
+                // Only the middle holds the icon, in the label's colour.
+                let mut inked = 0;
+                for y in 0..64 {
+                    for x in 0..64 {
+                        if at(&drawn, x, y) != at(&blank, x, y) {
+                            assert!((16..48).contains(&x) && (16..48).contains(&y));
+                            inked += 1;
+                        }
+                    }
+                }
+                assert!(inked > 50, "{inked}");
+            }
+        }
+    }
     #[test]
     fn hold_track_fills_left_to_right_and_disappears_on_the_last_action() {
         for scale in [1, 2] {

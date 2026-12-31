@@ -271,7 +271,7 @@ it("keeps a panel on screen when asked, and says Select starts is then not used"
   showNoteDetail("the start panel");
   expect(screen.queryByText(/is a choice under Select starts/)).toBeNull();
   showNoteDetail("keeping a panel on screen");
-  expect(screen.getByText(/Select starts is not used while this is on\. The panel covers part of the screen, and the windows behind it keep their size\. Hide panels after inactivity still hides it\./)).toBeInTheDocument();
+  expect(screen.getByText(/Select starts is not used while this is on\. The panel covers part of the screen, and the windows behind it keep their size\. Shrink panels after inactivity still shrinks it to an icon\./)).toBeInTheDocument();
   fireEvent.click(keep);
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.keepPanelOnScreen).toBe(false));
   await waitFor(() => expect(within(starts).getByRole("button", { name: "Home menu" })).toBeEnabled());
@@ -797,8 +797,8 @@ it.each([
 
 const movesAnyPanel = "Moves a panel or menu away while the pointer is over it.";
 const movesMousePanelOnly = "With Choose tiles by touch on, this moves only the mouse panel.";
-const staysPutWithTouch = /returns when the pointer moves away\. Menus and the keyboard stay put while Choose tiles by touch is on\.$/;
-const staysPutToTouch = /returns when the pointer moves away\. Menus and the keyboard stay put, so you can touch their tiles\.$/;
+const staysPutWithTouch = /returns when the pointer moves away\. Menus, the keyboard and the icon of a shrunk panel stay put while Choose tiles by touch is on\.$/;
+const staysPutToTouch = /returns when the pointer moves away\. Menus, the keyboard and the icon of a shrunk panel stay put, so you can touch them\.$/;
 it.each([
   { touchPanels: false, panelAvoidsPointer: true, summary: movesAnyPanel, detail: staysPutWithTouch },
   { touchPanels: false, panelAvoidsPointer: false, summary: movesAnyPanel, detail: staysPutWithTouch },
@@ -1122,33 +1122,33 @@ it("saves first-item and in-group timing, which start off", async () => {
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.groupRatePercent).toBe(200));
 });
 
-it("turns hiding panels after inactivity on and off, and keeps the time chosen for it", async () => {
+it("turns shrinking panels after inactivity on and off, and keeps the time chosen for it", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
   more();
   const saved = () => mocks.invoke.mock.lastCall?.[1].config.scanPreferences;
-  const hide = screen.getByRole("checkbox", { name: "Hide panels after inactivity" });
-  const time = () => screen.queryByRole("group", { name: "Time before panels hide" });
+  const hide = screen.getByRole("checkbox", { name: "Shrink panels after inactivity" });
+  const time = () => screen.queryByRole("group", { name: "Time before panels shrink" });
   expect(hide).not.toBeChecked();
-  expect(hide).toHaveAccessibleDescription("Hides an open panel when you stop using your switches.");
+  expect(hide).toHaveAccessibleDescription("Shrinks an open panel to an icon when you stop using switches.");
   expect(time()).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "More about hiding panels after inactivity" }));
-  expect(screen.getByText("Press any switch to bring the panel back where it was. That press does nothing else, unless the switch opens a panel or stops scanning.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "More about shrinking panels after inactivity" }));
+  expect(screen.getByText("Press any switch to bring the panel back as it was. That press does nothing else, unless the switch opens a panel or stops scanning. With Choose tiles by touch on, a touch or click on the icon brings it back too.")).toBeVisible();
   // On, it starts at 30 seconds and moves five seconds at a time.
   fireEvent.click(hide);
   await waitFor(() => expect(saved().hidePanels).toBe(true));
   await waitFor(() => expect(hide).toBeChecked());
-  expect(screen.getByRole("status", { name: "Time before panels hide" })).toHaveTextContent("30 s");
+  expect(screen.getByRole("status", { name: "Time before panels shrink" })).toHaveTextContent("30 s");
   expect(time()).toHaveAccessibleDescription("Using a switch starts the time again.");
-  fireEvent.click(screen.getByRole("button", { name: "More about the time before panels hide" }));
+  fireEvent.click(screen.getByRole("button", { name: "More about the time before panels shrink" }));
   expect(screen.getByText("Set from 5 to 300 seconds.")).toBeVisible();
   for (let i = 1; i <= 5; i++) {
-    fireEvent.click(screen.getByRole("button", { name: "Decrease time before panels hide by 5 seconds" }));
+    fireEvent.click(screen.getByRole("button", { name: "Decrease time before panels shrink by 5 seconds" }));
     await waitFor(() => expect(saved().hidePanelAfterMs).toBe(30000 - i * 5000));
   }
   // The shortest time is not off.
-  await waitFor(() => expect(screen.getByRole("button", { name: "Decrease time before panels hide by 5 seconds" })).toBeDisabled());
-  fireEvent.click(screen.getByRole("button", { name: "Increase time before panels hide by 5 seconds" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Decrease time before panels shrink by 5 seconds" })).toBeDisabled());
+  fireEvent.click(screen.getByRole("button", { name: "Increase time before panels shrink by 5 seconds" }));
   await waitFor(() => expect(saved().hidePanelAfterMs).toBe(10000));
   // Off and on again, the time is as it was.
   fireEvent.click(hide);
@@ -1156,7 +1156,7 @@ it("turns hiding panels after inactivity on and off, and keeps the time chosen f
   await waitFor(() => expect(time()).toBeNull());
   fireEvent.click(hide);
   await waitFor(() => expect(saved()).toMatchObject({ hidePanels: true, hidePanelAfterMs: 10000 }));
-  expect(await screen.findByRole("status", { name: "Time before panels hide" })).toHaveTextContent("10 s");
+  expect(await screen.findByRole("status", { name: "Time before panels shrink" })).toHaveTextContent("10 s");
   // Choosing tiles by touch is off until it is asked for, and saved with the shared choices.
   const touch = screen.getByRole("checkbox", { name: "Choose tiles by touch" });
   expect(touch).not.toBeChecked();
@@ -1170,7 +1170,7 @@ it("turns hiding panels after inactivity on and off, and keeps the time chosen f
   // A single scanner has no time of its own.
   fireEvent.click(screen.getByRole("button", { name: "Customise menus" }));
   await screen.findByRole("button", { name: "Back to scanning settings" });
-  expect(screen.queryByRole("checkbox", { name: "Hide panels after inactivity" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Shrink panels after inactivity" })).toBeNull();
   expect(time()).toBeNull();
 });
 

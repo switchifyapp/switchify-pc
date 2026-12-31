@@ -65,8 +65,11 @@ describe("homeStatus", () => {
     expect(homeStatus(ready).message).toBe("Press and release your Select switch to open Home, then choose what to control.");
     // Select only on a hold: a short press of that switch does something else.
     expect(homeStatus({ ...ready, selectBy: "hold" }).message).toBe("Hold your Select switch until Select is offered, then release it. Select opens Home, where you choose what to control.");
-    // Hidden by the user, Select is offered. Hidden for going unused, Hide / show panel is offered in its place.
-    expect(homeStatus({ ...ready, selectBy: "hold", scanning: { ...scanning, phase: "panelHidden" } }).message).toBe("Hold your Select switch until Select or Hide / show panel is offered, then release it to bring the panel back.");
+    // Shrunk for going unused, any switch brings it back, however Select is reached.
+    for (const selectBy of ["press", "hold"] as const) {
+      expect(homeStatus({ ...ready, selectBy, scanning: { ...scanning, paused: true, phase: "panelShrunk" } })).toEqual({ title: "Panel shrunk", tone: "neutral", message: "The open panel shrank to an icon while you were not using your switches. Press any switch to bring it back, unless it opens a panel or stops scanning." });
+    }
+    expect(homeStatus({ ...ready, selectBy: "hold", scanning: { ...scanning, phase: "panelHidden" } }).message).toBe("Hold your Select switch until Select is offered, then release it to bring the panel back.");
     expect(homeStatus({ ...ready, scanning: { ...scanning, phase: "panelHidden" } }).message).toBe("Press Select to bring the panel back.");
     expect(homeStatus({ ...ready, selectBy: "hold", scanning: { ...scanning, config: { ...defaultPointScanConfig, startWith: "lastMode", controlMode: "point" } } }).message).toBe("Hold your Select switch until Select is offered, then release it. Select starts Point scanning.");
     const { startWith: _, ...saved } = defaultPointScanConfig;
@@ -100,9 +103,9 @@ describe("homeStatus", () => {
     expect(homeStatus({ ...after("point", false), selectBy: "hold" }).message).toBe("Hold your Select switch until Select is offered, then release it. Select opens Home, where you choose what to control.");
   });
 
-  // Every phase but the two with a status of their own, and whether the panel in it scans or waits for Select.
+  // Every phase but the three with a status of their own, and whether the panel in it scans or waits for Select.
   // A phase added to the type has to be added here.
-  const open: Record<Exclude<PointScanState["phase"], "idle" | "panelHidden">, "scans" | "waits"> = {
+  const open: Record<Exclude<PointScanState["phase"], "idle" | "panelHidden" | "panelShrunk">, "scans" | "waits"> = {
     autoSelecting: "scans", row: "scans", rowEscape: "scans", cell: "scans", x: "scans", y: "scans", menu: "scans", dragDestination: "scans", dragConfirmation: "scans", executing: "scans",
     keyboard: "scans", keyboardOpening: "scans", keyboardRepeating: "scans", mouse: "scans", mouseMoving: "scans", mouseScrolling: "scans", mouseRadar: "scans",
     menuSuspended: "waits", keyboardSuspended: "waits", mouseSuspended: "waits",
@@ -149,8 +152,9 @@ describe("homeStatus", () => {
     // A panel of the user's keeps the name they gave it.
     const named = { ...kept({ custom: "mine" }), startSources: { panels: [{ id: "mine", version: 1, name: "iPad shortcuts", description: "", rows: [[{ label: "Back", action: { type: "back" as const }, span: 1 }]] }] } };
     expect(homeStatus(named).message).toBe(stays("iPad shortcuts"));
-    // The kept panel hides after inactivity like any other.
+    // The kept panel can be hidden, or shrink after inactivity, like any other.
     const hidden = kept("keyboard");
     expect(homeStatus({ ...hidden, scanning: { ...hidden.scanning, phase: "panelHidden" } }).title).toBe("Panel hidden");
+    expect(homeStatus({ ...hidden, scanning: { ...hidden.scanning, phase: "panelShrunk" } }).title).toBe("Panel shrunk");
   });
 });

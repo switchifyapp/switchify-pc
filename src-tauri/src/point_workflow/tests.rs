@@ -4078,11 +4078,11 @@ fn highlight_hide_tile(target: ExtraTarget) -> Session<Workflow> {
     panic!("Hide tile was never highlighted");
 }
 
-/// The time the panels in these scans go unused before they hide.
+/// The time the panels in these scans go unused before they shrink.
 const HIDE_AFTER_MS: u64 = 5000;
 
-/// `config` with panels that hide after [`HIDE_AFTER_MS`]. No pass limit, so a
-/// scan left alone is still running when its panel hides.
+/// `config` with panels that shrink after [`HIDE_AFTER_MS`]. No pass limit, so a
+/// scan left alone is still running when its panel shrinks.
 fn hiding(mut config: Config) -> Config {
     config.scan_preferences.hide_panels = true;
     config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
@@ -4091,7 +4091,7 @@ fn hiding(mut config: Config) -> Config {
 }
 
 /// A scan from Home. Scanning automatically, its highlight is due to move on
-/// the very tick its panel hides.
+/// the very tick its panel shrinks.
 fn hiding_session(automatic: bool) -> Session<Workflow> {
     let config = hiding(Config {
         automatic,
@@ -4102,8 +4102,27 @@ fn hiding_session(automatic: bool) -> Session<Workflow> {
     Session::new(workflow_on(&config, LEFT_SCREEN), automatic)
 }
 
-fn panel_hidden(s: &Session<Workflow>) -> bool {
-    s.technique.phase() == Phase::Workflow(WorkflowPhase::PanelHidden)
+fn panel_shrunk(s: &Session<Workflow>) -> bool {
+    s.technique.phase() == Phase::Workflow(WorkflowPhase::PanelShrunk)
+}
+
+/// The one tile left of a shrunk panel, with nothing else on screen.
+fn shrunk_tile(s: &Session<Workflow>) -> crate::scanning::FrameTile {
+    let mut frame = s.frame();
+    let tile = frame.tiles.pop().unwrap();
+    assert_eq!(
+        tile.style.unwrap().role,
+        crate::scanning::TileRole::ShrunkPanel
+    );
+    assert_eq!(
+        frame,
+        crate::scanning::Frame {
+            color: frame.color,
+            clicks: frame.clicks,
+            ..Default::default()
+        }
+    );
+    tile
 }
 
 /// Lets `ms` pass without a switch, taking each tick's request as the runtime does.
@@ -4114,17 +4133,17 @@ fn unused_for(s: &mut Session<Workflow>, ms: u64) {
     }
 }
 
-/// The panel showing now is still there a moment before its time, and hidden at it.
+/// The panel showing now is still there a moment before its time, and shrunk at it.
 fn hides_at_its_time(s: &mut Session<Workflow>) {
     unused_for(s, HIDE_AFTER_MS - 1);
-    assert!(!panel_hidden(s));
-    assert!(!s.frame().tiles.is_empty());
+    assert!(!panel_shrunk(s));
+    assert!(s.frame().tiles.len() > 1);
     s.tick(1, false);
-    assert!(panel_hidden(s));
-    assert!(s.frame().tiles.is_empty());
+    assert!(panel_shrunk(s));
+    shrunk_tile(s);
 }
 
-/// The panel that hid unused stays hidden however long it is left. `switch`
+/// The panel that shrank unused stays an icon however long it is left. `switch`
 /// then brings it back as it was drawn in `tiles`, and does nothing else.
 fn comes_back_on(
     s: &mut Session<Workflow>,
@@ -4132,9 +4151,10 @@ fn comes_back_on(
     switch: Action,
 ) {
     assert!(!tiles.is_empty());
-    assert!(panel_hidden(s));
+    assert!(panel_shrunk(s));
+    let icon = shrunk_tile(s);
     unused_for(s, 10_000);
-    assert!(s.frame().tiles.is_empty());
+    assert_eq!(shrunk_tile(s), icon);
     assert_eq!(s.action(switch), None);
     assert!(!s.paused());
     assert_eq!(s.frame().tiles, tiles);
@@ -4160,7 +4180,7 @@ fn an_unused_panel_hides_at_its_time_and_any_switch_brings_it_back_in_place() {
                 }
                 unused_for(&mut s, HIDE_AFTER_MS - 1);
                 let tiles = s.frame().tiles;
-                assert!(!panel_hidden(&s));
+                assert!(!panel_shrunk(&s));
                 s.tick(1, false);
                 comes_back_on(&mut s, tiles, switch);
                 // Back on screen, it has its whole time again.
@@ -4182,9 +4202,174 @@ fn panels_stay_until_they_are_used_unless_a_time_is_chosen() {
         let mut s = Session::new(workflow_on(&config, LEFT_SCREEN), automatic);
         s.action(Action::Select);
         unused_for(&mut s, 10 * 60 * 1000);
-        assert!(!panel_hidden(&s));
+        assert!(!panel_shrunk(&s));
         assert!(!s.frame().tiles.is_empty());
     }
+}
+
+#[test]
+fn a_shrunk_panel_is_its_own_icon_where_the_panel_is_docked() {
+    use crate::scan_panel::Dock;
+    let greetings = || {
+        board(
+            "greetings",
+            "Greetings",
+            vec![vec![("Back", PanelAction::Back)]],
+        )
+    };
+    for (open, icon) in [
+        (Action::Select, "House"),
+        (Action::OpenMenu(Kind::Media), "Music"),
+        (Action::OpenKeyboard, "Keyboard"),
+        (Action::OpenMouse, "Mouse"),
+        (Action::OpenCustomPanel("greetings".into()), "PanelsTopLeft"),
+    ] {
+        for row in 0..3 {
+            for column in 0..3 {
+                let dock = Dock { column, row };
+                let mut s = hiding_session(false);
+                s.technique.set_panels(vec![greetings()]);
+                s.technique.set_dock(dock);
+                if s.action(open.clone()).is_some() {
+                    s.technique.execution_succeeded();
+                }
+                let panel = s.frame().tiles[0].clone();
+                unused_for(&mut s, HIDE_AFTER_MS);
+                let tile = shrunk_tile(&s);
+                assert_eq!(tile.style.unwrap().icon, Some(icon));
+                assert!(tile.text.is_empty() && !tile.selected);
+                assert_eq!(tile.appearance, panel.appearance);
+                assert_eq!(tile.band, panel.band);
+                assert_eq!(tile.rect.width, 64.0 * panel.scale);
+                assert_eq!(tile.rect.height, tile.rect.width);
+                let expected = dock.rect(LEFT_SCREEN, (tile.rect.width, tile.rect.height));
+                assert_eq!(tile.rect, expected, "{icon} {dock:?}");
+                // Not chosen by touch, it passes every click to the window behind.
+                let middle = (
+                    tile.rect.x + tile.rect.width / 2.0,
+                    tile.rect.y + tile.rect.height / 2.0,
+                );
+                assert!(!s.technique.takes_clicks_at(middle));
+                assert_eq!(s.touched(middle), None);
+                assert!(panel_shrunk(&s));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_touch_on_the_icon_only_brings_the_panel_back() {
+    for open in [Action::Select, Action::OpenKeyboard, Action::OpenMouse] {
+        let mut s = hiding_session(false);
+        s.technique.point.config.touch_panels = true;
+        if s.action(open.clone()).is_some() {
+            s.technique.execution_succeeded();
+        }
+        s.action(Action::Next);
+        let tiles = s.frame().tiles;
+        unused_for(&mut s, HIDE_AFTER_MS);
+        let rect = shrunk_tile(&s).rect;
+        assert_eq!(s.frame().clicks, crate::scanning::ClickArea::Panel);
+        let inside = (rect.x + 1.0, rect.y + rect.height - 1.0);
+        assert!(s.technique.takes_clicks_at(inside));
+        // Beside the icon, even where the open panel was, does nothing.
+        let beside = (rect.x - 10.0, inside.1);
+        assert!(!s.technique.takes_clicks_at(beside));
+        assert_eq!(s.touched(beside), None);
+        assert!(panel_shrunk(&s));
+        assert_eq!(s.touched(inside), Some(None), "{open:?}");
+        assert_eq!(s.frame().tiles, tiles, "{open:?}");
+        assert!(!s.paused());
+        // Back on screen, it has its whole time again.
+        hides_at_its_time(&mut s);
+        // A panel the user hides leaves nothing to touch.
+        s.action(Action::Next);
+        s.action(Action::HidePanel);
+        assert!(s.frame().tiles.is_empty());
+        assert_eq!(s.touched(inside), None);
+    }
+}
+
+#[test]
+fn a_double_click_on_the_icon_does_not_choose_the_tile_that_appears_under_it() {
+    let mut s = hiding_session(false);
+    s.technique.point.config.touch_panels = true;
+    s.action(Action::OpenMenu(Kind::Media));
+    let key = tile_at(&s, "Mute");
+    unused_for(&mut s, HIDE_AFTER_MS);
+    let icon = shrunk_tile(&s).rect;
+    assert_eq!(s.touched((icon.x, icon.y)), Some(None));
+    assert_eq!(s.touched(key), None, "at once");
+    unused_for(&mut s, 499);
+    assert_eq!(s.touched(key), None, "a moment before the wait is over");
+    s.tick(1, false);
+    assert!(s.touched(key).flatten().is_some());
+    // The mouse panel takes the second click too, so it does not reach the
+    // window behind, and stays under the pointer to do it.
+    let mut mouse = hiding_session(false);
+    mouse.technique.point.config.touch_panels = true;
+    mouse.technique.point.config.panel_avoids_pointer = true;
+    mouse.action(Action::OpenMouse);
+    mouse.technique.execution_succeeded();
+    let open = mouse.frame().tiles[0].rect;
+    unused_for(&mut mouse, HIDE_AFTER_MS);
+    let icon = shrunk_tile(&mouse).rect;
+    let at = (icon.x + 32.0, icon.y + 32.0);
+    mouse.technique.set_pointer(Some(at));
+    assert_eq!(mouse.touched(at), Some(None));
+    mouse.technique.set_pointer(Some(at));
+    assert_eq!(mouse.frame().tiles[0].rect, open);
+    assert_eq!(mouse.frame().clicks, crate::scanning::ClickArea::Absorb);
+    assert!(mouse.technique.takes_clicks_at(at));
+    unused_for(&mut mouse, 500);
+    mouse.technique.set_pointer(Some(at));
+    assert_eq!(mouse.frame().clicks, crate::scanning::ClickArea::MenuBar);
+    assert_ne!(mouse.frame().tiles[0].rect, open);
+    // A switch brings it back ready to touch.
+    s.technique.execution_succeeded();
+    unused_for(&mut s, HIDE_AFTER_MS);
+    s.action(Action::Next);
+    assert!(s.touched(key).flatten().is_some());
+}
+
+#[test]
+fn the_icon_moves_away_from_the_pointer_and_only_when_the_pointer_is_on_it() {
+    let mut s = hiding_session(false);
+    s.technique.point.config.panel_avoids_pointer = true;
+    s.action(Action::Select);
+    let panel = s.frame().tiles[0].rect;
+    unused_for(&mut s, HIDE_AFTER_MS);
+    let home = shrunk_tile(&s).rect;
+    // Where the open panel was, but not on the icon.
+    s.technique
+        .set_pointer(Some((panel.x + 1.0, panel.y + panel.height - 1.0)));
+    assert_eq!(shrunk_tile(&s).rect, home);
+    // Its top edge is no menu bar, so the pointer there moves it too.
+    s.technique.set_pointer(Some((home.x + 1.0, home.y + 1.0)));
+    let moved = shrunk_tile(&s).rect;
+    assert_eq!((moved.x, moved.y), (home.x, LEFT_SCREEN.y));
+    // Touched, it has to stay put.
+    s.technique.point.config.touch_panels = true;
+    s.technique.set_pointer(Some((home.x + 1.0, home.y + 1.0)));
+    assert_eq!(shrunk_tile(&s).rect, home);
+}
+
+#[test]
+fn a_shrunk_panel_stays_an_icon_when_a_phone_joins_or_leaves() {
+    let mut s = hiding_session(false);
+    s.action(Action::OpenKeyboard);
+    s.technique.execution_succeeded();
+    unused_for(&mut s, HIDE_AFTER_MS);
+    let icon = shrunk_tile(&s);
+    assert!(s.technique.retain_panel());
+    assert!(panel_shrunk(&s));
+    assert_eq!(shrunk_tile(&s), icon);
+    // The user hid this one, so it stays off the screen.
+    s.action(Action::Next);
+    s.action(Action::HidePanel);
+    assert!(s.technique.retain_panel());
+    assert!(!panel_shrunk(&s));
+    assert!(s.frame().tiles.is_empty());
 }
 
 #[test]
@@ -4241,7 +4426,7 @@ fn a_failure_message_hides_with_its_panel_and_still_takes_its_own_select() {
     unused_for(&mut s, HIDE_AFTER_MS - 1);
     assert_eq!(s.frame(), shown);
     s.tick(1, false);
-    assert!(panel_hidden(&s));
+    assert!(panel_shrunk(&s));
     assert!(s.frame().label.is_none());
     assert_eq!(s.action(Action::Select), None);
     assert_eq!(s.frame(), shown);

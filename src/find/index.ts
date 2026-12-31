@@ -190,7 +190,7 @@ const catalogue = [
     value: (c) => c.config ? cap(sharedOptions(c.config).direction) : null, related: ["item-scanning"] },
   { id: "pass-limit", label: "Pass limit", words: ["loops", "how many times", "stop scanning", "passes", "unlimited"], page: "scanning", section: "after",
     value: (c) => { if (!c.config) return null; const n = sharedOptions(c.config).passLimit; return n ? `${n} ${n === 1 ? "pass" : "passes"}` : "Unlimited"; }, related: ["scan-rate", "hide-panels"] },
-  { id: "hide-panels", label: hidePanelsLabel, words: ["auto hide", "hide automatically", "idle", "timeout", "not using", "clear the screen", "panel in the way", "disappear"], page: "scanning", section: "after",
+  { id: "hide-panels", label: hidePanelsLabel, words: ["auto hide", "hide automatically", "hide panels", "minimise", "minimize", "icon", "idle", "timeout", "not using", "clear the screen", "panel in the way", "disappear"], page: "scanning", section: "after",
     value: (c) => { if (!c.config) return null; const p = resolveScanPreferences(c.config); return p.hidePanels ? `On, after ${seconds(p.hidePanelAfterMs)}` : "Off"; }, related: ["pass-limit", "panel-opacity"] },
   { id: "touch-panels", label: touchPanelsLabel, words: ["eye gaze", "eye tracker", "touchscreen", "touch screen", "tap", "click a tile", "mouse click", "head mouse", "dwell", "direct selection", "press tiles"], page: "scanning", section: "after",
     value: (c) => c.config ? (resolveScanPreferences(c.config).touchPanels ? "On" : "Off") : null, related: ["panel-position", "hide-panels"] },

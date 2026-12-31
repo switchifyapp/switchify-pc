@@ -1072,6 +1072,24 @@ mod tests {
         assert_ne!(original.data(), updated.data());
         let fresh = panel_bitmap(&changed, &[], &mut Vec::new()).unwrap();
         assert_eq!(updated.data(), fresh.data());
+        // Shrunk, all of it is the one icon tile.
+        let screen = crate::scanning::Rect {
+            x: -1280.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+        };
+        let shrunk = crate::scan_panel::shrunk(
+            &keyboard_frame(-1280.0),
+            "Keyboard",
+            Default::default(),
+            screen,
+        )
+        .unwrap();
+        let icon = panel_bitmap(&shrunk.tiles, &changed, &mut cache).unwrap();
+        let alone = crate::scan_tile::bitmap(&shrunk.tiles[0]).unwrap();
+        assert_eq!(icon.data(), alone.data());
+        assert!(cache.is_empty());
     }
 
     #[test]

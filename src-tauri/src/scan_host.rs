@@ -397,7 +397,7 @@ mod platform {
             // A panel chosen by touch takes clicks everywhere, its background
             // included, so a touch that misses a tile does not land on the
             // window behind.
-            self.set_clickable(tile.is_menu_bar() || clicks == crate::scanning::ClickArea::Panel);
+            self.set_clickable(tile.is_menu_bar() || clicks != crate::scanning::ClickArea::MenuBar);
             crate::modifier_overlay::windows_backend::present_scan_tile(self.windows[0], tile)
         }
         pub fn hide(&mut self) {

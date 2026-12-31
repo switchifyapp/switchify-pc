@@ -135,6 +135,7 @@ impl Default for Phase {
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowPhase {
     PanelHidden,
+    PanelShrunk,
     Keyboard,
     KeyboardSuspended,
     KeyboardOpening,
@@ -220,9 +221,17 @@ enum ReturnTo {
     /// to it.
     StartPage,
 }
+/// How an open panel is out of the way. Its stage and navigation stack are
+/// kept, and nothing scans until it is back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OutOfTheWay {
+    /// The user hid it, so nothing is drawn.
+    Hidden,
+    /// It went unused, so only its icon is drawn.
+    Shrunk,
+}
 pub struct Workflow {
-    /// Keep the stage and its navigation stack intact while drawing an empty frame.
-    panel_hidden: bool,
+    panel_away: Option<OutOfTheWay>,
     keyboard: crate::scan_keyboard::Keyboard,
     /// A layout or number line chosen on the keyboard is being saved.
     keyboard_layout_pending: bool,
@@ -291,14 +300,20 @@ pub struct Workflow {
     resting: bool,
     /// The Select being handled is a touch on the highlighted tile.
     touched: bool,
+    /// How long the panel still absorbs clicks after a touch brought it back.
+    touch_waits_ms: u64,
 }
+/// The second press of a double click on a shrunk panel's icon comes within
+/// this time. It must not choose what is now under it, nor reach the window
+/// behind a panel that passes clicks through.
+const TOUCH_WAITS_MS: u64 = 500;
 impl Workflow {
     pub fn new(config: PointSettings, screen: Rect, scale: f64) -> Result<Self, String> {
         let menu_options = config.menu_scan;
         let keyboard_options = config.keyboard_scan;
         let mouse_options = config.mouse_scan;
         Ok(Self {
-            panel_hidden: false,
+            panel_away: None,
             keyboard: crate::scan_keyboard::Keyboard::configured(
                 cfg!(target_os = "macos"),
                 keyboard_options,
@@ -348,6 +363,7 @@ impl Workflow {
             following: false,
             resting: false,
             touched: false,
+            touch_waits_ms: 0,
         })
     }
     /// Replaces the user's panels. An open page keeps its tiles until it is
@@ -401,9 +417,9 @@ impl Workflow {
             // The panel kept on screen is the start panel as it now stands.
             // An edit can take away its way back to Home, which puts Home
             // in its place, or give it back.
-            let hidden = self.panel_hidden;
+            let away = self.panel_away;
             self.rest_on_start_panel();
-            self.panel_hidden = hidden;
+            self.panel_away = away;
             return;
         }
         match self.stage {
@@ -931,7 +947,7 @@ impl Workflow {
     }
     pub fn mouse_feedback(&self) -> Option<crate::input::PointerFeedback> {
         use crate::input::PointerFeedback;
-        if self.panel_hidden {
+        if self.panel_away.is_some() {
             return None;
         }
         if self.mouse.error {
@@ -983,7 +999,7 @@ impl Workflow {
     }
     /// Whether `pointer` is over a part of the panel showing now that takes
     /// mouse clicks: its menu bar, or all of it while tiles are chosen by
-    /// touch. The rest passes clicks through.
+    /// touch, or its icon if it has shrunk. The rest passes clicks through.
     pub fn takes_clicks_at(&self, pointer: (f64, f64)) -> bool {
         // The native window can reach a pixel past the area it was drawn for.
         crate::scan_panel::click_area(&self.frame())
@@ -991,11 +1007,15 @@ impl Workflow {
     }
     /// Whether a click or touch on a tile of the panel showing now chooses
     /// it. The mouse panel is left out: what its keys do happens at the
-    /// pointer, which a touch would have put on the panel.
+    /// pointer, which a touch would have put on the panel. A touch on its
+    /// icon only brings it back, so once shrunk it is touched like the rest.
     fn touchable(&self) -> bool {
         self.point.config.touch_panels
-            && !self.panel_hidden
-            && matches!(self.stage, Stage::Menu | Stage::Keyboard)
+            && match self.panel_away {
+                Some(OutOfTheWay::Hidden) => false,
+                Some(OutOfTheWay::Shrunk) => true,
+                None => matches!(self.stage, Stage::Menu | Stage::Keyboard),
+            }
     }
     pub fn set_pointer(&mut self, pointer: Option<(f64, f64)>) {
         self.pointer = pointer;
@@ -1115,28 +1135,57 @@ impl Workflow {
             }),
         }
     }
-    /// Dock to draw the open panel at instead of `dock`, while the pointer is over it.
-    fn avoiding(&self) -> Option<crate::scan_panel::Dock> {
-        let area = match self.stage {
-            Stage::Keyboard => self.keyboard_area,
-            Stage::Mouse | Stage::MouseMoving | Stage::MouseScrolling => self.mouse_area,
-            Stage::Menu => self.menu_area(),
+    /// The open panel drawn at `dock`, or its icon once it has shrunk, and
+    /// the area it is docked in.
+    fn docked_panel(&self) -> Option<(Rect, Frame)> {
+        let scale = self.point.units_per_logical_pixel;
+        let (area, frame) = match self.stage {
+            Stage::Keyboard => (
+                self.keyboard_area,
+                self.keyboard.frame(self.keyboard_area, scale),
+            ),
+            Stage::Mouse | Stage::MouseMoving | Stage::MouseScrolling => (
+                self.mouse_area,
+                self.mouse.frame(self.mouse_area, scale, false),
+            ),
+            Stage::Menu => (self.menu_area(), self.menu_frame()),
             _ => return None,
         };
+        if self.panel_away != Some(OutOfTheWay::Shrunk) {
+            return Some((area, frame));
+        }
+        let icon = match self.stage {
+            Stage::Keyboard => BuiltInPanel::Keyboard,
+            Stage::Menu => BuiltInPanel::Menu(self.menu.kind),
+            _ => BuiltInPanel::Mouse,
+        }
+        .icon();
+        Some((
+            area,
+            crate::scan_panel::shrunk(&frame, icon, self.dock, area)?,
+        ))
+    }
+    /// The icon left on screen by a panel that went unused.
+    fn shrunk_frame(&self) -> Frame {
+        let Some((area, mut frame)) = self.docked_panel() else {
+            return Frame::default();
+        };
+        if let Some(moved) = self.avoiding() {
+            crate::scan_panel::move_frame(&mut frame, moved, area);
+        }
+        if self.touchable() {
+            frame.clicks = crate::scanning::ClickArea::Panel;
+        }
+        frame
+    }
+    /// Dock to draw the open panel at instead of `dock`, while the pointer is over it.
+    fn avoiding(&self) -> Option<crate::scan_panel::Dock> {
         // A panel that moved away from the pointer could never be touched.
-        if !self.point.config.panel_avoids_pointer || self.touchable() {
+        if !self.point.config.panel_avoids_pointer || self.touchable() || self.touch_waits_ms > 0 {
             return None;
         }
         // Use the same measured frame as rendering, never a keyboard-sized proxy.
-        let frame = match self.stage {
-            Stage::Keyboard => self
-                .keyboard
-                .frame(area, self.point.units_per_logical_pixel),
-            Stage::Menu => self.menu_frame(),
-            _ => self
-                .mouse
-                .frame(area, self.point.units_per_logical_pixel, false),
-        };
+        let (area, frame) = self.docked_panel()?;
         let bounds = frame
             .tiles
             .iter()
@@ -1179,13 +1228,13 @@ impl Workflow {
     }
 
     /// Keep navigation and typing context. Held input, suggestion tokens and
-    /// pending actions belong to the previous switch source. A hidden panel
-    /// stays hidden: it can hide by itself, so a phone joining or leaving
-    /// must not cost the user their place or put the panel back on screen.
+    /// pending actions belong to the previous switch source. A panel that is
+    /// hidden or shrunk stays so: it can shrink by itself, so a phone joining
+    /// or leaving must not cost the user their place or put the panel back.
     pub fn retain_panel(&mut self) -> bool {
-        let hidden = self.panel_hidden;
+        let away = self.panel_away;
         let retained = self.retain_open_panel();
-        self.panel_hidden = hidden && retained;
+        self.panel_away = away.filter(|_| retained);
         retained
     }
 
@@ -1523,7 +1572,7 @@ impl Workflow {
 
     fn hide_panel(&mut self) {
         if self.panel_can_hide() {
-            self.panel_hidden = true;
+            self.panel_away = Some(OutOfTheWay::Hidden);
         } else if self.stage == Stage::Mouse {
             self.mouse.block_actions("End drag before hiding the panel");
         }
@@ -2004,7 +2053,7 @@ impl Workflow {
                 // Nothing to wait for: the keyboard scans on.
                 if request.is_none() && self.stage == Stage::Keyboard {
                     // A key that was refused waits for Select with its reason.
-                    if !predictions && !self.panel_hidden && !self.keyboard.error {
+                    if !predictions && self.panel_away.is_none() && !self.keyboard.error {
                         self.keyboard.cancel_activation();
                     }
                 }
@@ -2402,7 +2451,8 @@ impl Workflow {
         None
     }
     fn reset_with_keyboard(&mut self, keyboard: crate::scan_keyboard::Keyboard) {
-        self.panel_hidden = false;
+        self.panel_away = None;
+        self.touch_waits_ms = 0;
         self.keyboard = keyboard;
         self.keyboard_layout_pending = false;
         self.mouse = self.new_mouse();
@@ -2428,19 +2478,16 @@ impl Workflow {
     /// What a switch does to the scan, and anything the runtime must run
     /// for it.
     fn act(&mut self, action: Action) -> Option<Request> {
-        if self.panel_hidden {
-            self.panel_hidden = false;
-            if !action.opens_panel() {
-                // A switch can hide the highlight just before it moves. Give
-                // it a full interval without clearing a wait or changing direction.
-                match self.stage {
-                    Stage::Menu => self.menu.reset_scan_clock(),
-                    Stage::Keyboard => self.keyboard.reset_scan_clock(),
-                    Stage::Mouse => self.mouse.reset_scan_clock(),
-                    _ => {}
-                }
-                return None;
+        if self.panel_away.take().is_some() && !action.opens_panel() {
+            // A switch can hide the highlight just before it moves. Give
+            // it a full interval without clearing a wait or changing direction.
+            match self.stage {
+                Stage::Menu => self.menu.reset_scan_clock(),
+                Stage::Keyboard => self.keyboard.reset_scan_clock(),
+                Stage::Mouse => self.mouse.reset_scan_clock(),
+                _ => {}
             }
+            return None;
         }
         if self.prediction_panel_open() && crate::prediction::inserting() {
             return None;
@@ -2720,7 +2767,7 @@ impl Technique for Workflow {
         self.stage == Stage::Countdown
     }
     fn panel_hidden(&self) -> bool {
-        self.panel_hidden
+        self.panel_away.is_some()
     }
     fn hides_unused_after_ms(&self) -> Option<u64> {
         // A repeating key runs until a switch stops it, so its panel stays
@@ -2731,7 +2778,9 @@ impl Technique for Workflow {
             .filter(|_| self.panel_can_hide() && !self.key_repeating())
     }
     fn hide_unused_panel(&mut self) {
-        self.hide_panel();
+        if self.panel_can_hide() {
+            self.panel_away = Some(OutOfTheWay::Shrunk);
+        }
     }
     fn pausable(&self) -> bool {
         self.stage != Stage::Executing
@@ -2741,6 +2790,19 @@ impl Technique for Workflow {
             return false;
         }
         let frame = self.frame();
+        if self.panel_away.is_some() {
+            // The icon has no tiles: a touch on it is the switch that
+            // brings the panel back.
+            let taken =
+                crate::scan_panel::click_area(&frame).is_some_and(|area| area.contains(point));
+            if taken {
+                self.touch_waits_ms = TOUCH_WAITS_MS;
+            }
+            return taken;
+        }
+        if self.touch_waits_ms > 0 {
+            return false;
+        }
         let cell = match self.stage {
             Stage::Menu => self.menu.cell_at(&frame, point),
             Stage::Keyboard => self.keyboard.cell_at(&frame, point),
@@ -2786,7 +2848,7 @@ impl Technique for Workflow {
         // nothing, is not use of it. A switch that opens the hidden panel
         // again is: scanned automatically, it starts the scan.
         let only_hides_or_shows =
-            action == Action::HidePanel || (self.panel_hidden && !action.opens_panel());
+            action == Action::HidePanel || (self.panel_away.is_some() && !action.opens_panel());
         let request = self.act(action);
         // A switch the waiting panel took no notice of, such as Next, or one
         // that only hid it or brought it back, leaves it resting. A touch
@@ -2840,6 +2902,7 @@ impl Technique for Workflow {
         }
     }
     fn update(&mut self, ms: u64, context: UpdateContext) {
+        self.touch_waits_ms = self.touch_waits_ms.saturating_sub(ms);
         if self.key_repeating() {
             if context.paused {
                 self.end_key_repeat();
@@ -2924,8 +2987,10 @@ impl Technique for Workflow {
         self.pending.take()
     }
     fn phase(&self) -> Phase {
-        if self.panel_hidden {
-            return Phase::Workflow(WorkflowPhase::PanelHidden);
+        match self.panel_away {
+            Some(OutOfTheWay::Hidden) => return Phase::Workflow(WorkflowPhase::PanelHidden),
+            Some(OutOfTheWay::Shrunk) => return Phase::Workflow(WorkflowPhase::PanelShrunk),
+            None => {}
         }
         match self.stage {
             Stage::KeyboardOpening => Phase::Workflow(WorkflowPhase::KeyboardOpening),
@@ -2971,8 +3036,10 @@ impl Technique for Workflow {
     }
 
     fn frame(&self) -> Frame {
-        if self.panel_hidden {
-            return Frame::default();
+        match self.panel_away {
+            Some(OutOfTheWay::Hidden) => return Frame::default(),
+            Some(OutOfTheWay::Shrunk) => return self.shrunk_frame(),
+            None => {}
         }
         let panel_area = match self.stage {
             Stage::Keyboard => self.keyboard_area,
@@ -3075,7 +3142,9 @@ impl Technique for Workflow {
         // with. Settings applied without a restart do not remake the open
         // panel, so the current settings for the stage are applied here, to
         // panels and to point scanning alike.
-        if self.touchable() {
+        if self.touch_waits_ms > 0 {
+            frame.clicks = crate::scanning::ClickArea::Absorb;
+        } else if self.touchable() {
             frame.clicks = crate::scanning::ClickArea::Panel;
         }
         let preferences = self.active_preferences();

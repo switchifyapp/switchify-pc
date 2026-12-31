@@ -84,5 +84,5 @@ For macOS Bluetooth and Accessibility testing, use `npm run macos:run`. `npm run
 - Never log or expose received typed text, pairing tokens, authentication signatures, or other secrets.
 - Keep input cleanup deterministic across disconnects, authentication shutdown, Bluetooth unsubscribe, and runtime exit.
 - Preserve the shipping identity: `Switchify PC`, `com.enaboapps.switchify.pc`, its application data and pairing storage, Accessibility identity, development signing identity, and updater configuration. Identity changes require a separate issue and review.
-- Keep native overlays non-focusable, click-through, and synchronized with session cleanup. The only parts that take clicks are a panel's Settings button and, with **Choose tiles by touch** on, the tiles of a menu or the keyboard. Switchify's own injected clicks must never land on them.
+- Keep native overlays non-focusable, click-through, and synchronized with session cleanup. The only parts that take clicks are a panel's Settings button and, with **Choose tiles by touch** on, the tiles of a menu or the keyboard and the icon of a panel that has shrunk. Switchify's own injected clicks must never land on them.
 - Do not change protocol interfaces or persisted schemas without compatibility tests for existing Android and desktop clients.

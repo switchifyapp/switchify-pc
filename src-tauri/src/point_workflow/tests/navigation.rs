@@ -1033,7 +1033,7 @@ fn a_phone_joining_or_leaving_starts_no_scan_on_a_resting_panel() {
 }
 
 #[test]
-fn a_resting_panel_hides_unused_and_comes_back_resting() {
+fn a_resting_panel_shrinks_unused_and_comes_back_resting() {
     use crate::point_scan::StartPanel;
     const HIDE_AFTER_MS: u64 = 5000;
     let mut config = keeping(StartPanel::Menu(Kind::Media));
@@ -1044,14 +1044,24 @@ fn a_resting_panel_hides_unused_and_comes_back_resting() {
     for _ in 0..HIDE_AFTER_MS / 250 - 1 {
         session.tick(250, false);
     }
-    assert!(!session.technique.frame().tiles.is_empty());
+    let shown = session.technique.frame().tiles;
     session.tick(250, false);
-    assert!(session.technique.frame().tiles.is_empty());
+    assert_eq!(session.technique.frame().tiles.len(), 1);
     // The switch that brings it back starts no scan.
     assert_eq!(session.action(Action::Select), None);
-    assert!(!session.technique.frame().tiles.is_empty());
+    assert_eq!(session.technique.frame().tiles, shown);
     assert_eq!(session.technique.phase(), waiting);
     assert!(!highlighted_anywhere(&session.technique));
+    // Nor does a touch on its icon.
+    session.technique.point.config.touch_panels = true;
+    for _ in 0..HIDE_AFTER_MS / 250 {
+        session.tick(250, false);
+    }
+    let icon = session.technique.frame().tiles[0].rect;
+    assert_eq!(session.touched((icon.x, icon.y)), Some(None));
+    assert_eq!(session.technique.frame().tiles, shown);
+    assert_eq!(session.technique.phase(), waiting);
+    assert!(session.technique.resting);
     // The next one does.
     assert_eq!(session.action(Action::Select), None);
     assert_eq!(
@@ -1179,6 +1189,21 @@ fn a_resting_panel_follows_edits_and_a_deleted_one_gives_way_to_home() {
     assert_eq!(place(&session.technique), Place::Home);
     assert_eq!(session.technique.phase(), waiting);
     assert!(!highlighted_anywhere(&session.technique));
+    // A shrunk one stays an icon, and becomes that of the panel in its place.
+    session.technique.hide_unused_panel();
+    let icon = |session: &Session<Workflow>| {
+        let tiles = session.technique.frame().tiles;
+        assert_eq!(tiles.len(), 1);
+        tiles[0].style.unwrap().icon
+    };
+    assert_eq!(icon(&session), Some("House"));
+    let mine = board("mine", "Mine", vec![vec![("Back", PanelAction::Back)]]);
+    session.technique.set_panels(vec![mine]);
+    assert_eq!(icon(&session), Some("PanelsTopLeft"));
+    session.technique.set_panels(vec![]);
+    assert_eq!(icon(&session), Some("House"));
+    session.action(Action::Select);
+    assert_eq!(session.technique.phase(), waiting);
     // Still resting, so a phone joining starts no scan on Home either.
     assert!(session.technique.retain_panel());
     assert_eq!(session.technique.phase(), waiting);
@@ -1368,7 +1393,8 @@ fn a_switch_that_opens_the_hidden_resting_panel_starts_its_scan() {
             } else {
                 assert_eq!(session.action(Action::HidePanel), None, "{name}");
             }
-            assert!(session.technique.frame().tiles.is_empty(), "{name}");
+            let drawn = session.technique.frame().tiles.len();
+            assert_eq!(drawn, usize::from(by_inactivity), "{name}");
             assert!(session.technique.resting, "{name}");
             // The panel's own switch brings it back scanning, as it does
             // when the panel is showing.

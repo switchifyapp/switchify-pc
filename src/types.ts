@@ -333,9 +333,9 @@ export type ScanPreferences = Pick<ScanOptions, "direction" | "passLimit" | "pat
     scanProgress?: boolean;
     /** A short tick each time the highlight moves. Shared by every scanner; missing means off. */
     scanSound?: boolean;
-    /** An open panel hides when no switch is used for `hidePanelAfterMs`. Shared by every panel; missing means off. */
+    /** An open panel shrinks to its icon when no switch is used for `hidePanelAfterMs`. Shared by every panel; missing means off. */
     hidePanels?: boolean;
-    /** How long an open panel goes without a switch before it hides, in milliseconds. Kept while `hidePanels` is off; missing means 30 seconds. */
+    /** How long an open panel goes without a switch before it shrinks, in milliseconds. Kept while `hidePanels` is off; missing means 30 seconds. */
     hidePanelAfterMs?: number;
     /** A touch or mouse click on a tile of a menu or the keyboard chooses it. Shared by those panels; missing means off. */
     touchPanels?: boolean;
@@ -382,7 +382,7 @@ export type PointScanState = {
   resumesLastMode: boolean;
   config: PointScanConfig;
   enabled: boolean;
-  phase: "panelHidden" | "autoSelecting" | "idle" | "row" | "rowEscape" | "cell" | "x" | "y" | "menu" | "menuSuspended" | "dragDestination" | "dragConfirmation" | "executing" | "keyboard" | "keyboardSuspended" | "keyboardOpening" | "keyboardRepeating" | "mouse" | "mouseSuspended" | "mouseMoving" | "mouseScrolling" | "mouseRadar";
+  phase: "panelHidden" | "panelShrunk" | "autoSelecting" | "idle" | "row" | "rowEscape" | "cell" | "x" | "y" | "menu" | "menuSuspended" | "dragDestination" | "dragConfirmation" | "executing" | "keyboard" | "keyboardSuspended" | "keyboardOpening" | "keyboardRepeating" | "mouse" | "mouseSuspended" | "mouseMoving" | "mouseScrolling" | "mouseRadar";
   paused: boolean;
   message: string;
   supported: boolean;

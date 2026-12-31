@@ -1,8 +1,8 @@
 //! Mouse clicks and touches on a scanned panel. A panel takes them on the
 //! Settings item of its menu bar and, when tiles are chosen by touch, on the
-//! whole panel. The native panel hosts report where a press and its release
-//! happened, in the scan engine's screen coordinates, and the scan tick,
-//! which runs on the main thread with the app handle, acts on the click.
+//! whole panel or the icon it has shrunk to. The native panel hosts report
+//! where a press and its release happened, in the scan engine's screen
+//! coordinates, and the scan tick, which runs on the main thread with the app handle, acts on the click.
 //! A press is kept with a sum of the tile it was made on, never the tile's
 //! text, and is dropped when that tile is replaced, moves or goes away, so
 //! it never chooses a tile that took another's place.
@@ -59,7 +59,7 @@ static STATE: Mutex<State> = Mutex::new(State {
 fn offer(tile: &FrameTile, area: ClickArea, panel: u64) -> Offer {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     panel.hash(&mut hasher);
-    (area == ClickArea::Panel).hash(&mut hasher);
+    std::mem::discriminant(&area).hash(&mut hasher);
     tile.text.hash(&mut hasher);
     let style = tile
         .style
@@ -155,6 +155,9 @@ pub fn take_click() -> Option<Click> {
 /// neither. Tiles are only chosen on a panel that takes touches, and the
 /// background and the panel's name are never chosen.
 pub fn target(tiles: &[FrameTile], area: ClickArea, click: Click) -> Option<Target> {
+    if area == ClickArea::Absorb {
+        return None;
+    }
     // Later tiles are drawn over earlier ones.
     let tile = tiles
         .iter()
@@ -192,7 +195,7 @@ pub fn shown(tiles: Option<(&[FrameTile], ClickArea)>) {
         }
     }
     state.touch_area = tiles
-        .filter(|(_, area)| *area == ClickArea::Panel)
+        .filter(|(_, area)| *area != ClickArea::MenuBar)
         .and_then(|(tiles, area)| Some((area.rect(tiles)?.pixels(), CORNER * tiles[0].scale)));
 }
 
@@ -332,6 +335,53 @@ mod tests {
                 Some(Target::Tile(slot))
             );
         }
+    }
+
+    #[test]
+    fn the_icon_of_a_shrunk_panel_is_clicked_only_when_it_takes_touches() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let icon = [tile(TileRole::ShrunkPanel, rect(-64.0, 0.0, 64.0, 64.0))];
+        let at = (-32.0, 32.0);
+        assert_eq!(
+            target(&icon, ClickArea::Panel, click(at, at)),
+            Some(Target::Tile(at))
+        );
+        assert_eq!(target(&icon, ClickArea::MenuBar, click(at, at)), None);
+        assert_eq!(ClickArea::MenuBar.rect(&icon), None);
+        shown(Some((&icon, ClickArea::Panel)));
+        assert!(touches_panel(at));
+        // A press held while the panel shrinks is not one on its icon.
+        shown(Some((&panel((-64.0, 0.0)), ClickArea::Panel)));
+        let _ = take_click();
+        pressed(at);
+        shown(Some((&icon, ClickArea::Panel)));
+        released(at);
+        assert_eq!(take_click(), None);
+        shown(None);
+    }
+
+    #[test]
+    fn a_panel_that_absorbs_clicks_takes_them_and_chooses_nothing() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let tiles = panel((0.0, 0.0));
+        let _ = take_click();
+        assert_eq!(ClickArea::Absorb.rect(&tiles), Some(tiles[0].rect));
+        for after in [ClickArea::Panel, ClickArea::MenuBar] {
+            for at in [BAR, KEY] {
+                assert_eq!(target(&tiles, ClickArea::Absorb, click(at, at)), None);
+                shown(Some((&tiles, ClickArea::Absorb)));
+                assert!(touches_panel((160.0, 60.0)));
+                // Pressed while it absorbs, however late the release.
+                pressed(at);
+                shown(Some((&tiles, after)));
+                released(at);
+                assert_eq!(take_click(), None, "{after:?}");
+                pressed(at);
+                released(at);
+                assert_eq!(take_click(), Some(click(at, at)), "{after:?}");
+            }
+        }
+        shown(None);
     }
 
     #[test]

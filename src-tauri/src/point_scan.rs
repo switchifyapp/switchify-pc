@@ -308,7 +308,7 @@ pub struct PointSettings {
     /// Shows a line of digits above the letters on the keyboard.
     pub keyboard_number_line: bool,
     pub panel_avoids_pointer: bool,
-    /// How long an open panel goes without a switch before it hides, if it does.
+    /// How long an open panel goes without a switch before it shrinks, if it does.
     pub hide_panel_after_ms: Option<u64>,
     /// A click or touch on a tile of a menu or the keyboard chooses it.
     pub touch_panels: bool,
