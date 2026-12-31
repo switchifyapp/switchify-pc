@@ -272,11 +272,15 @@ pub fn rendered_bounds(rect: Rect) -> Rect {
 
 /// The menu bar of a panel frame, in the frame's coordinates: the band along
 /// the top of the panel background, which holds the title and the Settings item.
+/// A shrunk panel has none.
 pub fn menu_bar(frame: &Frame) -> Option<Rect> {
     frame
         .tiles
         .iter()
-        .find(|tile| tile.is_panel_background())
+        .find(|tile| {
+            tile.style
+                .is_some_and(|style| style.role == TileRole::Panel)
+        })
         .map(|background| Rect {
             height: (MENU_BAR_HEIGHT * background.scale).min(background.rect.height),
             ..background.rect
@@ -290,6 +294,28 @@ pub fn click_area(frame: &Frame) -> Option<Rect> {
         crate::scanning::ClickArea::MenuBar => menu_bar(frame),
         crate::scanning::ClickArea::Panel => frame.clicks.rect(&frame.tiles),
     }
+}
+
+/// Width and height in panel units of a panel shrunk to its icon.
+const SHRUNK_SIZE: f64 = 64.0;
+
+/// `panel` shrunk to `icon`: one tile at `dock`, in the panel's size, theme
+/// and colour.
+pub fn shrunk(panel: &Frame, icon: &'static str, dock: Dock, screen: Rect) -> Option<Frame> {
+    let mut tile = panel
+        .tiles
+        .iter()
+        .find(|tile| tile.is_panel_background())?
+        .clone();
+    let side = SHRUNK_SIZE * tile.scale;
+    tile.rect = dock.rect(screen, (side, side));
+    let style = tile.style.as_mut()?;
+    style.role = TileRole::ShrunkPanel;
+    style.icon = Some(icon);
+    Some(Frame {
+        tiles: vec![tile],
+        ..Frame::default()
+    })
 }
 
 /// Shifts a panel frame drawn at `from` so it is drawn at `to` instead.

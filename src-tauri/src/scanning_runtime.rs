@@ -714,7 +714,7 @@ impl<A: Adapter> Data<A> {
     }
     /// Scanning is off and a retained panel waits for switches. A phone can
     /// be the only switch source, so the wait can last, and the panel's time
-    /// to hide counts through it. Returns whether the panel hid.
+    /// to shrink counts through it. Returns whether the panel shrank.
     fn retained_panel_waited(&mut self, now: Instant) -> bool {
         let elapsed_ms = now.duration_since(self.last_tick).as_millis() as u64;
         self.last_tick = now;
@@ -2134,7 +2134,7 @@ fn tick<A: Adapter>(app: &AppHandle) {
     }
 }
 /// Scanning is off, or a phone's capture is still starting, and a retained
-/// panel waits on screen. Counts its time to hide and clears it at that time.
+/// panel waits on screen. Counts its time to shrink and draws its icon then.
 fn wait_with_retained_panel<A: Adapter>(app: &AppHandle) {
     let c = app.state::<Controller<A>>();
     let mut d = c.data.lock().unwrap_or_else(|p| p.into_inner());
@@ -3213,7 +3213,7 @@ mod arming_tests {
         // No scan yet, as when the first switch arrives.
         assert_eq!(data.switch_arrived(click.clone()), (click.clone(), false));
         scan_under_way(&mut data, false);
-        let hidden = Phase::Workflow(WorkflowPhase::PanelHidden);
+        let hidden = Phase::Workflow(WorkflowPhase::PanelShrunk);
         let unused_for = |data: &mut super::Data<PointScan>, ms: u64| {
             let engine = data.engine.as_mut().unwrap();
             for _ in 0..ms / 250 {
@@ -3258,8 +3258,9 @@ mod arming_tests {
             held(Action::OpenMouse, Action::HidePanel)
         );
         let engine = data.engine.as_mut().unwrap();
+        assert_eq!(engine.frame().tiles.len(), 1);
         assert_eq!(engine.action(wakes.clone()), None);
-        assert!(!engine.frame().tiles.is_empty());
+        assert!(engine.frame().tiles.len() > 1);
         assert!(!data.wakes_panel(&wakes));
         // A panel the user hid leaves that switch its click.
         let engine = data.engine.as_mut().unwrap();
@@ -3311,7 +3312,9 @@ mod arming_tests {
             kept
         );
         assert!(data.retained_panel_waited(waited(HIDE_AFTER_MS)));
-        assert!(super::idle_tiles(&data.engine.as_ref().unwrap().technique).is_empty());
+        let icon = super::idle_tiles(&data.engine.as_ref().unwrap().technique);
+        assert_eq!(icon.len(), 1);
+        assert_ne!(icon[0], kept[0]);
         assert!(!data.retained_panel_waited(waited(2 * HIDE_AFTER_MS)));
         // The phone comes back, and its first switch brings the panel back.
         data.reset_capture(Reset::Phone);
@@ -3319,8 +3322,9 @@ mod arming_tests {
         let (wakes, _) = data.switch_arrived(Action::Next);
         assert_eq!(wakes, Action::HidePanel);
         let engine = data.engine.as_mut().unwrap();
+        assert_eq!(engine.frame().tiles.len(), 1);
         assert_eq!(engine.action(wakes), None);
-        assert!(!engine.frame().tiles.is_empty());
+        assert_eq!(engine.frame().tiles.len(), kept.len());
     }
 
     #[test]

@@ -125,7 +125,8 @@ pub struct Preferences {
     /// every scanner; missing means off.
     pub scan_sound: bool,
     pub scan_progress: bool,
-    /// An open panel hides when no switch is used for `hide_panel_after_ms`.
+    /// An open panel shrinks to its icon when no switch is used for
+    /// `hide_panel_after_ms`. Named for when it hid instead.
     /// Shared by every panel. Missing beside a time means the settings were
     /// saved before the choice existed; see `split_hide_panel_time`.
     pub hide_panels: bool,
@@ -240,8 +241,8 @@ pub(crate) fn split_hide_panel_time(preferences: &mut serde_json::Map<String, se
     }
 }
 impl Preferences {
-    /// How long an open panel goes without a switch before it hides, or
-    /// `None` when panels stay until they are used or hidden.
+    /// How long an open panel goes without a switch before it shrinks to its
+    /// icon, or `None` when panels stay until they are used or hidden.
     pub fn unused_panel_hides_after_ms(&self) -> Option<u64> {
         self.hide_panels
             .then(|| offered_hide_panel_after_ms(self.hide_panel_after_ms))

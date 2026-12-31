@@ -410,6 +410,8 @@ pub struct UpdateContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileRole {
     Panel,
+    /// A panel shrunk to its icon, which is all that is drawn of it.
+    ShrunkPanel,
     Character,
     Utility,
     Toolbar,
@@ -514,7 +516,7 @@ impl FrameTile {
     }
     pub fn is_panel_background(&self) -> bool {
         self.style
-            .is_some_and(|style| style.role == TileRole::Panel)
+            .is_some_and(|style| matches!(style.role, TileRole::Panel | TileRole::ShrunkPanel))
     }
     /// A panel's menu bar, which takes mouse clicks instead of passing them through.
     pub fn is_menu_bar(&self) -> bool {
@@ -598,7 +600,7 @@ pub trait Technique {
     fn frame(&self) -> Frame;
     fn add_progress(&self, _frame: &mut Frame) {}
     fn phase(&self) -> Self::Phase;
-    /// A hidden panel keeps its navigation state but must not advance or accept selections.
+    /// A panel that is hidden, or shrunk to its icon, keeps its navigation state but must not advance or accept selections.
     fn panel_hidden(&self) -> bool {
         false
     }
@@ -608,7 +610,8 @@ pub trait Technique {
     fn hides_unused_after_ms(&self) -> Option<u64> {
         None
     }
-    /// Hides the panel that went unused for that long, so `panel_hidden` holds.
+    /// Hides or shrinks the panel that went unused for that long, so
+    /// `panel_hidden` holds.
     fn hide_unused_panel(&mut self) {}
     fn pausable(&self) -> bool {
         true

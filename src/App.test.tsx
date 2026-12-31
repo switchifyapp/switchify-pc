@@ -782,7 +782,7 @@ describe("Switchify PC shell", () => {
     ["no switch has the Select action", switchesWith({ pressAction: "next", holdActions: [] }), readyScanner(), "Add a switch with the Select action to begin scanning."],
     ["the panel kept on screen could not be shown", localSwitches(), scanningController({ ...scanHooks.defaultPointScanConfig, startPanel: "keyboard", scanPreferences: { ...defaultScanPreferences, keepPanelOnScreen: true } }, { enabled: true, phase: "idle", message: "The keyboard could not be shown." }), "The keyboard could not be shown."],
     ["switch capture has not started", localSwitches(), scanningController(scanHooks.defaultPointScanConfig, { enabled: false, message: "Starting switch capture." }), "Starting switch capture."],
-    ["the panel is hidden and Select is only a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] }), scanningController(scanHooks.defaultPointScanConfig, { enabled: true, phase: "panelHidden" }), "Hold your Select switch until Select or Hide / show panel is offered, then release it to bring the panel back."],
+    ["the panel is hidden and Select is only a hold action", switchesWith({ pressAction: "next", holdActions: ["select"] }), scanningController(scanHooks.defaultPointScanConfig, { enabled: true, phase: "panelHidden" }), "Hold your Select switch until Select is offered, then release it to bring the panel back."],
   ])("passes on what Home says on the ready screen when %s", async (_, switches, scanning, message) => {
     openApp(switches, scanning);
     expect(await screen.findByText(message)).toHaveAttribute("role", "status");

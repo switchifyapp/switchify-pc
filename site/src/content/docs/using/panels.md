@@ -182,9 +182,9 @@ Choose **Hide panel** to clear the screen and pause scanning. Press **Select** o
 
 If your phone connects or disconnects while a panel is hidden, the panel stays hidden. As with a panel that is showing, its highlight starts again and a pause ends. A menu or panel that uses a point you chose closes.
 
-To have panels hide by themselves when you stop using your switches, turn on [Hide panels after inactivity](/using/scanning-settings/#hide-panels-after-inactivity). A panel that hides that way comes back when you press any switch. A switch set to open a panel or to **Stop scanning** does that instead.
+To have panels shrink to a small icon by themselves when you stop using your switches, turn on [Shrink panels after inactivity](/using/scanning-settings/#shrink-panels-after-inactivity). A panel that shrinks that way comes back when you press any switch. A switch set to open a panel or to **Stop scanning** does that instead.
 
-A hidden panel can't be touched. [Choose tiles by touch](/using/scanning-settings/#choose-tiles-by-touch) works again once a switch brings the panel back.
+A panel you hide yourself can't be touched. [Choose tiles by touch](/using/scanning-settings/#choose-tiles-by-touch) works again once a switch brings the panel back.
 
 ## Open a panel
 

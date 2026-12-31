@@ -1,6 +1,6 @@
 import type { AppState, PointScanState } from "./types";
 import { keptPanelName, lastModeStart, nextStart, selectOpensHome, type ScanningController, type StartPanelSources } from "./scanning/useScanning";
-import { actionLabel, hasLocalInput, switchesDo, type SwitchController } from "./scanning/useSwitches";
+import { hasLocalInput, switchesDo, type SwitchController } from "./scanning/useSwitches";
 import { resumeSwitchesLabel, useTypingPauseLeftOver } from "./scanning/usePauseSwitchesForTyping";
 
 export type HomeTone = "ready" | "attention" | "neutral";
@@ -52,8 +52,9 @@ export function homeStatus({ accessibility, bluetooth, switchesLoaded, hasSelect
   if (!hasSelect) return { title: "Finish setting up", tone: "attention", message: "Add a switch with the Select action to begin scanning." };
   // A short press of a switch that has Select only on a hold runs its press action, so the hold is what reaches Select.
   const holdSelect = selectBy === "hold";
-  // A panel that hid unused offers Hide / show panel in the hold message where Select would be.
-  if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: holdSelect ? `${holdUntilOffered(`Select or ${actionLabel("hidePanel")}`)} to bring the panel back.` : "Press Select to bring the panel back." };
+  // Any switch brings back a panel that shrank unused, so how Select is reached does not matter.
+  if (scanning.phase === "panelShrunk") return { title: "Panel shrunk", tone: "neutral", message: "The open panel shrank to an icon while you were not using your switches. Press any switch to bring it back, unless it opens a panel or stops scanning." };
+  if (scanning.phase === "panelHidden") return { title: "Panel hidden", tone: "neutral", message: holdSelect ? `${holdUntilOffered()} to bring the panel back.` : "Press Select to bring the panel back." };
   if (scanning.paused) return { title: "Paused", tone: "neutral", message: "Scanning is paused. Use your Pause / resume switch to continue." };
   if (keptPanelMissing) return { title: "Switch control", tone: "neutral", message: scanning.message };
   if (scanning.enabled && keptPanel) return { title: "Ready", tone: "ready", message: `Switchify PC keeps ${keptPanel} on screen between scans. Use your switches to scan it.` };

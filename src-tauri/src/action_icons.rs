@@ -34,14 +34,8 @@ impl PanelAction {
                 ScrollDirection::Left => "ChevronsLeft",
                 ScrollDirection::Right => "ChevronsRight",
             },
-            Self::OpenPanel { panel } => match panel {
-                BuiltInPanel::Keyboard => "Keyboard",
-                BuiltInPanel::Mouse => "Mouse",
-                BuiltInPanel::Point => "Crosshair",
-                BuiltInPanel::Switchify => "AppWindow",
-                BuiltInPanel::Menu(kind) => menu_icon(*kind),
-            },
-            Self::OpenCustomPanel { .. } => "PanelsTopLeft",
+            Self::OpenPanel { panel } => panel.icon(),
+            Self::OpenCustomPanel { .. } => menu_icon(Kind::Custom),
             Self::MyPanels => "LayoutGrid",
             Self::Pause => "Pause",
             Self::HidePanel => "Minimize2",
@@ -50,6 +44,18 @@ impl PanelAction {
             Self::Display { next: false } => "ArrowLeftFromLine",
             Self::Back => "ArrowLeft",
             Self::Close => "X",
+        }
+    }
+}
+
+impl BuiltInPanel {
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Keyboard => "Keyboard",
+            Self::Mouse => "Mouse",
+            Self::Point => "Crosshair",
+            Self::Switchify => "AppWindow",
+            Self::Menu(kind) => menu_icon(kind),
         }
     }
 }
@@ -92,7 +98,8 @@ fn menu_icon(kind: Kind) -> &'static str {
         Kind::ConfirmDrag => "Grip",
         Kind::ShutDown | Kind::Power => "Power",
         Kind::Restart => "RotateCw",
-        Kind::Panels | Kind::Custom => "LayoutGrid",
+        Kind::Panels => "LayoutGrid",
+        Kind::Custom => "PanelsTopLeft",
     }
 }
 

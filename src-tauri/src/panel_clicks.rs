@@ -335,6 +335,29 @@ mod tests {
     }
 
     #[test]
+    fn the_icon_of_a_shrunk_panel_is_clicked_only_when_it_takes_touches() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let icon = [tile(TileRole::ShrunkPanel, rect(-64.0, 0.0, 64.0, 64.0))];
+        let at = (-32.0, 32.0);
+        assert_eq!(
+            target(&icon, ClickArea::Panel, click(at, at)),
+            Some(Target::Tile(at))
+        );
+        assert_eq!(target(&icon, ClickArea::MenuBar, click(at, at)), None);
+        assert_eq!(ClickArea::MenuBar.rect(&icon), None);
+        shown(Some((&icon, ClickArea::Panel)));
+        assert!(touches_panel(at));
+        // A press held while the panel shrinks is not one on its icon.
+        shown(Some((&panel((-64.0, 0.0)), ClickArea::Panel)));
+        let _ = take_click();
+        pressed(at);
+        shown(Some((&icon, ClickArea::Panel)));
+        released(at);
+        assert_eq!(take_click(), None);
+        shown(None);
+    }
+
+    #[test]
     fn a_press_dragged_to_another_tile_or_off_a_tile_chooses_nothing() {
         let tiles = panel((0.0, 0.0));
         let touch = |pressed, released| target(&tiles, ClickArea::Panel, click(pressed, released));
