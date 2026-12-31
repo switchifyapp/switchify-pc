@@ -193,6 +193,14 @@ impl Mailbox {
             refused: None,
         }
     }
+    /// The phone's control of this computer ended, or it went on to another
+    /// kind of session, so what was turned down for it explains nothing now.
+    /// One step with the stop, so no settings change in between can end the
+    /// session and leave a reason behind.
+    fn phone_left(&mut self) {
+        self.stop();
+        self.refused = None;
+    }
     fn stop(&mut self) {
         self.cleanup_required |= self.session.is_some();
         self.session = None;
@@ -434,11 +442,14 @@ pub fn cancel(app: &AppHandle) {
         c.data.lock().unwrap_or_else(|p| p.into_inner()).stop();
     }
 }
-/// The phone's control of this computer ended, so what was turned down for
-/// it explains nothing now.
-pub fn forget_refusal(app: &AppHandle) {
+/// Ends the session of a phone that has gone and forgets what was turned
+/// down for it.
+pub fn phone_left(app: &AppHandle) {
     if let Some(c) = app.try_state::<Controller>() {
-        c.data.lock().unwrap_or_else(|p| p.into_inner()).refused = None;
+        c.data
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .phone_left();
     }
 }
 /// Why the phone's scanning is off while it is connected: the selection it
@@ -567,7 +578,7 @@ pub fn route(
         return Some(started);
     }
     if command == "switch.session.start" || command == "connection.disconnecting" {
-        cancel(app);
+        phone_left(app);
         return None;
     }
     if command == "switch.profile.list" || allow_direct(app).is_ok() {
@@ -913,7 +924,7 @@ mod tests {
         assert_eq!(refused(&m), None);
     }
     #[test]
-    fn a_start_that_works_or_the_phone_leaving_drops_the_reason() {
+    fn a_start_with_a_selection_replaces_the_reason() {
         let mut m = Mailbox::new(Config::default());
         let turn_down = |m: &mut Mailbox| {
             m.start("peer", &start(1), &learned(), Some(MANUAL), 0)
@@ -945,6 +956,27 @@ mod tests {
             m.start("peer", &missing, &learned(), Some(MANUAL), 0),
             Err("PC switch unavailable. Refresh PC Switches.".into())
         );
+        assert_eq!(refused(&m), None);
+    }
+    #[test]
+    fn the_phone_leaving_ends_its_session_and_drops_the_reason() {
+        let mut m = Mailbox::new(Config::default());
+        m.start("peer", &start(1), &learned(), Some(MANUAL), 0)
+            .unwrap_err();
+        assert_eq!(refused(&m), Some(MANUAL));
+        m.phone_left();
+        assert_eq!(refused(&m), None);
+        assert!(!m.cleanup_required, "no session was running");
+
+        let mut m = ready();
+        let generation = m.generation;
+        m.phone_left();
+        assert!(m.session.is_none());
+        assert!(m.cleanup_required);
+        assert_ne!(m.generation, generation);
+        // A settings change after it left has no session to end, so it
+        // leaves no reason for the next phone to find.
+        m.apply(&learned(), Some(MANUAL));
         assert_eq!(refused(&m), None);
     }
     #[test]

@@ -503,11 +503,12 @@ pub(crate) fn set_listening(app: &AppHandle, next: Listening) {
 }
 /// Stops scanning now; the tick loop re-arms it once conditions allow.
 pub(crate) fn cancel(app: &AppHandle, reason: crate::control_session::EndReason) {
-    // Both reasons end the phone's control of this computer.
-    crate::remote_scan::forget_refusal(app);
     if let Some(service) = app.try_state::<ScanService>() {
         (service.cancel)(app, Reset::from(reason));
     }
+    // Both reasons end the phone's control of this computer. After the
+    // cancel, which raises `stop_pending` before it stops the session.
+    crate::remote_scan::phone_left(app);
 }
 /// Stops scanning for good, for application exit.
 pub fn halt(app: &AppHandle) {
