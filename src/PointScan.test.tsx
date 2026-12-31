@@ -1122,26 +1122,41 @@ it("saves first-item and in-group timing, which start off", async () => {
   await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.groupRatePercent).toBe(200));
 });
 
-it("saves a time to hide panels after inactivity, which starts off and belongs to every panel", async () => {
+it("turns hiding panels after inactivity on and off, and keeps the time chosen for it", async () => {
   render(<PointScan />);
   await screen.findByText(initial.message);
   more();
-  const hide = screen.getByRole("group", { name: "Hide panels after inactivity" });
-  expect(hide).toHaveAccessibleDescription("Hides an open panel when no switch is used for this long.");
-  expect(within(hide).getByRole("status", { name: "Hide panels after inactivity" })).toHaveTextContent("Off");
-  expect(within(hide).getByRole("button", { name: "Decrease hide panels after inactivity by 5 seconds" })).toBeDisabled();
-  // Five seconds at a time.
-  for (let i = 0; i < 3; i++) {
-    fireEvent.click(within(hide).getByRole("button", { name: "Increase hide panels after inactivity by 5 seconds" }));
-    await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.hidePanelAfterMs).toBe(5000 + i * 5000));
-  }
-  expect(within(hide).getByRole("status", { name: "Hide panels after inactivity" })).toHaveTextContent("15 s");
+  const saved = () => mocks.invoke.mock.lastCall?.[1].config.scanPreferences;
+  const hide = screen.getByRole("checkbox", { name: "Hide panels after inactivity" });
+  const time = () => screen.queryByRole("group", { name: "Time before panels hide" });
+  expect(hide).not.toBeChecked();
+  expect(hide).toHaveAccessibleDescription("Hides an open panel when you stop using your switches.");
+  expect(time()).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More about hiding panels after inactivity" }));
-  expect(screen.getByText("Press any switch to bring the panel back where it was. That press does nothing else, unless the switch opens a panel or stops scanning. Set from Off to 300 seconds.")).toBeVisible();
-  // Back to off, one step below the shortest time.
-  for (let i = 0; i < 3; i++) fireEvent.click(within(hide).getByRole("button", { name: "Decrease hide panels after inactivity by 5 seconds" }));
-  await waitFor(() => expect(mocks.invoke.mock.lastCall?.[1].config.scanPreferences.hidePanelAfterMs).toBe(0));
-  expect(within(hide).getByRole("status", { name: "Hide panels after inactivity" })).toHaveTextContent("Off");
+  expect(screen.getByText("Press any switch to bring the panel back where it was. That press does nothing else, unless the switch opens a panel or stops scanning.")).toBeVisible();
+  // On, it starts at 30 seconds and moves five seconds at a time.
+  fireEvent.click(hide);
+  await waitFor(() => expect(saved().hidePanels).toBe(true));
+  await waitFor(() => expect(hide).toBeChecked());
+  expect(screen.getByRole("status", { name: "Time before panels hide" })).toHaveTextContent("30 s");
+  expect(time()).toHaveAccessibleDescription("Using a switch starts the time again.");
+  fireEvent.click(screen.getByRole("button", { name: "More about the time before panels hide" }));
+  expect(screen.getByText("Set from 5 to 300 seconds.")).toBeVisible();
+  for (let i = 1; i <= 5; i++) {
+    fireEvent.click(screen.getByRole("button", { name: "Decrease time before panels hide by 5 seconds" }));
+    await waitFor(() => expect(saved().hidePanelAfterMs).toBe(30000 - i * 5000));
+  }
+  // The shortest time is not off.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Decrease time before panels hide by 5 seconds" })).toBeDisabled());
+  fireEvent.click(screen.getByRole("button", { name: "Increase time before panels hide by 5 seconds" }));
+  await waitFor(() => expect(saved().hidePanelAfterMs).toBe(10000));
+  // Off and on again, the time is as it was.
+  fireEvent.click(hide);
+  await waitFor(() => expect(saved()).toMatchObject({ hidePanels: false, hidePanelAfterMs: 10000 }));
+  await waitFor(() => expect(time()).toBeNull());
+  fireEvent.click(hide);
+  await waitFor(() => expect(saved()).toMatchObject({ hidePanels: true, hidePanelAfterMs: 10000 }));
+  expect(await screen.findByRole("status", { name: "Time before panels hide" })).toHaveTextContent("10 s");
   // Choosing tiles by touch is off until it is asked for, and saved with the shared choices.
   const touch = screen.getByRole("checkbox", { name: "Choose tiles by touch" });
   expect(touch).not.toBeChecked();
@@ -1155,7 +1170,8 @@ it("saves a time to hide panels after inactivity, which starts off and belongs t
   // A single scanner has no time of its own.
   fireEvent.click(screen.getByRole("button", { name: "Customise menus" }));
   await screen.findByRole("button", { name: "Back to scanning settings" });
-  expect(screen.queryByRole("group", { name: "Hide panels after inactivity" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Hide panels after inactivity" })).toBeNull();
+  expect(time()).toBeNull();
 });
 
 

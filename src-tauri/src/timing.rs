@@ -68,10 +68,10 @@ pub const SWITCH_IGNORE_REPEAT: TimeRange = TimeRange::new(0, 3000, 50);
 /// Scanning: extra time on the first item. 0 is off. A saved time outside
 /// this range falls back to off rather than failing the other settings.
 pub const FIRST_ITEM: TimeRange = TimeRange::new(0, 3000, 100);
-/// Scanning: how long an open panel goes without a switch before it hides.
-/// 0 is off. A saved time outside this range falls back to off rather than
-/// failing the other settings.
-pub const HIDE_PANEL_AFTER: TimeRange = TimeRange::new(0, 300_000, 5000);
+/// Scanning: how long an open panel goes without a switch before it hides,
+/// while that is on. A saved time outside this range falls back to the
+/// default rather than failing the other settings.
+pub const HIDE_PANEL_AFTER: TimeRange = TimeRange::new(5000, 300_000, 5000);
 /// Scanning: the auto scan rate, the time on each item, shared and per
 /// scanner. Settings and the menu move it by the step, but any millisecond
 /// in the range is accepted, as earlier builds did.

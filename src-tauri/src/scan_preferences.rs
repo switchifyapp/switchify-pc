@@ -125,8 +125,12 @@ pub struct Preferences {
     /// every scanner; missing means off.
     pub scan_sound: bool,
     pub scan_progress: bool,
-    /// How long an open panel goes without a switch before it hides. Shared
-    /// by every panel. 0 is off.
+    /// An open panel hides when no switch is used for `hide_panel_after_ms`.
+    /// Shared by every panel. Missing beside a time means the settings were
+    /// saved before the choice existed; see `split_hide_panel_time`.
+    pub hide_panels: bool,
+    /// How long an open panel goes without a switch before it hides. Kept
+    /// while `hide_panels` is off, so turning it on again needs no setting up.
     pub hide_panel_after_ms: u64,
     /// A mouse click or touch on a tile of a menu or the keyboard chooses
     /// it, and the panel no longer passes clicks through. Shared by those
@@ -162,7 +166,8 @@ impl Default for Preferences {
             group_rate_percent: 100,
             scan_sound: false,
             scan_progress: false,
-            hide_panel_after_ms: 0,
+            hide_panels: false,
+            hide_panel_after_ms: DEFAULT_HIDE_PANEL_AFTER_MS,
             touch_panels: false,
             keep_panel_on_screen: false,
             point: Default::default(),
@@ -205,19 +210,41 @@ impl Resolved {
 fn valid_passes(value: usize) -> bool {
     matches!(value, 0 | 1 | 2 | 3 | 5)
 }
-/// A time to hide a panel after that this version offers, or off.
+const DEFAULT_HIDE_PANEL_AFTER_MS: u64 = 30_000;
+/// A time to hide a panel after that this version offers, or the default.
 fn offered_hide_panel_after_ms(ms: u64) -> u64 {
     if crate::timing::HIDE_PANEL_AFTER.contains_u64(ms) {
         ms
     } else {
-        0
+        DEFAULT_HIDE_PANEL_AFTER_MS
+    }
+}
+/// Hiding unused panels was once a time alone, where 0 meant off. Gives
+/// preferences saved that way the separate choice: on only for a time this
+/// version offers. A 0 becomes the default time. Any other time is left for
+/// the caller to check.
+pub(crate) fn split_hide_panel_time(preferences: &mut serde_json::Map<String, serde_json::Value>) {
+    if preferences.contains_key("hidePanels") {
+        return;
+    }
+    let Some(ms) = preferences.get("hidePanelAfterMs").map(|ms| ms.as_u64()) else {
+        return;
+    };
+    let on = ms.is_some_and(|ms| crate::timing::HIDE_PANEL_AFTER.contains_u64(ms));
+    preferences.insert("hidePanels".into(), on.into());
+    if ms == Some(0) {
+        preferences.insert(
+            "hidePanelAfterMs".into(),
+            DEFAULT_HIDE_PANEL_AFTER_MS.into(),
+        );
     }
 }
 impl Preferences {
     /// How long an open panel goes without a switch before it hides, or
     /// `None` when panels stay until they are used or hidden.
     pub fn unused_panel_hides_after_ms(&self) -> Option<u64> {
-        Some(offered_hide_panel_after_ms(self.hide_panel_after_ms)).filter(|ms| *ms > 0)
+        self.hide_panels
+            .then(|| offered_hide_panel_after_ms(self.hide_panel_after_ms))
     }
     pub fn resolve(
         &self,
@@ -305,6 +332,9 @@ pub fn deserialize_preferences<'de, D: serde::Deserializer<'de>>(
             let overrides: Overrides = read_field_by_field(local.take());
             *local = serde_json::to_value(overrides).unwrap_or_default();
         }
+    }
+    if let Some(saved) = value.as_object_mut() {
+        split_hide_panel_time(saved);
     }
     let mut preferences: Preferences = read_field_by_field(value);
     if !matches!(preferences.panel_opacity, 50 | 60 | 70 | 80 | 90 | 100) {
@@ -549,7 +579,8 @@ mod tests {
             group_rate_percent: 200,
             scan_sound: true,
             scan_progress: true,
-            hide_panel_after_ms: 30_000,
+            hide_panels: true,
+            hide_panel_after_ms: 45_000,
             touch_panels: true,
             keep_panel_on_screen: true,
             point: override_all,
@@ -703,26 +734,37 @@ mod tests {
     #[test]
     fn hiding_an_unused_panel_defaults_off_round_trips_and_is_shared() {
         let saved = read(serde_json::json!({"direction": "reverse"}));
-        assert_eq!(saved.hide_panel_after_ms, 0);
+        assert!(!saved.hide_panels);
+        assert_eq!(saved.hide_panel_after_ms, 30_000);
         assert_eq!(saved.unused_panel_hides_after_ms(), None);
         let chosen = Preferences {
-            hide_panel_after_ms: 30_000,
+            hide_panels: true,
+            hide_panel_after_ms: 45_000,
             ..Default::default()
         };
-        assert_eq!(chosen.unused_panel_hides_after_ms(), Some(30_000));
+        assert_eq!(chosen.unused_panel_hides_after_ms(), Some(45_000));
+        // Turned off, it keeps the time for when it is on again.
+        let off = Preferences {
+            hide_panels: false,
+            ..chosen.clone()
+        };
+        assert_eq!(off.unused_panel_hides_after_ms(), None);
+        assert_eq!(read(serde_json::to_value(&off).unwrap()), off);
         let mut stored = serde_json::to_value(&chosen).unwrap();
-        assert_eq!(stored["hidePanelAfterMs"], 30_000);
+        assert_eq!(stored["hidePanels"], true);
+        assert_eq!(stored["hidePanelAfterMs"], 45_000);
         // An area never has a time of its own.
         stored["menu"] = serde_json::json!({"hidePanelAfterMs": 5000});
         assert_eq!(read(stored), chosen);
         // Any 5 seconds up to 5 minutes is kept.
         for ms in [5000, 10_000, 65_000, 300_000] {
-            let saved = read(serde_json::json!({ "hidePanelAfterMs": ms }));
+            let saved = read(serde_json::json!({ "hidePanels": true, "hidePanelAfterMs": ms }));
             assert_eq!(saved.unused_panel_hides_after_ms(), Some(ms), "{ms}");
         }
-        // A time this version does not offer falls back to off alone, read
-        // from a file or set without one.
+        // A time this version does not offer falls back to the default
+        // alone, read from a file or set without one.
         for ms in [
+            serde_json::json!(0),
             serde_json::json!(1),
             serde_json::json!(4999),
             serde_json::json!(7500),
@@ -732,17 +774,38 @@ mod tests {
             serde_json::json!("soon"),
             serde_json::json!(null),
         ] {
-            let saved = read(serde_json::json!({ "passLimit": 5, "hidePanelAfterMs": ms }));
+            let saved = read(
+                serde_json::json!({ "passLimit": 5, "hidePanels": true, "hidePanelAfterMs": ms }),
+            );
             assert_eq!(saved.pass_limit, 5);
-            assert_eq!(saved.hide_panel_after_ms, 0, "{ms}");
+            assert!(saved.hide_panels, "{ms}");
+            assert_eq!(saved.hide_panel_after_ms, 30_000, "{ms}");
+            // Saved before the on/off choice, it meant off.
+            let earlier = read(serde_json::json!({ "passLimit": 5, "hidePanelAfterMs": ms }));
+            assert_eq!(earlier.pass_limit, 5);
+            assert!(!earlier.hide_panels, "{ms}");
+            assert_eq!(earlier.hide_panel_after_ms, 30_000, "{ms}");
             if let Some(ms) = ms.as_u64() {
                 let unread = Preferences {
+                    hide_panels: true,
                     hide_panel_after_ms: ms,
                     ..Default::default()
                 };
-                assert_eq!(unread.unused_panel_hides_after_ms(), None, "{ms}");
+                assert_eq!(unread.unused_panel_hides_after_ms(), Some(30_000), "{ms}");
             }
         }
+    }
+    #[test]
+    fn a_time_to_hide_saved_before_the_on_off_choice_still_hides_panels() {
+        for ms in [5000, 45_000, 300_000] {
+            let saved = read(serde_json::json!({ "hidePanelAfterMs": ms }));
+            assert!(saved.hide_panels, "{ms}");
+            assert_eq!(saved.unused_panel_hides_after_ms(), Some(ms), "{ms}");
+        }
+        // A saved choice of off is not mistaken for an older file.
+        let off = read(serde_json::json!({ "hidePanels": false, "hidePanelAfterMs": 45_000 }));
+        assert!(!off.hide_panels);
+        assert_eq!(off.hide_panel_after_ms, 45_000);
     }
     #[test]
     fn areas_inherit_and_override_independently() {

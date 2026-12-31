@@ -778,6 +778,7 @@ fn synced_scan_preferences_are_deliberate() {
             "firstItemMs",
             "groupRatePercent",
             "hidePanelAfterMs",
+            "hidePanels",
             "keepPanelOnScreen",
             "keyboard",
             "menu",
@@ -1789,23 +1790,24 @@ fn hide_panel_round_trips_and_version_41_settings_still_load() {
 #[test]
 fn hiding_an_unused_panel_is_opt_in_for_version_42_settings() {
     let mut sending = local();
-    sending.point_scan.scan_preferences.hide_panel_after_ms = 30_000;
+    sending.point_scan.scan_preferences.hide_panels = true;
+    sending.point_scan.scan_preferences.hide_panel_after_ms = 45_000;
     let document = sending.document();
     let current = serde_json::to_value(&document).unwrap();
     assert_eq!(
         current["pointScan"]["scanPreferences"]["hidePanelAfterMs"],
-        json!(30_000)
+        json!(45_000)
     );
     assert_eq!(parse(current.clone(), SCHEMA_VERSION).unwrap(), document);
     // Version 42 never wrote a time, so its panels stay until they are used.
     let mut old = written_by(current.clone(), 42);
     let upgraded = parse(old.clone(), 42).unwrap();
     assert_eq!(upgraded.schema_version, SCHEMA_VERSION);
-    assert_eq!(upgraded.point_scan.scan_preferences.hide_panel_after_ms, 0);
+    assert_eq!(upgraded.point_scan.point().hide_panel_after_ms, None);
     old["pointScan"]["scanPreferences"]["hidePanelAfterMs"] = json!(30_000);
     assert!(matches!(parse(old, 42), Err(ParseError::Invalid(_))));
     // A time this build does not offer is refused, not reset.
-    for ms in [1, 7500, 305_000] {
+    for ms in [0, 1, 7500, 305_000] {
         let mut lossy = current.clone();
         lossy["pointScan"]["scanPreferences"]["hidePanelAfterMs"] = json!(ms);
         assert!(
@@ -1817,8 +1819,9 @@ fn hiding_an_unused_panel_is_opt_in_for_version_42_settings() {
     let mut receiving = local();
     receiving.point_scan.scan_preferences.hide_panel_after_ms = 5000;
     let mut expected = receiving.point_scan.clone();
-    expected.scan_preferences.hide_panel_after_ms = 30_000;
-    assert_eq!(expected.point().hide_panel_after_ms, Some(30_000));
+    expected.scan_preferences.hide_panels = true;
+    expected.scan_preferences.hide_panel_after_ms = 45_000;
+    assert_eq!(expected.point().hide_panel_after_ms, Some(45_000));
     assert_eq!(
         plan(&receiving, document).unwrap(),
         Plan {
@@ -1849,15 +1852,16 @@ fn choosing_tiles_by_touch_is_opt_in_for_version_43_settings() {
     assert!(!upgraded.point_scan.scan_preferences.touch_panels);
     // The time to hide, which version 43 did write, survives the upgrade.
     let mut hiding = local();
-    hiding.point_scan.scan_preferences.hide_panel_after_ms = 30_000;
+    hiding.point_scan.scan_preferences.hide_panels = true;
+    hiding.point_scan.scan_preferences.hide_panel_after_ms = 45_000;
     let hiding = written_by(serde_json::to_value(hiding.document()).unwrap(), 43);
     assert_eq!(
         parse(hiding, 43)
             .unwrap()
             .point_scan
-            .scan_preferences
+            .point()
             .hide_panel_after_ms,
-        30_000
+        Some(45_000)
     );
     // A version 43 document cannot carry the choice, and a current one
     // cannot leave it out or give it another type.
@@ -1952,6 +1956,58 @@ fn keeping_a_panel_on_screen_is_opt_in_for_version_44_settings() {
             ..Plan::default()
         }
     );
+}
+
+#[test]
+fn a_version_45_time_to_hide_panels_becomes_an_on_off_choice_and_a_time() {
+    let document = |hide_panels, ms| {
+        let mut local = local();
+        local.point_scan.scan_preferences.hide_panels = hide_panels;
+        local.point_scan.scan_preferences.hide_panel_after_ms = ms;
+        local.document()
+    };
+    let version_45 = |ms: Value| {
+        let mut old = written_by(serde_json::to_value(document(false, 45_000)).unwrap(), 45);
+        old["pointScan"]["scanPreferences"]["hidePanelAfterMs"] = ms;
+        old
+    };
+    // A time meant on, and 0 meant off with no time to keep.
+    for (ms, upgraded) in [
+        (5000, document(true, 5000)),
+        (45_000, document(true, 45_000)),
+        (300_000, document(true, 300_000)),
+        (0, document(false, 30_000)),
+    ] {
+        assert_eq!(parse(version_45(json!(ms)), 45).unwrap(), upgraded, "{ms}");
+    }
+    // A time version 45 did not offer is still refused, not turned off.
+    for ms in [json!(1), json!(7500), json!(305_000), json!("soon")] {
+        assert!(
+            matches!(
+                parse(version_45(ms.clone()), 45),
+                Err(ParseError::Invalid(_))
+            ),
+            "{ms}"
+        );
+    }
+    // Version 45 cannot carry the choice.
+    let mut early = version_45(json!(45_000));
+    early["pointScan"]["scanPreferences"]["hidePanels"] = json!(true);
+    assert!(matches!(parse(early, 45), Err(ParseError::Invalid(_))));
+    // A time kept while the setting is off syncs too, and a current document
+    // cannot leave the choice out.
+    let off = document(false, 45_000);
+    let current = serde_json::to_value(&off).unwrap();
+    assert_eq!(parse(current.clone(), SCHEMA_VERSION).unwrap(), off);
+    let mut missing = current;
+    missing["pointScan"]["scanPreferences"]
+        .as_object_mut()
+        .unwrap()
+        .remove("hidePanels");
+    assert!(matches!(
+        parse(missing, SCHEMA_VERSION),
+        Err(ParseError::Invalid(_))
+    ));
 }
 
 #[test]

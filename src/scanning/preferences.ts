@@ -9,7 +9,8 @@ export type ItemScanning = 'grouped' | 'rowGroups' | 'linear';
 export const scanProgressLabel = 'Show time remaining';
 export const patternLabel = 'Scanning pattern';
 export const groupTimeLabel = 'Time inside a row or group';
-export const hidePanelAfterLabel = 'Hide panels after inactivity';
+export const hidePanelsLabel = 'Hide panels after inactivity';
+export const hidePanelAfterLabel = 'Time before panels hide';
 export const touchPanelsLabel = 'Choose tiles by touch';
 export const autoScanRateLabel = 'Auto scan rate';
 export const keepPanelLabel = 'Keep a panel on screen';
@@ -24,7 +25,7 @@ export type ResolvedScanPreferences = Required<Omit<ScanPreferences, ScanArea>> 
 /** What each missing shared choice means. The backend's defaults; a test checks them against `settingsContract.json`. */
 export const scanPreferenceDefaults: ResolvedScanPreferences = {
   panelSize: 'medium', panelTheme: 'system', panelColors: true, panelOpacity: 100, direction: 'forward', passLimit: 3, pattern: 'grouped', rowGroups: false, thickness: 'standard',
-  nextScan: 'standard', startFrom: 'standard', firstItemMs: 0, groupRatePercent: 100, scanProgress: false, scanSound: false, hidePanelAfterMs: 0, touchPanels: false, keepPanelOnScreen: false,
+  nextScan: 'standard', startFrom: 'standard', firstItemMs: 0, groupRatePercent: 100, scanProgress: false, scanSound: false, hidePanels: false, hidePanelAfterMs: 30_000, touchPanels: false, keepPanelOnScreen: false,
   point: {}, menu: {}, keyboard: {}, mouse: {},
 };
 /** Saved when nothing has been saved yet. */

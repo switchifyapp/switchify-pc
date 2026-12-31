@@ -4084,6 +4084,7 @@ const HIDE_AFTER_MS: u64 = 5000;
 /// `config` with panels that hide after [`HIDE_AFTER_MS`]. No pass limit, so a
 /// scan left alone is still running when its panel hides.
 fn hiding(mut config: Config) -> Config {
+    config.scan_preferences.hide_panels = true;
     config.scan_preferences.hide_panel_after_ms = HIDE_AFTER_MS;
     config.scan_preferences.pass_limit = 0;
     config

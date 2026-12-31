@@ -147,6 +147,11 @@ describe("the settings index", () => {
     expect(entry("keep-panel").value(ctx)).toBe("Off");
     expect(entry("keep-panel").value(kept)).toBe("On");
     expect(entry("select-starts").value(kept)).toBe("Not used while Keep a panel on screen is on");
+    const hiding = (hidePanels: boolean) => context({ config: { ...defaultPointScanConfig, scanPreferences: { ...defaultScanPreferences, hidePanels, hidePanelAfterMs: 45000 } } });
+    expect(entry("hide-panels").value(ctx)).toBe("Off");
+    expect(entry("hide-panels").value(hiding(true))).toBe("On, after 45 s");
+    // A time kept while the setting is off is not in use.
+    expect(entry("hide-panels").value(hiding(false))).toBe("Off");
     for (const words of ["always show", "computer control", "stay on screen"]) expect(search(words, ctx)[0].id).toBe("keep-panel");
     expect(entry("account").value(ctx)).toBe("Not signed in");
     expect(entry("devices").value(ctx)).toBe("0 paired");

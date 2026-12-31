@@ -76,7 +76,7 @@
     },
     "hidePanelAfter": {
       "max": 300000,
-      "min": 0,
+      "min": 5000,
       "step": 5000
     },
     "holdInterval": {
@@ -134,7 +134,8 @@
     "direction": "forward",
     "firstItemMs": 0,
     "groupRatePercent": 100,
-    "hidePanelAfterMs": 0,
+    "hidePanelAfterMs": 30000,
+    "hidePanels": false,
     "keepPanelOnScreen": false,
     "nextScan": "standard",
     "panelColors": true,

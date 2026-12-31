@@ -333,7 +333,9 @@ export type ScanPreferences = Pick<ScanOptions, "direction" | "passLimit" | "pat
     scanProgress?: boolean;
     /** A short tick each time the highlight moves. Shared by every scanner; missing means off. */
     scanSound?: boolean;
-    /** How long an open panel goes without a switch before it hides, in milliseconds. Shared by every panel; missing or 0 means off. */
+    /** An open panel hides when no switch is used for `hidePanelAfterMs`. Shared by every panel; missing means off. */
+    hidePanels?: boolean;
+    /** How long an open panel goes without a switch before it hides, in milliseconds. Kept while `hidePanels` is off; missing means 30 seconds. */
     hidePanelAfterMs?: number;
     /** A touch or mouse click on a tile of a menu or the keyboard chooses it. Shared by those panels; missing means off. */
     touchPanels?: boolean;
