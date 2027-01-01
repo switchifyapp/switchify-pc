@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
-use corebluetooth::prelude::*;
 use enigo::{Enigo, Settings};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
@@ -13,18 +12,24 @@ use objc2_app_kit::{
     NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidWakeNotification,
     NSWorkspaceWillSleepNotification,
 };
+use objc2_core_bluetooth::{CBATTError, CBAttributePermissions, CBCharacteristicProperties};
 #[allow(
     deprecated,
     reason = "NSHost is deprecated but still gives the computer's localized name"
 )]
 use objc2_foundation::{NSHost, NSNotification, NSNotificationCenter, NSString, NSURL};
 use tauri::{AppHandle, Manager};
+use uuid::Uuid;
 
 use crate::ble_lifecycle::{RecoveryCoordinator, RECOVERY_DEADLINE, RECOVERY_DELAYS};
 use crate::desktop_dispatch::{DesktopHost, Dispatched};
 use crate::display_navigation::{self, NavigationError};
 use crate::dwell::DwellController;
 use crate::input::{execute_dwell_click, DesktopInput, MobileTypingRoute, PointerFeedback};
+use crate::macos_bluetooth::{
+    AttRequest, Central, Characteristic, LocalCharacteristic, LocalService, PeripheralEvent,
+    PeripheralManager, PeripheralManagerState, PublishedService,
+};
 use crate::modifier_overlay::ModifierOverlay;
 use crate::mouse_repeat::{
     self, ActiveRepeat, MouseRepeatController, RepeatCommand, RepeatInput, RepeatKey, StartPlan,
@@ -41,10 +46,10 @@ use crate::state::{
     SharedModel,
 };
 
-const SERVICE_UUID: &str = "7a78f7e8-1d6d-4d92-9ef0-1f89d3db21f4";
-const RX_UUID: &str = "7a78f7e9-1d6d-4d92-9ef0-1f89d3db21f4";
-const TX_UUID: &str = "7a78f7ea-1d6d-4d92-9ef0-1f89d3db21f4";
-const STATUS_UUID: &str = "7a78f7eb-1d6d-4d92-9ef0-1f89d3db21f4";
+const SERVICE_UUID: Uuid = Uuid::from_u128(0x7a78f7e8_1d6d_4d92_9ef0_1f89d3db21f4);
+const RX_UUID: Uuid = Uuid::from_u128(0x7a78f7e9_1d6d_4d92_9ef0_1f89d3db21f4);
+const TX_UUID: Uuid = Uuid::from_u128(0x7a78f7ea_1d6d_4d92_9ef0_1f89d3db21f4);
+const STATUS_UUID: Uuid = Uuid::from_u128(0x7a78f7eb_1d6d_4d92_9ef0_1f89d3db21f4);
 const FALLBACK_DISPLAY_NAME: &str = "Switchify PC";
 const ACCESSIBILITY_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
@@ -141,7 +146,7 @@ pub fn install(app: AppHandle, shared: SharedModel) -> Result<(), String> {
         .begin_initial();
     let display_name = system_display_name();
     let manager_generation = 1;
-    let manager = create_peripheral_manager(&app, lifecycle.clone(), manager_generation)?;
+    let manager = create_peripheral_manager(&app, lifecycle.clone(), manager_generation);
     let state = manager.state();
     RUNTIME.with(|slot| {
         *slot.borrow_mut() = Some(MacRuntime {
@@ -190,102 +195,23 @@ fn create_peripheral_manager(
     app: &AppHandle,
     lifecycle: Arc<Mutex<RecoveryCoordinator>>,
     manager_generation: u64,
-) -> Result<PeripheralManager, String> {
-    let state_app = app.clone();
-    let service_app = app.clone();
-    let advertising_app = app.clone();
-    let subscribe_app = app.clone();
-    let unsubscribe_app = app.clone();
-    let ready_app = app.clone();
-    let read_app = app.clone();
-    let write_app = app.clone();
-    let write_lifecycle = lifecycle;
-    let callbacks = PeripheralManagerCallbacks::new()
-        .on_state(move |state, _authorization| {
-            dispatch_to_main(&state_app, move |runtime| {
-                if runtime.manager_generation == manager_generation {
-                    runtime.handle_manager_state(state)
-                } else {
-                    Ok(())
-                }
-            });
-        })
-        .on_add_service(move |service, error| {
-            let service = MainThreadBluetoothValue(service);
-            dispatch_to_main(&service_app, move |runtime| {
-                let service = service.into_inner();
-                if runtime.manager_generation == manager_generation {
-                    runtime.service_was_added(&service, error.is_none())
-                } else {
-                    Ok(())
-                }
-            });
-        })
-        .on_start_advertising(move |error| {
-            dispatch_to_main(&advertising_app, move |runtime| {
-                if runtime.manager_generation == manager_generation {
-                    runtime.advertising_did_start(error.is_none())
-                } else {
-                    Ok(())
-                }
-            });
-        })
-        .on_subscribe(move |central, characteristic| {
-            let values = MainThreadBluetoothValue((central, characteristic));
-            dispatch_to_main(&subscribe_app, move |runtime| {
-                let (central, characteristic) = values.into_inner();
-                if runtime.manager_generation == manager_generation {
-                    runtime.central_subscribed(central, characteristic)
-                } else {
-                    Ok(())
-                }
-            });
-        })
-        .on_unsubscribe(move |central, characteristic| {
-            let values = MainThreadBluetoothValue((central, characteristic));
-            dispatch_to_main(&unsubscribe_app, move |runtime| {
-                let (central, characteristic) = values.into_inner();
-                if runtime.manager_generation == manager_generation {
-                    runtime.central_unsubscribed(central, characteristic)
-                } else {
-                    Ok(())
-                }
-            });
-        })
-        .on_ready_to_update(move || {
-            dispatch_to_main(&ready_app, move |runtime| {
-                if runtime.manager_generation == manager_generation {
-                    runtime.flush_outbound()
-                } else {
-                    Ok(())
-                }
-            });
-        })
-        .on_read_request(move |request| {
-            let request = MainThreadBluetoothValue(request);
-            dispatch_to_main(&read_app, move |runtime| {
-                if runtime.manager_generation == manager_generation {
-                    runtime.handle_read(request.into_inner())
-                } else {
-                    Ok(())
-                }
-            });
-        })
-        .on_write_requests(move |requests| {
-            let generation = write_lifecycle
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .current_generation();
-            let requests = MainThreadBluetoothValue(requests);
-            dispatch_to_main(&write_app, move |runtime| {
-                if runtime.manager_generation == manager_generation {
-                    runtime.handle_writes(requests.into_inner(), generation)
-                } else {
-                    Ok(())
-                }
-            });
+) -> PeripheralManager {
+    let app = app.clone();
+    PeripheralManager::new(move |event| {
+        // Read as the event arrives: a reset before the main thread handles a
+        // write must make that write stale.
+        let generation = lifecycle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .current_generation();
+        dispatch_to_main(&app, move |runtime| {
+            if runtime.manager_generation == manager_generation {
+                runtime.handle_peripheral_event(event, generation)
+            } else {
+                Ok(())
+            }
         });
-    PeripheralManager::with_callbacks(callbacks).map_err(|error| error.to_string())
+    })
 }
 
 fn dispatch_to_main(
@@ -296,19 +222,6 @@ fn dispatch_to_main(
         let _ = with_runtime(operation);
     });
 }
-
-struct MainThreadBluetoothValue<T>(T);
-
-impl<T> MainThreadBluetoothValue<T> {
-    fn into_inner(self) -> T {
-        self.0
-    }
-}
-
-// SAFETY: callback values are owned retained CoreBluetooth references. Each value is moved exactly
-// once from the library's serial callback queue and is not accessed until Tauri runs the receiving
-// closure on the macOS main thread, where all application-side CoreBluetooth work is confined.
-unsafe impl<T> Send for MainThreadBluetoothValue<T> {}
 
 pub fn check_accessibility(
     app: &AppHandle,
@@ -424,9 +337,9 @@ struct MacRuntime {
     display_name: String,
     manager: PeripheralManager,
     manager_generation: u64,
-    service: Option<MutableService>,
-    rx_characteristic: Option<MutableCharacteristic>,
-    tx_characteristic: Option<MutableCharacteristic>,
+    service: Option<LocalService>,
+    rx_characteristic: Option<LocalCharacteristic>,
+    tx_characteristic: Option<LocalCharacteristic>,
     status_value: Vec<u8>,
     subscribers: HashMap<String, Subscriber>,
     pairing_centrals: PairingCentralRegistry,
@@ -599,7 +512,7 @@ impl MacRuntime {
         {
             return Ok(false);
         }
-        let state = self.rebuild_peripheral_manager()?;
+        let state = self.rebuild_peripheral_manager();
         match state {
             PeripheralManagerState::PoweredOn => {
                 self.configure_service()?;
@@ -621,14 +534,14 @@ impl MacRuntime {
         }
     }
 
-    fn rebuild_peripheral_manager(&mut self) -> Result<PeripheralManagerState, String> {
+    fn rebuild_peripheral_manager(&mut self) -> PeripheralManagerState {
         self.reset_gatt();
         let generation = self.manager_generation.wrapping_add(1).max(1);
-        let manager = create_peripheral_manager(&self.app, self.lifecycle.clone(), generation)?;
+        let manager = create_peripheral_manager(&self.app, self.lifecycle.clone(), generation);
         let state = manager.state();
         self.manager = manager;
         self.manager_generation = generation;
-        Ok(state)
+        state
     }
 
     fn recovery_timed_out(&mut self, generation: u64) -> Result<bool, String> {
@@ -678,6 +591,41 @@ impl MacRuntime {
         {
             self.set_bluetooth(state);
             emit_state(&self.app, &self.shared);
+        }
+    }
+
+    /// `generation` is the lifecycle generation when the event arrived.
+    fn handle_peripheral_event(
+        &mut self,
+        event: PeripheralEvent,
+        generation: u64,
+    ) -> Result<(), String> {
+        match event {
+            PeripheralEvent::StateChanged(state) => self.handle_manager_state(state),
+            PeripheralEvent::ServiceAdded { service, succeeded } => {
+                self.service_was_added(&service, succeeded);
+                Ok(())
+            }
+            PeripheralEvent::AdvertisingStarted { succeeded } => {
+                self.advertising_did_start(succeeded)
+            }
+            PeripheralEvent::Subscribed {
+                central,
+                characteristic,
+            } => self.central_subscribed(central, &characteristic),
+            PeripheralEvent::Unsubscribed {
+                central,
+                characteristic,
+            } => self.central_unsubscribed(&central, &characteristic),
+            PeripheralEvent::ReadyToUpdate => self.flush_outbound(),
+            PeripheralEvent::ReadRequested(request) => {
+                self.handle_read(&request);
+                Ok(())
+            }
+            PeripheralEvent::WritesRequested(requests) => {
+                self.handle_writes(&requests, generation);
+                Ok(())
+            }
         }
     }
 
@@ -747,32 +695,6 @@ impl MacRuntime {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .current_generation(),
         );
-        let service_uuid =
-            BluetoothUuid::from_string(SERVICE_UUID).map_err(|error| error.to_string())?;
-        let rx_uuid = BluetoothUuid::from_string(RX_UUID).map_err(|error| error.to_string())?;
-        let tx_uuid = BluetoothUuid::from_string(TX_UUID).map_err(|error| error.to_string())?;
-        let status_uuid =
-            BluetoothUuid::from_string(STATUS_UUID).map_err(|error| error.to_string())?;
-
-        let rx_properties = CharacteristicProperties::from_bits(
-            CharacteristicProperties::WRITE.bits()
-                | CharacteristicProperties::WRITE_WITHOUT_RESPONSE.bits(),
-        );
-        let rx = MutableCharacteristic::new(
-            &rx_uuid,
-            rx_properties,
-            None,
-            AttributePermissions::WRITEABLE,
-        )
-        .map_err(|error| error.to_string())?;
-        let tx = MutableCharacteristic::new(
-            &tx_uuid,
-            CharacteristicProperties::NOTIFY,
-            None,
-            AttributePermissions::from_bits(0),
-        )
-        .map_err(|error| error.to_string())?;
-
         let (desktop_id, platform) = {
             let model = self
                 .shared
@@ -784,22 +706,8 @@ impl MacRuntime {
             )
         };
         self.status_value = bluetooth_status_payload(&self.display_name, &desktop_id, &platform)?;
-        let status = MutableCharacteristic::new(
-            &status_uuid,
-            CharacteristicProperties::READ,
-            Some(&self.status_value),
-            AttributePermissions::READABLE,
-        )
-        .map_err(|error| error.to_string())?;
-
-        let mut service =
-            MutableService::new(&service_uuid, true).map_err(|error| error.to_string())?;
-        service
-            .set_characteristics(&[&rx, &tx, &status])
-            .map_err(|error| error.to_string())?;
-        self.manager
-            .add_service(&service)
-            .map_err(|error| error.to_string())?;
+        let (service, rx, tx) = switchify_service(&self.status_value);
+        self.manager.add_service(&service);
         self.rx_characteristic = Some(rx);
         self.tx_characteristic = Some(tx);
         self.service = Some(service);
@@ -807,13 +715,13 @@ impl MacRuntime {
         Ok(())
     }
 
-    fn service_was_added(&mut self, service: &Service, succeeded: bool) -> Result<(), String> {
+    fn service_was_added(&mut self, service: &PublishedService, succeeded: bool) {
         if !self
             .service
             .as_ref()
-            .is_some_and(|current| current.is_same_service(service))
+            .is_some_and(|current| current.is_same(service))
         {
-            return Ok(());
+            return;
         }
         if !succeeded {
             self.reset_gatt();
@@ -824,17 +732,10 @@ impl MacRuntime {
                 "The Bluetooth service could not be published.",
             );
             emit_state(&self.app, &self.shared);
-            return Ok(());
+            return;
         }
-        let service_uuid =
-            BluetoothUuid::from_string(SERVICE_UUID).map_err(|error| error.to_string())?;
-        let advertisement = AdvertisementData::new()
-            .with_local_name(FALLBACK_DISPLAY_NAME)
-            .with_service_uuid(service_uuid);
         self.manager
-            .start_advertising(&advertisement)
-            .map_err(|error| error.to_string())?;
-        Ok(())
+            .start_advertising(FALLBACK_DISPLAY_NAME, SERVICE_UUID);
     }
 
     fn advertising_did_start(&mut self, succeeded: bool) -> Result<(), String> {
@@ -876,9 +777,9 @@ impl MacRuntime {
     fn central_subscribed(
         &mut self,
         central: Central,
-        characteristic: Characteristic,
+        characteristic: &Characteristic,
     ) -> Result<(), String> {
-        if characteristic.uuid().eq_ignore_ascii_case(TX_UUID) {
+        if self.is_current_tx(characteristic) {
             let maximum_notification_bytes = central.maximum_update_value_length();
             let central_id = central.identifier();
             let resubscribed = self
@@ -921,10 +822,10 @@ impl MacRuntime {
 
     fn central_unsubscribed(
         &mut self,
-        central: Central,
-        characteristic: Characteristic,
+        central: &Central,
+        characteristic: &Characteristic,
     ) -> Result<(), String> {
-        if characteristic.uuid().eq_ignore_ascii_case(TX_UUID) {
+        if self.is_current_tx(characteristic) {
             let central_id = central.identifier();
             self.subscribers.remove(&central_id);
             self.subscribers_changed(false);
@@ -958,56 +859,61 @@ impl MacRuntime {
         Ok(())
     }
 
-    fn handle_read(&mut self, mut request: AttRequest) -> Result<(), String> {
-        let uuid = request.characteristic().uuid();
+    fn handle_read(&self, request: &AttRequest) {
         let offset = request.offset();
-        let result = if !uuid.eq_ignore_ascii_case(STATUS_UUID) {
-            AttError::ReadNotPermitted
-        } else if offset > self.status_value.len() {
-            AttError::InvalidOffset
+        let result = if request.characteristic().uuid() != Some(STATUS_UUID) {
+            CBATTError::ReadNotPermitted
+        } else if let Some(value) = self.status_value.get(offset..) {
+            request.set_value(value);
+            CBATTError::Success
         } else {
-            request.set_value(Some(&self.status_value[offset..]));
-            AttError::Success
+            CBATTError::InvalidOffset
         };
-        self.manager
-            .respond_to_request(&request, result)
-            .map_err(|error| error.to_string())
+        self.manager.respond_to_request(request, result);
     }
 
-    fn handle_writes(&mut self, requests: Vec<AttRequest>, generation: u64) -> Result<(), String> {
-        for request in requests {
+    /// CoreBluetooth wants either every write in a callback carried out or
+    /// none, and one answer, always given to the first request.
+    fn handle_writes(&mut self, requests: &[AttRequest], generation: u64) {
+        let Some(first) = requests.first() else {
+            return;
+        };
+        let is_current = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_current(generation);
+        let writes = requests.iter().map(|request| {
             let characteristic = request.characteristic();
-            let uuid = characteristic.uuid();
-            let central_id = request.central().identifier();
-            let is_current = self
-                .lifecycle
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .is_current(generation)
-                && self
-                    .rx_characteristic
-                    .as_ref()
-                    .is_some_and(|current| current.is_same_characteristic(&characteristic));
-            let result = if !is_current {
-                AttError::UnlikelyError
-            } else if !uuid.eq_ignore_ascii_case(RX_UUID) {
-                AttError::WriteNotPermitted
-            } else if request.offset() != 0 {
-                AttError::InvalidOffset
-            } else {
-                match request.value() {
-                    Ok(Some(value)) => {
-                        self.handle_frame(&central_id, &value);
-                        AttError::Success
-                    }
-                    _ => AttError::InvalidPdu,
+            PhoneWrite {
+                central_id: request.central().identifier(),
+                is_current: is_current
+                    && self
+                        .rx_characteristic
+                        .as_ref()
+                        .is_some_and(|current| current.is_same(&characteristic)),
+                offset: request.offset(),
+                value: request.value(),
+            }
+        });
+        let result = match accept_writes(writes) {
+            Ok(frames) => {
+                for frame in frames {
+                    self.handle_frame(&frame.central_id, &frame.bytes);
                 }
-            };
-            self.manager
-                .respond_to_request(&request, result)
-                .map_err(|error| error.to_string())?;
-        }
-        Ok(())
+                CBATTError::Success
+            }
+            Err(error) => error,
+        };
+        self.manager.respond_to_request(first, result);
+    }
+
+    /// Whether a callback is about the TX characteristic published now. After
+    /// a sleep or reset, one about its predecessor may still arrive.
+    fn is_current_tx(&self, characteristic: &Characteristic) -> bool {
+        self.tx_characteristic
+            .as_ref()
+            .is_some_and(|current| current.is_same(characteristic))
     }
 
     fn handle_frame(&mut self, central_id: &str, bytes: &[u8]) {
@@ -1399,13 +1305,13 @@ impl MacRuntime {
         let manager = &self.manager;
         let subscribers = &self.subscribers;
         self.outbound.flush(|frame, target| match target {
-            NotificationTarget::AllSubscribers => manager
-                .update_value(frame, characteristic, None)
-                .map_err(|error| error.to_string()),
+            NotificationTarget::AllSubscribers => {
+                Ok(manager.update_value(frame, characteristic, None))
+            }
             NotificationTarget::Central(central_id) => match subscribers.get(central_id) {
-                Some(subscriber) => manager
-                    .update_value(frame, characteristic, Some(&[&subscriber.central]))
-                    .map_err(|error| error.to_string()),
+                Some(subscriber) => {
+                    Ok(manager.update_value(frame, characteristic, Some(&subscriber.central)))
+                }
                 // The central left before its pairing answer went out. Drop
                 // the frame rather than widen it to everyone.
                 None => Ok(true),
@@ -1460,6 +1366,70 @@ impl MacRuntime {
         let app = self.app.clone();
         crate::control_session::end(&app, reason, &mut MacSession { runtime: self })
     }
+}
+
+/// The service phones look for, with its RX and TX characteristics.
+fn switchify_service(
+    status_value: &[u8],
+) -> (LocalService, LocalCharacteristic, LocalCharacteristic) {
+    let rx = LocalCharacteristic::new(
+        RX_UUID,
+        CBCharacteristicProperties::Write | CBCharacteristicProperties::WriteWithoutResponse,
+        CBAttributePermissions::Writeable,
+        None,
+    );
+    let tx = LocalCharacteristic::new(
+        TX_UUID,
+        CBCharacteristicProperties::Notify,
+        CBAttributePermissions::empty(),
+        None,
+    );
+    let status = LocalCharacteristic::new(
+        STATUS_UUID,
+        CBCharacteristicProperties::Read,
+        CBAttributePermissions::Readable,
+        Some(status_value),
+    );
+    let service = LocalService::new(SERVICE_UUID, &[&rx, &tx, &status]);
+    (service, rx, tx)
+}
+
+/// One write from a phone.
+struct PhoneWrite {
+    central_id: String,
+    /// Whether it is for the RX characteristic published now.
+    is_current: bool,
+    offset: usize,
+    value: Option<Vec<u8>>,
+}
+
+/// A frame a phone wrote.
+#[derive(Debug, PartialEq)]
+struct PhoneFrame {
+    central_id: String,
+    bytes: Vec<u8>,
+}
+
+/// The frames to handle, or why the first bad write must be refused. One bad
+/// write refuses them all.
+fn accept_writes(writes: impl Iterator<Item = PhoneWrite>) -> Result<Vec<PhoneFrame>, CBATTError> {
+    writes
+        .map(|write| {
+            if !write.is_current {
+                Err(CBATTError::UnlikelyError)
+            } else if write.offset != 0 {
+                Err(CBATTError::InvalidOffset)
+            } else {
+                write
+                    .value
+                    .map(|bytes| PhoneFrame {
+                        central_id: write.central_id,
+                        bytes,
+                    })
+                    .ok_or(CBATTError::InvalidPdu)
+            }
+        })
+        .collect()
 }
 
 fn report_unsupported_bluetooth(shared: &SharedModel) {
@@ -1805,6 +1775,7 @@ impl crate::control_session::Session for MacSession<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::macos_bluetooth::CharacteristicLayout;
 
     #[test]
     fn unsupported_bluetooth_preserves_local_accessibility_status() {
@@ -1824,6 +1795,96 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn phone_write(central_id: &str, value: &[u8]) -> PhoneWrite {
+        PhoneWrite {
+            central_id: central_id.into(),
+            is_current: true,
+            offset: 0,
+            value: Some(value.to_vec()),
+        }
+    }
+
+    #[test]
+    fn accepted_writes_keep_their_order_and_sender() {
+        let writes = [
+            phone_write("phone-a", b"one"),
+            phone_write("phone-b", b"two"),
+        ];
+        assert_eq!(
+            accept_writes(writes.into_iter()),
+            Ok(vec![
+                PhoneFrame {
+                    central_id: "phone-a".into(),
+                    bytes: b"one".to_vec()
+                },
+                PhoneFrame {
+                    central_id: "phone-b".into(),
+                    bytes: b"two".to_vec()
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn one_bad_write_refuses_the_whole_batch() {
+        let good = || phone_write("phone-a", b"one");
+        for (bad, error) in [
+            (
+                PhoneWrite {
+                    is_current: false,
+                    ..good()
+                },
+                CBATTError::UnlikelyError,
+            ),
+            (
+                PhoneWrite {
+                    offset: 3,
+                    ..good()
+                },
+                CBATTError::InvalidOffset,
+            ),
+            (
+                PhoneWrite {
+                    value: None,
+                    ..good()
+                },
+                CBATTError::InvalidPdu,
+            ),
+        ] {
+            assert_eq!(accept_writes([good(), bad, good()].into_iter()), Err(error));
+        }
+    }
+
+    /// Android clients find and use the service by exactly this layout.
+    #[test]
+    fn the_published_service_matches_what_phones_expect() {
+        let (service, _rx, _tx) = switchify_service(b"status");
+        assert_eq!(
+            service.layout(),
+            [
+                CharacteristicLayout {
+                    uuid: Some(Uuid::from_u128(0x7a78f7e9_1d6d_4d92_9ef0_1f89d3db21f4)),
+                    properties: CBCharacteristicProperties::Write
+                        | CBCharacteristicProperties::WriteWithoutResponse,
+                    permissions: CBAttributePermissions::Writeable,
+                    value: None,
+                },
+                CharacteristicLayout {
+                    uuid: Some(Uuid::from_u128(0x7a78f7ea_1d6d_4d92_9ef0_1f89d3db21f4)),
+                    properties: CBCharacteristicProperties::Notify,
+                    permissions: CBAttributePermissions::empty(),
+                    value: None,
+                },
+                CharacteristicLayout {
+                    uuid: Some(Uuid::from_u128(0x7a78f7eb_1d6d_4d92_9ef0_1f89d3db21f4)),
+                    properties: CBCharacteristicProperties::Read,
+                    permissions: CBAttributePermissions::Readable,
+                    value: Some(b"status".to_vec()),
+                },
+            ]
+        );
     }
 
     #[test]

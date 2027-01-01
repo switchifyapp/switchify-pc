@@ -32,6 +32,8 @@ mod key_press;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+mod macos_bluetooth;
+#[cfg(target_os = "macos")]
 mod macos_overlay_window;
 #[cfg(target_os = "macos")]
 mod macos_point_click;
